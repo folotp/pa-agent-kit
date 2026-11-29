@@ -1,0 +1,5 @@
+interface:
+  display_name: "PA Dev · Release harness core"
+  short_description: "Prepare the core release and consumer syncs"
+policy:
+  allow_implicit_invocation: false

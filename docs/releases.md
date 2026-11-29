@@ -55,3 +55,9 @@ codex plugin add <plugin-name>@pa-marketplace
 ```
 
 To move an existing install onto `stable`, remove the marketplace and add it again with the ref. To follow a moved tag later, run `/plugin marketplace update pa-marketplace` (Claude Code) or `codex plugin marketplace upgrade` (Codex). Only `organon` is listed for Codex.
+
+## Harness core releases
+
+After PA merges the core PR, run `/dev-harness-release harness-vX.Y` in the workshop. Supply the merged PR number if requested. The command verifies the merge on main and Marketplace validation on that SHA. It prepares the annotated tag push, a draft with the release notes and publication by release ID. PA approves each action separately. The default Latest choice preserves the current Latest release.
+
+Run the command again after each action. Following an ambiguous API response it reads GitHub again and supplies the Releases page and form values if manual recovery is needed. After verifying the published tag, immutability and Latest, run `/dev-harness-sync harness-vX.Y` in network-config and then ha-config.
