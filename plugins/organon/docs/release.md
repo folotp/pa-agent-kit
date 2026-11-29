@@ -1,32 +1,15 @@
-# Release workflow
+# Organon releases
 
-The general release implementation remains in `folotp/pa-toolkit`; do not duplicate it here. A development task does not authorize publishing.
+Run `/dev-plugin-release organon` from the workshop. For a new version, supply `patch`, `minor` or `major`. The workshop command guides the bump PR, tag, draft assets and publication. The canonical version lives in `plugin.json`; preserve the Claude manifest symlink. See the [workshop release guide](https://github.com/folotp/pa-agent-kit/blob/main/docs/releases.md).
 
-## Preflight and packaging
+## Packaging and verification
 
-Resolve the intended installed or local `pa-toolkit/skills/plugin-release/scripts/package.sh` explicitly, then run:
+The workshop release workflow builds the archive from the tagged revision using Organon’s `config/package-files.json`. Its inventory includes portable skills, Claude agents and command, documentation, the upstream-check script, protected-reference inventory, metadata, assets, README, license and provenance pin. Development instructions, hooks, tests, environments and development scripts stay outside the archive.
 
-```sh
-./scripts/dev release-check --packager /path/to/pa-toolkit/skills/plugin-release/scripts/package.sh
-```
+The validation workflow bundled with the standalone Organon source checks out a pinned revision of the external `folotp/pa-toolkit` repository. Its release driver reads Organon’s `config/release.json` to select `scripts/dev release-check` and `scripts/dev package`. The Organon wrapper accepts an explicitly supplied external packager, stages the approved inventory and verifies the resulting archive. Changes to the external driver or packager take effect there when its pin is updated.
 
-The pa-toolkit shared entry point is `skills/plugin-release/scripts/release.py`, with its agent-neutral procedure in `skills/plugin-release/references/runbook.md`. This repository's `config/release.json` explicitly supplies `scripts/dev release-check` and `scripts/dev package`. Both dry-run and build invoke the same contract; the driver returns the verified absolute archive path in a JSON receipt for upload.
-
-```sh
-python3 /path/to/pa-toolkit/skills/plugin-release/scripts/release.py /path/to/clean/organon-worktree --packager /path/to/pa-toolkit/skills/plugin-release/scripts/package.sh --output /tmp/organon-release --result /tmp/organon-release-result.json --dry-run
-```
-
-The dry-run builds and checks a temporary archive, cleans staging, and returns `planned_archive` with a null `archive`. Omit `--dry-run` only to build a retained archive; that command still does not publish. Pass the receipt's `archive` explicitly to the authorized upload. The repository must be clean, including from a linked worktree. The wrapper stages only `config/package-files.json`, invokes the generic packager, and verifies exact inventory. Never call the generic packager directly on this source checkout.
-
-Source changes in a local pa-toolkit checkout do not change an installed marketplace copy. Select the updated checkout explicitly until a separately authorized pa-toolkit release distributes the new entry point. CI pins a merged pa-toolkit commit and exercises this same release-driver dry-run. Update the pin deliberately when adopting functional driver/packager changes; see the maintenance guide.
-The package retains portable skills, Claude runtime agents/command, documentation, the memory-audit upstream-check script, protected-reference inventory, metadata, assets, README, license, and provenance pin. It excludes automatically loaded development instructions, hooks, tests, environments, development scripts, and CI. Runtime hooks and bundled MCP configuration remain absent.
-
-The pin-to-upstream-HEAD comparison is an advisory update signal, never proof of adapted-content equivalence. Other required check failures stop release. An optional `claude plugin validate <staged-package-root>` is a client compatibility smoke test, not a dependency of shared validation.
+The upstream HEAD comparison is advisory. Validate the adapted references and inventory independently. Claude plugin validation is an optional client compatibility check.
 
 ## Release notes
 
-Read `git log --first-parent <previous-tag>..HEAD`, including subjects and bodies. Include both merge commits and single-parent PR commits; never use `--merges` as the sole source. Use explicit PR numbers/branch names only when present in Git history. Group changes by documented prefixes; preserve uncategorized changes under Other. Follow pa-toolkit's release-notes template when available, and mark unverifiable compatibility claims for review. Return a draft; publishing belongs to the authorized release workflow.
-
-## Release boundaries
-
-Version source: root `plugin.json`; preserve the Claude manifest symlink. Update the README release entry together with the version. Run tests before committing. Merge through a PR and verify that the exact release commit is already on remote main before creating the tag. Keep archives out of Git. GitHub release publication triggers the existing marketplace notification workflow.
+Read `git log --first-parent <previous-tag>..HEAD`, including subjects and bodies. Include both merge commits and single-parent PR commits; never use `--merges` as the sole source. Use explicit PR numbers/branch names only when present in Git history. Group changes by documented prefixes; preserve uncategorized changes under Other. Mark unverifiable compatibility claims for review. Return a draft; publishing belongs to the authorized release workflow.

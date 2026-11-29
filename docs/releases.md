@@ -34,11 +34,7 @@ Build locally, any plugin and revision: `./dev x python3 scripts/plugin_zip.py -
 
 Installs follow the default branch unless you pin them. `stable` is a moving tag that PA points at a commit PA has checked; installs that use it change only when the tag moves.
 
-Create or move the tag (it has no release, so it is not immutable). Use `/dev-run-with-owner-token` to prepare the owner-token step. PA runs this in their terminal: the guard denies the force push to an agent, and the tag ruleset of session 25 refuses it to the bots:
-
-```text
-git tag -f stable <commit> && git push -f origin refs/tags/stable
-```
+After a plugin release is published and immutable, use `/dev-plugin-release <plugin> --move-stable` in the workshop to pin the entire marketplace to that release commit. Review the target SHA and the current remote pin. With PA’s approval, run the printed owner command in PA’s terminal and choose **Allow** once. The command creates the pin if absent and stops if someone has changed it since inspection. Run the same skill again to verify the remote pin before refreshing installs.
 
 Claude Code:
 
