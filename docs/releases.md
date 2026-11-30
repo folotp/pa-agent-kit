@@ -34,11 +34,7 @@ Build locally, any plugin and revision: `./dev x python3 scripts/plugin_zip.py -
 
 Installs follow the default branch unless you pin them. `stable` is a moving tag that PA points at a commit PA has checked; installs that use it change only when the tag moves.
 
-Create or move the tag (it has no release, so it is not immutable). Use `/dev-run-with-owner-token` to prepare the owner-token step. PA runs this in their terminal: the guard denies the force push to an agent, and the tag ruleset of session 25 refuses it to the bots:
-
-```text
-git tag -f stable <commit> && git push -f origin refs/tags/stable
-```
+After a plugin release is published and immutable, use `/dev-plugin-release <plugin> --move-stable` in the workshop to pin the entire marketplace to that release commit. Review the target SHA and the current remote pin. With PA’s approval, run the printed owner command in PA’s terminal and choose **Allow** once. The command creates the pin if absent and stops if someone has changed it since inspection. Run the same skill again to verify the remote pin before refreshing installs.
 
 Claude Code:
 
@@ -55,3 +51,9 @@ codex plugin add <plugin-name>@pa-marketplace
 ```
 
 To move an existing install onto `stable`, remove the marketplace and add it again with the ref. To follow a moved tag later, run `/plugin marketplace update pa-marketplace` (Claude Code) or `codex plugin marketplace upgrade` (Codex). Only `organon` is listed for Codex.
+
+## Harness core releases
+
+After PA merges the core PR, run `/dev-harness-release harness-vX.Y` in the workshop. Supply the merged PR number if requested. The command verifies the merge on main and Marketplace validation on that SHA. It prepares the annotated tag push, a draft with the release notes and publication by release ID. PA approves each action separately. The default Latest choice preserves the current Latest release.
+
+Run the command again after each action. Following an ambiguous API response it reads GitHub again and supplies the Releases page and form values if manual recovery is needed. After verifying the published tag, immutability and Latest, run `/dev-harness-sync harness-vX.Y` in network-config and then ha-config.

@@ -280,13 +280,33 @@ def owner_next(command, args, done):
            "Keychain dialog for github-owner-token", f"/dev-plugin-release {args.plugin}")
 
 
+def plan_stable(repo, plugin, tag, rev):
+    """Pin the marketplace to the published commit. The lease binds approval to the observed tag."""
+    release_ref = f"refs/tags/{tag}"
+    run("git", "fetch", "--no-tags", "origin", f"{release_ref}:{release_ref}", repo=repo)
+    target = run("git", "rev-parse", release_ref + "^{commit}", repo=repo)
+    run("git", "merge-base", "--is-ancestor", target, rev, repo=repo)
+    stable = "refs/tags/stable"
+    remote = run("git", "ls-remote", "--refs", "origin", stable, repo=repo)
+    previous = remote.split()[0] if remote else ""
+    if previous == target:
+        ending(f"remote stable points at {tag} ({target})", "refresh pinned installs", f"/dev-plugin-release {plugin}")
+        return
+    push = ["harness/gh-token.sh", "owner", "--", "git", "push",
+            f"--force-with-lease={stable}:{previous}", "origin", f"{target}:{stable}"]
+    print('cd "$HOME/Developer/pa-agent-kit" && ' + shlex.join(push))
+    ending(f"verified published {tag} at {target}; remote stable is {previous or 'absent'}",
+           "approve this marketplace-wide pin change and run the printed owner command",
+           f"/dev-plugin-release {plugin} --move-stable")
+
+
 def release_plugin(args, repo=ROOT):
     clean_env = {key: value for key, value in os.environ.items()
                  if key not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")}
     if subprocess.run(["gh", "auth", "status"], cwd=repo, env=clean_env,
                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
         raise ValueError("gh reports a stored login. Stop and tell PA")
-    run("git", "fetch", "--quiet", "--tags", "origin", repo=repo)
+    run("git", "fetch", "--quiet", "--no-tags", "origin", repo=repo)
     rev = run("git", "rev-parse", "origin/main", repo=repo)
     source = plugin_zip.marketplace_path(repo, rev, args.plugin)
     version = release_plugins.version_at(repo, rev, source)
@@ -296,6 +316,8 @@ def release_plugin(args, repo=ROOT):
     tags = tag_release.remote_tag_names(repo, "origin")
     command = f"/dev-plugin-release {args.plugin}"
 
+    if args.move_stable and tag not in tags:
+        raise ValueError(f"stable requires a published immutable release of {tag}")
     if tag not in tags:
         if pending_pr(args, repo, source):
             return
@@ -313,10 +335,17 @@ def release_plugin(args, repo=ROOT):
         return
 
     release = release_plugins.find_release(as_bot(args.bot, *release_plugins.RELEASE_LIST, repo=repo), tag)
+    if args.move_stable:
+        if not release or release["draft"] or not release.get("immutable"):
+            raise ValueError(f"stable requires a published immutable release of {tag}")
+        plan_stable(repo, args.plugin, tag, rev)
+        return
     if release is None:
         ending(f"{tag} is pushed", "wait for the Release workflow to draft and attach its assets", command)
         return
     if release["draft"]:
+        ref = f"refs/tags/{tag}"
+        run("git", "fetch", "--no-tags", "origin", f"{ref}:{ref}", repo=repo)
         sha = run("git", "rev-parse", f"refs/tags/{tag}^{{commit}}", repo=repo)
         run("git", "merge-base", "--is-ancestor", sha, rev, repo=repo)
         release_plugins.release_for_tag(repo, tag, sha)
@@ -340,6 +369,7 @@ def release_plugin(args, repo=ROOT):
     if not release.get("immutable"):
         raise ValueError(f"published release {tag} did not report immutability")
     if not args.increment:
+        print(f"To pin the marketplace to this release: /dev-plugin-release {args.plugin} --move-stable")
         print("Claude Code: /plugin marketplace update pa-marketplace, then /reload-plugins")
         print("Codex: codex plugin marketplace upgrade")
         ending(f"{tag} is published and immutable", "run the marketplace refresh for Claude Code or Codex above",
@@ -385,6 +415,7 @@ def main():
     release.add_argument("plugin", type=plugin_name)
     release.add_argument("increment", choices=BUMPS, nargs="?")
     release.add_argument("--bot", required=True, choices=BOTS)
+    release.add_argument("--move-stable", action="store_true", help="plan a marketplace stable pin to this published release")
     release.add_argument("--open-pr", metavar="APPROVED_VERSION", type=simple_version,
                          help="open the planned bump PR after explicit approval")
     create = modes.add_parser("create")
@@ -401,6 +432,8 @@ def main():
     create.add_argument("--component", choices=("skills", "commands", "agents", "hooks"), default="skills")
     create.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    if args.mode == "release" and args.move_stable and (args.increment or args.open_pr):
+        release.error("--move-stable is a separate stage from a version bump")
     if args.mode == "release" and args.open_pr and not args.increment:
         release.error("--open-pr requires a patch, minor or major increment")
     try:

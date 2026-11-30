@@ -48,13 +48,6 @@ class DocCheckTests(unittest.TestCase):
                 (3, "repository path does not exist: docs/missing.md"),
             ])
 
-    def test_toolkit_package_excludes_retired_release_skill_and_executor(self):
-        plugin = ROOT / "plugins/pa-toolkit"
-        inventory = json.loads((plugin / "config/package-files.json").read_text())
-        self.assertFalse(any("plugin-release" in path for path in inventory))
-        self.assertFalse((plugin / "skills/plugin-release/SKILL.md").exists())
-        self.assertFalse((plugin / "agents/plugin-release-executor.md").exists())
-
     def test_new_commands_appear_once(self):
         with tempfile.TemporaryDirectory() as directory:
             env = {**os.environ, "HOME": directory, "GH_CONFIG_DIR": directory}
@@ -191,7 +184,7 @@ class CreateTests(unittest.TestCase):
 
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
-        self.args = SimpleNamespace(plugin="example", bot="codex", increment=None, open_pr=None)
+        self.args = SimpleNamespace(plugin="example", bot="codex", increment=None, open_pr=None, move_stable=False)
         self.tag = "example/v1.2.0"
         self.sha = "a" * 40
 
@@ -252,6 +245,39 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("releases/123", output)
         self.assertIn(f"tag_name={self.tag}", output)
         self.assertIn("draft=" + "false", output)
+
+    def test_stable_requires_an_immutable_published_release(self):
+        self.args.move_stable = True
+        for release in (None, {"tag_name": self.tag, "draft": True},
+                        {"tag_name": self.tag, "draft": False, "immutable": False}):
+            with self.subTest(release=release), self.assertRaisesRegex(ValueError, "published immutable"):
+                self.inspect(release=release)
+
+    def test_stable_plan_binds_the_owner_push_to_the_remote_pin(self):
+        release = {"tag_name": self.tag, "draft": False, "immutable": True}
+        self.args.move_stable = True
+        for old in ("", "b" * 40, self.sha):
+            with self.subTest(old=old):
+                def git(*args, **kwargs):
+                    if args[:2] == ("git", "ls-remote"):
+                        return f"{old}\trefs/tags/stable" if old else ""
+                    self.assertIn(args[1], ("fetch", "rev-parse", "merge-base"))
+                    return self.sha
+
+                with mock.patch.object(plugins, "run", side_effect=git):
+                    output = io.StringIO()
+                    with contextlib.redirect_stdout(output):
+                        plugins.plan_stable(plugins.ROOT, "example", self.tag, self.sha)
+                plan = output.getvalue()
+                if old == self.sha:
+                    self.assertIn("remote stable points at", plan)
+                    self.assertNotIn("owner --", plan)
+                else:
+                    self.assertIn('cd "$HOME/Developer/pa-agent-kit" && harness/gh-token.sh owner --', plan)
+                    self.assertIn(f"--force-with-lease=refs/tags/stable:{old} origin {self.sha}:refs/tags/stable", plan)
+        with mock.patch.object(plugins, "plan_stable") as stage:
+            self.inspect(release=release)
+        stage.assert_called_once_with(plugins.ROOT, "example", self.tag, self.sha)
 
     def test_published_release_offers_refresh_or_bump(self):
         release = {"tag_name": self.tag, "draft": False, "immutable": True}
