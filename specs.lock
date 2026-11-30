@@ -23,17 +23,17 @@
     },
     "antigravity-hooks": {
       "kind": "page",
-      "sha256": "7bb16532f1bc2d431a85f37daa1e823513e3d483cb5b49b3981d09ef09b9ef05",
+      "sha256": "f84afd702b58aa393ca3479f8dce36a392120a8ed401c258fa8f4d3683febdd1",
       "url": "https://antigravity.google/docs/hooks"
     },
     "antigravity-rules": {
       "kind": "page",
-      "sha256": "539bdab54ca24e3983910c63eb04ba5ebcece1bc26a6d09cdab654415da274b0",
+      "sha256": "b0e49a224e86ff7bf6040dc9334cf4c4527be6ef2461d5f56c34a41d83beba77",
       "url": "https://antigravity.google/docs/rules/"
     },
     "claude-agents": {
       "kind": "page",
-      "sha256": "5009da9098bc24888b27a387643a68e7c08b472f7d6e210d6cffe2c556ae4c7a",
+      "sha256": "ea4073e89b1cc4dca489ef6dec2d24b9e4c88a7c63e8978a62cd5080abc68621",
       "url": "https://code.claude.com/docs/en/sub-agents.md"
     },
     "claude-plugin-marketplaces": {
@@ -43,12 +43,12 @@
     },
     "claude-plugins": {
       "kind": "page",
-      "sha256": "6d2d7ad4b87c4af44ee5fa43ceeac553bca3cdab47e76fea5cfc0cc1e68c66d8",
+      "sha256": "bcd6278cef41259de55b509ae9d9f91c9d2fba1c369798ec1a6667738ae32986",
       "url": "https://code.claude.com/docs/en/plugins-reference.md"
     },
     "claude-skills": {
       "kind": "page",
-      "sha256": "0e2505f3bb6b7a8e3c1278e360564cbb81643a34fe4ebfecef4317ad495c2992",
+      "sha256": "b6517de87fc9dfe8fbc0a8d43985adc2a5b6517a9f79207791da941740986643",
       "url": "https://code.claude.com/docs/en/skills.md"
     },
     "codex-hooks": {
@@ -68,7 +68,7 @@
     },
     "copilot-instructions": {
       "kind": "page",
-      "sha256": "0f2c00c69b57bd04350edd037b083691b17a93488a865b35a22ba68628f0c3fd",
+      "sha256": "a65c124fde37cdb622320d18a473fa1b15c67905f4de66ff5d09a412ad893ad1",
       "url": "https://docs.github.com/en/copilot/concepts/prompting-and-context/custom-instructions"
     }
   }
