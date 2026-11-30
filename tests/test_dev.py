@@ -309,7 +309,7 @@ class OutputRuleTest(unittest.TestCase):
         fixture = FixtureRepo(self, self.TOML)
         cases = (
             (("frobnicate",), fixture.env, "/dev-help"),
-            (("check",), clean_env(hooks=None, MISE_TRUSTED_CONFIG_PATHS=str(fixture.dir)), f'cd "$HOME/Developer/{fixture.dir.name}" && ./dev setup'),
+            (("check",), clean_env(hooks=None, MISE_TRUSTED_CONFIG_PATHS=str(fixture.dir)), f'cd "{fixture.dir}" && ./dev setup'),
         )
         for args, env, expected in cases:
             with self.subTest(args):
@@ -349,6 +349,20 @@ class HooksTest(unittest.TestCase):
         self.git(source.dir, "commit", "-q", "-m", "fixture")
         self.git(self.dir, "clone", "-q", "--bare", str(source.dir), str(self.dir / "origin.git"))
         self.git(self.dir, "clone", "-q", str(self.dir / "origin.git"), str(self.clone))
+
+    def test_terminal_step_from_arbitrary_linked_worktree_returns_to_primary(self):
+        primary = self.dir / 'primary "$repo"'
+        self.clone.rename(primary)
+        linked = self.dir / "another checkout"
+        self.git(primary, "worktree", "add", "--detach", str(linked))
+        script = 'source "$1/harness/lib/ending.sh"; terminal_step "$1" "pwd -P"'
+        for checkout in (primary, linked):
+            with self.subTest(checkout=checkout):
+                command = subprocess.check_output(["bash", "-c", script, "bash", str(checkout)],
+                                                  env=self.env, text=True)
+                location = subprocess.check_output(["bash", "-c", command], cwd=linked,
+                                                   env=self.env, text=True)
+                self.assertEqual(location.rstrip("\n"), str(primary.resolve()))
 
     def test_fresh_clone_check_names_setup(self):
         result = run_dev(self.clone, "check", env=self.env)

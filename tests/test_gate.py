@@ -651,7 +651,7 @@ class OutputRuleTest(GateTestCase):
         self.assertEnds(self.release(0).stdout, f"released {self.f.sha[:12]}", "nothing", "/dev-status")
         self.setUp()
         self.assertEnds(self.release(3).stdout, "nothing released; run it again when ready",
-                        "nothing", 'cd "$HOME/Developer/')
+                        "nothing", f'cd "{self.f.dir}"')
         self.setUp()
         failed = self.release(5)
         self.assertRefused(failed, "the release failed (exit 5)")
@@ -835,7 +835,7 @@ class ReleaseFixture:
     `mise exec --locked` puts it on PATH and `./dev check` finds it under mise)."""
 
     def __init__(self, test, toml=RELEASE_TOML):
-        self.dir = Path(tempfile.mkdtemp(prefix="gate-e2e."))
+        self.dir = Path(tempfile.mkdtemp(prefix="gate-e2e.")).resolve()
         test.addCleanup(shutil.rmtree, self.dir, True)
         self.fix, self.data, self.state = self.dir / "gh", self.dir / "mise-data", self.dir / "mise-state"
         self.fix.mkdir()
@@ -995,7 +995,7 @@ class EndToEndTest(unittest.TestCase):
         self.assertFalse(trace.exists())
 
     def test_readiness_entry_distinguishes_history_from_head(self):
-        for args, expected in [([self.sha], "for HEAD"), ([], 'next: cd "$HOME/Developer/work" && harness/gh-token.sh codex --read-only -- ./dev deploy')]:
+        for args, expected in [([self.sha], "for HEAD"), ([], 'next: cd "$HOME/work" && harness/gh-token.sh codex --read-only -- ./dev deploy')]:
             result = subprocess.run([str(self.f.work / "dev"), "gate", *args], cwd=self.f.work,
                                     env={"HOME": str(self.f.dir), "PATH": SYSTEM_PATH, "HARNESS_BOT": "codex", **git_auth_env()},
                                     capture_output=True, text=True, timeout=30)

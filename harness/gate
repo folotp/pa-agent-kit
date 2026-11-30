@@ -378,7 +378,7 @@ gate_all() {
 # `./dev gate --baseline <sha>` on the terminal sets it again ('Baseline' in docs/harness-core.md).
 
 record_dir="" last_released=""
-BASELINE_HINT="if you know the last commit released to the target, record it in your terminal with $(terminal_step "$root" "./dev gate --baseline <sha>")"
+BASELINE_HINT="if you know the last commit released to the target, record it using the baseline command below"
 
 set_record_dir() {
   record_dir="$(cd "$(git rev-parse --git-common-dir)" && pwd)/dev-$conf_verb" || die "no git directory"

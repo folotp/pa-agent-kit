@@ -4,7 +4,7 @@
 
 `/dev-help` lists every command for PA and for agents. Its waiting items come from local checks. `/dev-status` also asks GitHub. Each one ends with `done:`, `left for PA:` and `next:` lines.
 
-Repository scripts can source `.harness/lib/ending.sh` to print the same three lines. Use `terminal_step "$repo_root" "./dev setup"` to format a terminal command for the main checkout.
+Repository scripts can source `.harness/lib/ending.sh` to print the same three lines. Use `terminal_step "$repo_root" "./dev setup"` to format a terminal command for the primary checkout registered by Git, including from a linked worktree. Paths under the home directory use `$HOME`.
 
 A repository can name its kept root files in a top-level `harness.toml` array such as `keep_root = ["CLAUDE.md"]`. `/dev-harness-sync` reports whether the corresponding core templates changed.
 

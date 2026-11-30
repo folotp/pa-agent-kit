@@ -178,14 +178,14 @@ class CommandsTest(unittest.TestCase):
         self.git("reset", "-q", "--hard", "HEAD~1")
         self.assertEqual(self.run_commands("next", GH_LOGGED_IN="1"), 0)
         self.assertEqual(self.lines[2:5], [
-            '  - the core\'s git hooks are not installed in this clone: cd "$HOME/Developer/repo" && ./dev setup',
+            f'  - the core\'s git hooks are not installed in this clone: cd "{self.repo.resolve()}" && ./dev setup',
             "  - local main is 1 commit(s) behind origin/main (as of the last fetch): /dev-update-local-repo",
             "  - gh is logged in with your own account, which agents must never use: gh auth logout",
         ])
         self.assertEqual(self.lines[-3:], [
             "done: 3 item(s) wait for PA",
             "left for PA: the 3 item(s) under 'Waiting for you'",
-            'next: cd "$HOME/Developer/repo" && ./dev setup',
+            f'next: cd "{self.repo.resolve()}" && ./dev setup',
         ])
 
     def test_next_with_nothing_waiting(self):
