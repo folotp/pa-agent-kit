@@ -19,4 +19,5 @@ README.md
 core.files
 bindings/
 githooks/
+lib/
 templates/

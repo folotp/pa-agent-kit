@@ -56,6 +56,7 @@ class CommandsTest(unittest.TestCase):
         self.repo = self.work / "repo"
         core = self.repo / ".harness"
         (core / "skills").mkdir(parents=True)
+        shutil.copytree(HARNESS / "lib", core / "lib")
         for name in ("commands", "harness-sync", "git-prune-merged.sh", "conf.awk"):
             shutil.copy2(HARNESS / name, core / name)
         self.write(".harness/skills/dev-help/SKILL.md", skill("dev-help", "Lists every dev- command."))
@@ -176,20 +177,20 @@ class CommandsTest(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.git("reset", "-q", "--hard", "HEAD~1")
         self.assertEqual(self.run_commands("next", GH_LOGGED_IN="1"), 0)
-        self.assertEqual(self.lines[1:4], [
-            "  - the core's git hooks are not installed in this clone: ./dev setup",
+        self.assertEqual(self.lines[2:5], [
+            '  - the core\'s git hooks are not installed in this clone: cd "$HOME/Developer/repo" && ./dev setup',
             "  - local main is 1 commit(s) behind origin/main (as of the last fetch): /dev-update-local-repo",
             "  - gh is logged in with your own account, which agents must never use: gh auth logout",
         ])
         self.assertEqual(self.lines[-3:], [
             "done: 3 item(s) wait for PA",
             "left for PA: the 3 item(s) under 'Waiting for you'",
-            "next: ./dev setup",
+            'next: cd "$HOME/Developer/repo" && ./dev setup',
         ])
 
     def test_next_with_nothing_waiting(self):
         self.assertEqual(self.run_commands("next"), 0)
-        self.assertEqual(self.lines, ["Waiting for you", "  nothing", "done: nothing waits for PA",
+        self.assertEqual(self.lines, ["local checks only; /dev-status asks GitHub", "Waiting for you", "  nothing", "done: nothing waits for PA",
                                       "left for PA: nothing", "next: /dev-help"])
 
     def test_online_without_a_token_says_so(self):

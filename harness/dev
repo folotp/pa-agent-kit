@@ -30,15 +30,14 @@ cd "$root"
 # die MESSAGE [NEXT [LEFT]]: the refusal line, then the three lines on stderr; nothing changed.
 die() {
   echo "dev: $1" >&2
-  printf 'done: refused; nothing changed\nleft for PA: %s\nnext: %s\n' "${3:-nothing}" \
+  ending "refused; nothing changed" "${3:-nothing}" \
     "${2:-fix what the line above names, then run the same ./dev command again}" >&2
   exit 1
 }
 
-# ending DONE LEFT NEXT: the three lines of a verb that succeeded, on stdout.
-ending() {
-  printf 'done: %s\nleft for PA: %s\nnext: %s\n' "$1" "$2" "$3"
-}
+# shellcheck disable=SC1091 # Installed beside the script in both core layouts.
+source "${self%/*}/lib/ending.sh"
+setup_step=$(terminal_step "$root" "./dev setup")
 
 # mise by PATH first, then its usual install locations: hooks, scheduled jobs and cloud sessions
 # often run with a minimal PATH. Never reads DEV_MISE_BIN or any other variable from the caller.
@@ -59,7 +58,7 @@ find_mise() {
 
 mise_bin="$(find_mise)" ||
   die "mise not found (PATH, /opt/homebrew/bin, /usr/local/bin, ~/.local/bin). A cloud session ships without mise and installs nothing by itself: see $(basename "$(dirname "$self")")/README.md, 'Cloud sessions'." \
-    "install mise with its official installer, then ./dev setup" "install mise on this machine, then run ./dev setup in your own terminal"
+    "install mise with its official installer, then $setup_step" "install mise on this machine, then run setup in your own terminal"
 
 # The core's git hooks (pre-commit, pre-push), relative to the work tree so that every worktree
 # uses its own checkout's copy: harness/githooks in the workshop, .harness/githooks in a consumer.
@@ -73,7 +72,7 @@ if [ "${1:-}" = "setup" ]; then
   "$mise_bin" install --locked
   if [ "$(git config --get core.hooksPath || true)" != "$hooks_path" ]; then
     git config core.hooksPath "$hooks_path" ||
-      die "cannot set core.hooksPath to $hooks_path (the agent sandbox cannot write .git/config)" "./dev setup, in PA's own terminal" "run ./dev setup in your own terminal"
+      die "cannot set core.hooksPath to $hooks_path (the agent sandbox cannot write .git/config)" "$setup_step" "run setup in your own terminal"
   fi
   exec "$self" check
 fi
@@ -187,10 +186,10 @@ EOF
 # Fails closed: every tool named in harness.toml must resolve into a directory that mise manages.
 verify_tools() {
   local dirs t p d found
-  dirs="$("$mise_bin" bin-paths)" || die "mise cannot list its tool directories" "./dev setup, in PA's own terminal" "run ./dev setup in your own terminal"
-  [ -n "$dirs" ] || die "mise has no tools installed" "./dev setup, in PA's own terminal" "run ./dev setup in your own terminal"
+  dirs="$("$mise_bin" bin-paths)" || die "mise cannot list its tool directories" "$setup_step" "run setup in your own terminal"
+  [ -n "$dirs" ] || die "mise has no tools installed" "$setup_step" "run setup in your own terminal"
   for t in $tools; do
-    p="$(command -v "$t" 2>/dev/null)" || die "$t not found under mise" "./dev setup, in PA's own terminal" "run ./dev setup in your own terminal"
+    p="$(command -v "$t" 2>/dev/null)" || die "$t not found under mise" "$setup_step" "run setup in your own terminal"
     found=""
     while IFS= read -r d; do
       [ -n "$d" ] || continue
@@ -198,7 +197,7 @@ verify_tools() {
     done <<EOF
 $dirs
 EOF
-    [ -n "$found" ] || die "$t resolved outside mise: $p" "./dev setup, in PA's own terminal (mise.toml pins $t)" "run ./dev setup in your own terminal"
+    [ -n "$found" ] || die "$t resolved outside mise: $p" "$setup_step" "run setup in your own terminal"
   done
 }
 
@@ -235,7 +234,7 @@ verify_hooks() {
   local active hook
   active="$(git config --get core.hooksPath || true)"
   [ "$active" = "$hooks_path" ] ||
-    die "git hooks are not the core's (core.hooksPath is '${active:-unset}', not '$hooks_path'): run ./dev setup in your own terminal" "./dev setup, in PA's own terminal" "run ./dev setup in your own terminal (the agent sandbox cannot write .git/config)"
+    die "git hooks are not the core's (core.hooksPath is '${active:-unset}', not '$hooks_path'): run setup in your own terminal" "$setup_step" "run setup in your own terminal (the agent sandbox cannot write .git/config)"
   for hook in pre-commit pre-push; do
     [ ! -L "$hooks_path" ] && [ -f "$hooks_path/$hook" ] && [ ! -L "$hooks_path/$hook" ] && [ -x "$hooks_path/$hook" ] ||
       die "inactive hook $hooks_path/$hook: restore the regular executable hook" "/dev-run-ci-locally"
@@ -250,7 +249,7 @@ print_tools() {
   printf '%-12s %s\n' profile "$profile"
   printf '%-12s %s %s\n' mise "$("$mise_bin" --version | head -1)" "$mise_bin"
   for t in $tools; do
-    version="$("$mise_bin" which "$t" --version 2>/dev/null)" || die "mise cannot tell the version of $t" "./dev setup, in PA's own terminal" "run ./dev setup in your own terminal"
+    version="$("$mise_bin" which "$t" --version 2>/dev/null)" || die "mise cannot tell the version of $t" "$setup_step" "run setup in your own terminal"
     printf '%-12s %-10s %s\n' "$t" "$version" "$(command -v "$t")"
   done
 }

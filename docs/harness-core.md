@@ -93,7 +93,7 @@ Rules, from report 2.4:
 - It fails closed: a missing mise, or a tool resolved outside mise's directories, stops it with one refusal line. There is no fallback to a system version.
 - Nothing is installed in passing: `auto_install` is off in `mise.toml`.
 
-**Output rule (24i, built in session 24h, row I3).** `check`, `ci`, every refusal of `harness/dev` and `harness/gate`, the gate's own ends (a passing `./dev gate`, a release, a dry run, a baseline) and every refusal of `harness/gh-token.sh` end with three lines: `done: <what happened>`, `left for PA: <what, or nothing>`, `next: <one exact step>`, the last a `/dev-` command where one exists (`/dev-run-ci-locally`, `/dev-check-release-readiness`, `/dev-harness-sync`, `/dev-help`), else the exact command (`./dev setup, in PA's own terminal`). Success goes to stdout, a refusal to stderr. Only messages changed; no decision did. `tests/test_dev.py`, `tests/test_gate.py` and `tests/test_gh_token.py` hold them (`OutputRuleTest`, `OwnerModeTest`). The sync's report keeps its form until the next tag.
+**Output rule (24i, built in session 24h, row I3).** `check`, `ci`, every refusal of `harness/dev` and `harness/gate`, the gate's own ends (a passing `./dev gate`, a release, a dry run, a baseline) and every refusal of `harness/gh-token.sh` end with three lines: `done: <what happened>`, `left for PA: <what, or nothing>`, `next: <one exact step>`, the last a `/dev-` command where one exists (`/dev-run-ci-locally`, `/dev-check-release-readiness`, `/dev-harness-sync`, `/dev-help`), else a command prefixed with the quoted main checkout, such as `cd "$HOME/Developer/pa-agent-kit" && ./dev setup`. Success goes to stdout, a refusal to stderr. Repository scripts can source `<core>/lib/ending.sh` and call `ending "$done" "$left" "$next"`. The gate prints the read-only bot wrapper for a release. Exit 3 from a release command covers a decline or a successful check that released nothing. Both leave the release record untouched. `tests/test_dev.py`, `tests/test_gate.py` and `tests/test_gh_token.py` hold them (`OutputRuleTest`, `OwnerModeTest`). The sync's report keeps its form until the next tag.
 
 ## `harness.toml`
 
@@ -102,6 +102,7 @@ At the repository root. A restricted TOML subset, parsed by `harness/conf.awk` f
 ```toml
 profile = "plugin"                         # plugin | tool | house-code | live-config
 tools = ["python3", "shellcheck"]          # commands that must resolve under mise
+keep_root = ["CLAUDE.md"]                  # optional: keep these consumer root files during sync
 [checks]                                   # run in order by `./dev ci`, each through `bash -c`
 unit-tests = "python3 -B -m unittest discover -s tests -v"
 check = "python3 -B tools/specs/specs.py check"   # optional: one offline command for `./dev check` and `./dev ci`
@@ -278,7 +279,7 @@ It validates its own arguments before reading any credential, reads its credenti
 | Exit | Meaning | Record |
 |---|---|---|
 | 0 | released | `last` = `GATE_SHA`, and a line in `log` |
-| 3 | passed, nothing released (a dry run such as `deploy --check`) | nothing |
+| 3 | nothing released (decline or a successful check such as `deploy --check`) | nothing |
 | anything else | failed | a `failed-exit-<n>` line in `log`; `last` unchanged |
 
 ### The strict re-run
@@ -432,7 +433,7 @@ Report 2.7. This repository follows upstream specifications (Agent Skills, Agent
 
 `./dev sync <rev> <consumer-checkout> [--pr] [--keep-root <file>]…` runs in the workshop (a verb of this repository's `harness.toml`, `tools/sync/sync.py`, not part of the core). `<rev>` is a core tag (`harness-vX.Y`) or any commit-ish; it is resolved to a commit once, and every file is read from that commit, never from the working tree or the revision name again (so a tag that moves during the run cannot disagree with `VERSION`, Codex C6). `harness/core.files` lists what is core; since session 23b it names every tracked file under `harness/`, and nothing else reaches a consumer.
 
-From a consumer, invoke `/dev-harness-sync [<tag>] [--keep-root <file>]…`. By default the launcher selects the newest numeric `harness-vX.Y` tag. It fetches the workshop tag into temporary storage and runs its sync on a detached worktree of the consumer’s fetched `origin/main`. The current checkout can have work in progress. If the installer reports differing root files, review them and repeat the launcher command with one `--keep-root <file>` for each customization you intend to preserve. For example, `/dev-harness-sync --keep-root CLAUDE.md` keeps consumer notes while selecting the newest tag. After a push or PR failure, inspect the reported branch before resuming.
+From a consumer, invoke `/dev-harness-sync [<tag>] [--keep-root <file>]…`. By default the launcher selects the newest numeric `harness-vX.Y` tag. It fetches the workshop tag into temporary storage and runs its sync on a detached worktree of the consumer’s fetched `origin/main`. The current checkout can have work in progress. For each differing root file, sync compares the new template with the previous core template committed in the consumer, including its mode. On first installation it reports that no previous template exists. The command-line flag applies to one sync. A repository can record standing exceptions in its top-level `harness.toml`, for example `keep_root = ["CLAUDE.md"]`. Sync reports the template comparison for those files on each upgrade. If the installer reports differing root files, review them and repeat the launcher command with one `--keep-root <file>` for each customization you intend to preserve. For example, `/dev-harness-sync --keep-root CLAUDE.md` keeps consumer notes while selecting the newest tag. After a push or PR failure, inspect the reported branch before resuming.
 
 In the consumer, on a new branch `harness-sync/<rev>` and in one commit:
 

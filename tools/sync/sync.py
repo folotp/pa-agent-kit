@@ -14,7 +14,7 @@ What it writes in the target, on a new branch `harness-sync/<rev>`, in one commi
   2. Root files, written only where the target has none: the `dev` shim, the agent bindings of
      `harness/bindings/` and the `CLAUDE.md` stub. The consumer's own files are never overwritten,
      but one that differs leaves part of the core unwired, so sync refuses (exit 1, nothing
-     written) unless `--keep-root <file>` names it; a kept file is reported with what stays unwired.
+     written) unless `--keep-root <file>` or harness.toml keep_root names it; a kept file is reported with what stays unwired.
   2b. Starting points (STARTERS), written only where the target has none and never compared after:
      `AGENTS.md` from `templates/AGENTS.md` (a heading and an empty marked block, filled in step 3)
      and `.github/dependabot.yml` from `templates/dependabot.yml`. An existing one is kept and
@@ -190,9 +190,43 @@ def write_when_absent(target, files):
     return report
 
 
-def install(target, rev, commit, files, kept=()):
+def recorded_roots(target):
+    """Read standing exceptions through the core's harness.toml parser."""
+    check_destination(target, "harness.toml")
+    config = target / "harness.toml"
+    if not config.exists():
+        return []
+    result = subprocess.run(["awk", "-f", str(WORKSHOP / "harness/conf.awk"), str(config)],
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise SyncError(result.stderr.strip() or "cannot read harness.toml")
+    for line in result.stdout.splitlines():
+        kind, key, value = line.split("\t", 2)
+        if (kind, key) == ("conf", "keep_root"):
+            return value.split()
+    return []
+
+
+def template_change(target, source, template):
+    """Compare the template committed with the consumer's previous core, including its mode."""
+    path = f".harness/{source}"
+    entry = git(target, "ls-tree", "HEAD", "--", path).stdout
+    if not entry:
+        return "no previous core template"
+    mode, kind, oid = entry.split("\t", 1)[0].split()
+    if kind != "blob":
+        raise SyncError(f"{path}: expected a tracked core template")
+    previous = git(target, "cat-file", "blob", oid, text=False).stdout
+    unchanged = int(mode, 8) & 0o777 == template[0] and previous == template[1]
+    return "core template unchanged" if unchanged else "core template changed"
+
+
+def install(target, rev, commit, files, kept=(), changes=None):
     """Write the target tree. Returns the report lines. `kept` are differing root files that
-    the caller named with --keep-root; main() refused any other differing root file before."""
+    the caller or repository named; main() refused any other differing root file before."""
+    if changes is None:
+        changes = {dest: template_change(target, source, files[source])
+                   for dest, source in root_files(files).items() if dest in kept}
     report = []
     harness = target / ".harness"
     if harness.exists():
@@ -219,8 +253,8 @@ def install(target, rev, commit, files, kept=()):
             if dest not in kept:
                 raise SyncError(f"{dest} differs from the core template and was not named with --keep-root")
             report.append(
-                f"- `{dest}` DIFFERS from the core template; kept by --keep-root. Verify {unwired(dest)} "
-                f"in the retained file (compare with `.harness/{source}`)")
+                f"- `{dest}` DIFFERS from the core template; kept by request. Verify {unwired(dest)} "
+                f"in the retained file (compare with `.harness/{source}`): {changes[dest]}")
 
     report.extend(write_when_absent(target, files))
 
@@ -297,20 +331,26 @@ def main(argv):
 
     files = core_files(commit)
     roots = root_files(files)
-    unknown = sorted(set(args.keep_root) - set(roots))
+    kept = set(args.keep_root) | set(recorded_roots(target))
+    unknown = sorted(kept - set(roots))
     if unknown:
-        raise SyncError(f"--keep-root names no root file of the core: {', '.join(unknown)} (root files: {', '.join(sorted(roots))})")
+        raise SyncError(f"harness.toml keep_root or --keep-root names no root file of the core: {', '.join(unknown)} (root files: {', '.join(sorted(roots))})")
     # A differing root file leaves part of the core unwired (finding K22): refused unless named.
-    refused = [dest for dest in differing_roots(target, files) if dest not in args.keep_root]
+    changes = {dest: template_change(target, roots[dest], files[roots[dest]])
+               for dest in differing_roots(target, files)}
+    refused = [dest for dest in changes if dest not in kept]
     if refused:
-        lines = "\n".join(f"  {dest}: verify {unwired(dest)} before keeping this file" for dest in refused)
+        lines = "\n".join(
+            f"  {dest}: already selected to keep ({status})" if dest in kept
+            else f"  {dest}: verify {unwired(dest)} before keeping this file ({status})"
+            for dest, status in changes.items())
         raise SyncError(
             f"root files differ from the core templates at {args.rev}:\n{lines}\n"
             "Make each one the template (delete it and sync again, or merge the template into it), "
-            "or keep it on purpose with --keep-root <file>.")
+            "or keep it on purpose with --keep-root <file> or a harness.toml keep_root array.")
     git(target, "switch", "-c", branch)
     try:
-        report = install(target, args.rev, commit, files, kept=args.keep_root)
+        report = install(target, args.rev, commit, files, kept=kept, changes=changes)
         git(target, "add", "-A")
         if not git(target, "status", "--porcelain").stdout.strip():
             raise SyncError("nothing changed: the target already has this core")

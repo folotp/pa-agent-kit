@@ -189,6 +189,13 @@ class GuardTest(unittest.TestCase):
                 self.assertDenied(run_guard("codex", claude(command, "bypassPermissions")))
                 self.assertDenied(run_guard("antigravity", antigravity(command)), agent="antigravity")
 
+    def test_release_handoff_uses_the_hooks_working_directory(self):
+        payload = antigravity("./dev deploy")
+        payload["toolCall"]["args"]["Cwd"] = "/a directory/repo"
+        self.assertDenied(run_guard("antigravity", payload),
+                          'cd "/a directory/repo" && harness/gh-token.sh antigravity --read-only -- ./dev deploy',
+                          "antigravity")
+
     def test_ordinary_commands_pass_everywhere(self):
         for command in ALWAYS_ALLOWED:
             with self.subTest(command):

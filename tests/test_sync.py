@@ -107,6 +107,23 @@ class SyncTest(unittest.TestCase):
         self.assertTrue(naming and all(args[0] == "rev-parse" for args in naming[:1]), naming)
         self.assertEqual([a for a in naming if a[0] not in ("rev-parse", "switch", "commit")], [], naming)
 
+    def test_recorded_keep_compares_both_old_templates(self):
+        self.assertEqual(self.sync().returncode, 0)
+        (self.consumer / "harness.toml").write_text('keep_root = ["CLAUDE.md", "dev"]\n')
+        for name in ("CLAUDE.md", "dev"):
+            with (self.consumer / name).open("a") as f:
+                f.write("# consumer\n")
+        git(self.consumer, "add", "-A")
+        git(self.consumer, "commit", "-qm", "record root files")
+        with (self.workshop / "harness/templates/dev").open("a") as f:
+            f.write("# upstream\n")
+        git(self.workshop, "commit", "-qam", "update dev template")
+        git(self.workshop, "tag", "harness-v0.2")
+        result = self.sync(rev="harness-v0.2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"`CLAUDE.md` DIFFERS[^\n]*core template unchanged")
+        self.assertRegex(result.stdout, r"`dev` DIFFERS[^\n]*core template changed")
+
     def test_differing_root_file_is_refused_unless_kept(self):
         """K22: a differing root file leaves part of the core unwired; sync says what, and stops."""
         (self.consumer / ".claude").mkdir()
@@ -125,7 +142,7 @@ class SyncTest(unittest.TestCase):
         partly = self.sync("--keep-root", "dev")
         self.assertEqual(partly.returncode, 1)
         self.assertIn(".claude/settings.json", partly.stderr)
-        self.assertNotIn("dev: verify the core dispatcher", partly.stderr)
+        self.assertIn("dev: already selected to keep (no previous core template)", partly.stderr)
         self.assertIn("names no root file", self.sync("--keep-root", "settings.json").stderr)
 
     def test_root_files_are_installed_only_where_absent_and_never_overwritten(self):
@@ -136,10 +153,16 @@ class SyncTest(unittest.TestCase):
         result = self.sync("--keep-root", ".claude/settings.json")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.consumer / ".claude" / "settings.json").read_text(), '{"own": true}\n')
-        self.assertIn("`.claude/settings.json` DIFFERS from the core template; kept by --keep-root. Verify the core guard hook for Claude Code in the retained file", result.stdout)
+        self.assertIn("`.claude/settings.json` DIFFERS from the core template; kept by request. Verify the core guard hook for Claude Code in the retained file", result.stdout)
         self.assertTrue((self.consumer / "dev").is_file() and os.access(self.consumer / "dev", os.X_OK))
         self.assertTrue((self.consumer / ".codex" / "hooks.json").is_file())
         self.assertIn("`.claude/skills` is not the symlink", result.stdout)
+
+        git(self.workshop, "tag", "harness-v0.2")
+        following = self.sync(rev="harness-v0.2")
+        self.assertEqual(following.returncode, 1, following.stdout)
+        self.assertIn(".claude/settings.json: verify", following.stderr)
+        self.assertIn("core template unchanged", following.stderr)
 
     def test_installs_verifies_and_retires_only_core_skill_links(self):
         agents = self.consumer / ".agents/skills"

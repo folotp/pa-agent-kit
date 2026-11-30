@@ -33,7 +33,8 @@ here_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 core_rel=$(basename "$here_dir") # .harness in a consumer, harness in the workshop
 TAB=$(printf '\t')
 
-ending() { printf 'done: %s\nleft for PA: %s\nnext: %s\n' "$1" "$2" "$3"; }
+# shellcheck disable=SC1091 # Installed beside the script in both core layouts.
+source "$here_dir/lib/ending.sh"
 usage() {
   printf 'usage: %s/commands list [--online] | list --check | next [--online]\n' "$core_rel" >&2
   ending "refused; nothing changed" "nothing" "/dev-help" >&2
@@ -153,7 +154,7 @@ repo_slug() {
 collect_waiting() { # collect_waiting ONLINE(0|1)
   local hooks count slug latest have line rows
   hooks=$(git config --get core.hooksPath 2>/dev/null || true)
-  [ "$hooks" = "$core_rel/githooks" ] || wait_item "the core's git hooks are not installed in this clone" "./dev setup"
+  [ "$hooks" = "$core_rel/githooks" ] || wait_item "the core's git hooks are not installed in this clone" "$(terminal_step "$top" "./dev setup")"
   if git rev-parse -q --verify refs/remotes/origin/main >/dev/null && git rev-parse -q --verify refs/heads/main >/dev/null; then
     count=$(git rev-list --count main..origin/main)
     [ "$count" = 0 ] || wait_item "local main is $count commit(s) behind origin/main (as of the last fetch)" "/dev-update-local-repo"
@@ -273,6 +274,7 @@ done
 if [ "$check" = 1 ]; then check_list; exit 0; fi
 
 collect_waiting "$online"
+[ "$online" = 1 ] || printf 'local checks only; /dev-status asks GitHub\n'
 n_wait=$(waiting_count)
 if [ "$n_wait" = 0 ]; then left="nothing"; else left="the $n_wait item(s) under 'Waiting for you'"; fi
 

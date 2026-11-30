@@ -53,6 +53,7 @@ class FixtureRepo:
         self.dir = Path(tempfile.mkdtemp(prefix="dev-test."))
         test.addCleanup(shutil.rmtree, self.dir, True)
         (self.dir / "harness").mkdir()
+        shutil.copytree(ROOT / "harness" / "lib", self.dir / "harness" / "lib")
         shutil.copy2(ROOT / "dev", self.dir / "dev")
         for name in ("dev", "conf.awk", "gate", "check-pins", "check-dependabot", "check-bindings", "skill-links"):
             shutil.copy2(ROOT / "harness" / name, self.dir / "harness" / name)
@@ -308,7 +309,7 @@ class OutputRuleTest(unittest.TestCase):
         fixture = FixtureRepo(self, self.TOML)
         cases = (
             (("frobnicate",), fixture.env, "/dev-help"),
-            (("check",), clean_env(hooks=None, MISE_TRUSTED_CONFIG_PATHS=str(fixture.dir)), "./dev setup, in PA's own terminal"),
+            (("check",), clean_env(hooks=None, MISE_TRUSTED_CONFIG_PATHS=str(fixture.dir)), f'cd "$HOME/Developer/{fixture.dir.name}" && ./dev setup'),
         )
         for args, env, expected in cases:
             with self.subTest(args):
@@ -352,7 +353,7 @@ class HooksTest(unittest.TestCase):
     def test_fresh_clone_check_names_setup(self):
         result = run_dev(self.clone, "check", env=self.env)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("git hooks are not the core's (core.hooksPath is 'unset', not 'harness/githooks'): run ./dev setup", result.stderr)
+        self.assertIn("git hooks are not the core's (core.hooksPath is 'unset', not 'harness/githooks'): run setup in your own terminal", result.stderr)
 
     def test_setup_installs_the_hooks_and_they_run(self):
         result = run_dev(self.clone, "setup", env=self.env)

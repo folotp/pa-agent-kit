@@ -22,4 +22,4 @@ The index of every `dev-` command, so PA never has to remember one. It reads ski
 
 Show PA the script's output, then its last three lines (`done:`, `left for PA:`, `next:`) verbatim: they say what happened, what is left for PA and the one next step. Do not paraphrase them or add a next step of your own.
 
-The 'Waiting for you' group holds the offline checks only; `/dev-status` adds what GitHub knows (pull requests, merged branches, draft releases, a newer core).
+The index states its scope: local checks only; /dev-status asks GitHub.

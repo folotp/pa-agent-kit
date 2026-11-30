@@ -271,6 +271,7 @@ main() {
   slug=$(api GET /app Bearer "$jwt" | jq -er '.slug | strings | select(test("^[a-zA-Z0-9-]+$"))') || die "missing App identity"
   unset jwt
   bot_id=$(api GET "/users/${slug}%5Bbot%5D" token "$token" | jq -er '.id | numbers | select(. > 0 and floor == .)') || die "missing bot identity"
+  export HARNESS_BOT="$app"  # Used only to render the next terminal command.
   export GIT_AUTHOR_NAME="${slug}[bot]" GIT_COMMITTER_NAME="${slug}[bot]"
   export GIT_AUTHOR_EMAIL="${bot_id}+${slug}[bot]@users.noreply.github.com"
   export GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL

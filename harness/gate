@@ -25,28 +25,39 @@ fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 
+# shellcheck disable=SC1091 # Installed beside the script in both core layouts.
+source "$here/lib/ending.sh"
+case "${HARNESS_BOT:-}" in
+  claude|codex|antigravity) handoff_bot=$HARNESS_BOT ;;
+  *) handoff_bot="<bot>" ;;
+esac
+
+release_step() {
+  terminal_step "$root" "${here##*/}/gh-token.sh $handoff_bot --read-only -- ./dev $conf_verb${release_args:-}"
+}
+
 # Every refusal ends with what happened, what is left for PA and the one next step (24i's output
 # rule: `done:`, `left for PA:`, `next:`). The default next step is the read-only check once the
 # line above is fixed; a refusal with a more exact step sets `next_step` (and `left_for_pa`) first.
 # Only the messages changed in session 24h (row I3), never what is refused.
 next_step="fix what the line above names, then /dev-check-release-readiness (./dev gate, read-only)"
 left_for_pa="nothing, unless the line above names a step of PA's (a merge, a baseline, a lock)"
-ending() {
+refusal_ending() {
   # A refusal that asks for PA's baseline (BASELINE_HINT below) names that step.
   if [ -n "${BASELINE_HINT:-}" ] && [[ "$1" == *"$BASELINE_HINT"* ]]; then
-    next_step="./dev gate --baseline <sha>, in PA's own terminal, then /dev-check-release-readiness"
+    next_step="$(terminal_step "$root" "./dev gate --baseline <sha>"), in PA's own terminal, then /dev-check-release-readiness"
     left_for_pa="record the last commit released to the target (./dev gate --baseline <sha>)"
   fi
   printf 'done: refused; nothing was released or recorded\nleft for PA: %s\nnext: %s\n' "$left_for_pa" "$next_step" >&2
 }
 die() {
   echo "dev: $*" >&2
-  ending "$*"
+  refusal_ending "$*"
   exit 1
 }
 refuse() {
   echo "dev: refused: $*" >&2
-  ending "$*"
+  refusal_ending "$*"
   exit 1
 }
 
@@ -199,6 +210,7 @@ EOF
 # 1. Clean tree, and no ignored file that mise or the release would still load.
 gate_clean_tree() {
   local listing flagged st f g
+  local -a scan_status
   # assume-unchanged / skip-worktree entries hide local edits from git status. git's own failure
   # is a refusal, not an empty list (Codex C11).
   listing="$(git ls-files -v)" || refuse "git ls-files -v failed"
@@ -217,7 +229,12 @@ gate_clean_tree() {
         case "$f" in $g) refuse "ignored file that the release would load: $f" ;; esac
       done
     done
-  ) || refuse "ignored file check or git ls-files failed"
+  ) || {
+    scan_status=("${PIPESTATUS[@]}")
+    # The reader already printed the refusal. Report only an independent listing failure.
+    [ "${scan_status[1]}" -eq 0 ] || exit "${scan_status[1]}"
+    refuse "ignored file check or git ls-files failed"
+  }
   set +f
   echo "gate: tree clean"
 }
@@ -361,7 +378,7 @@ gate_all() {
 # `./dev gate --baseline <sha>` on the terminal sets it again ('Baseline' in docs/harness-core.md).
 
 record_dir="" last_released=""
-BASELINE_HINT="if you know the last commit released to the target, record it in your terminal with ./dev gate --baseline <sha>"
+BASELINE_HINT="if you know the last commit released to the target, record it in your terminal with $(terminal_step "$root" "./dev gate --baseline <sha>")"
 
 set_record_dir() {
   record_dir="$(cd "$(git rev-parse --git-common-dir)" && pwd)/dev-$conf_verb" || die "no git directory"
@@ -440,14 +457,22 @@ gate_since_last() {
 # PA confirms on the terminal only (/dev/tty), never on stdin. A convenience, not a boundary: a
 # pseudo-terminal satisfies it. The boundary is the Keychain prompt of the release command.
 need_tty() {
-  { : <>/dev/tty; } 2>/dev/null || refuse "no terminal to confirm on: run ./dev $conf_verb in your own terminal"
+  { : <>/dev/tty; } 2>/dev/null || refuse "no terminal to confirm on: $1"
+}
+
+nothing_released() {
+  ending "nothing released; run it again when ready" "nothing" "$(release_step)"
 }
 
 confirm() {
   local answer=""
   printf '%s' "$1" >/dev/tty
   IFS= read -r answer </dev/tty || true
-  [ "$answer" = "yes" ] || die "stopped: not confirmed"
+  if [ "$answer" != yes ]; then
+    if [ "${2:-}" = baseline ]; then die "stopped: baseline not confirmed"; fi
+    nothing_released
+    exit "$NOTHING_RELEASED"
+  fi
 }
 
 # Paths that decide what the gate and the release do, guarded whatever harness.toml says (finding
@@ -505,7 +530,7 @@ gate_guarded_diff() {
     echo "gate: guarded files and gate settings unchanged since the last release (${last_released:0:12})"
     return 0
   fi
-  need_tty
+  need_tty "$(release_step)"
   if [ "$old_settings" != ok ]; then
     echo "== The last release's harness.toml has no readable [gate] table ($old_settings): every gate setting is new."
   elif [ -n "$changed" ]; then
@@ -564,7 +589,7 @@ run_release() {
       ;;
     "$NOTHING_RELEASED")
       echo "dev: ${sha:0:12} passed; nothing was released or recorded"
-      printf 'done: %s passed the gate; nothing was released (a dry run)\nleft for PA: the real release, if that was the intent\nnext: ./dev %s, in PA'"'"'s own terminal\n' "${sha:0:12}" "$conf_verb"
+      nothing_released
       ;;
     *)
       record "$sha" "failed-exit-$rc"
@@ -581,6 +606,8 @@ run_release() {
 release_verified() {
   [ "$1" = "$conf_verb" ] || die "this repository releases with ./dev $conf_verb, not ./dev $1"
   shift
+  local release_args=""
+  if [ "$#" -gt 0 ]; then printf -v release_args ' %q' "$@"; fi
   need_gh_token
   take_lock
   gate_all
@@ -610,7 +637,7 @@ check_main() {
     return
   fi
   echo "gate: OK"
-  printf 'done: the gate passes on %s (read-only; nothing was released)\nleft for PA: the release, in PA'"'"'s own terminal\nnext: ./dev %s\n' "$(git rev-parse --short=12 "${sha:-HEAD}")" "$conf_verb"
+  ending "the gate passes on $(git rev-parse --short=12 HEAD) (read-only; nothing was released)" "the release, in PA's own terminal" "$(release_step)"
 }
 
 # PA's recovery of a missing or unusable baseline (`./dev gate --baseline <sha>`): the commit must
@@ -621,7 +648,7 @@ set_baseline() {
   sha="$(git rev-parse --verify --quiet "$1^{commit}")" || die "unknown commit: $1 (fetch it first)"
   git merge-base --is-ancestor "$sha" refs/remotes/origin/main 2>/dev/null ||
     refuse "${sha:0:12} is not on origin/main: only a commit of main can have been released"
-  need_tty
+  need_tty "$(terminal_step "$root" "./dev gate --baseline $sha")"
   take_lock
   # The record is read as it is, unvalidated: this is the way out of a malformed one (Codex
   # review of #102). record() then replaces it only if it is still these exact bytes.
@@ -638,7 +665,7 @@ set_baseline() {
   echo "   new:  $sha"
   git --no-pager log -1 --format='   %h %ad %s' --date=short "$sha"
   echo "   Every later release must descend from it, and each change to main after it must be a PR merged by $conf_merger."
-  confirm "Record it as the last commit released to the target (type yes): "
+  confirm "Record it as the last commit released to the target (type yes): " baseline
   record "$sha" baseline
   echo "gate: baseline recorded: ${sha:0:12}"
   printf 'done: baseline recorded: %s\nleft for PA: nothing\nnext: /dev-check-release-readiness\n' "${sha:0:12}"

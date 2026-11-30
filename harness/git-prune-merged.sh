@@ -45,7 +45,8 @@ say() { printf 'git-prune-merged: %s\n' "$*"; }
 refuse() { printf 'git-prune-merged: KEEP %s: %s\n' "$1" "$2" >&2; }
 
 # The output rule's three lines, on stdout (or stderr for a usage error).
-ending() { printf 'done: %s\nleft for PA: %s\nnext: %s\n' "$1" "$2" "$3"; }
+# shellcheck disable=SC1091 # Installed beside the script in both core layouts.
+source "$here_dir/lib/ending.sh"
 
 # A usage error or an unreadable repository: nothing was looked at, nothing changed. Exit 2.
 stop() {

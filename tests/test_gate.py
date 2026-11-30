@@ -194,7 +194,10 @@ class CleanTreeTest(GateTestCase):
                 path = self.f.work / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("")
-                self.assertRefused(self.f.run("gate_clean_tree"), "ignored file that mise would load")
+                result = self.f.run("gate_clean_tree")
+                self.assertRefused(result, "ignored file that mise would load")
+                self.assertEqual(result.stderr.count("dev: refused:"), 1)
+                self.assertEqual(result.stderr.count("next: "), 1)
                 shutil.rmtree(self.f.work / ".config", True) if name.startswith(".config") else path.unlink()
 
     def test_individual_ignored_names_are_matched_without_line_splitting(self):
@@ -529,7 +532,7 @@ class GuardedDiffTest(GateTestCase):
         (self.f.work / "guarded").write_text("v2\n")
         sha = self.f.commit("second")
         rc, out = self.f.run_tty(f"conf_guarded=other; gate_guarded_diff {sha}", b"no")
-        self.assertEqual(rc, 1, out)
+        self.assertEqual(rc, 3, out)
         self.assertIn("+v2", out)
         self.assertIn("guarded: 'guarded' -> 'other'", out)
 
@@ -546,7 +549,7 @@ class GuardedDiffTest(GateTestCase):
     def test_last_release_without_gate_table_needs_confirmation(self):
         (self.f.work / ".git" / "dev-deploy" / "last").write_text(git(self.f.work, "rev-parse", "HEAD~1") + "\n")
         rc, out = self.f.run_tty(f"gate_guarded_diff {self.f.sha}", b"no")
-        self.assertEqual(rc, 1, out)
+        self.assertEqual(rc, 3, out)
         self.assertIn("no readable [gate] table (none): every gate setting is new", out)
 
     def test_no_record_is_refused(self):
@@ -557,9 +560,9 @@ class GuardedDiffTest(GateTestCase):
         (self.f.work / "guarded").write_text("v2\n")
         sha = self.f.commit("second")
         rc, out = self.f.run_tty(f"gate_guarded_diff {sha}; echo CONFIRMED", b"no")
-        self.assertEqual(rc, 1, out)
+        self.assertEqual(rc, 3, out)
         self.assertIn("+v2", out)
-        self.assertIn("stopped: not confirmed", out)
+        self.assertIn("nothing released; run it again when ready", out)
         rc, out = self.f.run_tty(f"gate_guarded_diff {sha}; echo CONFIRMED", b"yes")
         self.assertEqual(rc, 0, out)
         self.assertIn("CONFIRMED", out)
@@ -640,11 +643,15 @@ class OutputRuleTest(GateTestCase):
         self.assertRefused(result, "no last release on record")
         self.assertEnds(result.stderr, "refused", "record the last commit released", "./dev gate --baseline <sha>")
 
+    def test_retry_keeps_the_release_arguments(self):
+        result = self.f.run('conf_verb=deploy; handoff_bot=codex; release_args=" --check"; nothing_released')
+        self.assertIn("gh-token.sh codex --read-only -- ./dev deploy --check", result.stdout)
+
     def test_a_release_ends_with_its_outcome(self):
         self.assertEnds(self.release(0).stdout, f"released {self.f.sha[:12]}", "nothing", "/dev-status")
         self.setUp()
-        self.assertEnds(self.release(3).stdout, f"{self.f.sha[:12]} passed the gate; nothing was released",
-                        "the real release", "in PA's own terminal")
+        self.assertEnds(self.release(3).stdout, "nothing released; run it again when ready",
+                        "nothing", 'cd "$HOME/Developer/')
         self.setUp()
         failed = self.release(5)
         self.assertRefused(failed, "the release failed (exit 5)")
@@ -671,6 +678,7 @@ class ScriptFixture:
         self.dir = Path(tempfile.mkdtemp(prefix="gate-script."))
         test.addCleanup(shutil.rmtree, self.dir, True)
         (self.dir / "harness").mkdir()
+        shutil.copytree(ROOT / "harness" / "lib", self.dir / "harness" / "lib")
         for name in ("gate", "conf.awk", "dev", "gh-token.sh"):
             shutil.copy2(ROOT / "harness" / name, self.dir / "harness" / name)
         (self.dir / "harness.toml").write_text('profile = "live-config"\n' + toml)
@@ -840,6 +848,7 @@ class ReleaseFixture:
         git(self.dir, "clone", "-q", str(self.origin), str(self.work))
         git(self.work, "checkout", "-q", "-b", "main")
         (self.work / "harness").mkdir()
+        shutil.copytree(ROOT / "harness" / "lib", self.work / "harness" / "lib")
         for name in ("gate", "conf.awk", "dev", "gh-token.sh", "check-pins", "check-dependabot", "check-bindings", "skill-links"):
             shutil.copy2(ROOT / "harness" / name, self.work / "harness" / name)
         shutil.copytree(ROOT / "harness" / "githooks", self.work / "harness" / "githooks")
@@ -986,14 +995,14 @@ class EndToEndTest(unittest.TestCase):
         self.assertFalse(trace.exists())
 
     def test_readiness_entry_distinguishes_history_from_head(self):
-        for args, expected in [([self.sha], "for HEAD"), ([], "next: ./dev deploy")]:
+        for args, expected in [([self.sha], "for HEAD"), ([], 'next: cd "$HOME/Developer/work" && harness/gh-token.sh codex --read-only -- ./dev deploy')]:
             result = subprocess.run([str(self.f.work / "dev"), "gate", *args], cwd=self.f.work,
-                                    env={"HOME": str(self.f.dir), "PATH": SYSTEM_PATH, **git_auth_env()},
+                                    env={"HOME": str(self.f.dir), "PATH": SYSTEM_PATH, "HARNESS_BOT": "codex", **git_auth_env()},
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(expected, result.stdout)
             if args:
-                self.assertNotIn("next: ./dev deploy", result.stdout)
+                self.assertNotIn("--read-only -- ./dev deploy", result.stdout)
 
     def test_missing_git_entries_are_refused(self):
         env = {k: v for k, v in git_auth_env().items() if k == "GH_TOKEN"}

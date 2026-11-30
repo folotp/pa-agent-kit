@@ -39,7 +39,11 @@ case "$core" in harness | .harness) ;; *) core=.harness ;; esac
 # stdout. Reasons hold no double quote or backslash, so they need no JSON escaping.
 deny() {
   if [ "$agent" = antigravity ]; then
-    printf '{"decision":"deny","reason":"harness guard: %s"}\n' "$1"
+    if command -v jq >/dev/null 2>&1; then
+      jq -cn --arg reason "harness guard: $1" '{decision:"deny",reason:$reason}'
+    else
+      printf '{"decision":"deny","reason":"harness guard: jq is missing"}\n'
+    fi
     exit 0
   fi
   printf 'blocked by the harness guard: %s\n' "$1" >&2
@@ -247,6 +251,17 @@ while IFS= read -r part; do
     continue
   fi
   if [ -n "$unattended" ] && { [[ "$part" =~ $release_re ]] || [[ "$part" =~ $gate_re ]]; }; then
+    if [[ "$cmd" =~ ^\./dev[[:space:]]+(apply|deploy)$ ]]; then
+      verb=${BASH_REMATCH[1]}
+      cwd=$(printf '%s' "$payload" | jq -r '(.cwd // .toolCall.args.Cwd // empty) | strings')
+      if [[ "$cwd" = /* && "$cwd" != *[[:cntrl:]]* ]]; then
+        cwd=${cwd//\\/\\\\}
+        cwd=${cwd//\"/\\\"}
+        cwd=${cwd//\$/\\$}
+        cwd=${cwd//\`/\\\`}
+        deny "the release verbs are not available in $unattended. After /dev-check-release-readiness passes, run cd \"$cwd\" && $core/gh-token.sh $agent --read-only -- ./dev $verb"
+      fi
+    fi
     deny "the release verbs are not available in $unattended: PA runs them in a terminal; tell PA, who runs /dev-check-release-readiness, then the command it prints"
   fi
   [[ ! "$part" =~ $mutation_re ]] || deny "PA merges PRs and marks them ready: tell PA the PR number; /dev-status lists it"
