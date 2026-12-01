@@ -19,6 +19,26 @@ import harness_review  # noqa: E402
 import plugins  # noqa: E402
 
 
+class JsonHookTest(unittest.TestCase):
+    def test_uses_system_python_for_valid_and_invalid_json(self):
+        hook = ROOT / ".claude/hooks/validate-json.sh"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fake = root / "python3"
+            fake.write_text("#!/bin/sh\nexit 85\n")
+            fake.chmod(0o755)
+            path = root / "fixture.json"
+            payload = json.dumps({"tool_input": {"file_path": str(path)}})
+            for data, code in (("{}", 0), ("{", 2)):
+                with self.subTest(data=data):
+                    path.write_text(data)
+                    result = subprocess.run([str(hook)], input=payload, capture_output=True, text=True, timeout=30,
+                                            env={**os.environ, "PATH": f"{root}{os.pathsep}{os.defpath}"})
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    if code:
+                        self.assertIn("JSON syntax error", result.stderr)
+
+
 class DocCheckTests(unittest.TestCase):
     def test_each_operator_step_needs_its_own_command(self):
         with tempfile.TemporaryDirectory() as directory:

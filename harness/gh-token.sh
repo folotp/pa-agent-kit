@@ -70,7 +70,7 @@ revoke_minted() {
   minted_token=""
 }
 
-b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+b64url() { /usr/bin/openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 
 # api METHOD PATH AUTH_SCHEME CREDENTIAL [JSON_BODY]
 # The Authorization header goes to curl on stdin, never on its command line.
@@ -115,7 +115,7 @@ app_jwt() {
   header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
   payload=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' $((now - 60)) $((now + 540)) "$client_id" | b64url)
   signature=$(printf '%s.%s' "$header" "$payload" \
-    | openssl dgst -sha256 -binary -sign <(printf '%s\n' "$pem") 2>/dev/null | b64url) \
+    | /usr/bin/openssl dgst -sha256 -binary -sign <(printf '%s\n' "$pem") 2>/dev/null | b64url) \
     || die "could not sign the JWT (is the stored key a valid PEM?)"
   [[ -n $signature ]] || die "could not sign the JWT (is the stored key a valid PEM?)"
   printf '%s.%s.%s' "$header" "$payload" "$signature"
@@ -215,6 +215,7 @@ main() {
   local client_id key_b64 pem jwt install_json install_id token_json token slug bot_id
   client_id=$(app_client_id "$app") || die "unknown app: $app (claude, codex, antigravity)"
   [[ -n $client_id ]] || die "no Client ID recorded for $app in this script"
+  [[ -x /usr/bin/openssl ]] || die "App authentication needs /usr/bin/openssl"
   repo=$(resolve_repo "$repo")
 
   local value_rc metadata_rc=0
@@ -223,7 +224,7 @@ main() {
     security find-generic-password -s "$KEY_SERVICE" -a "$app" >/dev/null 2>&1 || metadata_rc=$?
     keychain_refusal "$KEY_SERVICE" "$app" "$metadata_rc" "exit $value_rc"
   }
-  pem=$(printf '%s' "$key_b64" | tr -d ' \n' | openssl base64 -d -A 2>/dev/null) || true
+  pem=$(printf '%s' "$key_b64" | tr -d ' \n' | /usr/bin/openssl base64 -d -A 2>/dev/null) || true
   unset key_b64
   [[ $pem == -----BEGIN* ]] || die "Keychain item $KEY_SERVICE/$app is not a base64-encoded PEM"
 

@@ -5,6 +5,7 @@ repository root. The pin check (D1) is tested in tests/test_workflows.py (`Pinne
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -72,6 +73,13 @@ class DependabotCheckTest(unittest.TestCase):
             return [l for l in path.read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]
         # One home for the defaults: the template is the workshop's own file plus comments.
         self.assertEqual(settings(HARNESS / "templates" / "dependabot.yml"), settings(ROOT / ".github" / "dependabot.yml"))
+
+    def test_the_entry_can_be_read_without_a_writable_tmpdir(self):
+        root = self.repo((HARNESS / "templates" / "dependabot.yml").read_text())
+        result = subprocess.run([str(HARNESS / "check-dependabot")], cwd=root,
+                                env={**os.environ, "TMPDIR": "/dev/null/no-dir"},
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_no_workflows_passes(self):
         self.assertPasses(None, workflows=False)

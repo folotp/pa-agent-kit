@@ -80,6 +80,15 @@ class ArgumentsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("no command after --", result.stderr)
 
+    def test_base64_encoding_uses_system_openssl(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "openssl"
+            fake.write_text("#!/bin/sh\nexit 85\n")
+            fake.chmod(0o755)
+            result = bash("printf test | b64url", PATH=f"{tmp}{os.pathsep}{SYSTEM_PATH}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "dGVzdA")
+
 
 # The Keychain, the JWT and GitHub replaced by functions; every API call is logged in $LOG.
 STUBS = r"""

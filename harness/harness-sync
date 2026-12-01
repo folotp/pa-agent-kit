@@ -25,7 +25,7 @@
 # In the workshop itself there is nothing to fetch: it refuses and names `./dev sync`, which
 # syncs another checkout from this one.
 #
-# Needs git, python3 (the workshop's sync.py is stdlib only) and, for the PR, gh with a bot token in
+# Needs git, system Python (the workshop's sync.py is stdlib only) and, for the PR, gh with a bot token in
 # GH_TOKEN; reads no credential itself. Output: the last three lines follow the core's output rule
 # (done: / left for PA: / next:). Exit 0, 1 when the sync was refused or failed, 2 on a usage error.
 set -euo pipefail
@@ -76,7 +76,7 @@ if [ "$core_rel" = harness ]; then
   refuse "this is the workshop, the source of the core: it syncs other checkouts" \
     "$(terminal_step "$top" "harness/gh-token.sh <bot> -- ./dev sync <tag> <consumer-checkout> --pr")"
 fi
-command -v python3 >/dev/null 2>&1 || refuse "python3 is not on PATH (the workshop's sync.py needs it)" "install python3, then /dev-harness-sync"
+[ -x /usr/bin/python3 ] || refuse "the sync needs /usr/bin/python3" "install the system Python 3, then /dev-harness-sync"
 
 if [ -z "$tag" ]; then
   tag=$(latest_tag)
@@ -116,7 +116,7 @@ git worktree add --quiet --detach "$tmp/checkout" origin/main \
   || refuse "could not check out origin/main into a temporary worktree (line above). If the sandbox refused git worktree add, run /dev-harness-sync outside the sandbox" "/dev-harness-sync $tag"
 
 echo "harness-sync: core ${have:-(none)} -> $tag, from origin/main"
-if python3 -B "$tmp/workshop/tools/sync/sync.py" "$tag" "$tmp/checkout" --pr "$@"; then
+if /usr/bin/python3 -IB "$tmp/workshop/tools/sync/sync.py" "$tag" "$tmp/checkout" --pr "$@"; then
   ending "core $tag committed on harness-sync/$tag from origin/main, pushed, PR opened as the bot (link above); this checkout is unchanged" \
     "review and merge the PR once its checks pass, and any step the report above gives PA" \
     "after PA's merge, /dev-update-local-repo"

@@ -95,6 +95,27 @@ class DispatcherTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "(3, 13)")
 
+    def test_workshop_shim_runs_with_bash_and_no_path_prefix(self):
+        result = subprocess.run(["bash", "dev", "x", "printf", "%s", "workshop"], cwd=ROOT, env=clean_env(),
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "workshop")
+
+    @unittest.skipUnless(any(os.access(p, os.X_OK) for p in MISE_LOCATIONS), "mise not in a fixed location")
+    def test_only_opted_in_verbs_ignore_a_mise_earlier_on_path(self):
+        fixture = FixtureRepo(self, 'profile = "plugin"\ntools = ["python3"]\nfixed_mise_verbs = ["plan"]\n'
+                              '[verbs]\nplan = "echo fixed"\nordinary = "echo ordinary"\n')
+        fake = fixture.dir / "mise"
+        fake.write_text("#!/bin/sh\necho fake mise invoked >&2\nexit 85\n")
+        fake.chmod(0o755)
+        env = {**fixture.env, "PATH": f"{fixture.dir}{os.pathsep}{fixture.env['PATH']}"}
+        protected = run_dev(fixture.dir, "plan", env=env)
+        self.assertEqual(protected.returncode, 0, protected.stderr)
+        self.assertEqual(protected.stdout.strip(), "fixed")
+        ordinary = run_dev(fixture.dir, "ordinary", env=env)
+        self.assertEqual(ordinary.returncode, 85, ordinary.stderr)
+        self.assertIn("fake mise invoked", ordinary.stderr)
+
     def test_preset_marker_does_not_bypass_verification(self):
         env = clean_env(DEV_UNDER_MISE="1")
         result = run_dev(ROOT, "check", env=env)
@@ -145,6 +166,7 @@ class DispatcherTest(unittest.TestCase):
             "blank array item, or whitespace in one: tools": 'profile = "plugin"\ntools = ["python3", ""]\n',
             "or whitespace in one: tools": 'profile = "plugin"\ntools = ["python3", "a b"]\n',
             "key given twice: a": 'profile = "plugin"\ntools = ["python3"]\n[checks]\na = "true"\na = "false"\n',
+            "fixed_mise_verbs names an undeclared verb: typo": 'profile = "plugin"\ntools = ["python3"]\nfixed_mise_verbs = ["typo"]\n',
         }
         for message, text in cases.items():
             with self.subTest(message):

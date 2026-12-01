@@ -96,7 +96,7 @@ Workshop `./dev check` and `./dev ci` use the tools pinned by mise and create no
 Rules, from report 2.4:
 
 - `./dev` runs ordinary verbs under `mise exec --locked`. The update verb fetches before setup installs changed pins. Release verbs enter the gate’s clean environment.
-- It finds mise by `PATH`, then in the usual install locations, because hooks and scheduled jobs run with a minimal `PATH`.
+- It finds mise on `PATH`, then in the usual install locations. A repository can list credential-bearing custom verbs in `fixed_mise_verbs` to use the fixed locations from the start.
 - It fails closed: a missing mise, or a tool resolved outside mise's directories, stops it with one refusal line. There is no fallback to a system version.
 - Nothing is installed in passing: `auto_install` is off in `mise.toml`.
 
@@ -107,18 +107,24 @@ Rules, from report 2.4:
 At the repository root. The dispatcher, gate and guard share the restricted TOML parser in `harness/conf.awk`. The parser refuses unsupported syntax with a line number. The 'Gate wrapper' section describes the `[gate]` table.
 
 ```toml
-profile = "plugin"                         # plugin | tool | house-code | live-config
-tools = ["python3", "shellcheck"]          # commands that must resolve under mise
-keep_root = ["CLAUDE.md"]                  # optional: keep these consumer root files during sync
+profile = "plugin"
+tools = ["python3", "shellcheck"]
+keep_root = ["CLAUDE.md"]
 secret_paths = ["private.yml", "state/", "**/*.db"]
-[checks]                                   # run in order by `./dev ci`, each through `bash -c`
+fixed_mise_verbs = ["sync"]
+check = "python3 -B tools/specs/specs.py check"
+
+[checks]
 unit-tests = "python3 -B -m unittest discover -s tests -v"
-check = "python3 -B tools/specs/specs.py check"   # optional: one offline command for `./dev check` and `./dev ci`
-[verbs]                                    # optional: `./dev <name> [args…]`, same rules as a check
+
+[verbs]
 specs = "python3 -B tools/specs/specs.py"
+sync = "python3 -B tools/sync/sync.py"
 ```
 
 `check` must contact nothing: it is what local hooks, PR runs and `main` runs share, so one commit gives one result everywhere. A verb name may not be one of the built-in verbs. Values are single-line strings or arrays of strings and may not contain double quotes or backslashes. A key given twice in one table, a blank string, and a blank array item or one containing whitespace are refused (arrays are read as space-separated words, so such an item would vanish or split; a required check name therefore may not contain a space). `tools` lists command names as found on `PATH` (`python3`), not mise tool names (`python`). Repo-specific checks stay in the repository; `./dev ci` only runs what this file lists.
+
+`fixed_mise_verbs` can name any verb declared in `[verbs]`. The dispatcher checks these names against that table before choosing mise. The release gate already uses the same fixed-location lookup.
 
 ## Workshop command checks
 
@@ -236,7 +242,7 @@ Both verbs use the current agent’s read-only installation token via `harness/g
 
 Stage 2 runs, in this order (finding K20: nothing of the repository runs before its provenance is checked, and nothing of it runs with the GitHub credential):
 
-1. Validate Git authentication settings, parse the policy, clear the process environment and validate the tracked release executable.
+1. Parse the policy, validate Git authentication settings, clear the process environment and validate the tracked release executable.
 2. Acquire the clone lock and verify the tree, current remote main, CI and required PR history. Present the union of old and new guarded paths and settings. An unreadable historical policy stops the release.
 3. Discard the GitHub credential. Restore the declared release environment and check mise configuration. Run the repository check, then the synchronous release command under the locked tools.
 
@@ -247,6 +253,7 @@ Each network operation has a 60-second deadline. Expiration fails even if the pr
 The record of the last release, `<git common dir>/dev-<verb>/last`, is the baseline from which check 5 counts. PA chose (session 24c, finding K23) to keep it in the clone rather than at the target:
 
 - A missing record, a malformed one, or one whose commit is not in the clone is refused. Nothing falls back to recent history.
+- If the target command succeeds and the local record update fails, the gate reports both outcomes. PA verifies the commit running on the target before using the printed baseline recovery command.
 - The only way to set it outside a release is `./dev gate --baseline <sha>` in PA's terminal: the commit must be in the clone and on `origin/main`; the gate shows it and the record it replaces (read as it is, so a malformed record can be replaced: it is the refusal's own way out), and PA types `yes`. It is logged in `log` as `baseline`.
 - A release writes it only after the release command succeeds, and only if it still holds what the run read at its start (written whole, then renamed).
 - A `lock` in the record directory serialises releases and baseline changes in one clone. It is a symbolic link whose target is the owner's PID, created with `ln -s`, so the lock and its owner appear in one atomic step and a second run never sees a live lock without a PID (Codex review of #102). A stale lock requires manual recovery using the consumer README’s “Release lock” procedure. A caught termination signal is deferred through the foreground child. A hard stop leaves the lock in place.
@@ -294,6 +301,8 @@ It validates its own arguments before reading any credential, reads its credenti
 
 Both gate entry points bypass the ordinary dispatcher’s mise initialization. The gate checks the Git wrapper entries before Git reads the candidate, uses fixed tool locations, and withholds repository environment variables during verification. The credential stays in a shell variable and is exported only for individual GitHub operations. The remote ref check runs outside the checkout against a canonical HTTPS URL. The GitHub API supplies an independent comparison. Local tracking refs are unchanged.
 
+Read-only gate calls accept Claude Code sandbox additions limited to Git's `safe.directory` setting. The gate validates both Git environment formats, removes the supplied values and trusts only the checkout it is checking. Release and baseline recovery still require the strict Git environment. The same HEAD commit is used for the tip, CI, merger and history checks.
+
 Use the current bot’s `--read-only` wrapper. The gate checks the authorization environment’s structure and cannot infer token permissions from its value. The wrapper validates the installation grant, constructs an explicit single-repository request, then verifies the returned repository, permissions and expiry before use.
 
 After guarded-path review, mise may read configuration under the authorities listed in “Open questions.” The release refuses variables or extra PATH components contributed by that configuration.
@@ -305,7 +314,7 @@ Each refusal is one line, `dev: refused: …`, exit 1. `tests/test_gate.py` has 
 | Check | Refused when |
 |---|---|
 | Settings | no `[gate]` table; bad `repo`, `merger`, `verb`, `release` (missing, not executable, `..`, untracked, a symbolic link, git mode other than `100755`), `ci`, `checks_app`, `required` (empty or blank), `guarded`, `loaded`, `keep_env`; `gh` not in `tools`; an unknown key, a key given twice, a blank value or array item (`conf.awk`) |
-| Re-run | the other release verb or a retired internal entry; `GIT_CONFIG_*` entries that are not exactly `gh-token.sh`'s; a variable or `PATH` entry added by a mise configuration (repository, parent directory, global) |
+| Re-run | the other release verb or a retired internal entry; unexpected `GIT_CONFIG_*` entries; a variable or `PATH` entry added by a mise configuration (repository, parent directory, global) |
 | Lock | another release or baseline change of this clone is running |
 | 1. Tree | `git ls-files -v` fails; an `assume-unchanged` or `skip-worktree` entry; a modified or untracked file; an ignored file mise loads (`mise.local.toml`, `.tool-versions`, `.config/`); an ignored file matching `loaded` |
 | Token | no `GH_TOKEN` |
@@ -317,6 +326,8 @@ Each refusal is one line, `dev: refused: …`, exit 1. `tests/test_gate.py` has 
 | Check | `./dev check` fails (run after check 6, without the GitHub credential) |
 | Release | the release command fails (logged, not recorded); `last` changed during the run (not overwritten) |
 | Baseline | no terminal; the commit is unknown or not on `origin/main`; PA does not type `yes` |
+
+The mise-file scan excludes regular ignored `.DS_Store` files. A path explicitly covered by the release's `loaded` setting still triggers that check.
 
 The gate tests use synthetic Git histories, fixture API responses, inert release commands and real mise in a temporary consumer.
 
@@ -398,6 +409,8 @@ Delivery, checked by hand on 2026-11-17 (session 20) with `git push --dry-run or
 
 `harness/gh-token.sh` mints a one-hour GitHub App installation token for one repository, runs one command as `<app>[bot]` and revokes the token; `owner -- <command>` releases PA's own token through a Keychain prompt for one command. It moved from `ha-config/scripts/` in session 20 with no change in behaviour: only two mentions of its documentation's path differ (checked by `diff`, and by a `--info` read-back from the new place). Setup, rights and failure behaviour: `harness/gh-token.md`. Until a live repository syncs the core, its own copy stays and either copy serves any repository. The gate's 'no GitHub token' refusal names it.
 
+App authentication uses `/usr/bin/openssl`. The sync launcher and the workshop JSON hook use `/usr/bin/python3` in isolated mode.
+
 Session 24c changed it (finding K24, PA's yes to the interface change):
 
 - `--read-only` requests every permission the installation holds at level read; the gate's call is `gh-token.sh claude --read-only -- ./dev <verb>`. Read back with `--read-only --info`.
@@ -476,6 +489,8 @@ In the consumer, on a new branch `harness-sync/<rev>` and in one commit:
 The sync refuses a target that is not the top of a work tree, is the workshop, has uncommitted changes, already has the branch, has a differing root file not named by `--keep-root`, or already has this core ("nothing changed"; a failed run leaves no branch); and a `--keep-root` that names no root file of the core. Without `--pr` nothing leaves the machine; with it the branch is pushed and one PR is opened with `gh`, its body holding the report. Credentials are the caller's: an agent wraps the whole command in `harness/gh-token.sh`.
 
 `./dev check` and `./dev ci` verify `.harness/CHECKSUMS` when `.harness/` exists: a changed or missing file, an executable bit that differs from the recorded mode, a symbolic link, or a file the list lacks, stops the run and names it. This detects an accident or a hand edit. It is not protection: an agent that can write `.harness/` can write `CHECKSUMS` too. The guard and review are what hold; the checksum makes drift visible. A consumer fixes drift by syncing again, never by editing `.harness/`. Tests: `tests/test_sync.py` (a disposable workshop and consumer; a one-byte change, an extra file, a symbolic link, a missing file and a changed mode are each caught; a differing root file is refused, kept with `--keep-root`, and a mistyped name refused; no git call names the revision after it is resolved).
+
+The inventory comparison ignores extra regular `.DS_Store` files under `.harness/`. Every path listed in `CHECKSUMS` still gets its content and mode verified.
 
 ## Workaround register and harness review
 

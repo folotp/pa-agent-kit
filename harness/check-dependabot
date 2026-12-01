@@ -113,9 +113,7 @@ while IFS="$(printf '\t')" read -r line eco days dirs; do
     add "$config:$line: the github-actions entry has cooldown default-days $days: use 7 or more"
   fi
   covered="$covered $dirs"
-done <<EOF
-$records
-EOF
+done < <(printf '%s\n' "$records")
 [ -n "$seen" ] || add "$config: no github-actions entry: add the one of $template above the repository's other entries"
 
 # Does the Dependabot directory pattern $1 name the directory $2? Both are split on `/`; `**`

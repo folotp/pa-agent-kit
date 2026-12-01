@@ -344,7 +344,16 @@ class SyncTest(unittest.TestCase):
 
     def test_check_passes_on_a_clean_core_and_detects_every_kind_of_drift(self):
         env = self.synced_consumer_with_dispatcher()
+        result = subprocess.run(["bash", "dev", "check"], cwd=self.consumer, env=env,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        finder = self.consumer / ".harness" / "lib" / ".DS_Store"
+        finder.touch()
         self.assertEqual(run_dev(self.consumer, "check", env=env).returncode, 0)
+        finder.unlink()
+        finder.symlink_to("ending.sh")
+        self.assertIn("does not list", run_dev(self.consumer, "check", env=env).stderr)
+        finder.unlink()
         guard = self.consumer / ".harness" / "guard"
         original = guard.read_bytes()
         guard.write_bytes(original + b"#")  # one byte

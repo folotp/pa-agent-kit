@@ -8,7 +8,7 @@
 # so that a typo cannot silently drop a check or a gate setting: a key given twice in one table, a
 # blank or whitespace-only string. Values may not contain double quotes or backslashes, and array
 # items no commas. Types are checked here; values by their reader.
-function bad(why) { printf "dev: harness.toml:%d: %s\n", NR, why > "/dev/stderr"; exit 1 }
+function bad(why) { failed = 1; printf "dev: harness.toml:%d: %s\n", NR, why > "/dev/stderr"; exit 1 }
 function check_secret_path(rule,   exception, anywhere, directory, parts, count, i) {
   exception = sub(/^!/, "", rule)
   anywhere = sub(/^\*\*\//, "", rule)
@@ -64,7 +64,19 @@ function check_secret_path(rule,   exception, anywhere, directory, parts, count,
     # protected_branches: standing branches that harness/git-prune-merged.sh never deletes (besides
     # main and master), read by that script only.
     if (!(((key == "profile" || key == "check") && kind == "s") ||
-          ((key == "tools" || key == "protected_branches" || key == "keep_root" || key == "secret_paths") && kind == "a"))) bad("unknown key, or wrong type: " key)
+          ((key == "tools" || key == "protected_branches" || key == "keep_root" || key == "secret_paths" || key == "fixed_mise_verbs") && kind == "a"))) bad("unknown key, or wrong type: " key)
+    if (key == "fixed_mise_verbs") { fixed_verbs = val; fixed_line = NR }
     print "conf\t" key "\t" val
+  }
+}
+END {
+  if (!failed && fixed_verbs != "") {
+    n = split(fixed_verbs, fixed, " ")
+    for (i = 1; i <= n; i++) {
+      if (!(("verbs" SUBSEP fixed[i]) in seen)) {
+        NR = fixed_line
+        bad("fixed_mise_verbs names an undeclared verb: " fixed[i])
+      }
+    }
   }
 }

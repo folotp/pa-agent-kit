@@ -200,6 +200,18 @@ class CleanTreeTest(GateTestCase):
                 self.assertEqual(result.stderr.count("next: "), 1)
                 shutil.rmtree(self.f.work / ".config", True) if name.startswith(".config") else path.unlink()
 
+    def test_ignored_finder_files_do_not_count_as_mise_inputs(self):
+        ignore = self.f.work / ".gitignore"
+        ignore.write_text(ignore.read_text() + ".DS_Store\n")
+        self.f.commit("ignore Finder metadata")
+        for directory in (".mise", ".config/mise"):
+            path = self.f.work / directory / ".DS_Store"
+            path.parent.mkdir(parents=True)
+            path.touch()
+        self.assertPassed(self.f.run("gate_clean_tree"), "gate: tree clean")
+        self.assertRefused(self.f.run('conf_loaded=".mise/.DS_Store"; gate_clean_tree'),
+                           "ignored file that the release would load")
+
     def test_individual_ignored_names_are_matched_without_line_splitting(self):
         (self.f.work / ".gitignore").write_text("generated/\n")
         self.f.commit("ignore generated")
@@ -214,30 +226,41 @@ class CleanTreeTest(GateTestCase):
 
 
 class TipTest(GateTestCase):
+    def tip(self):
+        return self.f.run(f"gate_tip {self.f.sha}")
+
     def test_no_github_token_is_refused(self):
         self.assertRefused(self.f.run("need_gh_token"), "no GitHub token")
 
     def test_tip_of_main_passes(self):
         self.f.github_ok()
-        self.assertPassed(self.f.run("gate_tip"), "is the tip of main")
+        self.assertPassed(self.tip(), "is the tip of main")
 
     def test_unreachable_origin_is_refused(self):
         git(self.f.work, "remote", "set-url", "origin", str(self.f.dir / "missing.git"))
-        self.assertRefused(self.f.run("gate_tip"), "cannot fetch origin main")
+        self.assertRefused(self.tip(), "cannot fetch origin main")
 
     def test_head_behind_origin_main_is_refused(self):
         old = self.f.sha
         (self.f.work / "a.txt").write_text("b\n")
         self.f.commit("second")
         git(self.f.work, "checkout", "-q", "--detach", old)
-        self.assertRefused(self.f.run("gate_tip"), "is not the tip of origin/main")
+        self.assertRefused(self.tip(), "is not the tip of origin/main")
 
     def test_origin_main_differing_from_github_is_refused(self):
         self.f.gh("repos/o/r/commits/main", "0" * 40 + "\n")
-        self.assertRefused(self.f.run("gate_tip"), "is not main of o/r on GitHub")
+        self.assertRefused(self.tip(), "is not main of o/r on GitHub")
 
     def test_unreadable_github_main_is_refused(self):
-        self.assertRefused(self.f.run("gate_tip"), "cannot read main of o/r from GitHub")
+        self.assertRefused(self.tip(), "cannot read main of o/r from GitHub")
+
+    def test_all_checks_use_one_head_read(self):
+        self.f.github_ok()
+        trace = self.f.dir / "head-reads"
+        script = ('git() { if [ "$*" = "rev-parse HEAD" ]; then echo read >> "$TRACE"; fi; '
+                  'command git "$@"; }; gate_all')
+        self.assertPassed(self.f.run(script, TRACE=str(trace)), "PR #7 merged by pa")
+        self.assertEqual(trace.read_text().splitlines(), ["read"])
 
 
 class CiTest(GateTestCase):
@@ -604,6 +627,19 @@ class ReleaseTest(GateTestCase):
         self.assertRefused(self.release(5), "the release failed (exit 5)")
         self.assertFalse((self.record / "last").exists())
         self.assertIn("failed-exit-5", (self.record / "log").read_text())
+
+    def test_record_failure_after_release_reports_that_the_target_changed(self):
+        self.record.mkdir()
+        for name in ("log", "last.new"):
+            with self.subTest(name=name):
+                blocker = self.record / name
+                blocker.mkdir()
+                result = self.release(0)
+                self.assertRefused(result, f"done: released {self.f.sha[:12]}; local release record update failed")
+                self.assertIn(f"./dev gate --baseline {self.f.sha}", result.stderr)
+                self.assertNotIn("nothing was released", result.stderr)
+                self.assertFalse((self.record / "last").exists())
+                blocker.rmdir()
 
 
 class OutputRuleTest(GateTestCase):
@@ -996,13 +1032,43 @@ class EndToEndTest(unittest.TestCase):
 
     def test_readiness_entry_distinguishes_history_from_head(self):
         for args, expected in [([self.sha], "for HEAD"), ([], 'next: cd "$HOME/work" && harness/gh-token.sh codex --read-only -- ./dev deploy')]:
-            result = subprocess.run([str(self.f.work / "dev"), "gate", *args], cwd=self.f.work,
-                                    env={"HOME": str(self.f.dir), "PATH": SYSTEM_PATH, "HARNESS_BOT": "codex", **git_auth_env()},
-                                    capture_output=True, text=True, timeout=30)
+            result = self.readiness(*args)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(expected, result.stdout)
             if args:
                 self.assertNotIn("--read-only -- ./dev deploy", result.stdout)
+
+    def readiness(self, *args, **extra):
+        return subprocess.run([str(self.f.work / "dev"), "gate", *args], cwd=self.f.work,
+                              env={"HOME": str(self.f.dir), "PATH": SYSTEM_PATH, "HARNESS_BOT": "codex",
+                                   **git_auth_env(), **extra}, capture_output=True, text=True, timeout=30)
+
+    def test_sandbox_safe_directory_is_accepted_only_for_readiness(self):
+        settings = {"GIT_CONFIG_PARAMETERS": "'safe.directory'='/sandbox path' 'safe.directory'='/other'",
+                    "GIT_CONFIG_COUNT": "5", "GIT_CONFIG_KEY_3": "safe.directory", "GIT_CONFIG_VALUE_3": "/sandbox path",
+                    "GIT_CONFIG_KEY_4": "safe.directory", "GIT_CONFIG_VALUE_4": "/other"}
+        for args in ((), (self.sha,)):
+            result = self.readiness(*args, **settings)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.readiness("--baseline", self.sha, **settings)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("sets for ./dev gate", result.stderr)
+        result = self.f.release(**settings)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("sets for ./dev deploy", result.stderr)
+
+    def test_readiness_rejects_foreign_git_config_in_either_encoding(self):
+        for settings in (
+            {"GIT_CONFIG_PARAMETERS": "'safe.directory'='/sandbox' 'core.fsmonitor'='unexpected'"},
+            {"GIT_CONFIG_PARAMETERS": "'malformed"},
+            {"GIT_CONFIG_COUNT": "4", "GIT_CONFIG_KEY_3": "http.proxy", "GIT_CONFIG_VALUE_3": "http://fixture.invalid"},
+            {"GIT_CONFIG_COUNT": "4", "GIT_CONFIG_KEY_3": "safe.directory"},
+            {"GIT_CONFIG_PARAMETERS": "'safe.directory'='/sandbox'", "GIT_CONFIG_VALUE_0": "foreign-helper"},
+        ):
+            with self.subTest(settings=settings):
+                result = self.readiness(**settings)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("sets for ./dev gate", result.stderr)
 
     def test_missing_git_entries_are_refused(self):
         env = {k: v for k, v in git_auth_env().items() if k == "GH_TOKEN"}

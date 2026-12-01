@@ -37,26 +37,40 @@ die() {
 
 # shellcheck disable=SC1091 # Installed beside the script in both core layouts.
 source "${self%/*}/lib/ending.sh"
+# shellcheck disable=SC1091 # Installed beside the script in both core layouts.
+source "${self%/*}/lib/mise.sh"
 setup_step=$(terminal_step "$root" "./dev setup")
+
+parse_conf() {
+  [ -f harness.toml ] || die "harness.toml not found in $root"
+  /usr/bin/awk -f "${self%/*}/conf.awk" harness.toml
+}
+
+parsed=""
+fixed_verbs=""
+case "${1:-}" in
+  setup | update-local-repo) ;; # Both finish by running check on the resulting checkout.
+  *)
+    parsed="$(parse_conf)" || exit 1
+    fixed_verbs="$(printf '%s\n' "$parsed" | /usr/bin/awk -F '\t' '$1 == "conf" && $2 == "fixed_mise_verbs" { print $3 }')"
+    ;;
+esac
 
 # mise by PATH first, then its usual install locations: hooks, scheduled jobs and cloud sessions
 # often run with a minimal PATH. Never reads DEV_MISE_BIN or any other variable from the caller.
 find_mise() {
   local c
+  case " $fixed_verbs " in
+    *" $1 "*) fixed_mise_path; return ;;
+  esac
   if c="$(command -v mise 2>/dev/null)" && [ -x "$c" ]; then
     echo "$c"
     return 0
   fi
-  for c in /opt/homebrew/bin/mise /usr/local/bin/mise "$HOME/.local/bin/mise"; do
-    [ -x "$c" ] && {
-      echo "$c"
-      return 0
-    }
-  done
-  return 1
+  fixed_mise_path
 }
 
-mise_bin="$(find_mise)" ||
+mise_bin="$(find_mise "${1:-}")" ||
   die "mise not found (PATH, /opt/homebrew/bin, /usr/local/bin, ~/.local/bin). A cloud session ships without mise and installs nothing by itself: see $(basename "$(dirname "$self")")/README.md, 'Cloud sessions'." \
     "install mise with its official installer, then $setup_step" "install mise on this machine, then run setup in your own terminal"
 
@@ -149,15 +163,7 @@ if [ -z "${DEV_UNDER_MISE:-}" ]; then
   exec "$mise_bin" exec --locked -- "$self" "$@"
 fi
 
-# harness.toml is read by conf.awk, the one parser of that file (see its header). It refuses
-# anything outside the restricted subset, so that a typo cannot silently drop a check. The
-# [gate] records it also prints belong to harness/gate and are skipped here.
-parse_conf() {
-  [ -f harness.toml ] || die "harness.toml not found in $root"
-  awk -f "$(dirname "$self")/conf.awk" harness.toml
-}
-
-parsed="$(parse_conf)"
+# [gate] records belong to harness/gate and are skipped here.
 profile=""
 tools=""
 checks=""
@@ -224,7 +230,7 @@ verify_core() {
   done <.harness/CHECKSUMS
   [ -z "$bad" ] || die ".harness differs from its CHECKSUMS:$bad; never edit .harness/" "undo the edit (git checkout -- .harness), or /dev-harness-sync"
   listed="$(awk '{print $3}' .harness/CHECKSUMS | LC_ALL=C sort)"
-  present="$(cd .harness && find . ! -type d ! -name CHECKSUMS | sed 's|^\./||' | LC_ALL=C sort)"
+  present="$(cd .harness && find . ! -type d ! -name CHECKSUMS ! \( -type f -name .DS_Store \) | sed 's|^\./||' | LC_ALL=C sort)"
   [ "$listed" = "$present" ] || die ".harness has files that CHECKSUMS does not list (or lacks listed ones)" "remove the extra file, or /dev-harness-sync"
 }
 
