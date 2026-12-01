@@ -78,11 +78,12 @@ Session 25 closed the stale pa-toolkit path references in PR #99.
 |---|---|
 | `setup` | Installs the locked mise tools (`mise install --locked`) and the core git hooks (`core.hooksPath`, 'Git hooks'). The only verb that installs anything. Runs in PA's terminal: the agent sandbox cannot write `.git/config`. |
 | `check` | Verifies that every tool named in `harness.toml` resolves under mise, that a synced core matches its `CHECKSUMS`, and that the active git hooks are the core's; prints each tool's resolved version (`mise which --version`) and path, then runs the repository's own offline `check` command if `harness.toml` names one. |
-| `ci` | The same tool and core verification and offline `check` command, then every check listed in `harness.toml`, in order. Stops at the first failure. Every check command runs as `bash -o pipefail -c`, so a failure early in a pipeline counts. |
+| `ci` | The same tool and core verification and offline `check` command, then the command index, operator documentation and every check listed in `harness.toml`, in order. Stops at the first failure. Every check command runs as `bash -o pipefail -c`, so a failure early in a pipeline counts. |
 | `update-local-repo` | Fetch and fast-forward a clean main checkout, run setup, and prune verified merged branches when a bot token is available. Reports when changed agent files need a session restart. |
 | `gate [<sha>]` | The read-only checks of the release gate ('Gate wrapper'). `gate --baseline <sha>`: PA's recovery of the release record ('Baseline'). |
 | `apply`, `deploy` | The release, in a repository with a `[gate]` table; handed to `harness/gate` before any re-run. |
 | `x <command…>` | Runs any command under the pinned tools. |
+| `commands [args…]` | Alias for the core command index. With no arguments, lists commands, repository agent workflows and documented manual steps. |
 | `<verb> [args…]` | A verb the repository declares in the `[verbs]` table of `harness.toml` (here `specs`). Runs under the pinned tools; arguments reach the command as positional parameters. |
 
 Both `check` and `ci` check action pins, Dependabot coverage, guard bindings and skill links before running repository checks. In `harness.toml`, the optional top-level array `protected_branches = ["integration"]` adds local names to the prune script’s built-in protection for `main` and `master`.
@@ -122,21 +123,27 @@ specs = "python3 -B tools/specs/specs.py"
 sync = "python3 -B tools/sync/sync.py"
 ```
 
-`check` must contact nothing: it is what local hooks, PR runs and `main` runs share, so one commit gives one result everywhere. A verb name may not be one of the built-in verbs. Values are single-line strings or arrays of strings and may not contain double quotes or backslashes. A key given twice in one table, a blank string, and a blank array item or one containing whitespace are refused (arrays are read as space-separated words, so such an item would vanish or split; a required check name therefore may not contain a space). `tools` lists command names as found on `PATH` (`python3`), not mise tool names (`python`). Repo-specific checks stay in the repository; `./dev ci` only runs what this file lists.
+`check` must contact nothing: it is what local hooks, PR runs and `main` runs share, so one commit gives one result everywhere. A verb name may not be one of the built-in verbs. Values are single-line strings or arrays of strings and may not contain double quotes or backslashes. A key given twice in one table, a blank string, and a blank array item or one containing whitespace are refused (arrays are read as space-separated words, so such an item would vanish or split; a required check name therefore may not contain a space). `tools` lists command names as found on `PATH` (`python3`), not mise tool names (`python`). Repo-specific checks stay in the repository. `./dev ci` runs the core checks and the repository checks listed here.
 
 `fixed_mise_verbs` can name any verb declared in `[verbs]`. The dispatcher checks these names against that table before choosing mise. The release gate already uses the same fixed-location lookup.
 
-## Workshop command checks
+## Operator documentation checks
 
-The workshop's `harness.toml` runs the core list check and two checks in
-`tools/workshop/check_docs.py`. `check-docs` checks operator instructions in
-`docs/`, the root agent instructions and the core's token guide. Name the
-associated `/dev-…` command in the same paragraph or list item as a raw
-operator command. For a manual step awaiting a dev command, describe the
-action in `left for PA:` and label the proposed command in `next:` as a
-command candidate.
+Core CI runs `./dev commands list --check` and `./dev commands check-docs`
+before the repository's checks. The docs check starts at the repository root.
+With no paths it checks the root agent instructions, the shipped token guide
+and the Markdown files or directories listed in the optional top-level
+`operator_docs` array in `harness.toml`. The workshop includes `docs/`.
+An explicit invocation checks only the supplied repo-root Markdown paths.
 
-`check-paths` checks relative Markdown links, imports and literal repository
+Name the associated `/dev-…` command in the same paragraph or list item as a
+raw operator command. For a task PA must perform by hand, add a plain line
+starting with “No command, because ” and a concrete reason in that step, outside
+any code fence. The index links to each marked step in the root docs, `docs/`
+and top-level subdirectory READMEs. Repository agent workflows have their own
+index group. After a merge, the operator command is `/dev-update-local-repo`.
+
+The workshop's separate `check-paths` check validates relative Markdown links, imports and literal repository
 paths in `AGENTS.md`, `CLAUDE.md` and skill files. Use an explicit relative link
 or a `./` prefix when citing a new path whose root is unfamiliar. Diagnostics
 name the source and missing target.

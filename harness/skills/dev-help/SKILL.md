@@ -1,22 +1,14 @@
 ---
 name: dev-help
-description: Lists every dev- command and what waits for you. Groups include core, this repository, plugins, this Mac, used by agents. Run when PA types /dev-help or asks which commands exist.
+description: Lists dev- commands, repository agent workflows, documented manual steps and what waits for PA.
 disable-model-invocation: true
 ---
 
 # List the dev- commands
 
-The index of every `dev-` command, so PA never has to remember one. It reads skill folders and frontmatter only; it changes nothing and contacts nothing.
+Run `./dev commands` from the repository root. The index reads local files and lists commands, repository agent workflows and documented manual steps. Use `./dev commands list --check` to validate the dev- command names, descriptions and uniqueness.
 
-`<core>` is `.harness` in a repository that syncs the core and `harness` in the workshop (`pa-agent-kit`); run from the repository root. `<bot>` is your own GitHub App: `claude` in Claude Code, `codex` in Codex, `antigravity` in Antigravity.
-
-## Run
-
-```bash
-<core>/commands list
-```
-
-`list --check` is the test of the same index (a missing description, a name that differs from its folder, a name defined twice); run it when PA asks whether the commands are in order.
+After PA merges a PR, run `/dev-update-local-repo` in that repository to update the main checkout and clean up eligible merged branches.
 
 ## Relay
 

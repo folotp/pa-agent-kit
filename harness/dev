@@ -1,8 +1,8 @@
 #!/bin/bash -p
-# dev: the core dispatcher. Every verb runs under `mise exec`, so tools come from the pinned
+# dev: the core dispatcher. Check and project verbs run under `mise exec`, so tools come from the pinned
 # versions in mise.toml and never from the shell. Contract and rules: docs/harness-core.md.
 #
-# Usage: ./dev setup | check | ci | update-local-repo | gate [<sha>] | apply|deploy [args…] | x <command…> | <verb> [args…]
+# Usage: ./dev setup | check | ci | commands [args…] | update-local-repo | gate [<sha>] | apply|deploy [args…] | x <command…> | <verb> [args…]
 # `gate` and the release verb (`apply` or `deploy`, named in harness.toml) belong to harness/gate.
 #
 # Layout: this file is <root>/harness/dev (or <root>/.harness/dev in a repository that syncs the
@@ -22,6 +22,13 @@ esac
 self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 root="$(cd "$(dirname "$self")/.." && pwd)"
 cd "$root"
+
+# The command index is available before setup or if the repository's configuration needs repair.
+if [ "${1:-}" = commands ]; then
+  shift
+  [ "$#" -gt 0 ] || set -- list
+  exec "${self%/*}/commands" "$@"
+fi
 
 # Every verb ends with what happened, what is left for PA and the one next step (24i's output
 # rule: `done:`, `left for PA:`, `next:`), on success and on refusal, so that nobody has to work
@@ -305,6 +312,10 @@ case "$cmd" in
     verify_hooks
     print_tools
     core_checks
+    "${self%/*}/commands" list --check ||
+      die "core command index check failed" "fix what it reports, then /dev-run-ci-locally"
+    "${self%/*}/commands" check-docs ||
+      die "core operator documentation check failed" "fix what it reports, then /dev-run-ci-locally"
     if [ -n "$check_command" ]; then
       echo "== check"
       run_check "$check_command" || die "check failed: $check_command" "fix what it reports, then /dev-run-ci-locally"
@@ -339,6 +350,6 @@ EOF
     done <<EOF
 $verbs
 EOF
-    die "usage: ./dev setup | check | ci | update-local-repo | gate [<sha>] | apply|deploy [args…] | x <command…> | <verb of harness.toml> [args…]" "/dev-help (every command, with what it does)"
+    die "usage: ./dev setup | check | ci | commands [args…] | update-local-repo | gate [<sha>] | apply|deploy [args…] | x <command…> | <verb of harness.toml> [args…]" "/dev-help (every command, with what it does)"
     ;;
 esac

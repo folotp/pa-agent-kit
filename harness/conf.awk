@@ -53,7 +53,7 @@ function check_secret_path(rule,   exception, anywhere, directory, parts, count,
     print "check\t" key "\t" val
   } else if (section == "verbs") {
     if (kind != "s") bad("a verb is a string")
-    if (index(" setup check ci update-local-repo gate apply deploy x ", " " key " ")) bad("verb name is reserved: " key)
+    if (index(" setup check ci commands update-local-repo gate apply deploy x ", " " key " ")) bad("verb name is reserved: " key)
     print "verb\t" key "\t" val
   } else if (section == "gate") {
     if (!((kind == "s" && index(" repo merger verb release ci checks_app ", " " key " ")) ||
@@ -64,7 +64,7 @@ function check_secret_path(rule,   exception, anywhere, directory, parts, count,
     # protected_branches: standing branches that harness/git-prune-merged.sh never deletes (besides
     # main and master), read by that script only.
     if (!(((key == "profile" || key == "check") && kind == "s") ||
-          ((key == "tools" || key == "protected_branches" || key == "keep_root" || key == "secret_paths" || key == "fixed_mise_verbs") && kind == "a"))) bad("unknown key, or wrong type: " key)
+          ((key == "tools" || key == "protected_branches" || key == "keep_root" || key == "secret_paths" || key == "fixed_mise_verbs" || key == "operator_docs") && kind == "a"))) bad("unknown key, or wrong type: " key)
     if (key == "fixed_mise_verbs") { fixed_verbs = val; fixed_line = NR }
     print "conf\t" key "\t" val
   }

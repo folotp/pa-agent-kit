@@ -7,6 +7,7 @@
 #   commands list --check      exit 1 on a dev- skill without a description, a name that differs
 #                              from its directory, or a name found twice (the same file reached
 #                              through two links counts once)
+#   commands check-docs [paths…]  check operator steps in repo-root Markdown files and directories
 #   commands next [--online]   what waits for PA, one line each with the command that does it
 #
 # Places read (by path and frontmatter only, nothing is run):
@@ -15,6 +16,8 @@
 #                   'Used by agents' instead
 #   This repository .agents/skills/dev-*, .claude/skills/dev-* that are not links into the core,
 #                   and .claude/commands/dev-*.md
+#   Repository agent workflows  other local skills and legacy commands
+#   Manual steps   explicit documentation reasons for steps with no dev- command
 #   Plugins         skills/dev-*/SKILL.md inside ~/.claude/plugins/cache/ and ~/.codex/plugins/cache/
 #   This Mac        ~/.claude/skills/dev-*, ~/.agents/skills/dev-*, ~/.gemini/config/skills/dev-*
 #
@@ -39,7 +42,7 @@ source "$here_dir/lib/ending.sh"
 # shellcheck disable=SC1091
 source "$here_dir/lib/branch-cleanup.sh"
 usage() {
-  printf 'usage: %s/commands list [--online] | list --check | next [--online]\n' "$core_rel" >&2
+  printf 'usage: %s/commands list [--online] | list --check | check-docs [paths…] | next [--online]\n' "$core_rel" >&2
   ending "refused; nothing changed" "nothing" "/dev-help" >&2
   exit 2
 }
@@ -50,6 +53,29 @@ top=$(git rev-parse --show-toplevel 2>/dev/null) || {
   exit 2
 }
 cd "$top"
+
+operator_docs() {
+  local mode="$1" parsed extra
+  shift
+  if [ "$#" -eq 0 ] && [ -f harness.toml ]; then
+    parsed=$(/usr/bin/awk -f "$here_dir/conf.awk" harness.toml) || return
+    extra=$(printf '%s\n' "$parsed" | /usr/bin/awk -F "$TAB" '$1 == "conf" && $2 == "operator_docs" { print $3 }')
+    set -- --include "$extra"
+  fi
+  /usr/bin/python3 -IB "$here_dir/lib/operator_docs.py" "$mode" "$top" "$@"
+}
+
+if [ "${1:-}" = check-docs ]; then
+  shift
+  if operator_docs check "$@"; then
+    ending "check-docs passed" "nothing" "/dev-help"
+    exit 0
+  else
+    status=$?
+    ending "check-docs failed" "nothing" "fix each finding above and rerun the docs check" >&2
+    exit "$status"
+  fi
+fi
 
 # ---------------------------------------------------------------------------------------------
 # Frontmatter: prints "name<TAB>description<TAB>audience" for one SKILL.md or command file, with
@@ -88,6 +114,7 @@ EOF
   [ "$name" != - ] || name=""
   [ "$desc" != - ] || desc=""
   if [ "$group" = core ] && [ "$audience" = agents ]; then group=agents; fi
+  if [ "$group" = workflow ] && [ -z "$name" ]; then name=${2##*/}; fi
   add "$group" "$name" "$desc" "$(basename "$2")" "$(real "$file")" "$3"
 }
 
@@ -98,13 +125,16 @@ for d in "$core_skills"/*/; do
 done
 
 for place in .agents/skills .claude/skills; do
-  for d in "$place"/dev-*; do
+  for d in "$place"/*; do
     [ -d "$d" ] || continue
     case "$(real "$d/SKILL.md")" in "$core_skills"/*) continue ;; esac # a link into the core
-    add_skill repo "$d" "$place"
+    case "${d##*/}" in
+      dev-*) add_skill repo "$d" "$place" ;;
+      *) add_skill workflow "$d" "$place" ;;
+    esac
   done
 done
-for f in .claude/commands/dev-*.md; do
+for f in .claude/commands/*.md; do
   [ -f "$f" ] || continue
   fm=$(frontmatter "$f")
   IFS="$TAB" read -r _ desc _ <<EOF
@@ -112,7 +142,8 @@ $fm
 EOF
   [ "$desc" != - ] || desc=""
   name=$(basename "$f" .md)
-  add repo "$name" "$desc" "$name" "$(real "$f")" ".claude/commands"
+  case "$name" in dev-*) group=repo ;; *) group=workflow ;; esac
+  add "$group" "$name" "$desc" "$name" "$(real "$f")" ".claude/commands"
 done
 
 plugin_places=0
@@ -244,7 +275,7 @@ print_group() { # print_group KEY TITLE [MISSING_LINE]
   lines=$(printf '%s' "$unique" | awk -F"$TAB" -v g="$1" '$1 == g {
       d = $3; p = index(d, ". "); if (p > 0) d = substr(d, 1, p)  # the first sentence
       if (length(d) > 110) d = substr(d, 1, 107) "..."
-      o = (g == "plugin" || g == "repo" || g == "mac") ? "  (" $6 ")" : ""
+      o = (g == "plugin" || g == "repo" || g == "mac" || g == "workflow") ? "  (" $6 ")" : ""
       printf "  /%s — %s%s\n", $2, d, o }' | sort)
   printf '%s\n' "$2"
   if [ -n "$lines" ]; then printf '%s\n' "$lines"; else printf '  %s\n' "${3:-none}"; fi
@@ -253,7 +284,7 @@ print_group() { # print_group KEY TITLE [MISSING_LINE]
 check_list() {
   local problems
   problems=$(printf '%s' "$unique" | awk -F"$TAB" '
-    NF == 0 { next }
+    NF == 0 || $1 == "workflow" { next }
     $1 != "repo" || $6 != ".claude/commands" {
       if ($2 != $4) printf "commands: %s (%s): name %s differs from its directory\n", $4, $6, ($2 == "" ? "(none)" : $2)
     }
@@ -266,7 +297,7 @@ check_list() {
     ending "list --check failed: $(printf '%s\n' "$problems" | wc -l | tr -d ' ') problem(s)" "nothing" "fix each line above, then $core_rel/commands list --check"
     exit 1
   fi
-  ending "list --check passed: $(printf '%s' "$unique" | awk 'NF { n++ } END { print n + 0 }') command(s), no problem" "nothing" "/dev-help"
+  ending "list --check passed: $(printf '%s' "$unique" | awk -F"$TAB" 'NF && $1 != "workflow" { n++ } END { print n + 0 }') command(s), no problem" "nothing" "/dev-help"
 }
 
 mode=${1:-}
@@ -311,16 +342,26 @@ printf 'Waiting for you\n'
 print_waiting
 print_group core "Core"
 print_group repo "This repository"
+print_group workflow "Repository agent workflows"
+printf 'Manual steps\n'
+list_next=/dev-status
+if manual=$(operator_docs manual); then
+  printf '%s\n' "${manual:-  none}"
+else
+  unread "manual steps"
+  list_next="fix the manual-step source above, then /dev-help"
+  printf '  unavailable\n'
+fi
 if [ "$plugin_places" = 0 ]; then print_group plugin "Plugins" "none on this machine"; else print_group plugin "Plugins"; fi
 if [ "$mac_places" = 0 ]; then print_group mac "This Mac" "none on this machine"; else print_group mac "This Mac"; fi
 print_group agents "Used by agents"
 if [ "$core_rel" != harness ]; then
   # shellcheck disable=SC2016 # backticks are text here
-  printf 'Releases, plugins, sync and new repositories: `/dev-help` in pa-agent-kit\n'
+  printf 'Releases, plugins, new repositories and settings drift: `/dev-help` in pa-agent-kit\n'
 fi
-total=$(printf '%s' "$unique" | awk 'NF { n++ } END { print n + 0 }')
+total=$(printf '%s' "$unique" | awk -F"$TAB" 'NF && $1 != "workflow" { n++ } END { print n + 0 }')
 if [ -n "$incomplete" ]; then
-  ending "listed $total commands; status incomplete; unavailable:$incomplete" "$left" "/dev-status"
+  ending "listed $total commands; status incomplete; unavailable:$incomplete" "$left" "$list_next"
   exit 1
 fi
 if [ "$n_wait" = 0 ]; then

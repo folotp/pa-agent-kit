@@ -126,6 +126,10 @@ class CommandsTest(unittest.TestCase):
         self.write(".agents/skills/dev-repo-thing/SKILL.md", skill("dev-repo-thing", "Repository thing."))
         os.symlink("../../.harness/skills/dev-help", self.repo / ".agents/skills/dev-help")  # a core link
         self.write(".claude/commands/dev-old.md", "---\ndescription: An old command.\n---\nBody\n")
+        self.write(".agents/skills/new-design/SKILL.md", skill("new-design", "Drafts a design."))
+        (self.repo / ".claude/skills").mkdir()
+        os.symlink("../../.agents/skills/new-design", self.repo / ".claude/skills/new-design")
+        self.write(".claude/commands/run-design.md", "---\ndescription: Runs a design review.\n---\nBody\n")
         for version in ("1.0.0", "1.1.0"):  # two cached versions, one line
             p = self.home / f".claude/plugins/cache/market/tools/{version}/skills/dev-plug/SKILL.md"
             p.parent.mkdir(parents=True)
@@ -140,11 +144,60 @@ class CommandsTest(unittest.TestCase):
             "/dev-old — An old command.  (.claude/commands)",
             "/dev-repo-thing — Repository thing.  (.agents/skills)",
         ])
+        self.assertEqual(self.group("Repository agent workflows"), [
+            "/new-design — Drafts a design.  (.agents/skills)",
+            "/run-design — Runs a design review.  (.claude/commands)",
+        ])
         self.assertEqual(self.group("Plugins"), ["/dev-plug — From a plugin.  (plugin tools)"])
         self.assertEqual(self.group("This Mac"), ["/dev-mine — Mine.  (~/.claude/skills)"])
-        self.assertEqual(self.lines[-4], "Releases, plugins, sync and new repositories: `/dev-help` in pa-agent-kit")
+        self.assertEqual(self.lines[-4], "Releases, plugins, new repositories and settings drift: `/dev-help` in pa-agent-kit")
         self.assertEqual(self.lines[-3], "done: listed 6 command(s); nothing waits for PA")
         self.assertTrue(self.lines[-1].startswith("next: "))
+
+    def test_manual_steps_link_to_the_runbook_and_skip_code_and_ignored_files(self):
+        self.write(".gitignore", "docs/ignored.md\n")
+        self.write("docs/ignored.md", "No command, because the ignored file is private.\n")
+        self.write("docs/runbooks/recovery.md",
+                   "# Recovery\n\nNo command, because recovery needs a console.\n")
+        self.write("cloudflare/README.md",
+                   "# Import\n\nNo command, because the import needs operator review.\n"
+                   "\n~~~\nNo command, because this line is an example.\n~~~\n")
+        self.assertEqual(self.run_commands("list"), 0, self.err)
+        steps = self.group("Manual steps")
+        self.assertEqual(len(steps), 2, steps)
+        self.assertIn("(<" + str(self.repo.resolve() / "cloudflare/README.md") + ":3>)", steps[0])
+        self.assertTrue(steps[0].endswith("No command, because the import needs operator review."))
+        self.assertTrue(steps[1].endswith("No command, because recovery needs a console."))
+
+    def test_docs_check_names_each_step_and_accepts_a_manual_reason(self):
+        path = self.write(
+            "docs/runbooks/steps.md",
+            "1. Use /dev-plugin-release.\n\n"
+            "   \x60\x60\x60sh\n   python3 scripts/tag-release.py example\n   \x60\x60\x60\n"
+            "2. Publish using \x60gh api -F draft=" + "false\x60.\n"
+            "3. For the recovery drill:\n"
+            "   No command, because the drill tests the console.\n\n"
+            "   ~~~sh\n   git pull\n   ~~~\n"
+            "4. For the remote recovery drill:\n"
+            "   ~~~sh\n   No command, because this example is inside code.\n   git pull\n   ~~~\n",
+        )
+        self.assertEqual(self.run_commands("check-docs", "docs"), 1)
+        self.assertEqual(self.out.count("needs its /dev- command or a manual reason"), 2)
+        self.assertIn("docs/runbooks/steps.md:6:", self.out)
+        self.assertIn("docs/runbooks/steps.md:16:", self.out)
+        self.assertIn("next: fix each finding above and rerun the docs check", self.err)
+        path.write_text(path.read_text().replace("2. Publish", "2. Use /dev-plugin-release to publish")
+                        .replace("4. For the remote recovery drill:", "4. Use /dev-update-local-repo."))
+        self.assertEqual(self.run_commands("check-docs", "docs"), 0, self.err)
+        self.assertIn("check-docs: OK (1 files)", self.out)
+
+    def test_unavailable_manual_source_names_the_command_to_retry(self):
+        config = self.repo / "harness.toml"
+        config.write_text(config.read_text() + 'operator_docs = ["missing.md"]\n')
+        self.assertEqual(self.run_commands("list"), 1)
+        self.assertIn("expected a Markdown file or directory in the repository: missing.md", self.err)
+        self.assertEqual(self.group("Manual steps"), ["unavailable"])
+        self.assertEqual(self.lines[-1], "next: fix the manual-step source above, then /dev-help")
 
     def test_missing_places_print_one_line(self):
         self.assertEqual(self.run_commands("list"), 0)

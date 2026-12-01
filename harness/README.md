@@ -2,7 +2,7 @@
 
 `.harness/` is the harness core, copied byte for byte from the workshop (`folotp/pa-agent-kit`, its `harness/` folder) at the tag named in `.harness/VERSION`. Never edit a file here: `./dev check` compares every file with `.harness/CHECKSUMS` and refuses any change. To update it, run `/dev-harness-sync` (it opens a sync PR as the bot); PA merges. Read the `commit` line in `.harness/VERSION`. In the workshop, run `git show <commit>:docs/harness-core.md` with that SHA to read the installed contract.
 
-`/dev-help` lists every command for PA and for agents. Its waiting items come from local checks. `/dev-status` also asks GitHub. Each one ends with `done:`, `left for PA:` and `next:` lines.
+`/dev-help` lists every command for PA and for agents. Its waiting items come from local checks. The index also lists repository agent workflows and documented manual steps. `/dev-status` also asks GitHub. Each one ends with `done:`, `left for PA:` and `next:` lines.
 
 Repository scripts can source `.harness/lib/ending.sh` to print the same three lines. Use `terminal_step "$repo_root" "./dev setup"` to format a terminal command for the primary checkout registered by Git, including from a linked worktree. Paths under the home directory use `$HOME`.
 
@@ -14,9 +14,10 @@ A repository can name its kept root files in a top-level `harness.toml` array su
 |---|---|
 | `setup` | Installs the pinned tools of `mise.toml` and the core's git hooks. Once per clone, in PA's own terminal (the agent sandbox cannot write `.git/config`). |
 | `check` | Tools under mise, `.harness/` against its checksums, the git hooks, the core checks below, then the repository's own offline `check`. Before every commit. |
-| `ci` | The same, then every check of `harness.toml`'s `[checks]`, in order. Before every push; CI runs it too. |
+| `ci` | The same, then the core command index, operator documentation and every check of `harness.toml`'s `[checks]`, in order. Before every push; CI runs it too. |
 | `update-local-repo` | Brings the main checkout's `main` up to GitHub's (fetch, fast-forward only), runs `setup`, prunes merged branches (with a bot token), and says when the agent must restart. Refuses, changing nothing, on uncommitted files or local commits GitHub lacks. `/dev-update-local-repo` runs it as your bot. |
 | `gate`, `apply` / `deploy` | The release gate, in a repository with a `[gate]` table (`/dev-check-release-readiness`). |
+| `commands [args…]` | Opens the local command index. Use `commands list --check` to validate its commands or `commands check-docs [paths…]` to validate operator handoffs. |
 | `x <command…>` | Any command under the pinned tools. |
 | `<verb>` | The repository's own verbs, from `harness.toml`'s `[verbs]`. |
 
@@ -26,6 +27,12 @@ A repository can name its kept root files in a top-level `harness.toml` array su
 - **Dependabot** (`check-dependabot`): with workflows, `.github/dependabot.yml` has a `github-actions` entry with `cooldown: default-days:` of 7 or more, and lists every local action that calls a remote one under `directories` (for example `"/"` and `"/.github/actions/*"`). Schedule, groups and prefix are the repository's.
 - **Skill links** (`skill-links`) verifies discovery links against the synced skill directories and reports missing, conflicting or retired links.
 - **Guard bindings** (`check-bindings`): `.claude/settings.json`, `.codex/hooks.json` and `.agents/hooks.json` each call `.harness/guard`. A repository with its own file merges the `PreToolUse` entry of `.harness/bindings/<file>` into it, including the template's failure handling.
+
+## Operator documentation
+
+Core CI validates the root agent instructions and the shipped token guide. Add repository operator Markdown files or directories to the top-level `operator_docs` array in `harness.toml` to check them too. Existing repositories can add directories as they migrate their operator handoffs. A one-time check accepts explicit repo-root paths.
+
+Name the relevant `/dev-…` command in the same paragraph or list item as a raw command. For a handoff that PA performs manually, add a line starting with “No command, because ” and its reason in the same step. The index links to such markers in the root docs, `docs/` top-level subdirectory READMEs and configured paths.
 
 ## What the sync writes, and what it leaves to the repository
 

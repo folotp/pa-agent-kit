@@ -9,10 +9,11 @@ check = "python3 -B tools/specs/specs.py check"
 # Commands that must resolve under mise (names as found on PATH, not mise tool names).
 tools = ["python3", "shellcheck", "actionlint", "jq", "ruby"]
 
+# Additional repository Markdown enforced by the core operator-docs check.
+operator_docs = ["docs"]
+
 # Run in order by `./dev ci`, from the repository root, each through `bash -c`.
 [checks]
-command-index = "harness/commands list --check"
-operator-docs = "python3 -B tools/workshop/check_docs.py check-docs docs AGENTS.md CLAUDE.md harness/gh-token.md"
 cited-paths = "python3 -B tools/workshop/check_docs.py check-paths"
 unit-tests = "python3 -B -m unittest discover -s tests -v"
 new-repo-tests = "python3 -B -m unittest discover -s tools/new-repo -v"

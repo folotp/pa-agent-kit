@@ -51,12 +51,12 @@ class FixtureRepo:
     """A copy of the dispatcher with its own harness.toml, in a trusted temporary directory."""
 
     def __init__(self, test, harness_toml):
-        self.dir = Path(tempfile.mkdtemp(prefix="dev-test."))
+        self.dir = Path(tempfile.mkdtemp(prefix="dev-test.")).resolve()
         test.addCleanup(shutil.rmtree, self.dir, True)
         (self.dir / "harness").mkdir()
         shutil.copytree(ROOT / "harness" / "lib", self.dir / "harness" / "lib")
         shutil.copy2(ROOT / "dev", self.dir / "dev")
-        for name in ("dev", "conf.awk", "gate", "check-pins", "check-dependabot", "check-bindings", "skill-links"):
+        for name in ("dev", "conf.awk", "gate", "check-pins", "check-dependabot", "check-bindings", "skill-links", "commands", "git-prune-abandoned.sh"):
             shutil.copy2(ROOT / "harness" / name, self.dir / "harness" / name)
         shutil.copytree(ROOT / "harness" / "githooks", self.dir / "harness" / "githooks")
         # The guard bindings, so that the binding check (24g F5) passes as in the workshop.
@@ -68,6 +68,7 @@ class FixtureRepo:
             shutil.copy2(ROOT / name, self.dir / name)
         (self.dir / "harness.toml").write_text(harness_toml)
         self.env = clean_env(MISE_TRUSTED_CONFIG_PATHS=str(self.dir))
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.dir)], check=True, env=self.env)
 
 
 class DispatcherTest(unittest.TestCase):
@@ -94,6 +95,17 @@ class DispatcherTest(unittest.TestCase):
         result = run_dev(ROOT, "x", "python3", "-c", "import sys; print(sys.version_info[:2])")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "(3, 13)")
+
+    def test_commands_alias_works_without_project_configuration(self):
+        fixture = FixtureRepo(self, 'profile = "plugin"\ntools = ["python3"]\n')
+        (fixture.dir / "harness.toml").unlink()
+        (fixture.dir / "AGENTS.md").write_text("Run /dev-update-local-repo.\n")
+        result = run_dev(fixture.dir, "commands", env=fixture.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Repository agent workflows", result.stdout)
+        result = run_dev(fixture.dir, "commands", "check-docs", "AGENTS.md", env=fixture.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("check-docs: OK (1 files)", result.stdout)
 
     def test_workshop_shim_runs_with_bash_and_no_path_prefix(self):
         result = subprocess.run(["bash", "dev", "x", "printf", "%s", "workshop"], cwd=ROOT, env=clean_env(),
@@ -153,6 +165,34 @@ class DispatcherTest(unittest.TestCase):
         result = run_dev(fixture.dir, "ci", env=fixture.env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ci: OK", result.stdout)
+        self.assertEqual(result.stdout.count("check-docs: OK"), 1)
+        self.assertEqual(result.stdout.count("done: list --check passed"), 1)
+
+    def test_ci_rejects_a_missing_operator_handoff_before_repo_checks(self):
+        fixture = FixtureRepo(
+            self,
+            'profile = "plugin"\ntools = ["python3"]\n[checks]\nfirst = "true"\n',
+        )
+        (fixture.dir / "AGENTS.md").write_text("Run \x60git pull\x60.\n")
+        result = run_dev(fixture.dir, "ci", env=fixture.env)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("AGENTS.md:1: operator step", result.stdout)
+        self.assertIn("core operator documentation check failed", result.stderr)
+        self.assertNotIn("== first", result.stdout)
+
+    def test_ci_checks_configured_operator_doc_directories(self):
+        fixture = FixtureRepo(
+            self,
+            'profile = "plugin"\ntools = ["python3"]\noperator_docs = ["docs/runbooks"]\n'
+            '[checks]\nfirst = "true"\n',
+        )
+        docs = fixture.dir / "docs/runbooks"
+        docs.mkdir(parents=True)
+        (docs / "recovery.md").write_text("Run \x60git pull\x60.\n")
+        result = run_dev(fixture.dir, "ci", env=fixture.env)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("docs/runbooks/recovery.md:1: operator step", result.stdout)
+        self.assertNotIn("== first", result.stdout)
 
     def test_unsupported_harness_toml_is_refused(self):
         cases = {
@@ -189,7 +229,7 @@ class DispatcherTest(unittest.TestCase):
     def test_unknown_verb_prints_usage(self):
         result = run_dev(ROOT, "frobnicate")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("usage: ./dev setup | check | ci | update-local-repo | gate [<sha>] | apply|deploy", result.stderr)
+        self.assertIn("usage: ./dev setup | check | ci | commands [args…] | update-local-repo", result.stderr)
 
     @unittest.skipIf(
         any(os.access(p, os.X_OK) for p in MISE_LOCATIONS),

@@ -66,7 +66,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(git(self.consumer, "branch", "--show-current").strip(), "harness-sync/harness-v0.1")
         self.assertEqual(git(self.consumer, "rev-list", "--count", "main..HEAD").strip(), "1")
         for name in ("dev", "conf.awk", "gate", "guard", "agent-guard", "core.files",
-                     "bindings/.claude/settings.json", "templates/AGENTS.shared.md"):
+                     "bindings/.claude/settings.json", "templates/AGENTS.shared.md", "lib/operator_docs.py"):
             self.assertEqual((self.consumer / ".harness" / name).read_bytes(), (ROOT / "harness" / name).read_bytes(), name)
         self.assertTrue(os.access(self.consumer / ".harness" / "dev", os.X_OK))
         self.assertFalse((self.consumer / ".harness" / "scripts").exists(), "a file core.files does not name is not core")
