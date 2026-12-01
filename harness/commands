@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
 # commands: the index of dev- commands and of what waits for PA (24g row I4, 24i 'The index').
 # Core file; the skills /dev-help (list) and /dev-status (next --online) wrap it.
 #
@@ -33,6 +33,11 @@
 # Output: the last three lines follow the core's output rule (done: / left for PA: / next:).
 # Exit 0, or 1 when `list --check` finds a problem, 2 on a usage error.
 set -euo pipefail
+
+# Online status and its branch helpers share the gate's system and Homebrew tool locations.
+if [ -n "${GH_TOKEN:-}" ]; then
+  export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin
+fi
 
 here_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 core_rel=$(basename "$here_dir") # .harness in a consumer, harness in the workshop

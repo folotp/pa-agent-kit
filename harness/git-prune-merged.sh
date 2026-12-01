@@ -187,6 +187,16 @@ for b in ${branches[@]+"${branches[@]}"}; do
     if [ "$(git -C "$wt" symbolic-ref -q HEAD)" != "refs/heads/$b" ]; then
       refuse "$b" "worktree branch changed"; status=1; kept+=("$b"); continue
     fi
+    # Git's removal can discard ignored files, so check the verified set again before removing.
+    if ! final_changes=$(worktree_status "$wt") || [ "$final_changes" != "$changes" ]; then
+      refuse "$b" "worktree status changed or could not be rechecked before removal"
+      status=1; kept+=("$b"); continue
+    fi
+    if [ -n "$final_changes" ] && ! worktree_status "$wt" -z |
+        /usr/bin/python3 -I -S -B "$here_dir/lib/worktree-artifacts.py" "$wt" >/dev/null; then
+      refuse "$b" "worktree artifacts are no longer verified"
+      status=1; kept+=("$b"); continue
+    fi
     git worktree remove "$wt" || { refuse "$b" "git worktree remove failed for $wt"; status=1; kept+=("$b"); continue; }
   elif [ -n "$wt" ]; then
     git worktree prune # the directory is already gone; drop its stale record

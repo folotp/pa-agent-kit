@@ -14,6 +14,7 @@
 # consumer `.harness/guard`: the expected command names the guard next to this file. Other hooks
 # and settings in the file are the repository's.
 #
+# It also reports legacy path keys left in .agents/hooks/agent-guard.json (see below).
 # Output, one line per finding, then exit 1; nothing and exit 0 when every binding is in place.
 # Needs jq, as the guard itself does. Runs on macOS /bin/bash 3.2.
 set -euo pipefail
@@ -64,6 +65,19 @@ for file in .claude/settings.json .codex/hooks.json .agents/hooks.json; do
 "
   fi
 done
+
+# Review C4: the core guard reads path rules only from harness.toml secret_paths and denies every
+# call while the forwarding config still holds a legacy path key, so the check names them too.
+guard_config=.agents/hooks/agent-guard.json
+if [ -f "$guard_config" ]; then
+  legacy="$(jq -r '(.protected // {}) | objects | keys_unsorted[]
+    | select(IN("files", "dirs", "names_anywhere", "dirs_anywhere", "names_allowed"))' "$guard_config" 2>/dev/null)" ||
+    legacy="(unreadable)"
+  if [ -n "$legacy" ]; then
+    findings="$findings$guard_config holds legacy path keys ($(printf '%s' "$legacy" | tr '\n' ' ' | sed 's/ $//')): the core guard denies every call until each rule moves to secret_paths in harness.toml; the core sync migrates them
+"
+  fi
+fi
 
 [ -z "$findings" ] && exit 0
 printf '%s' "$findings"

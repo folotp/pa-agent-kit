@@ -855,14 +855,29 @@ keep_env = ["MISE_DATA_DIR", "GATE_TEST_FIX"]
 """
 
 
-def git_auth_env(token="fake-token"):
-    """The GIT_CONFIG_* entries and GH_TOKEN exactly as gh-token.sh exports them."""
+def git_auth_env(token="fake-token", caller=None):
+    """The GIT_CONFIG_* entries, GH_TOKEN and GIT_HTTP_PROXY_AUTHMETHOD exactly as gh-token.sh
+    exports them, applied over the CALLER environment (for example a sandbox's Git settings)."""
     out = subprocess.run(
-        ["bash", "-c", f'source "{ROOT}/harness/gh-token.sh"; export_git_auth "$1"; env -0', "-", token],
-        env={"HOME": os.environ["HOME"], "PATH": SYSTEM_PATH}, capture_output=True, check=True,
+        ["/bin/bash", "-c", f'source "{ROOT}/harness/gh-token.sh"; export_git_auth "$1"; env -0', "-", token],
+        env={"HOME": os.environ["HOME"], "PATH": SYSTEM_PATH, **(caller or {})}, capture_output=True, check=True,
     ).stdout.decode()
     pairs = (item.split("=", 1) for item in out.split("\0") if "=" in item)
-    return {k: v for k, v in pairs if k == "GH_TOKEN" or k.startswith("GIT_CONFIG_")}
+    return {k: v for k, v in pairs
+            if k in ("GH_TOKEN", "GIT_HTTP_PROXY_AUTHMETHOD") or k.startswith("GIT_CONFIG_")}
+
+
+def sandbox_git_env(marker, method="basic"):
+    """The Git settings a Claude Code sandbox exports, in the observed order and shape (review C2):
+    four indexed safe.directory entries, then a proxy auth method and a credential helper for the
+    local proxy in GIT_CONFIG_PARAMETERS. The helper records any run in MARKER."""
+    env = {"GIT_CONFIG_COUNT": "4"}
+    for i, path in enumerate(("/sandbox/a", "/sandbox/b", "/sandbox path/c", "/sandbox/d")):
+        env[f"GIT_CONFIG_KEY_{i}"] = "safe.directory"
+        env[f"GIT_CONFIG_VALUE_{i}"] = path
+    env["GIT_CONFIG_PARAMETERS"] = (f"'http.proxyauthmethod'='{method}' "
+                                    f"'credential.http://127.0.0.1:9.helper'='!echo ran >>{marker}; true'")
+    return env
 
 
 class ReleaseFixture:
@@ -1043,22 +1058,47 @@ class EndToEndTest(unittest.TestCase):
                               env={"HOME": str(self.f.dir), "PATH": SYSTEM_PATH, "HARNESS_BOT": "codex",
                                    **git_auth_env(), **extra}, capture_output=True, text=True, timeout=30)
 
-    def test_sandbox_safe_directory_is_accepted_only_for_readiness(self):
-        settings = {"GIT_CONFIG_PARAMETERS": "'safe.directory'='/sandbox path' 'safe.directory'='/other'",
-                    "GIT_CONFIG_COUNT": "5", "GIT_CONFIG_KEY_3": "safe.directory", "GIT_CONFIG_VALUE_3": "/sandbox path",
-                    "GIT_CONFIG_KEY_4": "safe.directory", "GIT_CONFIG_VALUE_4": "/other"}
+    def test_the_wrapper_discards_a_sandbox_shaped_git_environment(self):
+        # Review C1/C2: start from what the sandbox exports, then apply the real wrapper.
+        marker = self.f.dir / "proxy-helper-ran"
+        sandbox = sandbox_git_env(marker)
+        wrapped = git_auth_env(caller=sandbox)
+        clean = git_auth_env()
+        self.assertEqual({k: v for k, v in wrapped.items() if k != "GIT_HTTP_PROXY_AUTHMETHOD"}, clean)
+        self.assertEqual(wrapped["GIT_HTTP_PROXY_AUTHMETHOD"], "basic")
+        self.assertNotIn("GIT_CONFIG_PARAMETERS", wrapped)
+        self.assertNotIn("GIT_CONFIG_KEY_3", wrapped)
+        self.assertNotIn("GIT_HTTP_PROXY_AUTHMETHOD", clean)
         for args in ((), (self.sha,)):
-            result = self.readiness(*args, **settings)
+            result = self.readiness(*args, **wrapped)
             self.assertEqual(result.returncode, 0, result.stderr)
-        result = self.readiness("--baseline", self.sha, **settings)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("sets for ./dev gate", result.stderr)
-        result = self.f.release(**settings)
+        self.assertFalse(marker.exists(), "the caller's credential helper must never run")
+
+    def test_only_a_git_proxy_auth_keyword_is_carried_over(self):
+        marker = self.f.dir / "proxy-helper-ran"
+        for method, carried in (("NTLM", None), ("basic;x", None), ("anyauth", "anyauth"), ("ntlm", "ntlm")):
+            with self.subTest(method=method):
+                self.assertEqual(git_auth_env(caller=sandbox_git_env(marker, method)).get("GIT_HTTP_PROXY_AUTHMETHOD"),
+                                 carried)
+        self.assertFalse(marker.exists())
+
+    def test_an_unwrapped_sandbox_git_environment_is_refused_in_every_mode(self):
+        settings = {**sandbox_git_env(self.f.dir / "proxy-helper-ran"),
+                    **{k: v for k, v in git_auth_env().items() if k == "GH_TOKEN"}}
+        for args, verb in (((), "gate"), ((self.sha,), "gate"), (("--baseline", self.sha), "gate")):
+            with self.subTest(args=args):
+                result = subprocess.run([str(self.f.work / "dev"), "gate", *args], cwd=self.f.work,
+                                        env={"HOME": str(self.f.dir), "PATH": SYSTEM_PATH, **settings},
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"sets for ./dev {verb}", result.stderr)
+        result = self.f.release(**sandbox_git_env(self.f.dir / "proxy-helper-ran"))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("sets for ./dev deploy", result.stderr)
 
     def test_readiness_rejects_foreign_git_config_in_either_encoding(self):
         for settings in (
+            {"GIT_CONFIG_PARAMETERS": "'safe.directory'='/sandbox'"},
             {"GIT_CONFIG_PARAMETERS": "'safe.directory'='/sandbox' 'core.fsmonitor'='unexpected'"},
             {"GIT_CONFIG_PARAMETERS": "'malformed"},
             {"GIT_CONFIG_COUNT": "4", "GIT_CONFIG_KEY_3": "http.proxy", "GIT_CONFIG_VALUE_3": "http://fixture.invalid"},

@@ -45,6 +45,10 @@ TOKEN = re.compile(r"[\s<>=,:@{}]+")
 # Commands that name a path without opening it, unless they redirect or take a pattern file.
 NAME_ONLY = re.compile(r"^\s*(git\s+(check-ignore|ls-files|status)|test|\[\[?)\s")
 NOT_NAME_ONLY = re.compile(r"[<>]|\s(-\w*X|--exclude)")
+# Path keys of the repository guards before harness-v1.4. Path rules come only from secret_paths,
+# and `./dev sync` moves these keys there (review C4). A forwarding config that still holds one
+# denies every call, so that its rules are never silently unenforced.
+LEGACY_PATH_KEYS = ("files", "dirs", "names_anywhere", "dirs_anywhere", "names_allowed")
 
 
 class Deny(Exception):
@@ -323,6 +327,16 @@ def main():
             conf = json.load(f)
     except FileNotFoundError:
         conf = {}
+    protected = conf.get("protected", {}) if isinstance(conf, dict) else None
+    if not isinstance(protected, dict):
+        raise Deny("the repository hook forwarding config is not a JSON object with an object "
+                   "'protected': tell PA, who runs `./dev check`")
+    legacy = [key for key in LEGACY_PATH_KEYS if key in protected]
+    if legacy:
+        raise Deny(f".agents/hooks/agent-guard.json still holds protected.{', protected.'.join(legacy)}, "
+                   "which the core no longer reads: tell PA; each rule moves to secret_paths in "
+                   "harness.toml (the core sync does it, docs: 'Protected paths and repository hooks'), "
+                   "and `./dev check` reports the keys until then")
     payload = json.load(sys.stdin)
     if not isinstance(payload, dict):
         raise Deny("cannot read the hook payload")
@@ -330,7 +344,7 @@ def main():
     mode = payload.get("permission_mode") if AGENT == "codex" else ""
     if mode not in ATTENDED:
         mode = "bypassPermissions"
-    paths = Paths(sys.argv[2].split(), conf.get("protected", {}))
+    paths = Paths(sys.argv[2].split(), protected)
     for tool, args in found:
         judge_paths(paths, tool, args, cwd)
         if AGENT != "claude":

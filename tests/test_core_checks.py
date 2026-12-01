@@ -188,6 +188,22 @@ class BindingCheckTest(unittest.TestCase):
             self.place(root, name)
         self.assertEqual(self.run_in(root), (0, []))
 
+    def test_legacy_guard_path_keys_are_reported(self):
+        # Review C4: the core guard denies every call while these keys remain.
+        root = self.consumer()
+        for name in self.FILES:
+            self.place(root, name)
+        self.place(root, ".agents/hooks/agent-guard.json",
+                   json.dumps({"protected": {"dirs": ["state"], "hint": "h", "names_allowed": ["a"]}}))
+        code, lines = self.run_in(root)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(lines), 1)
+        self.assertIn(".agents/hooks/agent-guard.json holds legacy path keys (dirs names_allowed)", lines[0])
+        self.place(root, ".agents/hooks/agent-guard.json", json.dumps({"protected": {"hint": "h"}, "scripts": []}))
+        self.assertEqual(self.run_in(root), (0, []))
+        self.place(root, ".agents/hooks/agent-guard.json", "not json")
+        self.assertIn("legacy path keys ((unreadable))", self.run_in(root)[1][0])
+
     def test_a_missing_file_names_the_binding_to_copy(self):
         root = self.consumer()
         for name in self.FILES[1:]:

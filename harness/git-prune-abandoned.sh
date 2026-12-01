@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Inspect one branch by default. Deletion requires PA's approval for the full tip shown
-# in that preview. The two listing modes supply read-only input to commands next.
+# in that preview, and PA runs the --delete mode in a terminal: the guard refuses it to agents
+# (review C3), because it removes commits that exist nowhere else. The two listing modes supply
+# read-only input to commands next.
 set -euo pipefail
 
 here_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -111,6 +113,12 @@ registered_worktree() {
   }
 }
 
+# Every local file counts, ignored ones included: git worktree remove discards ignored files.
+worktree_status() {
+  git -C "$wt" -c core.fsmonitor=false -c core.untrackedCache=false status \
+    --porcelain --untracked-files=all --ignored --ignore-submodules=none
+}
+
 wt=$(registered_worktree) || keep "cannot read worktree registrations"
 wt=${wt%.}
 printf 'Branch %s at %s\n' "$branch" "$tip"
@@ -132,20 +140,28 @@ if [ -n "$wt" ]; then
   [ "$(git -C "$wt" symbolic-ref -q HEAD)" = "$ref" ] || keep "worktree branch changed"
   flags=$(git -C "$wt" ls-files -v) || keep "cannot read worktree index"
   if grep -Eq '^([a-z]|S) ' <<<"$flags"; then keep "index hides local changes"; fi
-  changes=$(git -C "$wt" -c core.fsmonitor=false -c core.untrackedCache=false status \
-    --porcelain --untracked-files=all --ignored --ignore-submodules=none) ||
-    keep "cannot read worktree status"
+  changes=$(worktree_status) || keep "cannot read worktree status"
   [ -z "$changes" ] || keep "worktree has changes or local files, including ignored files"
 fi
 
 [ "$(git rev-parse --verify -q "$ref")" = "$tip" ] || keep "tip changed during verification"
 if [ "$mode" = preview ]; then
-  ending "previewed $branch" "approve keeping or deleting this branch at the displayed tip" "/dev-delete-abandoned-branches $branch"
+  case "${HARNESS_BOT:-}" in
+    claude | codex | antigravity) bot=$HARNESS_BOT ;;
+    *) bot="<bot>" ;;
+  esac
+  core=${here_dir##*/}
+  delete_step=$(terminal_step "$top" "$core/gh-token.sh $bot --read-only -- $core/git-prune-abandoned.sh --delete $tip $(printf '%q' "$branch")")
+  ending "previewed $branch" "decide whether to keep $branch or delete it at the displayed tip; agents never run the deletion" \
+    "to delete, PA runs in a terminal: $delete_step"
   exit 0
 fi
 if [ -n "$wt" ]; then
   [ "$(registered_worktree)" = "$wt." ] || keep "worktree registration changed"
   [ "$(git -C "$wt" symbolic-ref -q HEAD)" = "$ref" ] || keep "worktree branch changed"
+  # Narrow the window between the check above and the removal: a file created since then stays.
+  final_changes=$(worktree_status) || keep "cannot recheck worktree status before removal"
+  [ -z "$final_changes" ] || keep "worktree gained local files during verification, including ignored files"
   git worktree remove "$wt" || keep "git worktree remove failed"
 fi
 remaining=$(registered_worktree) || keep "cannot verify remaining worktrees"

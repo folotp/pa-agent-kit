@@ -69,7 +69,9 @@ NOTHING_RELEASED=3
 
 # The process environment retained for local verification. Authentication is held privately.
 keep_base='HOME USER LOGNAME TMPDIR TERM LANG LC_ALL LC_CTYPE MISE_STATE_DIR'
-keep_proxy='HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy'
+# GIT_HTTP_PROXY_AUTHMETHOD: the one proxy setting gh-token.sh carries over from the caller's
+# discarded Git configuration (a keyword, see export_git_auth).
+keep_proxy='HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy GIT_HTTP_PROXY_AUTHMETHOD'
 
 # --- Settings: the [gate] table of harness.toml, through conf.awk ---------------------------
 
@@ -175,53 +177,15 @@ git_auth_entries() {
   )
 }
 
-# Filter the sandbox's safe.directory entries out of the read-only authentication comparison.
-# Parse Git's quoting in isolation with includes off, and compare every other variable exactly.
-readonly_git_auth_entries() (
-  local parameters entry count="${GIT_CONFIG_COUNT:-0}" i=0 next=0 key value key_var value_var var
-  if [ "${GIT_CONFIG_PARAMETERS+x}" = x ]; then
-    parameters=$(env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-      GIT_CONFIG_PARAMETERS="$GIT_CONFIG_PARAMETERS" /usr/bin/git -C / config --no-includes --list 2>/dev/null) || return 1
-    [ -n "$parameters" ] || return 1
-    while IFS= read -r entry; do
-      [[ "$entry" = safe.directory=* ]] || return 1
-    done < <(printf '%s\n' "$parameters")
-    unset GIT_CONFIG_PARAMETERS
-  fi
-  [[ "$count" =~ ^(0|[1-9][0-9]?)$ ]] || return 1
-  {
-    for ((i=0; i<count; i++)); do
-      key_var="GIT_CONFIG_KEY_$i" value_var="GIT_CONFIG_VALUE_$i"
-      declare -p "$key_var" "$value_var" >/dev/null 2>&1 || return 1
-      key="${!key_var}" value="${!value_var}"
-      unset "$key_var" "$value_var"
-      if [ "$key" != safe.directory ]; then
-        printf 'GIT_CONFIG_KEY_%s=%s\nGIT_CONFIG_VALUE_%s=%s\n' "$next" "$key" "$next" "$value"
-        next=$((next + 1))
-      fi
-    done
-    if [ "$next" -gt 0 ]; then printf 'GIT_CONFIG_COUNT=%s\n' "$next"; fi
-    # Preserve unexpected variables and entries beyond the declared count so comparison rejects them.
-    for var in $(compgen -e GIT_CONFIG_); do
-      [ "$var" = GIT_CONFIG_COUNT ] || printf '%s=%s\n' "$var" "${!var}"
-    done
-  } | LC_ALL=C sort
-)
-
-# Validate every supplied Git configuration entry before Git reads the checkout.
-readonly_safe_directory=""
+# Validate every supplied Git configuration entry before Git reads the checkout. gh-token.sh
+# discards the caller's Git settings (a sandbox's safe.directory entries and proxy helper
+# included) before it sets its own, so the comparison is exact in every mode (review C1).
 assert_git_auth() {
-  local mode="$1" verb="$2" current expected
+  local verb="$1" current expected
   expected="$(git_auth_entries)" || die "cannot read the git entries of $here/gh-token.sh"
   current="$(git_config_env)"
   [ "$current" != "$expected" ] || return 0
-  if [ "$mode" = read-only ] && current=$(readonly_git_auth_entries) &&
-      { [ "$current" = "$expected" ] || { [ -z "${GH_TOKEN:-}" ] && [ -z "$current" ]; }; }; then
-    # Trust this checkout only. No caller-provided config survives prepare_entry.
-    readonly_safe_directory=1
-    return 0
-  fi
-  refuse "the GIT_CONFIG_* entries are not exactly the ones gh-token.sh sets for ./dev $verb; use ${here##*/}/gh-token.sh with --read-only"
+  refuse "the GIT_CONFIG_* entries are not exactly the ones gh-token.sh sets for ./dev $verb; run it under ${here##*/}/gh-token.sh <bot> --read-only, which discards the caller's Git settings"
 }
 
 # Inspect configuration only after removing GitHub authority. This probe itself evaluates
@@ -724,17 +688,13 @@ set_baseline() {
 }
 
 main() {
-  local auth_mode=strict auth_verb=gate
+  local auth_verb=gate
   cd "$root"
   case "${1:-}" in release|check|tree) ;; *) die "usage: ./dev gate [<sha>] | ./dev apply|deploy" ;; esac
   load_conf
   if [ "$1" = release ]; then auth_verb=$conf_verb; fi
-  if [ "$1" = check ] && [ "${2:-}" != --baseline ]; then auth_mode=read-only; fi
-  if [ -n "${GH_TOKEN:-}" ] || [ -n "$(compgen -e GIT_CONFIG_)" ]; then assert_git_auth "$auth_mode" "$auth_verb"; fi
+  if [ -n "${GH_TOKEN:-}" ] || [ -n "$(compgen -e GIT_CONFIG_)" ]; then assert_git_auth "$auth_verb"; fi
   prepare_entry
-  if [ -n "$readonly_safe_directory" ]; then
-    export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$root"
-  fi
   check_release_file
   case "${1:-}" in
     check)

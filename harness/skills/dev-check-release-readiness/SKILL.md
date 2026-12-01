@@ -23,4 +23,4 @@ A repository without a `[gate]` table in `harness.toml` (the workshop) has no ga
 
 Show PA the script's output, then its last three lines (`done:`, `left for PA:`, `next:`) verbatim: they say what happened, what is left for PA and the one next step. Do not paraphrase them or add a next step of your own.
 
-Historical mode verifies CI and the PR merger for the named commit. HEAD mode also checks the tree, current tip and first-parent changes since the baseline. The guarded diff and confirmation happen during release. After a successful HEAD assessment, its `next:` line names the main checkout and the read-only bot wrapper for PA to run in a terminal; never run it yourself (the guard refuses it to agents).
+Historical mode verifies CI and the PR merger for the named commit. HEAD mode also checks the tree, current tip and first-parent changes since the baseline. The guarded diff and confirmation happen during release. After a successful HEAD assessment, its `next:` line names the main checkout and the read-only bot wrapper in a terminal command. PA runs that line.

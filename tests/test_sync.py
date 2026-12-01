@@ -10,6 +10,7 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -334,6 +335,62 @@ class SyncTest(unittest.TestCase):
         text = (self.consumer / "AGENTS.md").read_text()
         self.assertTrue(text.startswith("top\n" + begin) and text.endswith(end + "\nown rules\n"))
         self.assertNotIn("old", text)
+
+    def legacy_consumer(self, protected, toml='profile = "plugin"\n\n[checks]\nnone = "true"\n'):
+        conf = self.consumer / ".agents/hooks/agent-guard.json"
+        conf.parent.mkdir(parents=True, exist_ok=True)
+        conf.write_text(json.dumps({"protected": protected, "scripts": []}, indent=4) + "\n")
+        (self.consumer / "harness.toml").write_text(toml)
+        git(self.consumer, "add", "-A")
+        git(self.consumer, "commit", "-q", "-m", "legacy guard")
+        return conf
+
+    def test_legacy_guard_path_keys_move_to_secret_paths_in_the_sync_commit(self):
+        # Review C4: the core guard reads only secret_paths, so the sync moves the rules atomically.
+        conf = self.legacy_consumer({
+            "files": ["secrets.yaml", "./state/*.json"], "dirs": ["runtime/", ".storage"],
+            "names_anywhere": ["*.vars*"], "dirs_anywhere": [".state/"], "names_allowed": ["*.vars.example"],
+            "hint": "use the workflow", "search": ["secret"],
+        })
+        result = self.sync("--keep-root", "CLAUDE.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rules = ['"secrets.yaml"', '"state/*.json"', '"runtime/"', '".storage/"', '"**/*.vars*"',
+                 '"**/.state/"', '"!**/*.vars.example"']
+        toml = (self.consumer / "harness.toml").read_text()
+        self.assertEqual(toml, 'profile = "plugin"\n\n'
+                         "# Paths no agent opens; moved from .agents/hooks/agent-guard.json by the core sync.\n"
+                         f"secret_paths = [{', '.join(rules)}]\n\n[checks]\nnone = \"true\"\n")
+        self.assertEqual(json.loads(conf.read_text()),
+                         {"protected": {"hint": "use the workflow", "search": ["secret"]}, "scripts": []})
+        self.assertIn('\n    "protected"', conf.read_text(), "the file's indentation is kept")
+        changed = git(self.consumer, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").split()
+        self.assertIn("harness.toml", changed)
+        self.assertIn(".agents/hooks/agent-guard.json", changed)
+        self.assertIn("legacy path keys moved to `harness.toml` `secret_paths` (7 rules", result.stdout)
+        # The synced core parses the result and the synced guard enforces it.
+        records = subprocess.run(["awk", "-f", str(self.consumer / ".harness/conf.awk"),
+                                  str(self.consumer / "harness.toml")], capture_output=True, text=True, check=True)
+        self.assertIn("conf\tsecret_paths\t" + " ".join(r.strip('"') for r in rules), records.stdout)
+
+    def test_legacy_guard_migration_refusals_write_nothing(self):
+        cases = (
+            ({"dirs": ["run*/"]}, 'profile = "plugin"\n', "cannot become secret_paths"),
+            ({"files": ["with space"]}, 'profile = "plugin"\n', "cannot become secret_paths"),
+            ({"files": ["../outside"]}, 'profile = "plugin"\n', "cannot become secret_paths"),
+            ({"files": [3]}, 'profile = "plugin"\n', "is not a list of strings"),
+            ({"files": ["a"]}, 'profile = "plugin"\nsecret_paths = ["b"]\n', "already declares secret_paths"),
+        )
+        for protected, toml, reason in cases:
+            with self.subTest(protected=protected):
+                conf = self.legacy_consumer(protected, toml)
+                before = git(self.consumer, "rev-parse", "HEAD")
+                result = self.sync("--keep-root", "CLAUDE.md")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(git(self.consumer, "branch", "--show-current").strip(), "main")
+                self.assertEqual(git(self.consumer, "rev-parse", "HEAD"), before)
+                self.assertEqual(git(self.consumer, "status", "--porcelain"), "")
+                self.assertIn("protected", json.loads(conf.read_text()))
 
     def test_refuses_a_dirty_target_the_workshop_itself_and_a_second_run(self):
         (self.consumer / "stray.txt").write_text("x")

@@ -11,7 +11,9 @@
 #     core.hooksPath=), a git alias defined on the command line, a PR merged, marked ready or set
 #     to auto-merge (PA's actions), a release created or edited other than as a draft, a local
 #     branch deleted by force (`git branch -D`, `-d -f`, `--delete --force`: nothing checked that
-#     it was merged; the core's prune script deletes only what GitHub shows merged);
+#     it was merged; the core's prune script deletes only what GitHub shows merged), and the
+#     deletion mode of git-prune-abandoned.sh (it removes commits that exist nowhere else, so PA
+#     runs it in a terminal after the preview; review C3);
 #   - where nobody answers a prompt (a Claude Code cloud session, a permission mode that does not
 #     ask, or a mode the hook cannot see): the release verbs and baseline recovery.
 # The agent-guard helper checks protected paths and forwards repository hooks after these rules.
@@ -208,6 +210,9 @@ branch_D_re="[[:space:]]-[^-[:space:]u=]*D"
 branch_delete_re="[[:space:]](-[^-[:space:]u=]*d|--d[a-z]*${end})"
 branch_force_re="[[:space:]](-[^-[:space:]u=]*f|--forc[a-z]*${end})"
 main_re="[[:space:]:+](refs/heads/)?(main|master)${end}"
+# The abandoned-branch helper deletes only in its --delete mode, which it accepts only as the
+# first argument; the rule matches the flag anywhere after the helper's name, through any path.
+abandoned_re="git-prune-abandoned[^[:space:]]*[[:space:]](.*[[:space:]])?--delete${end}"
 # --force, --mirror, --all, --delete, --prune and their abbreviations (git accepts a unique prefix
 # of a long option); a short-flag cluster holding f or d before the value-taking -o (`-fu`); a
 # +refspec; a :refspec (deletion) or a bare : (every matching branch); a wildcard refspec.
@@ -286,7 +291,7 @@ while IFS= read -r part; do
         cwd=${cwd//\"/\\\"}
         cwd=${cwd//\$/\\$}
         cwd=${cwd//\`/\\\`}
-        deny "the release verbs are not available in $unattended. After /dev-check-release-readiness passes, run cd \"$cwd\" && $core/gh-token.sh $agent --read-only -- ./dev $verb"
+        deny "the release verbs are not available in $unattended. After /dev-check-release-readiness passes, PA runs in a terminal: cd \"$cwd\" && $core/gh-token.sh $agent --read-only -- ./dev $verb"
       fi
     fi
     deny "the release verbs are not available in $unattended: PA runs them in a terminal; tell PA, who runs /dev-check-release-readiness, then the command it prints"
@@ -311,6 +316,7 @@ while IFS= read -r part; do
   if [[ "$part" =~ $branch_re ]] && { [[ "$part" =~ $branch_D_re ]] || { [[ "$part" =~ $branch_delete_re ]] && [[ "$part" =~ $branch_force_re ]]; }; }; then
     deny "git branch -D can discard local work: use /dev-delete-merged-branches for merged PRs or ask PA to review /dev-delete-abandoned-branches; git branch -d stays allowed"
   fi
+  [[ ! "$part" =~ $abandoned_re ]] || deny "deleting an abandoned branch is PA's: show PA the preview of /dev-delete-abandoned-branches <branch>; PA runs the deletion command it prints in a terminal"
   [[ ! "$part" =~ $merge_re ]] || deny "PA merges PRs and marks them ready: tell PA the PR number; /dev-status lists it"
   api_release=""
   if [ -z "$literal_writes" ] && [[ "$part" =~ $api_release_re ]]; then api_release=1; fi

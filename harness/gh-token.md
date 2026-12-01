@@ -52,7 +52,10 @@ so that the commit carries the bot identity.
 
 The wrapper mints a token for that one repository, sets the bot as git author
 and committer, points git and `gh` at the token (stored credentials are
-bypassed, `git@github.com:` remotes are rewritten to HTTPS), runs the command,
+bypassed, `git@github.com:` remotes are rewritten to HTTPS, and every Git
+setting the caller passed in the environment, such as a sandbox's proxy
+credential helper, is discarded so that none runs with the token; only a proxy
+authentication keyword carries over as `GIT_HTTP_PROXY_AUTHMETHOD`), runs the command,
 then revokes the token. The revocation is an exit trap set right after the
 token is minted, so a failing command, an error of the script or Ctrl-C revoke
 it too; the command's exit status is kept.

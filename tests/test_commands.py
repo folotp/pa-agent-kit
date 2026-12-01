@@ -77,6 +77,13 @@ class CommandsTest(unittest.TestCase):
         shutil.copytree(HARNESS / "lib", core / "lib")
         for name in ("commands", "harness-sync", "git-prune-merged.sh", "git-prune-abandoned.sh", "conf.awk"):
             shutil.copy2(HARNESS / name, core / name)
+        # The production script uses a fixed search path. In the copied fixture that
+        # path names the stub; callers can still pass an unrelated PATH to the test.
+        commands = core / "commands"
+        fixed_path = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
+        script = commands.read_text()
+        self.assertEqual(script.count(f"PATH={fixed_path}"), 1)
+        commands.write_text(script.replace(f"PATH={fixed_path}", f"PATH={self.env['PATH']}"))
         self.write(".harness/skills/dev-help/SKILL.md", skill("dev-help", "Lists every dev- command."))
         self.write(".harness/skills/dev-run-ci-locally/SKILL.md",
                    skill("dev-run-ci-locally", "Runs the checks.", "metadata:\n  audience: agents\n"))
@@ -348,6 +355,13 @@ class CommandsTest(unittest.TestCase):
         self.assertIn("Local rehearsal change", self.out)
         self.assertNotIn(" init\n", self.out)
         self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+        # Review C3: the preview hands the deletion to PA's terminal; agents never run it.
+        self.assertIn("agents never run the deletion", self.out)
+        self.assertIn(f'next: to delete, PA runs in a terminal: cd "{self.repo.resolve()}" && '
+                      f".harness/gh-token.sh <bot> --read-only -- .harness/git-prune-abandoned.sh "
+                      f"--delete {tip} rehearsal", self.out)
+        self.assertEqual(self.run_abandoned("rehearsal", HARNESS_BOT="codex"), 0, self.out)
+        self.assertIn(".harness/gh-token.sh codex --read-only -- ", self.out)
         self.assertNotEqual(self.run_abandoned("--delete", tip[:7], "rehearsal"), 0)
         self.assertIn("approved tip", self.out)
         self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
@@ -394,6 +408,41 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(marker.read_text(), "keep")
         self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
 
+    def test_abandoned_preview_quotes_a_branch_name_for_the_shell(self):
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        self.git("branch", "odd$name;x")
+        tip = self.git("rev-parse", "refs/heads/odd$name;x")
+        self.assertEqual(self.run_abandoned("odd$name;x"), 0, self.out)
+        self.assertIn(f"--delete {tip} odd\\$name\\;x\n", self.out)
+
+    def test_abandoned_delete_keeps_an_ignored_file_created_during_verification(self):
+        # Review C8: git worktree remove discards ignored files, so the status is read again just
+        # before the removal. The fake git creates the file right after the first status read.
+        wt = self.work / "rehearsal"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        self.git("config", "core.excludesFile", str(self.work / "ignore"))
+        (self.work / "ignore").write_text("late-note.txt\n")
+        marker = wt / "late-note.txt"
+        stub = self.work / "bin/git"
+        stub.write_text('''#!/bin/bash
+if [ "$1" = -C ] && [ "$2" = "$FIXTURE_WORKTREE" ] && [ "${7:-}" = status ] &&
+    [ ! -e "$FIXTURE_MARKER" ]; then
+  "$REAL_GIT" "$@" || exit $?
+  printf 'keep' > "$FIXTURE_MARKER"
+  exit
+fi
+exec "$REAL_GIT" "$@"
+''')
+        stub.chmod(0o755)
+        # The real path: Git reports physical paths, and the temporary directory can be a symlink.
+        self.env.update(REAL_GIT=shutil.which("git", path="/usr/bin:/bin"),
+                        FIXTURE_WORKTREE=os.path.realpath(wt), FIXTURE_MARKER=str(marker))
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1, self.out)
+        self.assertIn("worktree gained local files during verification", self.out)
+        self.assertEqual(marker.read_text(), "keep")
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
     def test_abandoned_cleanup_respects_protected_names(self):
         self.write("harness.toml", 'profile = "plugin"\nprotected_branches = ["standing"]\n')
         self.git("branch", "standing")
@@ -403,6 +452,19 @@ class CommandsTest(unittest.TestCase):
                 self.assertEqual(self.run_abandoned("--delete", tip, branch), 1)
                 self.assertIn(f"KEEP {branch}: protected branch name", self.out)
                 self.assertEqual(self.git("rev-parse", f"refs/heads/{branch}"), tip)
+
+    def test_online_commands_ignore_gh_on_the_caller_path(self):
+        other = self.work / "caller"
+        other.mkdir()
+        (other / "gh").write_text("#!/bin/bash\nexit 99\n")
+        (other / "gh").chmod(0o755)
+        (self.work / "dependabot").write_text("[]")
+        for args in (("dependabot",), ("next", "--online")):
+            with self.subTest(args=args):
+                self.assertEqual(
+                    self.run_commands(*args, GH_TOKEN="fixture", PATH=f"{other}:/usr/bin:/bin"), 0,
+                    self.out + self.err,
+                )
 
     def test_dependabot_queue_orders_only_reviewable_heads(self):
         queue = [

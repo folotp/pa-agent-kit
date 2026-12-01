@@ -133,6 +133,29 @@ class PruneTest(unittest.TestCase):
             self.assertEqual(marker.read_text(), "kept\n")
             self.assertTrue(self.has_branch("feature"))
 
+    def test_ignored_file_created_during_verification_is_kept(self):
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        wt = self.wt("feature")
+        (self.repo / ".git/info/exclude").write_text("late-note.txt\n")
+        marker = wt / "late-note.txt"
+        git_path = shutil.which("git", path=self.env["PATH"])
+        stub = self.work / "bin/git"
+        stub.write_text('''#!/bin/bash
+if [ "$1" = -C ] && [ "$2" = "$FIXTURE_WORKTREE" ] && [ "${7:-}" = status ] &&
+    [ ! -e "$FIXTURE_MARKER" ]; then
+  "$REAL_GIT" "$@" || exit $?
+  printf 'keep' > "$FIXTURE_MARKER"
+  exit
+fi
+exec "$REAL_GIT" "$@"
+''')
+        stub.chmod(0o755)
+        self.env.update(REAL_GIT=git_path, FIXTURE_WORKTREE=os.path.realpath(wt), FIXTURE_MARKER=str(marker))
+        self.assertEqual(self.prune("feature"), 1, self.out)
+        self.assertIn("worktree status changed", self.out)
+        self.assertEqual(marker.read_text(), "keep")
+        self.assertTrue(self.has_branch("feature"))
+
     def disposable_artifacts(self, wt, *, with_pip=False):
         (self.repo / ".git/info/exclude").write_text(".DS_Store\n.venv/\nlocal-note.txt\n")
         nested = wt / "nested with spaces"

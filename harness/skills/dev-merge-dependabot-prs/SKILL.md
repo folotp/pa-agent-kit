@@ -9,7 +9,7 @@ Use the repository's tracked bot wrapper in read-only mode to run the queue.
 Discover `<core>` and apply the per-command rules in `AGENTS.md`.
 
 ```sh
-<core>/gh-token.sh <bot> --read-only -- ./dev commands dependabot
+<core>/gh-token.sh <bot> --read-only -- <core>/commands dependabot
 ```
 
 The command considers open Dependabot PRs into `main`. It puts GitHub's clean,

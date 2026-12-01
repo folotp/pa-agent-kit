@@ -27,7 +27,13 @@ What it writes in the target, on a new branch `harness-sync/<rev>`, in one commi
   5. Report missing CI and mise-bump workflows. The first local sync can seed mise-bump.yml
      from the selected core when it is absent. The report names PA's owner-token push.
      The bot PR path leaves workflows out of the sync commit.
-`harness.toml` and `mise.toml` belong to the consumer and are never touched.
+  6. Migrate the legacy path keys of `.agents/hooks/agent-guard.json` (`protected.files`, `dirs`,
+     `names_anywhere`, `dirs_anywhere`, `names_allowed`, read by repository guards before
+     harness-v1.4) into the top-level `secret_paths` array of `harness.toml`, rule for rule, in the
+     same commit as the core (review C4): the core guard reads only `secret_paths` and denies every
+     call while a legacy key remains, so the move cannot be left for later. Refused, before anything
+     is written, when `harness.toml` already declares `secret_paths` or the core parser rejects a rule.
+Otherwise `harness.toml` and `mise.toml` belong to the consumer and are never touched.
 
 With `--pr` the branch is pushed and one PR is opened with `gh`, its body holding the report. The
 caller supplies the credentials (an agent runs the whole command under harness/gh-token.sh); this
@@ -40,11 +46,13 @@ Stdlib and git only.
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 WORKSHOP = Path(__file__).resolve().parent.parent.parent
@@ -53,6 +61,12 @@ MISE_STARTER = ".github/workflows/mise-bump.yml"
 MISE_ALTERNATE = ".github/workflows/mise-bump.yaml"
 MISE_TEMPLATE = "templates/mise-bump.yml"
 SKILLS_COMMAND = "mkdir -p .agents/skills .claude && ln -s ../.agents/skills .claude/skills"
+GUARD_CONFIG = ".agents/hooks/agent-guard.json"
+# The legacy path keys and the secret_paths rule for each item. harness/agent-guard parses each rule
+# back into the list the legacy guard read: files (relative fnmatch), dirs (literal prefix),
+# names_anywhere (last component fnmatch), dirs_anywhere (any component), names_allowed (exemption).
+LEGACY_PATH_RULES = {"files": "{}", "dirs": "{}/", "names_anywhere": "**/{}",
+                     "dirs_anywhere": "**/{}/", "names_allowed": "!**/{}"}
 
 
 class SyncError(Exception):
@@ -200,15 +214,88 @@ def recorded_roots(target):
     config = target / "harness.toml"
     if not config.exists():
         return []
-    result = subprocess.run(["awk", "-f", str(WORKSHOP / "harness/conf.awk"), str(config)],
-                            capture_output=True, text=True)
-    if result.returncode:
-        raise SyncError(result.stderr.strip() or "cannot read harness.toml")
-    for line in result.stdout.splitlines():
-        kind, key, value = line.split("\t", 2)
+    for kind, key, value in conf_records(config):
         if (kind, key) == ("conf", "keep_root"):
             return value.split()
     return []
+
+
+def conf_records(config):
+    """Parse a harness.toml with the core's parser: (kind, key, value) records, or SyncError."""
+    result = subprocess.run(["awk", "-f", str(WORKSHOP / "harness/conf.awk"), str(config)],
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise SyncError(result.stderr.strip() or f"cannot read {config.name}")
+    return [tuple(line.split("\t", 2)) for line in result.stdout.splitlines()]
+
+
+def legacy_migration(target):
+    """Plan the move of legacy guard path keys into harness.toml secret_paths (review C4).
+
+    Returns None when the guard config holds no legacy key. Otherwise returns the new text of
+    harness.toml and of the guard config, and the rules, after the core parser has accepted the
+    new harness.toml and returned exactly those rules. Writes nothing.
+    """
+    check_destination(target, GUARD_CONFIG)
+    path = target / GUARD_CONFIG
+    if not path.exists():
+        return None
+    old_json = path.read_text(encoding="utf-8")
+    try:
+        conf = json.loads(old_json)
+    except ValueError as error:
+        raise SyncError(f"{GUARD_CONFIG} is not valid JSON: {error}")
+    protected = conf.get("protected") if isinstance(conf, dict) else None
+    legacy = [key for key in LEGACY_PATH_RULES if isinstance(protected, dict) and key in protected]
+    if not legacy:
+        return None
+    rules = []
+    for key in legacy:
+        items = protected.pop(key)
+        if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+            raise SyncError(f"{GUARD_CONFIG}: protected.{key} is not a list of strings; move it to "
+                            "harness.toml secret_paths by hand, then sync again")
+        for item in items:
+            name = item.removeprefix("./")
+            if key in ("dirs", "dirs_anywhere"):
+                name = name.rstrip("/")
+            rule = LEGACY_PATH_RULES[key].format(name)
+            if rule not in rules:
+                rules.append(rule)
+    if not protected:
+        del conf["protected"]
+
+    check_destination(target, "harness.toml")
+    config = target / "harness.toml"
+    old_toml = config.read_text(encoding="utf-8") if config.exists() else ""
+    if re.search(r"(?m)^secret_paths[ \t]*=", old_toml):
+        raise SyncError(f"harness.toml already declares secret_paths and {GUARD_CONFIG} still holds "
+                        f"protected.{', protected.'.join(legacy)}: merge those rules into secret_paths "
+                        "by hand and delete the keys, then sync again")
+    # A top-level key must precede the first table.
+    table = re.search(r"(?m)^\[", old_toml)
+    head, tail = (old_toml[:table.start()], old_toml[table.start():]) if table else (old_toml, "")
+    if head and not head.endswith("\n"):
+        head += "\n"
+    line = "secret_paths = [" + ", ".join(f'"{rule}"' for rule in rules) + "]\n"
+    new_toml = (head + f"# Paths no agent opens; moved from {GUARD_CONFIG} by the core sync.\n"
+                + line + ("\n" + tail if tail else ""))
+    probe = Path(tempfile.mkdtemp(prefix="harness-sync-conf.")) / "harness.toml"
+    try:
+        probe.write_text(new_toml, encoding="utf-8")
+        try:
+            records = conf_records(probe)
+        except SyncError as error:
+            raise SyncError(f"the legacy path rules of {GUARD_CONFIG} cannot become secret_paths "
+                            f"({error}): move them to harness.toml by hand, then sync again")
+    finally:
+        shutil.rmtree(probe.parent, ignore_errors=True)
+    parsed = [value for kind, key, value in records if (kind, key) == ("conf", "secret_paths")]
+    if parsed != [" ".join(rules)]:
+        raise SyncError(f"the core parser did not read back the migrated secret_paths of {GUARD_CONFIG}")
+    indent = re.search(r'(?m)^( +)"', old_json)
+    new_json = json.dumps(conf, indent=len(indent.group(1)) if indent else 2, ensure_ascii=False) + "\n"
+    return new_toml, new_json, rules
 
 
 def template_change(target, source, template):
@@ -225,9 +312,10 @@ def template_change(target, source, template):
     return "core template unchanged" if unchanged else "core template changed"
 
 
-def install(target, rev, commit, files, kept=(), changes=None, seed_mise=False):
+def install(target, rev, commit, files, kept=(), changes=None, seed_mise=False, migration=None):
     """Write the target tree. Returns the report lines. `kept` are differing root files that
-    the caller or repository named; main() refused any other differing root file before."""
+    the caller or repository named; main() refused any other differing root file before.
+    `migration` is the plan of legacy_migration(), validated before anything was written."""
     if changes is None:
         changes = {dest: template_change(target, source, files[source])
                    for dest, source in root_files(files).items() if dest in kept}
@@ -303,6 +391,14 @@ def install(target, rev, commit, files, kept=(), changes=None, seed_mise=False):
     if not link.exists() and not link.is_symlink():
         report.append(f"- `.claude/skills` is not the symlink to `../.agents/skills`; not changed. To create it: `{SKILLS_COMMAND}`")
 
+    if migration:
+        new_toml, new_json, rules = migration
+        (target / "harness.toml").write_text(new_toml, encoding="utf-8")
+        (target / GUARD_CONFIG).write_text(new_json, encoding="utf-8")
+        report.append(f"- `{GUARD_CONFIG}`: its legacy path keys moved to `harness.toml` `secret_paths` "
+                      f"({len(rules)} rules: {', '.join(f'`{rule}`' for rule in rules)}). Compare them with "
+                      "the removed keys before merging; the core guard reads only `secret_paths`.")
+
     if "templates/ci.yml" in files and not runs_dev_ci(target):
         report.append(
             "- No workflow under `.github/workflows/` runs `./dev ci`: copy `.harness/templates/ci.yml` to "
@@ -363,13 +459,15 @@ def main(argv):
             f"root files differ from the core templates at {args.rev}:\n{lines}\n"
             "Make each one the template (delete it and sync again, or merge the template into it), "
             "or keep it on purpose with --keep-root <file> or a harness.toml keep_root array.")
+    migration = legacy_migration(target)
     seed_mise = MISE_TEMPLATE in files and not args.pr and not (target / ".harness/VERSION").exists()
     if seed_mise:
         check_destination(target, MISE_STARTER)
         check_destination(target, MISE_ALTERNATE)
     git(target, "switch", "-c", branch)
     try:
-        report = install(target, args.rev, commit, files, kept=kept, changes=changes, seed_mise=seed_mise)
+        report = install(target, args.rev, commit, files, kept=kept, changes=changes, seed_mise=seed_mise,
+                         migration=migration)
         git(target, "add", "-A")
         if not git(target, "status", "--porcelain").stdout.strip():
             raise SyncError("nothing changed: the target already has this core")

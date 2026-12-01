@@ -121,7 +121,28 @@ app_jwt() {
 # Git and gh read the token from GH_TOKEN. The credential helper list is
 # reset first, so no stored credential (osxkeychain) is ever consulted, and
 # ssh remotes on github.com are rewritten to https for the same reason.
+# Every Git setting the caller passed through the environment is discarded first (review C1):
+# GIT_CONFIG_PARAMETERS and every GIT_CONFIG_* variable, at any index and past the count, so that
+# no helper or setting the caller chose (a sandbox's proxy credential helper included) runs with
+# the token, and the gate can compare the entries exactly. Only http.proxyAuthMethod survives, as
+# git's own GIT_HTTP_PROXY_AUTHMETHOD and only as one of git's fixed keywords: a sandbox proxy that
+# carries its credentials in https_proxy needs it (Claude Code: basic), and it runs nothing.
 export_git_auth() {
+  local var method=""
+  local -a caller=()
+  for var in $(compgen -e); do
+    case $var in GIT_CONFIG_*) caller+=("$var=${!var}") ;; esac
+  done
+  if [[ ${#caller[@]} -gt 0 ]]; then
+    method=$(env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "${caller[@]}" \
+      /usr/bin/git -C / config --no-includes --get http.proxyAuthMethod 2>/dev/null) || method=""
+    for var in $(compgen -e); do
+      case $var in GIT_CONFIG_*) unset "$var" ;; esac
+    done
+  fi
+  case $method in
+    anyauth | basic | digest | negotiate | ntlm) export GIT_HTTP_PROXY_AUTHMETHOD=$method ;;
+  esac
   export GH_TOKEN=$1
   unset GITHUB_TOKEN
   export GIT_CONFIG_COUNT=3

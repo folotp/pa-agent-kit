@@ -193,7 +193,7 @@ class GuardTest(unittest.TestCase):
         payload = antigravity("./dev deploy")
         payload["toolCall"]["args"]["Cwd"] = "/a directory/repo"
         self.assertDenied(run_guard("antigravity", payload),
-                          'cd "/a directory/repo" && harness/gh-token.sh antigravity --read-only -- ./dev deploy',
+                          'PA runs in a terminal: cd "/a directory/repo" && harness/gh-token.sh antigravity --read-only -- ./dev deploy',
                           "antigravity")
 
     def test_ordinary_commands_pass_everywhere(self):
@@ -377,6 +377,36 @@ class GuardTest(unittest.TestCase):
                     self.assertDenied(result, "/dev-delete-merged-branches", agent)
                     self.assertDenied(result, "ask PA to review /dev-delete-abandoned-branches", agent)
 
+    ABANDONED_DELETES = [
+        "harness/gh-token.sh claude --read-only -- harness/git-prune-abandoned.sh --delete 0123abc feat/x",
+        ".harness/gh-token.sh codex --read-only -- .harness/git-prune-abandoned.sh --delete 0123abc feat/x",
+        "cd /repo && ./.harness/git-prune-abandoned.sh --delete 0123abc feat/x",
+        "bash harness/git-prune-abandoned.sh '--delete' 0123abc feat/x",
+        "/abs/path/.harness/git-prune-abandoned.sh  --delete\t0123abc feat/x",
+    ]
+    ABANDONED_PASSES = [
+        "harness/gh-token.sh claude --read-only -- harness/git-prune-abandoned.sh feat/x",
+        ".harness/git-prune-abandoned.sh --list",
+        ".harness/git-prune-abandoned.sh --outside-worktrees",
+        "harness/git-prune-abandoned.sh feat/--delete-me",
+    ]
+
+    def test_the_abandoned_branch_deletion_mode_is_pas_in_every_mode(self):
+        # Review C3: the helper deletes commits that exist nowhere else; agents only preview.
+        for command in self.ABANDONED_DELETES:
+            with self.subTest(command):
+                for agent, payload in (("claude", claude(command)), ("codex", claude(command, "bypassPermissions")),
+                                       ("antigravity", antigravity(command))):
+                    self.assertDenied(run_guard(agent, payload),
+                                      "deleting an abandoned branch is PA's: show PA the preview of "
+                                      "/dev-delete-abandoned-branches <branch>", agent)
+
+    def test_the_abandoned_branch_preview_and_listings_pass(self):
+        for command in self.ABANDONED_PASSES:
+            with self.subTest(command):
+                self.assertAllowed(run_guard("claude", claude(command)))
+                self.assertAllowed(run_guard("antigravity", antigravity(command)))
+
     def test_branch_commands_that_do_not_force_a_deletion_pass(self):
         for command in self.BRANCH_PASSES:
             with self.subTest(command):
@@ -550,6 +580,23 @@ class AgentGuardTest(unittest.TestCase):
         self.call("antigravity", "call_mcp_tool", {"ServerName": "example", "ToolName": "write"},
                   denied=True, reason="repository hook refused")
         self.call("claude", "mcp__example__write", {})
+
+    def test_legacy_path_keys_deny_every_call_until_migrated(self):
+        # Review C4: the core reads path rules only from secret_paths. A legacy key left in the
+        # forwarding config must never be silently ignored, so every call is denied.
+        conf = self.root / ".agents" / "hooks" / "agent-guard.json"
+        conf.parent.mkdir(parents=True)
+        for key in ("files", "dirs", "names_anywhere", "dirs_anywhere", "names_allowed"):
+            conf.write_text(json.dumps({"protected": {"hint": "use the workflow", key: ["x"]}}))
+            for agent, tool, args in (("claude", "Read", {"file_path": "public.txt"}),
+                                      ("codex", "Bash", {"command": "git status"}),
+                                      ("antigravity", "run_command", {"CommandLine": "ls"})):
+                self.call(agent, tool, args, denied=True, reason=f"still holds protected.{key}")
+        conf.write_text(json.dumps({"protected": []}))
+        self.call("claude", "Read", {"file_path": "public.txt"}, denied=True, reason="not a JSON object")
+        conf.write_text(json.dumps({"protected": {"hint": "use the workflow", "search": ["private"]}}))
+        self.call("claude", "Read", {"file_path": "public.txt"})
+        self.call("claude", "Grep", {"path": ".", "pattern": "x", "glob": "*private*"}, denied=True)
 
 
 if __name__ == "__main__":
