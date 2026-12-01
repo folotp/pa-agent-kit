@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check workshop instructions for unnamed operator steps and stale repository paths."""
+"""Check workshop instructions for stale repository paths."""
 
 from __future__ import annotations
 
@@ -10,63 +10,16 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
-PA_STEP = re.compile(
-    r"\bgh-token\.sh owner --|\btag-release\.py\b|--draft=false\b|\bdraft=false\b"
-    r"|\bgit branch -D\b|\bgit pull\b|\bcodex exec\b|\bgh workflow run\b"
-)
-DEV_COMMAND = re.compile(r"(?<![\w:/])(?:/|\$)dev-[a-z0-9]+(?:-[a-z0-9]+)*\b")
 SPAN = re.compile(r"\x60+([^\x60\n]+)\x60+")
 LINK = re.compile(r"\]\((<[^>]+>|[^)\s]+)(?:\s+[^)]*)?\)")
 IMPORT = re.compile(r"^@([^\s]+)")
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)+")
 PATH_TOKEN = re.compile(r"(?:[.\w-]+/)*[.\w-]+/?$")
-LIST_ITEM = re.compile(r"^\s*(?:[-*+] |\d+\. )")
 REPO_FILE = re.compile(r"\.(?:md|py|sh|awk|json|toml|ya?ml|lock)$")
 CONSUMER = ".harness"
 EXTERNAL_ROOTS = {".git", ".obsidian", "refs", "repos"}
 # Tool-protocol and Markdown syntax examples in the packaged skill instructions.
 NON_FILE_EXAMPLES = {"tools/list_changed", "url"}
-OWNER_DOC = ROOT / "harness/gh-token.md"
-
-
-
-def docs_issues(path):
-    # Commands in a fenced block belong to its introductory paragraph. A blank
-    # line before the fence is conventional Markdown and does not split the step.
-    content = path.read_text()
-    # This tagged core guide names its owner-token skill once for all recipes.
-    owner_guide = path.absolute() == OWNER_DOC and "/dev-run-with-owner-token" in content
-    paragraph = []
-    fenced = False
-
-    def problems(lines):
-        if lines and not DEV_COMMAND.search("\n".join(line for _, line in lines)):
-            for number, line in lines:
-                match = PA_STEP.search(line)
-                if match and not (owner_guide and match[0].startswith("gh-token.sh owner")):
-                    yield number, f"operator step '{match[0]}' needs its /dev- command"
-
-    for number, line in enumerate(content.splitlines(), 1):
-        if line.lstrip().startswith(("\x60\x60\x60", "~~~")):
-            fenced = not fenced
-            paragraph.append((number, line))
-        elif not fenced and not line.strip():
-            if paragraph and paragraph[-1][1]:
-                paragraph.append((number, ""))
-        elif not fenced and paragraph and (
-            not paragraph[-1][1] or LIST_ITEM.match(line)
-            or (line.startswith("|") and paragraph[-1][1].startswith("|"))
-        ):
-            # A stand-alone example may be named by the very next paragraph.
-            standalone_example = paragraph[0][1].lstrip().startswith(("\x60\x60\x60", "~~~"))
-            if standalone_example and line and line[0].isalpha():
-                paragraph.append((number, line))
-                continue
-            yield from problems(paragraph)
-            paragraph = [(number, line)]
-        else:
-            paragraph.append((number, line))
-    yield from problems(paragraph)
 
 
 def instruction_files(root):
@@ -152,20 +105,13 @@ def path_issues(path, root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("check-docs", "check-paths"))
+    parser.add_argument("mode", choices=("check-paths",))
     parser.add_argument("paths", nargs="*", type=Path)
     args = parser.parse_args()
-    if args.mode == "check-docs":
-        sources = [path for arg in args.paths
-                   for path in (sorted(arg.rglob("*.md")) if arg.is_dir() else [arg])]
-        check = docs_issues
-    else:
-        sources = [path.absolute() for path in args.paths] or instruction_files(ROOT)
-        check = lambda path: path_issues(path, ROOT)
-
+    sources = [path.absolute() for path in args.paths] or instruction_files(ROOT)
     failed = False
     for path in sources:
-        for line, message in check(path):
+        for line, message in path_issues(path, ROOT):
             print(f"{path.absolute().relative_to(ROOT)}:{line}: {message}")
             failed = True
     if not failed:

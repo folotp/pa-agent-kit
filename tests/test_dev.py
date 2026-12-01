@@ -8,6 +8,7 @@ pinned tools: `./dev setup` first. Fixtures are disposable directories; nothing 
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -50,11 +51,12 @@ class FixtureRepo:
     """A copy of the dispatcher with its own harness.toml, in a trusted temporary directory."""
 
     def __init__(self, test, harness_toml):
-        self.dir = Path(tempfile.mkdtemp(prefix="dev-test."))
+        self.dir = Path(tempfile.mkdtemp(prefix="dev-test.")).resolve()
         test.addCleanup(shutil.rmtree, self.dir, True)
         (self.dir / "harness").mkdir()
+        shutil.copytree(ROOT / "harness" / "lib", self.dir / "harness" / "lib")
         shutil.copy2(ROOT / "dev", self.dir / "dev")
-        for name in ("dev", "conf.awk", "gate", "check-pins", "check-dependabot", "check-bindings", "skill-links"):
+        for name in ("dev", "conf.awk", "gate", "check-pins", "check-dependabot", "check-bindings", "skill-links", "commands", "git-prune-abandoned.sh"):
             shutil.copy2(ROOT / "harness" / name, self.dir / "harness" / name)
         shutil.copytree(ROOT / "harness" / "githooks", self.dir / "harness" / "githooks")
         # The guard bindings, so that the binding check (24g F5) passes as in the workshop.
@@ -66,6 +68,7 @@ class FixtureRepo:
             shutil.copy2(ROOT / name, self.dir / name)
         (self.dir / "harness.toml").write_text(harness_toml)
         self.env = clean_env(MISE_TRUSTED_CONFIG_PATHS=str(self.dir))
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.dir)], check=True, env=self.env)
 
 
 class DispatcherTest(unittest.TestCase):
@@ -92,6 +95,38 @@ class DispatcherTest(unittest.TestCase):
         result = run_dev(ROOT, "x", "python3", "-c", "import sys; print(sys.version_info[:2])")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), "(3, 13)")
+
+    def test_commands_alias_works_without_project_configuration(self):
+        fixture = FixtureRepo(self, 'profile = "plugin"\ntools = ["python3"]\n')
+        (fixture.dir / "harness.toml").unlink()
+        (fixture.dir / "AGENTS.md").write_text("Run /dev-update-local-repo.\n")
+        result = run_dev(fixture.dir, "commands", env=fixture.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Repository agent workflows", result.stdout)
+        result = run_dev(fixture.dir, "commands", "check-docs", "AGENTS.md", env=fixture.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("check-docs: OK (1 files)", result.stdout)
+
+    def test_workshop_shim_runs_with_bash_and_no_path_prefix(self):
+        result = subprocess.run(["bash", "dev", "x", "printf", "%s", "workshop"], cwd=ROOT, env=clean_env(),
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "workshop")
+
+    @unittest.skipUnless(any(os.access(p, os.X_OK) for p in MISE_LOCATIONS), "mise not in a fixed location")
+    def test_only_opted_in_verbs_ignore_a_mise_earlier_on_path(self):
+        fixture = FixtureRepo(self, 'profile = "plugin"\ntools = ["python3"]\nfixed_mise_verbs = ["plan"]\n'
+                              '[verbs]\nplan = "echo fixed"\nordinary = "echo ordinary"\n')
+        fake = fixture.dir / "mise"
+        fake.write_text("#!/bin/sh\necho fake mise invoked >&2\nexit 85\n")
+        fake.chmod(0o755)
+        env = {**fixture.env, "PATH": f"{fixture.dir}{os.pathsep}{fixture.env['PATH']}"}
+        protected = run_dev(fixture.dir, "plan", env=env)
+        self.assertEqual(protected.returncode, 0, protected.stderr)
+        self.assertEqual(protected.stdout.strip(), "fixed")
+        ordinary = run_dev(fixture.dir, "ordinary", env=env)
+        self.assertEqual(ordinary.returncode, 85, ordinary.stderr)
+        self.assertIn("fake mise invoked", ordinary.stderr)
 
     def test_preset_marker_does_not_bypass_verification(self):
         env = clean_env(DEV_UNDER_MISE="1")
@@ -130,6 +165,34 @@ class DispatcherTest(unittest.TestCase):
         result = run_dev(fixture.dir, "ci", env=fixture.env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("ci: OK", result.stdout)
+        self.assertEqual(result.stdout.count("check-docs: OK"), 1)
+        self.assertEqual(result.stdout.count("done: list --check passed"), 1)
+
+    def test_ci_rejects_a_missing_operator_handoff_before_repo_checks(self):
+        fixture = FixtureRepo(
+            self,
+            'profile = "plugin"\ntools = ["python3"]\n[checks]\nfirst = "true"\n',
+        )
+        (fixture.dir / "AGENTS.md").write_text("Run \x60git pull\x60.\n")
+        result = run_dev(fixture.dir, "ci", env=fixture.env)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("AGENTS.md:1: operator step", result.stdout)
+        self.assertIn("core operator documentation check failed", result.stderr)
+        self.assertNotIn("== first", result.stdout)
+
+    def test_ci_checks_configured_operator_doc_directories(self):
+        fixture = FixtureRepo(
+            self,
+            'profile = "plugin"\ntools = ["python3"]\noperator_docs = ["docs/runbooks"]\n'
+            '[checks]\nfirst = "true"\n',
+        )
+        docs = fixture.dir / "docs/runbooks"
+        docs.mkdir(parents=True)
+        (docs / "recovery.md").write_text("Run \x60git pull\x60.\n")
+        result = run_dev(fixture.dir, "ci", env=fixture.env)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("docs/runbooks/recovery.md:1: operator step", result.stdout)
+        self.assertNotIn("== first", result.stdout)
 
     def test_unsupported_harness_toml_is_refused(self):
         cases = {
@@ -143,6 +206,7 @@ class DispatcherTest(unittest.TestCase):
             "blank array item, or whitespace in one: tools": 'profile = "plugin"\ntools = ["python3", ""]\n',
             "or whitespace in one: tools": 'profile = "plugin"\ntools = ["python3", "a b"]\n',
             "key given twice: a": 'profile = "plugin"\ntools = ["python3"]\n[checks]\na = "true"\na = "false"\n',
+            "fixed_mise_verbs names an undeclared verb: typo": 'profile = "plugin"\ntools = ["python3"]\nfixed_mise_verbs = ["typo"]\n',
         }
         for message, text in cases.items():
             with self.subTest(message):
@@ -165,7 +229,7 @@ class DispatcherTest(unittest.TestCase):
     def test_unknown_verb_prints_usage(self):
         result = run_dev(ROOT, "frobnicate")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("usage: ./dev setup | check | ci | update-local-repo | gate [<sha>] | apply|deploy", result.stderr)
+        self.assertIn("usage: ./dev setup | check | ci | commands [args…] | update-local-repo", result.stderr)
 
     @unittest.skipIf(
         any(os.access(p, os.X_OK) for p in MISE_LOCATIONS),
@@ -308,7 +372,7 @@ class OutputRuleTest(unittest.TestCase):
         fixture = FixtureRepo(self, self.TOML)
         cases = (
             (("frobnicate",), fixture.env, "/dev-help"),
-            (("check",), clean_env(hooks=None, MISE_TRUSTED_CONFIG_PATHS=str(fixture.dir)), "./dev setup, in PA's own terminal"),
+            (("check",), clean_env(hooks=None, MISE_TRUSTED_CONFIG_PATHS=str(fixture.dir)), f'cd "{fixture.dir}" && ./dev setup'),
         )
         for args, env, expected in cases:
             with self.subTest(args):
@@ -349,10 +413,24 @@ class HooksTest(unittest.TestCase):
         self.git(self.dir, "clone", "-q", "--bare", str(source.dir), str(self.dir / "origin.git"))
         self.git(self.dir, "clone", "-q", str(self.dir / "origin.git"), str(self.clone))
 
+    def test_terminal_step_from_arbitrary_linked_worktree_returns_to_primary(self):
+        primary = self.dir / 'primary "$repo"'
+        self.clone.rename(primary)
+        linked = self.dir / "another checkout"
+        self.git(primary, "worktree", "add", "--detach", str(linked))
+        script = 'source "$1/harness/lib/ending.sh"; terminal_step "$1" "pwd -P"'
+        for checkout in (primary, linked):
+            with self.subTest(checkout=checkout):
+                command = subprocess.check_output(["bash", "-c", script, "bash", str(checkout)],
+                                                  env=self.env, text=True)
+                location = subprocess.check_output(["bash", "-c", command], cwd=linked,
+                                                   env=self.env, text=True)
+                self.assertEqual(location.rstrip("\n"), str(primary.resolve()))
+
     def test_fresh_clone_check_names_setup(self):
         result = run_dev(self.clone, "check", env=self.env)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("git hooks are not the core's (core.hooksPath is 'unset', not 'harness/githooks'): run ./dev setup", result.stderr)
+        self.assertIn("git hooks are not the core's (core.hooksPath is 'unset', not 'harness/githooks'): run setup in your own terminal", result.stderr)
 
     def test_setup_installs_the_hooks_and_they_run(self):
         result = run_dev(self.clone, "setup", env=self.env)
@@ -431,7 +509,7 @@ class UpdateLocalRepoTest(unittest.TestCase):
     def update(self, **extra):
         return run_dev(self.clone, "update-local-repo", env={**self.env, **extra})
 
-    def test_update_preserves_ignored_marker_and_reports_incomplete_prune(self):
+    def update_prune_fixture(self):
         # Local bare origin stands in for GitHub even though prune sees a GitHub URL.
         url = "https://github.com/example/fixture.git"
         self.git(self.clone, "remote", "set-url", "origin", url)
@@ -453,15 +531,31 @@ class UpdateLocalRepoTest(unittest.TestCase):
         self.git(self.dir / "origin.git", "fetch", str(self.clone), "main:main")
         wt = self.dir / "feature"
         self.git(self.clone, "worktree", "add", "-qb", "feature", str(wt))
-        (self.clone / ".git/info/exclude").write_text("local-note.txt\n")
+        (self.clone / ".git/info/exclude").write_text("local-note.txt\n.DS_Store\n.venv/\n")
+        params = {"PATH": str(bin_dir) + ":" + self.env["PATH"], "GH_TOKEN": "fixture",
+                  "MERGED_TIP": self.git(self.clone, "rev-parse", "feature").stdout.strip()}
+        return wt, params
+
+    def test_update_preserves_ignored_marker_and_reports_incomplete_prune(self):
+        wt, params = self.update_prune_fixture()
         marker = wt / "local-note.txt"
         marker.write_text("kept\n")
-        result = self.update(PATH=str(bin_dir) + ":" + self.env["PATH"], GH_TOKEN="fixture",
-                             MERGED_TIP=self.git(self.clone, "rev-parse", "feature").stdout.strip())
+        result = self.update(**params)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("setup passed; cleanup incomplete", result.stdout)
         self.assertEqual(marker.read_text(), "kept\n")
         self.assertEqual(self.git(self.clone, "rev-parse", "--verify", "feature").returncode, 0)
+
+    def test_update_prunes_merged_worktree_with_verified_artifacts(self):
+        wt, params = self.update_prune_fixture()
+        (wt / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(wt / ".venv")],
+                       check=True, capture_output=True, timeout=45)
+        result = self.update(**params)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("setup passed; branches: pruned 1: feature", result.stdout)
+        self.assertFalse(wt.exists())
+        self.assertNotEqual(self.git(self.clone, "rev-parse", "--verify", "feature", check=False).returncode, 0)
 
     def test_fast_forward_setup_and_idempotence(self):
         self.upstream_commit()

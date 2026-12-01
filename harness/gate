@@ -25,28 +25,41 @@ fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 
+# shellcheck disable=SC1091 # Installed beside the script in both core layouts.
+source "$here/lib/ending.sh"
+# shellcheck disable=SC1091 # Installed beside the script in both core layouts.
+source "$here/lib/mise.sh"
+case "${HARNESS_BOT:-}" in
+  claude|codex|antigravity) handoff_bot=$HARNESS_BOT ;;
+  *) handoff_bot="<bot>" ;;
+esac
+
+release_step() {
+  terminal_step "$root" "${here##*/}/gh-token.sh $handoff_bot --read-only -- ./dev $conf_verb${release_args:-}"
+}
+
 # Every refusal ends with what happened, what is left for PA and the one next step (24i's output
 # rule: `done:`, `left for PA:`, `next:`). The default next step is the read-only check once the
 # line above is fixed; a refusal with a more exact step sets `next_step` (and `left_for_pa`) first.
 # Only the messages changed in session 24h (row I3), never what is refused.
 next_step="fix what the line above names, then /dev-check-release-readiness (./dev gate, read-only)"
 left_for_pa="nothing, unless the line above names a step of PA's (a merge, a baseline, a lock)"
-ending() {
+refusal_ending() {
   # A refusal that asks for PA's baseline (BASELINE_HINT below) names that step.
   if [ -n "${BASELINE_HINT:-}" ] && [[ "$1" == *"$BASELINE_HINT"* ]]; then
-    next_step="./dev gate --baseline <sha>, in PA's own terminal, then /dev-check-release-readiness"
+    next_step="$(terminal_step "$root" "./dev gate --baseline <sha>"), in PA's own terminal, then /dev-check-release-readiness"
     left_for_pa="record the last commit released to the target (./dev gate --baseline <sha>)"
   fi
   printf 'done: refused; nothing was released or recorded\nleft for PA: %s\nnext: %s\n' "$left_for_pa" "$next_step" >&2
 }
 die() {
   echo "dev: $*" >&2
-  ending "$*"
+  refusal_ending "$*"
   exit 1
 }
 refuse() {
   echo "dev: refused: $*" >&2
-  ending "$*"
+  refusal_ending "$*"
   exit 1
 }
 
@@ -56,7 +69,9 @@ NOTHING_RELEASED=3
 
 # The process environment retained for local verification. Authentication is held privately.
 keep_base='HOME USER LOGNAME TMPDIR TERM LANG LC_ALL LC_CTYPE MISE_STATE_DIR'
-keep_proxy='HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy'
+# GIT_HTTP_PROXY_AUTHMETHOD: the one proxy setting gh-token.sh carries over from the caller's
+# discarded Git configuration (a keyword, see export_git_auth).
+keep_proxy='HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy GIT_HTTP_PROXY_AUTHMETHOD'
 
 # --- Settings: the [gate] table of harness.toml, through conf.awk ---------------------------
 
@@ -137,11 +152,7 @@ check_release_file() {
 
 mise_bin=""
 find_fixed_mise() {
-  local c
-  for c in /opt/homebrew/bin/mise /usr/local/bin/mise "$HOME/.local/bin/mise"; do
-    [ -x "$c" ] && mise_bin="$c" && return 0
-  done
-  die "mise not found in its fixed install locations"
+  mise_bin=$(fixed_mise_path) || die "mise not found in its fixed install locations"
 }
 
 # Canonical comparison of the wrapper’s environment. Values stay inside the process pipeline.
@@ -166,13 +177,15 @@ git_auth_entries() {
   )
 }
 
-# Validate every supplied Git configuration entry before Git reads the checkout.
+# Validate every supplied Git configuration entry before Git reads the checkout. gh-token.sh
+# discards the caller's Git settings (a sandbox's safe.directory entries and proxy helper
+# included) before it sets its own, so the comparison is exact in every mode (review C1).
 assert_git_auth() {
-  local current expected
+  local verb="$1" current expected
   expected="$(git_auth_entries)" || die "cannot read the git entries of $here/gh-token.sh"
   current="$(git_config_env)"
-  [ "$current" = "$expected" ] ||
-    refuse "the GIT_CONFIG_* entries are not exactly the ones gh-token.sh sets: run it as $(basename "$here")/gh-token.sh <bot> --read-only -- ./dev $conf_verb"
+  [ "$current" != "$expected" ] || return 0
+  refuse "the GIT_CONFIG_* entries are not exactly the ones gh-token.sh sets for ./dev $verb; run it under ${here##*/}/gh-token.sh <bot> --read-only, which discards the caller's Git settings"
 }
 
 # Inspect configuration only after removing GitHub authority. This probe itself evaluates
@@ -199,6 +212,7 @@ EOF
 # 1. Clean tree, and no ignored file that mise or the release would still load.
 gate_clean_tree() {
   local listing flagged st f g
+  local -a scan_status
   # assume-unchanged / skip-worktree entries hide local edits from git status. git's own failure
   # is a refusal, not an empty list (Codex C11).
   listing="$(git ls-files -v)" || refuse "git ls-files -v failed"
@@ -211,13 +225,20 @@ gate_clean_tree() {
   git ls-files --others --ignored --exclude-standard -z | (
     while IFS= read -r -d '' f; do
       # mise reads local, environment and legacy files that could override the pinned tools.
-      case "$f" in mise* | .mise* | .tool-versions | .config/*) refuse "ignored file that mise would load: $f" ;; esac
+      if [ "${f##*/}" != .DS_Store ] || [ ! -f "$f" ] || [ -L "$f" ]; then
+        case "$f" in mise* | .mise* | .tool-versions | .config/*) refuse "ignored file that mise would load: $f" ;; esac
+      fi
       for g in $conf_loaded; do
         # shellcheck disable=SC2254 # $g is a pattern on purpose
         case "$f" in $g) refuse "ignored file that the release would load: $f" ;; esac
       done
     done
-  ) || refuse "ignored file check or git ls-files failed"
+  ) || {
+    scan_status=("${PIPESTATUS[@]}")
+    # The reader already printed the refusal. Report only an independent listing failure.
+    [ "${scan_status[1]}" -eq 0 ] || exit "${scan_status[1]}"
+    refuse "ignored file check or git ls-files failed"
+  }
   set +f
   echo "gate: tree clean"
 }
@@ -287,7 +308,7 @@ remote_main() (
 
 # 2. HEAD is the tip of origin/main, and origin/main is main on GitHub.
 gate_tip() {
-  local sha tip api_tip origin remote
+  local sha="$1" tip api_tip origin remote
   origin=$(git remote get-url origin) || refuse "cannot read origin"
   case "$origin" in
     "https://github.com/$conf_repo"|"https://github.com/$conf_repo.git"|"git@github.com:$conf_repo.git"|"git@github.com:$conf_repo")
@@ -295,7 +316,6 @@ gate_tip() {
     /*) remote=$(with_deadline git ls-remote --exit-code "$origin" refs/heads/main) || refuse "cannot fetch origin main" ;;
     *) refuse "origin does not name $conf_repo on GitHub" ;;
   esac
-  sha="$(git rev-parse HEAD)" || refuse "no HEAD"
   tip=${remote%%$'\t'*}
   [ "$sha" = "$tip" ] || refuse "HEAD ${sha:0:12} is not the tip of origin/main (${tip:0:12})"
   api_tip="$(gh_read "repos/$conf_repo/commits/main" .sha)" || refuse "cannot read main of $conf_repo from GitHub"
@@ -347,8 +367,8 @@ gate_merged_by() {
 gate_sha=""
 gate_all() {
   gate_clean_tree
-  gate_tip
   gate_sha="$(git rev-parse HEAD)" || refuse "no HEAD"
+  gate_tip "$gate_sha"
   gate_ci "$gate_sha"
   gate_merged_by "$gate_sha"
 }
@@ -361,7 +381,7 @@ gate_all() {
 # `./dev gate --baseline <sha>` on the terminal sets it again ('Baseline' in docs/harness-core.md).
 
 record_dir="" last_released=""
-BASELINE_HINT="if you know the last commit released to the target, record it in your terminal with ./dev gate --baseline <sha>"
+BASELINE_HINT="if you know the last commit released to the target, record it using the baseline command below"
 
 set_record_dir() {
   record_dir="$(cd "$(git rev-parse --git-common-dir)" && pwd)/dev-$conf_verb" || die "no git directory"
@@ -440,14 +460,22 @@ gate_since_last() {
 # PA confirms on the terminal only (/dev/tty), never on stdin. A convenience, not a boundary: a
 # pseudo-terminal satisfies it. The boundary is the Keychain prompt of the release command.
 need_tty() {
-  { : <>/dev/tty; } 2>/dev/null || refuse "no terminal to confirm on: run ./dev $conf_verb in your own terminal"
+  { : <>/dev/tty; } 2>/dev/null || refuse "no terminal to confirm on: $1"
+}
+
+nothing_released() {
+  ending "nothing released; run it again when ready" "nothing" "$(release_step)"
 }
 
 confirm() {
   local answer=""
   printf '%s' "$1" >/dev/tty
   IFS= read -r answer </dev/tty || true
-  [ "$answer" = "yes" ] || die "stopped: not confirmed"
+  if [ "$answer" != yes ]; then
+    if [ "${2:-}" = baseline ]; then die "stopped: baseline not confirmed"; fi
+    nothing_released
+    exit "$NOTHING_RELEASED"
+  fi
 }
 
 # Paths that decide what the gate and the release do, guarded whatever harness.toml says (finding
@@ -505,7 +533,7 @@ gate_guarded_diff() {
     echo "gate: guarded files and gate settings unchanged since the last release (${last_released:0:12})"
     return 0
   fi
-  need_tty
+  need_tty "$(release_step)"
   if [ "$old_settings" != ok ]; then
     echo "== The last release's harness.toml has no readable [gate] table ($old_settings): every gate setting is new."
   elif [ -n "$changed" ]; then
@@ -526,22 +554,35 @@ gate_guarded_diff() {
 # gate's GitHub reads only: nothing of the repository runs with it.
 drop_github_auth() {
   local v
-  unset GH_TOKEN GIT_CONFIG_COUNT
+  unset GH_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
   for v in $(compgen -e); do case "$v" in GIT_CONFIG_KEY_* | GIT_CONFIG_VALUE_*) unset "$v" ;; esac; done
+}
+
+record_error() { # sha result reason
+  local sha="$1" result="$2" reason="$3"
+  if [ "$result" = ok ]; then
+    printf 'dev: %s\n' "$reason" >&2
+    ending "released ${sha:0:12}; local release record update failed" \
+      "verify the commit running on the target before recovering the baseline" \
+      "after verifying the target, $(terminal_step "$root" "./dev gate --baseline $sha") in PA's terminal" >&2
+    exit 1
+  fi
+  die "$reason"
 }
 
 # Appends to `log`; with result ok (a release) or baseline (PA's recovery), replaces `last`, but
 # only if it still holds what this run read at its start (written whole, then renamed).
 record() { # sha result
   local now
-  mkdir -p "$record_dir"
-  printf '%s %s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$1" "$2" >>"$record_dir/log"
+  mkdir -p "$record_dir" || record_error "$1" "$2" "cannot create release record directory $record_dir"
+  printf '%s %s %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$1" "$2" >>"$record_dir/log" ||
+    record_error "$1" "$2" "cannot write $record_dir/log"
   case "$2" in ok | baseline) ;; *) return 0 ;; esac
   now="$(head -1 "$record_dir/last" 2>/dev/null || true)"
   [ "$now" = "$last_released" ] ||
-    die "$record_dir/last changed during this run (${now:0:12}); ${1:0:12} was not recorded: check the target, then $BASELINE_HINT"
+    record_error "$1" "$2" "$record_dir/last changed during this run (${now:0:12}); ${1:0:12} was not recorded: check the target, then $BASELINE_HINT"
   { printf '%s\n' "$1" >"$record_dir/last.new" && mv -f "$record_dir/last.new" "$record_dir/last"; } ||
-    die "cannot write $record_dir/last; ${1:0:12} was not recorded"
+    record_error "$1" "$2" "cannot write $record_dir/last; ${1:0:12} was not recorded"
 }
 
 # Runs the repository's release command with the commit and the verb's arguments. It gets
@@ -564,7 +605,7 @@ run_release() {
       ;;
     "$NOTHING_RELEASED")
       echo "dev: ${sha:0:12} passed; nothing was released or recorded"
-      printf 'done: %s passed the gate; nothing was released (a dry run)\nleft for PA: the real release, if that was the intent\nnext: ./dev %s, in PA'"'"'s own terminal\n' "${sha:0:12}" "$conf_verb"
+      nothing_released
       ;;
     *)
       record "$sha" "failed-exit-$rc"
@@ -581,6 +622,8 @@ run_release() {
 release_verified() {
   [ "$1" = "$conf_verb" ] || die "this repository releases with ./dev $conf_verb, not ./dev $1"
   shift
+  local release_args=""
+  if [ "$#" -gt 0 ]; then printf -v release_args ' %q' "$@"; fi
   need_gh_token
   take_lock
   gate_all
@@ -610,7 +653,7 @@ check_main() {
     return
   fi
   echo "gate: OK"
-  printf 'done: the gate passes on %s (read-only; nothing was released)\nleft for PA: the release, in PA'"'"'s own terminal\nnext: ./dev %s\n' "$(git rev-parse --short=12 "${sha:-HEAD}")" "$conf_verb"
+  ending "the gate passes on ${gate_sha:0:12} (read-only; nothing was released)" "the release, in PA's own terminal" "$(release_step)"
 }
 
 # PA's recovery of a missing or unusable baseline (`./dev gate --baseline <sha>`): the commit must
@@ -621,7 +664,7 @@ set_baseline() {
   sha="$(git rev-parse --verify --quiet "$1^{commit}")" || die "unknown commit: $1 (fetch it first)"
   git merge-base --is-ancestor "$sha" refs/remotes/origin/main 2>/dev/null ||
     refuse "${sha:0:12} is not on origin/main: only a commit of main can have been released"
-  need_tty
+  need_tty "$(terminal_step "$root" "./dev gate --baseline $sha")"
   take_lock
   # The record is read as it is, unvalidated: this is the way out of a malformed one (Codex
   # review of #102). record() then replaces it only if it is still these exact bytes.
@@ -638,17 +681,19 @@ set_baseline() {
   echo "   new:  $sha"
   git --no-pager log -1 --format='   %h %ad %s' --date=short "$sha"
   echo "   Every later release must descend from it, and each change to main after it must be a PR merged by $conf_merger."
-  confirm "Record it as the last commit released to the target (type yes): "
+  confirm "Record it as the last commit released to the target (type yes): " baseline
   record "$sha" baseline
   echo "gate: baseline recorded: ${sha:0:12}"
   printf 'done: baseline recorded: %s\nleft for PA: nothing\nnext: /dev-check-release-readiness\n' "${sha:0:12}"
 }
 
 main() {
+  local auth_verb=gate
   cd "$root"
   case "${1:-}" in release|check|tree) ;; *) die "usage: ./dev gate [<sha>] | ./dev apply|deploy" ;; esac
-  if [ -n "${GH_TOKEN:-}" ] || [ -n "$(compgen -e GIT_CONFIG_)" ]; then assert_git_auth; fi
   load_conf
+  if [ "$1" = release ]; then auth_verb=$conf_verb; fi
+  if [ -n "${GH_TOKEN:-}" ] || [ -n "$(compgen -e GIT_CONFIG_)" ]; then assert_git_auth "$auth_verb"; fi
   prepare_entry
   check_release_file
   case "${1:-}" in

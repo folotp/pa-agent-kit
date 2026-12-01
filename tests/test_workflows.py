@@ -6,6 +6,7 @@ checks the syntax; these check the repository's own contracts. The aggregate's
 pass rule is also run, with jq, on the results GitHub would hand it.
 """
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -151,8 +152,10 @@ class MiseBumpTemplateTest(unittest.TestCase):
 
     def setUp(self):
         self.text = self.TEMPLATE.read_text()
-        self.job = jobs(self.text)["bump"]
-        self.steps = self.job.split("      - name: ")
+        self.prepare = jobs(self.text)["prepare"]
+        self.publish = jobs(self.text)["publish"]
+        self.steps = self.prepare.split("      - name: ")
+        self.publish_steps = self.publish.split("      - name: ")
 
     def test_the_workshop_runs_the_template_unchanged(self):
         self.assertEqual((WORKFLOWS / "mise-bump.yml").read_text(), self.text)
@@ -173,7 +176,7 @@ class MiseBumpTemplateTest(unittest.TestCase):
 
     def test_the_minimum_mise_version_has_the_flags_the_job_uses(self):
         # `--vulnerable` and `mise audit` arrived in 2026.11.12; 2026.11.9 has neither.
-        pinned = re.search(r"MISE_VERSION: v(\S+)", self.job).group(1)
+        pinned = re.search(r"MISE_VERSION: v(\S+)", self.prepare).group(1)
         minimum = re.search(r'^min_version = "([^"]+)"', (self.ROOT / "mise.toml").read_text(), re.M).group(1)
         as_tuple = lambda v: tuple(int(p) for p in v.split("."))
         self.assertGreaterEqual(as_tuple(minimum), (2026, 11, 12))
@@ -181,10 +184,15 @@ class MiseBumpTemplateTest(unittest.TestCase):
 
     def test_no_permission_at_the_top_and_write_only_on_the_one_job(self):
         self.assertIn("\npermissions: {}\n", self.text)
-        self.assertEqual(list(jobs(self.text)), ["bump"])
+        self.assertEqual(list(jobs(self.text)), ["prepare", "publish"])
+        self.assertIn("    permissions:\n      contents: read\n", self.prepare)
+        self.assertNotIn(": write", self.prepare)
         self.assertEqual(len(re.findall(r"contents: write", self.text)), 1)
-        self.assertIn("    permissions:\n      contents: write", self.job)
-        self.assertRegex(self.job, r"\n    timeout-minutes: \d+\n")
+        self.assertIn("    permissions:\n      contents: write\n", self.publish)
+        self.assertRegex(self.publish, r"\n    timeout-minutes: \d+\n")
+        self.assertIn("    needs: prepare", self.publish)
+        self.assertIn("outputs.changed == 'true'", self.publish)
+        self.assertEqual(self.text.count("ref: ${{ github.sha }}"), 2)
 
     def test_it_never_runs_on_pull_request_target_or_workflow_run(self):
         self.assertNotRegex(self.text, r"(?m)^\s+(pull_request_target|workflow_run):")
@@ -199,19 +207,58 @@ class MiseBumpTemplateTest(unittest.TestCase):
     def test_the_credential_is_never_kept_and_only_the_last_step_names_the_token(self):
         self.assertIn("persist-credentials: false", self.text)
         self.assertNotIn("persist-credentials: true", self.text)
-        self.assertEqual([s.split("\n", 1)[0] for s in self.steps if "github.token" in s], ["Open the bump PR"])
-        self.assertTrue(self.steps[-1].startswith("Open the bump PR"))
-        self.assertNotRegex(self.job, r"run:[^\n]*\$\{\{")
+        self.assertNotIn("github.token", self.prepare)
+        self.assertEqual([s.split("\n", 1)[0] for s in self.publish_steps if "github.token" in s],
+                         ["Open the bump PR"])
+        self.assertTrue(self.publish_steps[-1].startswith("Open the bump PR"))
+        self.assertNotRegex(self.publish, r"run:[^\n]*\$\{\{")
+        self.assertNotRegex(self.publish, r"(?m)^ *run: *(?:[.]/dev|mise |curl |bash scripts/)")
+        self.assertNotRegex(self.publish, r"(?m)^ +(?:[.]/dev|mise |curl |bash scripts/)")
+        self.assertIn("${{ runner.temp }}/mise-bump", self.publish)
 
-    def test_the_branch_may_carry_the_pins_and_nothing_else_and_is_checked_before_the_push(self):
-        last = self.steps[-1]
-        self.assertIn('changed="$(git diff --name-only "origin/$DEFAULT_BRANCH...HEAD")"', last)
-        self.assertIn(r"^(mise\.toml|mise\.lock|\.mise/locks/.+)$", last)
-        self.assertLess(last.index(r"\.mise/locks/.+"), last.index("push origin"))
-        self.assertLess(last.index("git commit"), last.index(r"\.mise/locks/.+"))
+    def test_publish_validation_accepts_pins_and_refuses_an_outside_rename(self):
+        validation = self.publish_steps[2].split("        run: |\n", 1)[1]
+        env = {
+            **os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_ATTR_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "Fixture",
+            "GIT_AUTHOR_EMAIL": "fixture@example.invalid", "GIT_COMMITTER_NAME": "Fixture",
+            "GIT_COMMITTER_EMAIL": "fixture@example.invalid",
+        }
+        for outside_rename in (False, True):
+            with self.subTest(outside_rename=outside_rename), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root / "prepare"
+                source.mkdir()
+
+                def git(cwd, *args):
+                    return subprocess.check_output(["git", *args], cwd=cwd, env=env)
+
+                git(source, "init", "-q")
+                for name in ("mise.toml", "mise.lock", "other.txt"):
+                    (source / name).write_text(f"fixture {name}\n")
+                git(source, "add", "-A")
+                git(source, "commit", "-qm", "base")
+                target = root / "publish"
+                git(root, "clone", "-q", str(source), str(target))
+                (source / "mise.lock").write_text("updated fixture lock\n")
+                if outside_rename:
+                    locks = source / ".mise/locks"
+                    locks.mkdir(parents=True)
+                    (source / "other.txt").rename(locks / "copied.txt")
+                git(source, "add", "-A")
+                artifact = root / "mise-bump"
+                artifact.mkdir()
+                (artifact / "pins.patch").write_bytes(git(source, "diff", "--cached", "--binary", "HEAD"))
+                result = subprocess.run(["bash", "-c", validation], cwd=target,
+                                        env={**env, "RUNNER_TEMP": str(root)}, capture_output=True, text=True)
+                self.assertEqual(result.returncode, int(outside_rename), result.stderr)
+                if outside_rename:
+                    self.assertIn("unexpected pin diff path: other.txt", result.stdout)
+                else:
+                    self.assertEqual((target / "mise.lock").read_text(), "updated fixture lock\n")
 
     def test_one_open_pr_per_kind_and_the_prefixes(self):
-        last = self.steps[-1]
+        last = self.publish_steps[-1]
         self.assertIn('prefix="mise-bump"', last)
         self.assertIn('prefix="mise-security"', last)
         self.assertLess(last.index("gh pr list --state open"), last.index("git switch -c"))
@@ -220,7 +267,7 @@ class MiseBumpTemplateTest(unittest.TestCase):
         names = [s.split("\n", 1)[0] for s in self.steps[1:]]
         self.assertLess(names.index("Install pinned tools"), names.index("Upgrade the pins"))
         self.assertLess(names.index("Upgrade the pins"), names.index("Install from the new lock"))
-        self.assertLess(names.index("Install from the new lock"), names.index("Open the bump PR"))
+        self.assertLess(names.index("Install from the new lock"), names.index("Package the verified pin diff"))
         self.assertIn("run: ./dev setup", self.steps[names.index("Install from the new lock") + 1])
 
     def test_the_upgrade_uses_what_the_probe_of_mise_found(self):
@@ -248,22 +295,20 @@ class MiseBumpTemplateTest(unittest.TestCase):
     def test_the_pr_body_does_not_claim_a_full_ci_run(self):
         # `./dev setup` ends with `./dev check`, not `./dev ci`; the PR's own required check runs
         # `./dev ci` with the new tools (Codex review of PR 107).
-        last = self.steps[-1]
+        last = self.publish_steps[-1]
         self.assertIn(r"\`./dev ci\` has not run on the new tools yet", last)
         self.assertNotIn("checks passed", last)
         self.assertNotIn("./dev ci", [s for s in self.steps if s.startswith("Install from the new lock")][0].split("run:")[1])
 
     def test_the_pr_body_ends_with_the_handoff_of_agents_md(self):
-        # The shared block of AGENTS.md: what happened, what is left for PA, one exact next step,
-        # and a step with no /dev- command is reported as a candidate (Codex review, network-config PR 34).
-        last = self.steps[-1]
+        # The publishing job names the human's follow-up and a command that finds the PR.
+        last = self.publish_steps[-1]
         body = last[last.index("Done by the job:"):last.index('} > "$RUNNER_TEMP/body.md"')]
         self.assertLess(body.index("Done by the job:"), body.index("Left for PA:"))
         self.assertLess(body.index("Left for PA:"), body.index("Next step:"))
-        self.assertIn("a candidate for one", body)
+        self.assertIn("/dev-run-with-owner-token", body)
         self.assertEqual(body.count("Next step:"), 1)
-        # The merge has no /dev- command either: the final instruction carries the qualification.
-        self.assertRegex(body[body.index("Next step:"):], r"merge this PR[^\n]*a candidate for one")
+        self.assertIn("/dev-status", body[body.index("Next step:"):])
 
     def test_nothing_is_downloaded_into_the_checkout(self):
         # The job stages the whole tree (`git add -A`) and then allows three paths: a binary left
@@ -278,7 +323,7 @@ class MiseBumpTemplateTest(unittest.TestCase):
         self.assertIn("api.github.com/repos/jdx/mise/releases", check)
         self.assertIn("7 days ago", check)
         self.assertNotIn("github.token", check)
-        self.assertNotRegex(self.job, r"(?m)^\s+(sed -i|git add [^\n]*\.github)")
+        self.assertNotRegex(self.text, r"(?m)^\s+(sed -i|git add [^\n]*\.github)")
 
     def test_its_actions_pass_the_pin_check(self):
         with tempfile.TemporaryDirectory() as root:

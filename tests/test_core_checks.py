@@ -5,6 +5,7 @@ repository root. The pin check (D1) is tested in tests/test_workflows.py (`Pinne
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -72,6 +73,13 @@ class DependabotCheckTest(unittest.TestCase):
             return [l for l in path.read_text().splitlines() if l.strip() and not l.lstrip().startswith("#")]
         # One home for the defaults: the template is the workshop's own file plus comments.
         self.assertEqual(settings(HARNESS / "templates" / "dependabot.yml"), settings(ROOT / ".github" / "dependabot.yml"))
+
+    def test_the_entry_can_be_read_without_a_writable_tmpdir(self):
+        root = self.repo((HARNESS / "templates" / "dependabot.yml").read_text())
+        result = subprocess.run([str(HARNESS / "check-dependabot")], cwd=root,
+                                env={**os.environ, "TMPDIR": "/dev/null/no-dir"},
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_no_workflows_passes(self):
         self.assertPasses(None, workflows=False)
@@ -180,6 +188,22 @@ class BindingCheckTest(unittest.TestCase):
             self.place(root, name)
         self.assertEqual(self.run_in(root), (0, []))
 
+    def test_legacy_guard_path_keys_are_reported(self):
+        # Review C4: the core guard denies every call while these keys remain.
+        root = self.consumer()
+        for name in self.FILES:
+            self.place(root, name)
+        self.place(root, ".agents/hooks/agent-guard.json",
+                   json.dumps({"protected": {"dirs": ["state"], "hint": "h", "names_allowed": ["a"]}}))
+        code, lines = self.run_in(root)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(lines), 1)
+        self.assertIn(".agents/hooks/agent-guard.json holds legacy path keys (dirs names_allowed)", lines[0])
+        self.place(root, ".agents/hooks/agent-guard.json", json.dumps({"protected": {"hint": "h"}, "scripts": []}))
+        self.assertEqual(self.run_in(root), (0, []))
+        self.place(root, ".agents/hooks/agent-guard.json", "not json")
+        self.assertIn("legacy path keys ((unreadable))", self.run_in(root)[1][0])
+
     def test_a_missing_file_names_the_binding_to_copy(self):
         root = self.consumer()
         for name in self.FILES[1:]:
@@ -197,12 +221,31 @@ class BindingCheckTest(unittest.TestCase):
         code, lines = self.run_in(root)
         self.assertEqual(code, 1)
         self.assertEqual(lines, [".claude/settings.json does not call the core guard: merge the PreToolUse entry of "
-                                 ".harness/bindings/.claude/settings.json into it (matcher 'Bash', command "
-                                 "'\"$CLAUDE_PROJECT_DIR/.harness/guard\" claude')"])
+                                 ".harness/bindings/.claude/settings.json into it "
+                                 "(matcher 'Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob', command "
+                                 "'\"$CLAUDE_PROJECT_DIR/.harness/guard\" claude', onFailure \"block\")"])
         # Merged next to the repository's own hook: passes.
-        own["hooks"]["PreToolUse"][0]["hooks"].append({"type": "command", "command": "\"$CLAUDE_PROJECT_DIR/.harness/guard\" claude"})
+        template = json.loads((HARNESS / "bindings" / ".claude/settings.json").read_text())
+        own["hooks"]["PreToolUse"].extend(template["hooks"]["PreToolUse"])
         self.place(root, ".claude/settings.json", json.dumps(own))
         self.assertEqual(self.run_in(root), (0, []))
+
+    def test_claude_binding_check_requires_blocking_failure_policy(self):
+        root = self.consumer()
+        for name in self.FILES:
+            self.place(root, name)
+        data = json.loads((root / ".claude/settings.json").read_text())
+        hook = data["hooks"]["PreToolUse"][0]["hooks"][0]
+        for policy in ("continue", None):
+            with self.subTest(policy=policy):
+                if policy is None:
+                    hook.pop("onFailure")
+                else:
+                    hook["onFailure"] = policy
+                self.place(root, ".claude/settings.json", json.dumps(data))
+                code, lines = self.run_in(root)
+                self.assertEqual(code, 1)
+                self.assertIn('onFailure "block"', lines[0])
 
     def test_the_guard_must_be_a_pre_tool_use_hook_with_the_bindings_matcher(self):
         root = self.consumer()

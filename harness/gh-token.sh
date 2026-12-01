@@ -16,9 +16,6 @@
 # the caller's, never revoked here: it expires within the hour.
 # Owner mode (owner -- CMD) exports PA's token to CMD and everything CMD
 # starts, for as long as they run; nothing here can narrow or revoke it.
-# The mode was called `pa` until session 24h (row C6 of 24g); `pa` is now
-# refused with one line naming `owner`, and the Keychain item moved from
-# github-pa-token to github-owner-token (PA re-creates it once).
 set -euo pipefail
 
 readonly API="https://api.github.com"
@@ -70,7 +67,7 @@ revoke_minted() {
   minted_token=""
 }
 
-b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+b64url() { /usr/bin/openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 
 # api METHOD PATH AUTH_SCHEME CREDENTIAL [JSON_BODY]
 # The Authorization header goes to curl on stdin, never on its command line.
@@ -115,7 +112,7 @@ app_jwt() {
   header=$(printf '{"alg":"RS256","typ":"JWT"}' | b64url)
   payload=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' $((now - 60)) $((now + 540)) "$client_id" | b64url)
   signature=$(printf '%s.%s' "$header" "$payload" \
-    | openssl dgst -sha256 -binary -sign <(printf '%s\n' "$pem") 2>/dev/null | b64url) \
+    | /usr/bin/openssl dgst -sha256 -binary -sign <(printf '%s\n' "$pem") 2>/dev/null | b64url) \
     || die "could not sign the JWT (is the stored key a valid PEM?)"
   [[ -n $signature ]] || die "could not sign the JWT (is the stored key a valid PEM?)"
   printf '%s.%s.%s' "$header" "$payload" "$signature"
@@ -124,7 +121,28 @@ app_jwt() {
 # Git and gh read the token from GH_TOKEN. The credential helper list is
 # reset first, so no stored credential (osxkeychain) is ever consulted, and
 # ssh remotes on github.com are rewritten to https for the same reason.
+# Every Git setting the caller passed through the environment is discarded first (review C1):
+# GIT_CONFIG_PARAMETERS and every GIT_CONFIG_* variable, at any index and past the count, so that
+# no helper or setting the caller chose (a sandbox's proxy credential helper included) runs with
+# the token, and the gate can compare the entries exactly. Only http.proxyAuthMethod survives, as
+# git's own GIT_HTTP_PROXY_AUTHMETHOD and only as one of git's fixed keywords: a sandbox proxy that
+# carries its credentials in https_proxy needs it (Claude Code: basic), and it runs nothing.
 export_git_auth() {
+  local var method=""
+  local -a caller=()
+  for var in $(compgen -e); do
+    case $var in GIT_CONFIG_*) caller+=("$var=${!var}") ;; esac
+  done
+  if [[ ${#caller[@]} -gt 0 ]]; then
+    method=$(env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "${caller[@]}" \
+      /usr/bin/git -C / config --no-includes --get http.proxyAuthMethod 2>/dev/null) || method=""
+    for var in $(compgen -e); do
+      case $var in GIT_CONFIG_*) unset "$var" ;; esac
+    done
+  fi
+  case $method in
+    anyauth | basic | digest | negotiate | ntlm) export GIT_HTTP_PROXY_AUTHMETHOD=$method ;;
+  esac
   export GH_TOKEN=$1
   unset GITHUB_TOKEN
   export GIT_CONFIG_COUNT=3
@@ -215,6 +233,7 @@ main() {
   local client_id key_b64 pem jwt install_json install_id token_json token slug bot_id
   client_id=$(app_client_id "$app") || die "unknown app: $app (claude, codex, antigravity)"
   [[ -n $client_id ]] || die "no Client ID recorded for $app in this script"
+  [[ -x /usr/bin/openssl ]] || die "App authentication needs /usr/bin/openssl"
   repo=$(resolve_repo "$repo")
 
   local value_rc metadata_rc=0
@@ -223,7 +242,7 @@ main() {
     security find-generic-password -s "$KEY_SERVICE" -a "$app" >/dev/null 2>&1 || metadata_rc=$?
     keychain_refusal "$KEY_SERVICE" "$app" "$metadata_rc" "exit $value_rc"
   }
-  pem=$(printf '%s' "$key_b64" | tr -d ' \n' | openssl base64 -d -A 2>/dev/null) || true
+  pem=$(printf '%s' "$key_b64" | tr -d ' \n' | /usr/bin/openssl base64 -d -A 2>/dev/null) || true
   unset key_b64
   [[ $pem == -----BEGIN* ]] || die "Keychain item $KEY_SERVICE/$app is not a base64-encoded PEM"
 
@@ -271,6 +290,7 @@ main() {
   slug=$(api GET /app Bearer "$jwt" | jq -er '.slug | strings | select(test("^[a-zA-Z0-9-]+$"))') || die "missing App identity"
   unset jwt
   bot_id=$(api GET "/users/${slug}%5Bbot%5D" token "$token" | jq -er '.id | numbers | select(. > 0 and floor == .)') || die "missing bot identity"
+  export HARNESS_BOT="$app"  # Used only to render the next terminal command.
   export GIT_AUTHOR_NAME="${slug}[bot]" GIT_COMMITTER_NAME="${slug}[bot]"
   export GIT_AUTHOR_EMAIL="${bot_id}+${slug}[bot]@users.noreply.github.com"
   export GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL

@@ -1,8 +1,8 @@
 #!/bin/bash -p
-# dev: the core dispatcher. Every verb runs under `mise exec`, so tools come from the pinned
+# dev: the core dispatcher. Check and project verbs run under `mise exec`, so tools come from the pinned
 # versions in mise.toml and never from the shell. Contract and rules: docs/harness-core.md.
 #
-# Usage: ./dev setup | check | ci | update-local-repo | gate [<sha>] | apply|deploy [args…] | x <command…> | <verb> [args…]
+# Usage: ./dev setup | check | ci | commands [args…] | update-local-repo | gate [<sha>] | apply|deploy [args…] | x <command…> | <verb> [args…]
 # `gate` and the release verb (`apply` or `deploy`, named in harness.toml) belong to harness/gate.
 #
 # Layout: this file is <root>/harness/dev (or <root>/.harness/dev in a repository that syncs the
@@ -23,6 +23,13 @@ self="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]
 root="$(cd "$(dirname "$self")/.." && pwd)"
 cd "$root"
 
+# The command index is available before setup or if the repository's configuration needs repair.
+if [ "${1:-}" = commands ]; then
+  shift
+  [ "$#" -gt 0 ] || set -- list
+  exec "${self%/*}/commands" "$@"
+fi
+
 # Every verb ends with what happened, what is left for PA and the one next step (24i's output
 # rule: `done:`, `left for PA:`, `next:`), on success and on refusal, so that nobody has to work
 # out what to run next. A `/dev-` command is named where one exists.
@@ -30,36 +37,49 @@ cd "$root"
 # die MESSAGE [NEXT [LEFT]]: the refusal line, then the three lines on stderr; nothing changed.
 die() {
   echo "dev: $1" >&2
-  printf 'done: refused; nothing changed\nleft for PA: %s\nnext: %s\n' "${3:-nothing}" \
+  ending "refused; nothing changed" "${3:-nothing}" \
     "${2:-fix what the line above names, then run the same ./dev command again}" >&2
   exit 1
 }
 
-# ending DONE LEFT NEXT: the three lines of a verb that succeeded, on stdout.
-ending() {
-  printf 'done: %s\nleft for PA: %s\nnext: %s\n' "$1" "$2" "$3"
+# shellcheck disable=SC1091 # Installed beside the script in both core layouts.
+source "${self%/*}/lib/ending.sh"
+# shellcheck disable=SC1091 # Installed beside the script in both core layouts.
+source "${self%/*}/lib/mise.sh"
+setup_step=$(terminal_step "$root" "./dev setup")
+
+parse_conf() {
+  [ -f harness.toml ] || die "harness.toml not found in $root"
+  /usr/bin/awk -f "${self%/*}/conf.awk" harness.toml
 }
+
+parsed=""
+fixed_verbs=""
+case "${1:-}" in
+  setup | update-local-repo) ;; # Both finish by running check on the resulting checkout.
+  *)
+    parsed="$(parse_conf)" || exit 1
+    fixed_verbs="$(printf '%s\n' "$parsed" | /usr/bin/awk -F '\t' '$1 == "conf" && $2 == "fixed_mise_verbs" { print $3 }')"
+    ;;
+esac
 
 # mise by PATH first, then its usual install locations: hooks, scheduled jobs and cloud sessions
 # often run with a minimal PATH. Never reads DEV_MISE_BIN or any other variable from the caller.
 find_mise() {
   local c
+  case " $fixed_verbs " in
+    *" $1 "*) fixed_mise_path; return ;;
+  esac
   if c="$(command -v mise 2>/dev/null)" && [ -x "$c" ]; then
     echo "$c"
     return 0
   fi
-  for c in /opt/homebrew/bin/mise /usr/local/bin/mise "$HOME/.local/bin/mise"; do
-    [ -x "$c" ] && {
-      echo "$c"
-      return 0
-    }
-  done
-  return 1
+  fixed_mise_path
 }
 
-mise_bin="$(find_mise)" ||
+mise_bin="$(find_mise "${1:-}")" ||
   die "mise not found (PATH, /opt/homebrew/bin, /usr/local/bin, ~/.local/bin). A cloud session ships without mise and installs nothing by itself: see $(basename "$(dirname "$self")")/README.md, 'Cloud sessions'." \
-    "install mise with its official installer, then ./dev setup" "install mise on this machine, then run ./dev setup in your own terminal"
+    "install mise with its official installer, then $setup_step" "install mise on this machine, then run setup in your own terminal"
 
 # The core's git hooks (pre-commit, pre-push), relative to the work tree so that every worktree
 # uses its own checkout's copy: harness/githooks in the workshop, .harness/githooks in a consumer.
@@ -73,7 +93,7 @@ if [ "${1:-}" = "setup" ]; then
   "$mise_bin" install --locked
   if [ "$(git config --get core.hooksPath || true)" != "$hooks_path" ]; then
     git config core.hooksPath "$hooks_path" ||
-      die "cannot set core.hooksPath to $hooks_path (the agent sandbox cannot write .git/config)" "./dev setup, in PA's own terminal" "run ./dev setup in your own terminal"
+      die "cannot set core.hooksPath to $hooks_path (the agent sandbox cannot write .git/config)" "$setup_step" "run setup in your own terminal"
   fi
   exec "$self" check
 fi
@@ -150,15 +170,7 @@ if [ -z "${DEV_UNDER_MISE:-}" ]; then
   exec "$mise_bin" exec --locked -- "$self" "$@"
 fi
 
-# harness.toml is read by conf.awk, the one parser of that file (see its header). It refuses
-# anything outside the restricted subset, so that a typo cannot silently drop a check. The
-# [gate] records it also prints belong to harness/gate and are skipped here.
-parse_conf() {
-  [ -f harness.toml ] || die "harness.toml not found in $root"
-  awk -f "$(dirname "$self")/conf.awk" harness.toml
-}
-
-parsed="$(parse_conf)"
+# [gate] records belong to harness/gate and are skipped here.
 profile=""
 tools=""
 checks=""
@@ -187,10 +199,10 @@ EOF
 # Fails closed: every tool named in harness.toml must resolve into a directory that mise manages.
 verify_tools() {
   local dirs t p d found
-  dirs="$("$mise_bin" bin-paths)" || die "mise cannot list its tool directories" "./dev setup, in PA's own terminal" "run ./dev setup in your own terminal"
-  [ -n "$dirs" ] || die "mise has no tools installed" "./dev setup, in PA's own terminal" "run ./dev setup in your own terminal"
+  dirs="$("$mise_bin" bin-paths)" || die "mise cannot list its tool directories" "$setup_step" "run setup in your own terminal"
+  [ -n "$dirs" ] || die "mise has no tools installed" "$setup_step" "run setup in your own terminal"
   for t in $tools; do
-    p="$(command -v "$t" 2>/dev/null)" || die "$t not found under mise" "./dev setup, in PA's own terminal" "run ./dev setup in your own terminal"
+    p="$(command -v "$t" 2>/dev/null)" || die "$t not found under mise" "$setup_step" "run setup in your own terminal"
     found=""
     while IFS= read -r d; do
       [ -n "$d" ] || continue
@@ -198,7 +210,7 @@ verify_tools() {
     done <<EOF
 $dirs
 EOF
-    [ -n "$found" ] || die "$t resolved outside mise: $p" "./dev setup, in PA's own terminal (mise.toml pins $t)" "run ./dev setup in your own terminal"
+    [ -n "$found" ] || die "$t resolved outside mise: $p" "$setup_step" "run setup in your own terminal"
   done
 }
 
@@ -225,7 +237,7 @@ verify_core() {
   done <.harness/CHECKSUMS
   [ -z "$bad" ] || die ".harness differs from its CHECKSUMS:$bad; never edit .harness/" "undo the edit (git checkout -- .harness), or /dev-harness-sync"
   listed="$(awk '{print $3}' .harness/CHECKSUMS | LC_ALL=C sort)"
-  present="$(cd .harness && find . ! -type d ! -name CHECKSUMS | sed 's|^\./||' | LC_ALL=C sort)"
+  present="$(cd .harness && find . ! -type d ! -name CHECKSUMS ! \( -type f -name .DS_Store \) | sed 's|^\./||' | LC_ALL=C sort)"
   [ "$listed" = "$present" ] || die ".harness has files that CHECKSUMS does not list (or lacks listed ones)" "remove the extra file, or /dev-harness-sync"
 }
 
@@ -235,7 +247,7 @@ verify_hooks() {
   local active hook
   active="$(git config --get core.hooksPath || true)"
   [ "$active" = "$hooks_path" ] ||
-    die "git hooks are not the core's (core.hooksPath is '${active:-unset}', not '$hooks_path'): run ./dev setup in your own terminal" "./dev setup, in PA's own terminal" "run ./dev setup in your own terminal (the agent sandbox cannot write .git/config)"
+    die "git hooks are not the core's (core.hooksPath is '${active:-unset}', not '$hooks_path'): run setup in your own terminal" "$setup_step" "run setup in your own terminal (the agent sandbox cannot write .git/config)"
   for hook in pre-commit pre-push; do
     [ ! -L "$hooks_path" ] && [ -f "$hooks_path/$hook" ] && [ ! -L "$hooks_path/$hook" ] && [ -x "$hooks_path/$hook" ] ||
       die "inactive hook $hooks_path/$hook: restore the regular executable hook" "/dev-run-ci-locally"
@@ -250,7 +262,7 @@ print_tools() {
   printf '%-12s %s\n' profile "$profile"
   printf '%-12s %s %s\n' mise "$("$mise_bin" --version | head -1)" "$mise_bin"
   for t in $tools; do
-    version="$("$mise_bin" which "$t" --version 2>/dev/null)" || die "mise cannot tell the version of $t" "./dev setup, in PA's own terminal" "run ./dev setup in your own terminal"
+    version="$("$mise_bin" which "$t" --version 2>/dev/null)" || die "mise cannot tell the version of $t" "$setup_step" "run setup in your own terminal"
     printf '%-12s %-10s %s\n' "$t" "$version" "$(command -v "$t")"
   done
 }
@@ -300,6 +312,10 @@ case "$cmd" in
     verify_hooks
     print_tools
     core_checks
+    "${self%/*}/commands" list --check ||
+      die "core command index check failed" "fix what it reports, then /dev-run-ci-locally"
+    "${self%/*}/commands" check-docs ||
+      die "core operator documentation check failed" "fix what it reports, then /dev-run-ci-locally"
     if [ -n "$check_command" ]; then
       echo "== check"
       run_check "$check_command" || die "check failed: $check_command" "fix what it reports, then /dev-run-ci-locally"
@@ -334,6 +350,6 @@ EOF
     done <<EOF
 $verbs
 EOF
-    die "usage: ./dev setup | check | ci | update-local-repo | gate [<sha>] | apply|deploy [args…] | x <command…> | <verb of harness.toml> [args…]" "/dev-help (every command, with what it does)"
+    die "usage: ./dev setup | check | ci | commands [args…] | update-local-repo | gate [<sha>] | apply|deploy [args…] | x <command…> | <verb of harness.toml> [args…]" "/dev-help (every command, with what it does)"
     ;;
 esac

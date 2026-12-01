@@ -5,12 +5,14 @@ dev
 conf.awk
 gate
 guard
+agent-guard
 check-pins
 check-dependabot
 check-bindings
 gh-token.sh
 gh-token.md
 git-prune-merged.sh
+git-prune-abandoned.sh
 commands
 harness-sync
 skill-links
@@ -19,4 +21,5 @@ README.md
 core.files
 bindings/
 githooks/
+lib/
 templates/

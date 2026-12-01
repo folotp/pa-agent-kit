@@ -8,7 +8,19 @@
 # so that a typo cannot silently drop a check or a gate setting: a key given twice in one table, a
 # blank or whitespace-only string. Values may not contain double quotes or backslashes, and array
 # items no commas. Types are checked here; values by their reader.
-function bad(why) { printf "dev: harness.toml:%d: %s\n", NR, why > "/dev/stderr"; exit 1 }
+function bad(why) { failed = 1; printf "dev: harness.toml:%d: %s\n", NR, why > "/dev/stderr"; exit 1 }
+function check_secret_path(rule,   exception, anywhere, directory, parts, count, i) {
+  exception = sub(/^!/, "", rule)
+  anywhere = sub(/^\*\*\//, "", rule)
+  if (!anywhere) sub(/^\.\//, "", rule)
+  directory = sub(/\/$/, "", rule)
+  if (rule == "" || (anywhere && rule ~ /\//) || (exception && (!anywhere || directory)) ||
+      (directory && rule ~ /[*?\[\]]/)) bad("invalid secret_paths rule")
+  count = split(rule, parts, "/")
+  for (i = 1; i <= count; i++) {
+    if (parts[i] == "" || parts[i] == "." || parts[i] == "..") bad("invalid secret_paths rule")
+  }
+}
 /^[[:space:]]*(#.*)?$/ { next }
 /^\[checks\]$/ { section = "checks"; next }
 /^\[verbs\]$/ { section = "verbs"; next }
@@ -30,6 +42,7 @@ function bad(why) { printf "dev: harness.toml:%d: %s\n", NR, why > "/dev/stderr"
     for (i = 1; i <= n; i++) {
       item = substr(items[i], 2, length(items[i]) - 2)
       if (item == "" || item ~ /[[:space:]]/) bad("blank array item, or whitespace in one: " key)
+      if (section == "" && key == "secret_paths") check_secret_path(item)
     }
     gsub(/"/, "", val)
     gsub(/, */, " ", val)
@@ -40,7 +53,7 @@ function bad(why) { printf "dev: harness.toml:%d: %s\n", NR, why > "/dev/stderr"
     print "check\t" key "\t" val
   } else if (section == "verbs") {
     if (kind != "s") bad("a verb is a string")
-    if (index(" setup check ci update-local-repo gate apply deploy x ", " " key " ")) bad("verb name is reserved: " key)
+    if (index(" setup check ci commands update-local-repo gate apply deploy x ", " " key " ")) bad("verb name is reserved: " key)
     print "verb\t" key "\t" val
   } else if (section == "gate") {
     if (!((kind == "s" && index(" repo merger verb release ci checks_app ", " " key " ")) ||
@@ -51,7 +64,19 @@ function bad(why) { printf "dev: harness.toml:%d: %s\n", NR, why > "/dev/stderr"
     # protected_branches: standing branches that harness/git-prune-merged.sh never deletes (besides
     # main and master), read by that script only.
     if (!(((key == "profile" || key == "check") && kind == "s") ||
-          ((key == "tools" || key == "protected_branches") && kind == "a"))) bad("unknown key, or wrong type: " key)
+          ((key == "tools" || key == "protected_branches" || key == "keep_root" || key == "secret_paths" || key == "fixed_mise_verbs" || key == "operator_docs") && kind == "a"))) bad("unknown key, or wrong type: " key)
+    if (key == "fixed_mise_verbs") { fixed_verbs = val; fixed_line = NR }
     print "conf\t" key "\t" val
+  }
+}
+END {
+  if (!failed && fixed_verbs != "") {
+    n = split(fixed_verbs, fixed, " ")
+    for (i = 1; i <= n; i++) {
+      if (!(("verbs" SUBSEP fixed[i]) in seen)) {
+        NR = fixed_line
+        bad("fixed_mise_verbs names an undeclared verb: " fixed[i])
+      }
+    }
   }
 }

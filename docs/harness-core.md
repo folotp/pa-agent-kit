@@ -12,10 +12,11 @@ The workshop ships the shared dispatcher, checks, release gate, guard, Git hooks
 | `harness/gh-token.sh`, `harness/gh-token.md` | Agents' GitHub identities: a one-hour App token per command, and PA's token behind a Keychain prompt ('Token script'). |
 | `harness/check-pins` | Check workflow and composite-action references. |
 | `harness/check-dependabot` | Check the Actions cooldown and directory coverage for local actions. |
-| `harness/check-bindings` | Verify that each client's hook invokes the guard. |
+| `harness/check-bindings` | Verify each client's guard command, matcher and failure handling. |
 | `harness/git-prune-merged.sh` | Remove local branches and clean worktrees after verifying the merged PR's exact tip. |
+| `harness/git-prune-abandoned.sh` | Report misplaced worktrees and preview local branch cleanup for PA's decision on each exact tip. |
 | `harness/commands` | Index commands, check their metadata and list pending actions for PA. |
-| `harness/skills/` | Nine shared commands. Each skill carries its instructions and client invocation policy. |
+| `harness/skills/` | Shared commands. Each skill carries its instructions and client invocation policy. |
 | `harness/skill-links` | Install or check skill discovery links. |
 | `harness/harness-sync` | Select a workshop tag and open a consumer sync PR as the bot. |
 | `harness/README.md`, `harness/templates/` | Consumer operating guide, starter files and CI skeleton. |
@@ -33,11 +34,11 @@ Every core file serves two or more repositories and is tested in the workshop. T
 | Git hooks and client bindings | Core templates and checks. A consumer merges its own hooks when adopting the guard. |
 | Actions pins | Core check for workflows and local composite actions. |
 | Dependabot | Core starter and minimum Actions policy. Consumers choose schedules, groups, prefixes and other ecosystems. |
-| Mise pins | Core template of the update job (`templates/mise-bump.yml`), adopted by copy like `ci.yml`; Dependabot has no mise ecosystem. The repository owns the workflow file, its schedule and its commit prefix. |
+| Mise pins | Core template of the update job (`templates/mise-bump.yml`), seeded on first local sync or adopted separately; Dependabot has no mise ecosystem. The repository owns the workflow file, its schedule and its commit prefix. |
 | Agent instructions | Core starter and marked shared block. Repository sections contain local rules. |
 | CI | Core skeleton and missing-workflow report. The repository owns workflow files, aggregate jobs and any Claude job result checks. |
-| Commands and guidance | Core index, status, nine skills, discovery links, refusal guidance and next-step output. Workshop tests cover the command contract. |
-| Branch cleanup | Core exact-tip prune with repository-specific protected branch names. Other local Git safety hooks stay with their owners. |
+| Commands and guidance | Core index, status, shared skills, discovery links, refusal guidance and next-step output. Workshop tests cover the command contract. |
+| Branch cleanup | Core exact-tip cleanup of merged or PA-approved abandoned branches, with repository-specific protected branch names. |
 | Sync | Consumer launcher in core. Revision reader, installer, fixtures and tests in the workshop. |
 | Core documentation | The consumer guide and token recipes ship with the core. The design history and runbooks live here. |
 | Plugin operations | Version enforcement, manifests, packaging, release, workshop commands and marketplace docs stay in the workshop. |
@@ -77,51 +78,72 @@ Session 25 closed the stale pa-toolkit path references in PR #99.
 |---|---|
 | `setup` | Installs the locked mise tools (`mise install --locked`) and the core git hooks (`core.hooksPath`, 'Git hooks'). The only verb that installs anything. Runs in PA's terminal: the agent sandbox cannot write `.git/config`. |
 | `check` | Verifies that every tool named in `harness.toml` resolves under mise, that a synced core matches its `CHECKSUMS`, and that the active git hooks are the core's; prints each tool's resolved version (`mise which --version`) and path, then runs the repository's own offline `check` command if `harness.toml` names one. |
-| `ci` | The same tool and core verification and offline `check` command, then every check listed in `harness.toml`, in order. Stops at the first failure. Every check command runs as `bash -o pipefail -c`, so a failure early in a pipeline counts. |
+| `ci` | The same tool and core verification and offline `check` command, then the command index, operator documentation and every check listed in `harness.toml`, in order. Stops at the first failure. Every check command runs as `bash -o pipefail -c`, so a failure early in a pipeline counts. |
 | `update-local-repo` | Fetch and fast-forward a clean main checkout, run setup, and prune verified merged branches when a bot token is available. Reports when changed agent files need a session restart. |
 | `gate [<sha>]` | The read-only checks of the release gate ('Gate wrapper'). `gate --baseline <sha>`: PA's recovery of the release record ('Baseline'). |
 | `apply`, `deploy` | The release, in a repository with a `[gate]` table; handed to `harness/gate` before any re-run. |
 | `x <command…>` | Runs any command under the pinned tools. |
+| `commands [args…]` | Alias for the core command index. With no arguments, lists commands, repository agent workflows and documented manual steps. |
 | `<verb> [args…]` | A verb the repository declares in the `[verbs]` table of `harness.toml` (here `specs`). Runs under the pinned tools; arguments reach the command as positional parameters. |
 
 Both `check` and `ci` check action pins, Dependabot coverage, guard bindings and skill links before running repository checks. In `harness.toml`, the optional top-level array `protected_branches = ["integration"]` adds local names to the prune script’s built-in protection for `main` and `master`.
 
+### Merged worktree cleanup
+
+`/dev-delete-merged-branches` and the cleanup in `/dev-update-local-repo` use the same script. After verifying the merged PR and exact tip, the script checks every local file reported by Git. It recognizes regular ignored `.DS_Store` files by their Finder header. To recognize an ignored `.venv`, it checks the environment configuration, interpreter links, standard directory layout and installed wheel inventories. Unexpected files or directories produce a KEEP result for the entire worktree. The verifier uses the system Python when artifacts are present and reads metadata without running the worktree's Python. A dry run lists eligible artifacts and leaves the worktree in place. Actual cleanup uses Git's ordinary worktree removal.
+
+Workshop `./dev check` and `./dev ci` use the tools pinned by mise and create no worktree-local virtual environment. For plugin checks that use uv, set `UV_PROJECT_ENVIRONMENT` to a dedicated absolute scratch path for the invocation. Finder can recreate `.DS_Store` when a worktree is browsed. The terminal avoids that source of local files.
+
 Rules, from report 2.4:
 
 - `./dev` runs ordinary verbs under `mise exec --locked`. The update verb fetches before setup installs changed pins. Release verbs enter the gate’s clean environment.
-- It finds mise by `PATH`, then in the usual install locations, because hooks and scheduled jobs run with a minimal `PATH`.
+- It finds mise on `PATH`, then in the usual install locations. A repository can list credential-bearing custom verbs in `fixed_mise_verbs` to use the fixed locations from the start.
 - It fails closed: a missing mise, or a tool resolved outside mise's directories, stops it with one refusal line. There is no fallback to a system version.
 - Nothing is installed in passing: `auto_install` is off in `mise.toml`.
 
-**Output rule (24i, built in session 24h, row I3).** `check`, `ci`, every refusal of `harness/dev` and `harness/gate`, the gate's own ends (a passing `./dev gate`, a release, a dry run, a baseline) and every refusal of `harness/gh-token.sh` end with three lines: `done: <what happened>`, `left for PA: <what, or nothing>`, `next: <one exact step>`, the last a `/dev-` command where one exists (`/dev-run-ci-locally`, `/dev-check-release-readiness`, `/dev-harness-sync`, `/dev-help`), else the exact command (`./dev setup, in PA's own terminal`). Success goes to stdout, a refusal to stderr. Only messages changed; no decision did. `tests/test_dev.py`, `tests/test_gate.py` and `tests/test_gh_token.py` hold them (`OutputRuleTest`, `OwnerModeTest`). The sync's report keeps its form until the next tag.
+**Output rule (24i, built in session 24h, row I3).** `check`, `ci`, every refusal of `harness/dev` and `harness/gate`, the gate's own ends (a passing `./dev gate`, a release, a dry run, a baseline) and every refusal of `harness/gh-token.sh` end with three lines: `done: <what happened>`, `left for PA: <what, or nothing>`, `next: <one exact step>`, the last a `/dev-` command where one exists (`/dev-run-ci-locally`, `/dev-check-release-readiness`, `/dev-harness-sync`, `/dev-help`), else a command prefixed with the quoted main checkout, such as `cd "$HOME/Developer/pa-agent-kit" && ./dev setup`. Success goes to stdout, a refusal to stderr. Repository scripts can source `<core>/lib/ending.sh` and call `ending "$done" "$left" "$next"`. The gate prints the read-only bot wrapper for a release. Exit 3 from a release command covers a decline or a successful check that released nothing. Both leave the release record untouched. `tests/test_dev.py`, `tests/test_gate.py` and `tests/test_gh_token.py` hold them (`OutputRuleTest`, `OwnerModeTest`). The sync's report keeps its form until the next tag.
 
 ## `harness.toml`
 
-At the repository root. A restricted TOML subset, parsed by `harness/conf.awk` for both `harness/dev` and `harness/gate` (the `[gate]` table is described under 'Gate wrapper'); anything outside it is refused with the line number, so a typo cannot silently drop a check.
+At the repository root. The dispatcher, gate and guard share the restricted TOML parser in `harness/conf.awk`. The parser refuses unsupported syntax with a line number. The 'Gate wrapper' section describes the `[gate]` table.
 
 ```toml
-profile = "plugin"                         # plugin | tool | house-code | live-config
-tools = ["python3", "shellcheck"]          # commands that must resolve under mise
-[checks]                                   # run in order by `./dev ci`, each through `bash -c`
+profile = "plugin"
+tools = ["python3", "shellcheck"]
+keep_root = ["CLAUDE.md"]
+secret_paths = ["private.yml", "state/", "**/*.db"]
+fixed_mise_verbs = ["sync"]
+check = "python3 -B tools/specs/specs.py check"
+
+[checks]
 unit-tests = "python3 -B -m unittest discover -s tests -v"
-check = "python3 -B tools/specs/specs.py check"   # optional: one offline command for `./dev check` and `./dev ci`
-[verbs]                                    # optional: `./dev <name> [args…]`, same rules as a check
+
+[verbs]
 specs = "python3 -B tools/specs/specs.py"
+sync = "python3 -B tools/sync/sync.py"
 ```
 
-`check` must contact nothing: it is what local hooks, PR runs and `main` runs share, so one commit gives one result everywhere. A verb name may not be one of the built-in verbs. Values are single-line strings or arrays of strings and may not contain double quotes or backslashes. A key given twice in one table, a blank string, and a blank array item or one containing whitespace are refused (arrays are read as space-separated words, so such an item would vanish or split; a required check name therefore may not contain a space). `tools` lists command names as found on `PATH` (`python3`), not mise tool names (`python`). Repo-specific checks stay in the repository; `./dev ci` only runs what this file lists.
+`check` must contact nothing: it is what local hooks, PR runs and `main` runs share, so one commit gives one result everywhere. A verb name may not be one of the built-in verbs. Values are single-line strings or arrays of strings and may not contain double quotes or backslashes. A key given twice in one table, a blank string, and a blank array item or one containing whitespace are refused (arrays are read as space-separated words, so such an item would vanish or split; a required check name therefore may not contain a space). `tools` lists command names as found on `PATH` (`python3`), not mise tool names (`python`). Repo-specific checks stay in the repository. `./dev ci` runs the core checks and the repository checks listed here.
 
-## Workshop command checks
+`fixed_mise_verbs` can name any verb declared in `[verbs]`. The dispatcher checks these names against that table before choosing mise. The release gate already uses the same fixed-location lookup.
 
-The workshop's `harness.toml` runs the core list check and two checks in
-`tools/workshop/check_docs.py`. `check-docs` checks operator instructions in
-`docs/`, the root agent instructions and the core's token guide. Name the
-associated `/dev-…` command in the same paragraph or list item as a raw
-operator command. For a manual step awaiting a dev command, describe the
-action in `left for PA:` and label the proposed command in `next:` as a
-command candidate.
+## Operator documentation checks
 
-`check-paths` checks relative Markdown links, imports and literal repository
+Core CI runs `./dev commands list --check` and `./dev commands check-docs`
+before the repository's checks. The docs check starts at the repository root.
+With no paths it checks the root agent instructions, the shipped token guide
+and the Markdown files or directories listed in the optional top-level
+`operator_docs` array in `harness.toml`. The workshop includes `docs/`.
+An explicit invocation checks only the supplied repo-root Markdown paths.
+
+Name the associated `/dev-…` command in the same paragraph or list item as a
+raw operator command. For a task PA must perform by hand, add a plain line
+starting with “No command, because ” and a concrete reason in that step, outside
+any code fence. The index links to each marked step in the root docs, `docs/`
+and top-level subdirectory READMEs. Repository agent workflows have their own
+index group. After a merge, the operator command is `/dev-update-local-repo`.
+
+The workshop's separate `check-paths` check validates relative Markdown links, imports and literal repository
 paths in `AGENTS.md`, `CLAUDE.md` and skill files. Use an explicit relative link
 or a `./` prefix when citing a new path whose root is unfamiliar. Diagnostics
 name the source and missing target.
@@ -141,7 +163,13 @@ name the source and missing target.
 
 `mise.toml` pins every tool that `./dev ci` calls; `mise.lock` holds checksums for `macos-arm64` and `linux-x64`. Settings in `mise.toml` turn every implicit install off. To change a pin, edit `mise.toml`, run `mise lock --platform macos-arm64,linux-x64`, then `./dev setup`, and commit both files. `config/toolchain.json` (a minimum-version check that pinned nothing) is gone; mise is the single source of tool versions.
 
-**How pins move.** Pins move in three ways: Dependabot moves the SHA-pinned actions (`.github/dependabot.yml`); the mise-bump job (`mise-bump.yml`) moves the mise pins of `mise.toml` and `mise.lock`, which Dependabot cannot update: monthly versions with a 7-day release age, weekly security updates; the twice-yearly harness review covers the rest, the mise binary pin of the workflows included. The job (`harness/templates/mise-bump.yml`; the workshop runs the same bytes as `.github/workflows/mise-bump.yml`, a live repository takes a copy) runs `mise upgrade --bump` with `--minimum-release-age 7d` monthly and `--bump --vulnerable` weekly (OSV.dev, no age hold), keeps `python` on its major.minor line and `node` on its major line, installs the new lock before the push, and limits the branch to `mise.toml`, `mise.lock` and `.mise/locks/`; one PR per kind, never merged by the job. It reports a newer mise release at least 7 days old but never edits the workflows: a bot cannot push workflow files, so a person raises `MISE_VERSION`, `MISE_SHA256` and, when needed, `min_version`. The job needs mise 2026.11.12 or later (`--vulnerable`; 2026.11.9 has neither it nor `mise audit`). The harness review checks whether GitHub's Dependabot supported-ecosystems page lists mise as generally available, to replace the job with a `mise` entry in `dependabot.yml`.
+**How pins move.** Pins move in three ways: Dependabot moves the SHA-pinned actions (`.github/dependabot.yml`); the mise-bump job (`mise-bump.yml`) moves the mise pins of `mise.toml` and `mise.lock`, which Dependabot cannot update: monthly versions with a 7-day release age, weekly security updates; the twice-yearly harness review covers the rest, the mise binary pin of the workflows included. The job (`harness/templates/mise-bump.yml`; the workshop runs the same bytes as `.github/workflows/mise-bump.yml`, a live repository takes a copy) runs `mise upgrade --bump` with `--minimum-release-age 7d` monthly and `--bump --vulnerable` weekly (OSV.dev, no age hold), keeps `python` on its major.minor line and `node` on its major line. A read-only job verifies the new lock and hands a patch to the publishing job through a run artifact. That job checks the paths before committing and limits the branch to `mise.toml`, `mise.lock` and `.mise/locks/`; one PR per kind, never merged by the job. It reports a newer mise release at least 7 days old but never edits the workflows: a bot cannot push workflow files, so a person raises `MISE_VERSION`, `MISE_SHA256` and, when needed, `min_version`. The job needs mise 2026.11.12 or later (`--vulnerable`; 2026.11.9 has neither it nor `mise audit`). The harness review checks whether GitHub's Dependabot supported-ecosystems page lists mise as generally available, to replace the job with a `mise` entry in `dependabot.yml`.
+
+### Updating the binary pin
+
+1. Use a published mise release at least seven days old. Obtain the Linux x64 binary and its SHA-256 entry from that release. Verify the bytes against the entry before updating a pin.
+2. Update `MISE_VERSION` and `MISE_SHA256` together in every affected workflow, core template and cloud setup script in the same repository. Keep the workshop workflow and its core template byte-identical. Raise `min_version` in `mise.toml` only when the required commands need a higher minimum.
+3. Run `./dev ci`. For a workflow file, PA authorizes the exact push through `/dev-run-with-owner-token` after reviewing the changes.
 
 ## Tests
 
@@ -227,7 +255,7 @@ Both verbs use the current agent’s read-only installation token via `harness/g
 
 Stage 2 runs, in this order (finding K20: nothing of the repository runs before its provenance is checked, and nothing of it runs with the GitHub credential):
 
-1. Validate Git authentication settings, parse the policy, clear the process environment and validate the tracked release executable.
+1. Parse the policy, validate Git authentication settings, clear the process environment and validate the tracked release executable.
 2. Acquire the clone lock and verify the tree, current remote main, CI and required PR history. Present the union of old and new guarded paths and settings. An unreadable historical policy stops the release.
 3. Discard the GitHub credential. Restore the declared release environment and check mise configuration. Run the repository check, then the synchronous release command under the locked tools.
 
@@ -238,6 +266,7 @@ Each network operation has a 60-second deadline. Expiration fails even if the pr
 The record of the last release, `<git common dir>/dev-<verb>/last`, is the baseline from which check 5 counts. PA chose (session 24c, finding K23) to keep it in the clone rather than at the target:
 
 - A missing record, a malformed one, or one whose commit is not in the clone is refused. Nothing falls back to recent history.
+- If the target command succeeds and the local record update fails, the gate reports both outcomes. PA verifies the commit running on the target before using the printed baseline recovery command.
 - The only way to set it outside a release is `./dev gate --baseline <sha>` in PA's terminal: the commit must be in the clone and on `origin/main`; the gate shows it and the record it replaces (read as it is, so a malformed record can be replaced: it is the refusal's own way out), and PA types `yes`. It is logged in `log` as `baseline`.
 - A release writes it only after the release command succeeds, and only if it still holds what the run read at its start (written whole, then renamed).
 - A `lock` in the record directory serialises releases and baseline changes in one clone. It is a symbolic link whose target is the owner's PID, created with `ln -s`, so the lock and its owner appear in one atomic step and a second run never sees a live lock without a PID (Codex review of #102). A stale lock requires manual recovery using the consumer README’s “Release lock” procedure. A caught termination signal is deferred through the foreground child. A hard stop leaves the lock in place.
@@ -278,12 +307,14 @@ It validates its own arguments before reading any credential, reads its credenti
 | Exit | Meaning | Record |
 |---|---|---|
 | 0 | released | `last` = `GATE_SHA`, and a line in `log` |
-| 3 | passed, nothing released (a dry run such as `deploy --check`) | nothing |
+| 3 | nothing released (decline or a successful check such as `deploy --check`) | nothing |
 | anything else | failed | a `failed-exit-<n>` line in `log`; `last` unchanged |
 
 ### The strict re-run
 
 Both gate entry points bypass the ordinary dispatcher’s mise initialization. The gate checks the Git wrapper entries before Git reads the candidate, uses fixed tool locations, and withholds repository environment variables during verification. The credential stays in a shell variable and is exported only for individual GitHub operations. The remote ref check runs outside the checkout against a canonical HTTPS URL. The GitHub API supplies an independent comparison. Local tracking refs are unchanged.
+
+Every gate call requires exactly the Git entries `gh-token.sh` sets. The wrapper discards the caller's Git settings first, in both environment formats (`GIT_CONFIG_PARAMETERS` and every `GIT_CONFIG_*` variable, at any index): a Claude Code sandbox's `safe.directory` entries and its proxy credential helper never run with the bot token (review C1). It carries over only `http.proxyAuthMethod`, as Git's `GIT_HTTP_PROXY_AUTHMETHOD` and only as one of Git's keywords, because Git needs it to authenticate to a sandbox proxy whose credentials are in `https_proxy`; the gate keeps that variable with the proxy variables. The same HEAD commit is used for the tip, CI, merger and history checks.
 
 Use the current bot’s `--read-only` wrapper. The gate checks the authorization environment’s structure and cannot infer token permissions from its value. The wrapper validates the installation grant, constructs an explicit single-repository request, then verifies the returned repository, permissions and expiry before use.
 
@@ -296,7 +327,7 @@ Each refusal is one line, `dev: refused: …`, exit 1. `tests/test_gate.py` has 
 | Check | Refused when |
 |---|---|
 | Settings | no `[gate]` table; bad `repo`, `merger`, `verb`, `release` (missing, not executable, `..`, untracked, a symbolic link, git mode other than `100755`), `ci`, `checks_app`, `required` (empty or blank), `guarded`, `loaded`, `keep_env`; `gh` not in `tools`; an unknown key, a key given twice, a blank value or array item (`conf.awk`) |
-| Re-run | the other release verb or a retired internal entry; `GIT_CONFIG_*` entries that are not exactly `gh-token.sh`'s; a variable or `PATH` entry added by a mise configuration (repository, parent directory, global) |
+| Re-run | the other release verb or a retired internal entry; unexpected `GIT_CONFIG_*` entries; a variable or `PATH` entry added by a mise configuration (repository, parent directory, global) |
 | Lock | another release or baseline change of this clone is running |
 | 1. Tree | `git ls-files -v` fails; an `assume-unchanged` or `skip-worktree` entry; a modified or untracked file; an ignored file mise loads (`mise.local.toml`, `.tool-versions`, `.config/`); an ignored file matching `loaded` |
 | Token | no `GH_TOKEN` |
@@ -308,6 +339,8 @@ Each refusal is one line, `dev: refused: …`, exit 1. `tests/test_gate.py` has 
 | Check | `./dev check` fails (run after check 6, without the GitHub credential) |
 | Release | the release command fails (logged, not recorded); `last` changed during the run (not overwritten) |
 | Baseline | no terminal; the commit is unknown or not on `origin/main`; PA does not type `yes` |
+
+The mise-file scan excludes regular ignored `.DS_Store` files. A path explicitly covered by the release's `loaded` setting still triggers that check.
 
 The gate tests use synthetic Git histories, fixture API responses, inert release commands and real mise in a temporary consumer.
 
@@ -326,16 +359,17 @@ Sessions 26 and 27 must enumerate every repository check and release entry, sour
 | Always | a push to `main` or `master`; a push of every branch (`--all`, `--mirror`, a bare `:`) or of a wildcard refspec (`refs/heads/*:…`); a force push (`--force`, `-f`, `--force-with-lease`, `--force-if-includes`, `+refspec`, a short-flag cluster holding `f` such as `-fu`); a remote branch deletion (`--delete`, `-d`, `:branch`, `--prune`); git's abbreviations of those long options (`--forc`, `--del`); a skipped git hook (`--no-verify` on any git command, `git commit -n`, `-c core.hooksPath=` or `--config-env=core.hooksPath=` on any git command); a git alias defined on the command line (`-c alias.…`) | PA merges; the git hooks run `./dev check` |
 | Always | `gh pr merge` and `gh pr ready`, with any flags before the group or the verb (`gh -R o/r pr merge 5`, `gh pr -R o/r merge 5`; the same holds for `gh release` and `gh api` below); the REST merge endpoint; the GraphQL mutations `mergePullRequest`, `markPullRequestReadyForReview` and `enablePullRequestAutoMerge` anywhere in a command | PA merges and marks PRs ready (session 24, K2) |
 | Always | `gh release create` (or `new`) without `--draft`/`-d`; `--draft=false` (or `0`, `f`) on `gh release create` or `edit`; a `gh api` write to a `releases` path (a POST, PATCH or PUT, or any field) without `draft=true`, or with `draft=false` | PA prepares publication through /dev-plugin-release in the workshop or /dev-run-with-owner-token elsewhere; with immutability on, a published release is permanent (K8) |
-| Always | a local branch deleted by force: `git branch -D`, a short-flag cluster holding `D`, or a delete flag with a force flag in any order (`-d -f`, `-df`, `--delete --force`, `--force -d`, abbreviations); `git branch -d`, `-m`, `-M`, `-f` alone and `--list` pass | nothing checks that a force-deleted branch was merged; `/dev-delete-merged-branches` deletes only what GitHub shows merged at the local tip (24g I2, 24f F2) |
-| Where nobody answers a prompt | `./dev apply`, `./dev deploy` (quoted, through a path, `mise exec`, `gh-token.sh` or `bash -c` too) and `gate release` / `gate --stage2` | the release confirms on the terminal and prompts in the Keychain |
+| Always | a local branch deleted by force: `git branch -D`, a short-flag cluster holding `D`, or a delete flag with a force flag in any order (`-d -f`, `-df`, `--delete --force`, `--force -d`, abbreviations); `git branch -d`, `-m`, `-M`, `-f` alone and `--list` pass | `/dev-delete-merged-branches` verifies the merge at the local tip. `/dev-delete-abandoned-branches` requires PA's decision for each inspected tip. |
+| Always | the deletion mode of `git-prune-abandoned.sh` (`--delete` after the helper's name, through any path or wrapper) | an abandoned branch can hold the only copy of its commits: agents preview with `/dev-delete-abandoned-branches <branch>`, whose `next:` line is the exact command PA runs in a terminal (review C3) |
+| Where nobody answers a prompt | `./dev apply`, `./dev deploy` (quoted, through a path, `mise exec`, `gh-token.sh` or `bash -c` too), and `gate release`, `gate --stage2` or `gate --baseline` | release and baseline recovery require an operator who can answer the terminal confirmation |
 
-"Where nobody answers a prompt" means: a Claude Code cloud session (`CLAUDE_CODE_REMOTE=true`); a permission mode other than `default`, `acceptEdits`, `plan` or `auto` (`bypassPermissions`, where session 12 saw an `ask` rule not prompt; `dontAsk`; a missing mode); and Antigravity, whose payload carries no mode. Everything else passes: the guard is not a permission system, and the repository's own rules and hooks (the connector guards of `ha-config`, for instance) stay beside it.
+"Where nobody answers a prompt" includes Claude Code cloud sessions (`CLAUDE_CODE_REMOTE=true`), Antigravity, and sessions with a missing or unrecognized permission mode. The attended modes are `default`, `acceptEdits`, `plan` and `auto`. Read-only gate checks are available in all modes.
 
-**Messages.** Each denial names the sanctioned way in the same line (24i's refusal rule): a `/dev-` command (`/dev-status` for a PR to merge, `/dev-delete-merged-branches`, `/dev-run-ci-locally` for a skipped hook, `/dev-check-release-readiness` for a release verb, `/dev-plugin-release` or `/dev-run-with-owner-token` to publish) or a command in backticks (the bot's push and draft PR, with the token script's path as the agent sees it: `harness/gh-token.sh` in the workshop, `.harness/gh-token.sh` in a consumer; `./dev setup` for a guard that cannot run). `tests/test_guard.py` checks every denial for one. A refusal is final: the agent runs what it names, or tells PA.
+**Messages.** Each denial names the sanctioned way in the same line (24i's refusal rule): a `/dev-` command (`/dev-status` for a PR to merge, `/dev-delete-merged-branches` or `/dev-delete-abandoned-branches` for cleanup, `/dev-run-ci-locally` for a skipped hook, `/dev-check-release-readiness` for a release verb, `/dev-plugin-release` or `/dev-run-with-owner-token` to publish) or a command in backticks (the bot's push and draft PR, with the token script's path as the agent sees it: `harness/gh-token.sh` in the workshop, `.harness/gh-token.sh` in a consumer; `./dev setup` for a guard that cannot run). `tests/test_guard.py` checks every denial for one. A refusal is final: the agent runs what it names, or tells PA.
 
-It fails closed: no `jq`, a payload it cannot read, a judged command that is present but not a string (an array, a number), a command longer than 200,000 bytes, a split that jq did not finish, or an unknown agent denies the call. It uses bash 3.2 builtins and `jq` only (`/usr/bin/jq` ships with macOS; CI runners have it) and writes no temporary file (until session 24b a here-document did, and an unwritable temporary folder let every command through).
+The guard denies an unreadable payload, a missing, empty or non-string shell command, a command longer than 200,000 bytes, an incomplete command split or an unknown agent. The shell rules use Bash 3.2 and `jq`. The guard reads the repository config with `awk` and writes no temporary file.
 
-**Time.** The agents let a call through when its hook runs past the timeout (10 s in the bindings), so the guard must stay well under it on any command. Bash 3.2's `${var//…}` is quadratic (8 s for a 6 KB command in a UTF-8 locale) and so are jq's regex functions on a long string (31 s for 190 KB), so the guard uses neither on the whole command: jq builds both views below one character at a time (`explode` and `foreach`), passes on only the simple commands that name `git`, `gh`, `dev`, `gate` or a PullRequest mutation, and bash judges those. Measured on a Mac: 0.07 s for 6 KB, 0.4 s for 50 KB, 1.5 s for 190 KB; `tests/test_guard.py` holds a 180 KB case to under 5 s. Longer commands are refused: split them.
+**Time.** Codex can allow a call after a client-enforced timeout, so the guard bounds its work. Bash 3.2's `${var//…}` and jq regex functions can take quadratic time on long input. The guard builds both views in jq one character at a time (`explode` and `foreach`) and passes only candidate commands to Bash. Measured on a Mac, the shell rules took 0.07 s for 6 KB, 0.4 s for 50 KB and 1.5 s for 190 KB. `tests/test_guard.py` checks a 180 KB case against a 5 s limit. The path and forwarding helper has its own 8 s deadline.
 
 Commands are matched as text, in two views, and a denial in either denies:
 
@@ -353,10 +387,17 @@ What it cannot see, by design (it reads text, not the shell's evaluation):
 - a bare `git push` (or `git push origin HEAD`) while the checked-out branch is `main`: the destination comes from the branch and its upstream, not the text (the core's `pre-push` hook refuses it, 'Git hooks', where `./dev setup` installed the hooks);
 - variables, command substitutions and `${IFS}` tricks (`b=main; git push origin HEAD:$b`), and git or shell aliases, functions or `push.default`/`remote.*.push` settings defined elsewhere (config files, the environment, `GIT_CONFIG_*`);
 - interpreters and scripts: `python3 -c`, `node -e`, a script file, `make`, a GraphQL query read from a file (`-f query=@file`), `curl` to the REST API;
-- other GitHub REST writes to `main` (`/merges`, `/contents`, `/git/refs`): branch protection holds them in the workshop; in the live repositories the gate refuses to release past any commit on `main` that is not a PR merged by PA (check 5, since session 24c);
-- tools other than the shell (the matchers are `Bash` and `run_command`).
+- other GitHub REST writes to `main` (`/merges`, `/contents`, `/git/refs`): branch protection holds them in the workshop; in the live repositories the gate refuses to release past any commit on `main` that is not a PR merged by PA (check 5, since session 24c).
 
-Early warning, not the boundary (report 2.3): an agent with a shell can edit the guard or its bindings, and a hook that cannot start (missing file, not executable) lets the call through in all three agents.
+### Protected paths and repository hooks
+
+The optional top-level `secret_paths` array in `harness.toml` uses paths relative to the checkout root. File patterns match case-insensitively and accept shell-style filename wildcards. A trailing slash protects a literal directory and its descendants. A leading `**/` matches a single filename pattern or literal directory name at any depth. A leading `!**/` exempts a filename from the anywhere filename rules. Directory protections still apply inside an exempt filename's parent.
+
+`harness/agent-guard` checks named shell paths, file and search arguments, and every named file in a Codex patch, including move destinations. It checks both lexical and symlink-resolved paths. Broad searches and runtime path construction still require client filesystem permissions. Start Codex without `-s` and omit `sandbox_mode` from loaded config when the repository has a Codex permission profile.
+
+Repositories with agent-specific forwarding can keep `.agents/hooks/agent-guard.json` for `scripts` and `mcp_servers`, plus any repository-specific search and refusal settings under `protected` (`hint`, `search`, `search_in_grep_pattern`). The path rules themselves come only from `secret_paths`. The legacy path keys of repository guards before harness-v1.4 (`protected.files`, `dirs`, `names_anywhere`, `dirs_anywhere`, `names_allowed`) are not read: while one remains, the helper denies every call and `harness/check-bindings` (`./dev check`) names it, so a rule is never silently unenforced (review C4). The core sync moves them, rule for rule, into `secret_paths` (see 'Sync'). One difference in meaning: a legacy `files` wildcard also matched below a directory of a matching name (`*` crossed `/`), a `secret_paths` file wildcard matches within one path level. In Codex and Antigravity the helper normalizes the tool payload and calls the matching repository hooks. Claude Code keeps its direct bindings for those hooks. The helper uses `/usr/bin/python3` and the standard library. A repository with an empty path list and no forwarding config only runs the shell rules.
+
+The hook is an early warning layer. Keep the client filesystem and GitHub permissions in place.
 
 ### Bindings
 
@@ -364,9 +405,9 @@ Templates in `harness/bindings/`, copied to the repository root by `./dev sync` 
 
 | Agent | File | Matcher | Payload read | Deny |
 |---|---|---|---|---|
-| Claude Code | `.claude/settings.json` | `Bash` | `tool_name`, `tool_input.command`, `permission_mode` | exit 2, reason on stderr |
-| Codex | `.codex/hooks.json` | `Bash` (also matches `exec_command`) | same fields as Claude Code | exit 2, reason on stderr |
-| Antigravity | `.agents/hooks.json` | `run_command` | `toolCall.name`, `toolCall.args.CommandLine` | `{"decision":"deny","reason":…}` on stdout, exit 0 |
+| Claude Code | `.claude/settings.json` | Shell, file-editing, file-read and search tools | `tool_name`, `tool_input`, `permission_mode` | exit 2, reason on stderr. `onFailure: "block"` handles command failure. |
+| Codex | `.codex/hooks.json` | All tools | Same fields as Claude Code | Exit 2, reason on stderr. The binding maps other nonzero statuses, including a missing executable, to exit 2. |
+| Antigravity | `.agents/hooks.json` | All tools | `toolCall.name`, `toolCall.args` | `{"decision":"deny","reason":…}` on stdout, exit 0 |
 
 Codex loads project hooks only in a trusted project, and only after the hooks themselves are reviewed and trusted (`/hooks`); a changed hook is skipped until it is trusted again. Codex and Antigravity run the command from the session's directory, so their bindings find the root with `git rev-parse --show-toplevel`.
 
@@ -384,6 +425,8 @@ Delivery, checked by hand on 2026-11-17 (session 20) with `git push --dry-run or
 
 `harness/gh-token.sh` mints a one-hour GitHub App installation token for one repository, runs one command as `<app>[bot]` and revokes the token; `owner -- <command>` releases PA's own token through a Keychain prompt for one command. It moved from `ha-config/scripts/` in session 20 with no change in behaviour: only two mentions of its documentation's path differ (checked by `diff`, and by a `--info` read-back from the new place). Setup, rights and failure behaviour: `harness/gh-token.md`. Until a live repository syncs the core, its own copy stays and either copy serves any repository. The gate's 'no GitHub token' refusal names it.
 
+App authentication uses `/usr/bin/openssl`. The sync launcher and the workshop JSON hook use `/usr/bin/python3` in isolated mode.
+
 Session 24c changed it (finding K24, PA's yes to the interface change):
 
 - `--read-only` requests every permission the installation holds at level read; the gate's call is `gh-token.sh claude --read-only -- ./dev <verb>`. Read back with `--read-only --info`.
@@ -392,7 +435,7 @@ Session 24c changed it (finding K24, PA's yes to the interface change):
 - Every API request times out after 30 seconds.
 - Owner mode exports PA's token to the command and everything it starts, for as long as they run; nothing narrows or revokes it, so the command must be one named operation, never a shell or a tool that runs other code (`harness/gh-token.md`).
 
-Session 24h renamed the owner mode (24g row C6, PA's decision; the interface freezes at the first core tag): the argument is `owner` (`gh-token.sh owner -- CMD`), and `pa` is refused with one line naming `owner` (no alias). The Keychain item is `github-owner-token` (was `github-pa-token`); Use `/dev-run-with-owner-token setup` to create the replacement Keychain item. Owner mode checks metadata before requesting the value. Bot mode checks metadata only after a failed value read. Both report process visibility and shell exit statuses; recovery is documented in `harness/gh-token.md`. `tests/test_gh_token.py` covers both, the refusal of `pa` and a released token reaching the command.
+Session 24h renamed the owner mode (24g row C6, PA's decision; the interface freezes at the first core tag): the argument is `owner` (`gh-token.sh owner -- CMD`), and `pa` is refused with one line naming `owner` (no alias). The Keychain item is `github-owner-token`. Use `/dev-run-with-owner-token setup` to create the replacement Keychain item. Owner mode checks metadata before requesting the value. Bot mode checks metadata only after a failed value read. Both report process visibility and shell exit statuses; recovery is documented in `harness/gh-token.md`. `tests/test_gh_token.py` covers both, the refusal of `pa` and a released token reaching the command.
 
 `ha-config`'s copy (`scripts/gh-token.sh`) keeps the old interface until session 27 replaces it with the core's.
 
@@ -434,7 +477,7 @@ Report 2.7. This repository follows upstream specifications (Agent Skills, Agent
 
 `./dev sync <rev> <consumer-checkout> [--pr] [--keep-root <file>]…` runs in the workshop (a verb of this repository's `harness.toml`, `tools/sync/sync.py`, not part of the core). `<rev>` is a core tag (`harness-vX.Y`) or any commit-ish; it is resolved to a commit once, and every file is read from that commit, never from the working tree or the revision name again (so a tag that moves during the run cannot disagree with `VERSION`, Codex C6). `harness/core.files` lists what is core; since session 23b it names every tracked file under `harness/`, and nothing else reaches a consumer.
 
-From a consumer, invoke `/dev-harness-sync [<tag>] [--keep-root <file>]…`. By default the launcher selects the newest numeric `harness-vX.Y` tag. It fetches the workshop tag into temporary storage and runs its sync on a detached worktree of the consumer’s fetched `origin/main`. The current checkout can have work in progress. If the installer reports differing root files, review them and repeat the launcher command with one `--keep-root <file>` for each customization you intend to preserve. For example, `/dev-harness-sync --keep-root CLAUDE.md` keeps consumer notes while selecting the newest tag. After a push or PR failure, inspect the reported branch before resuming.
+From a consumer, invoke `/dev-harness-sync [<tag>] [--keep-root <file>]…`. By default the launcher selects the newest numeric `harness-vX.Y` tag. It fetches the workshop tag into temporary storage and runs its sync on a detached worktree of the consumer’s fetched `origin/main`. The current checkout can have work in progress. For each differing root file, sync compares the new template with the previous core template committed in the consumer, including its mode. On first installation it reports that no previous template exists. The command-line flag applies to one sync. A repository can record standing exceptions in its top-level `harness.toml`, for example `keep_root = ["CLAUDE.md"]`. Sync reports the template comparison for those files on each upgrade. If the installer reports differing root files, review them and repeat the launcher command with one `--keep-root <file>` for each customization you intend to preserve. For example, `/dev-harness-sync --keep-root CLAUDE.md` keeps consumer notes while selecting the newest tag. After a push or PR failure, inspect the reported branch before resuming.
 
 In the consumer, on a new branch `harness-sync/<rev>` and in one commit:
 
@@ -445,22 +488,27 @@ In the consumer, on a new branch `harness-sync/<rev>` and in one commit:
 | `AGENTS.md` shared block | Replaced between the `harness:shared` markers when both are present once; otherwise reported. |
 | `AGENTS.md`, `.github/dependabot.yml` | The `STARTERS` mapping installs each missing file when the selected revision supplies its template. Existing starters are kept and reported. The sync also reports a kept `CLAUDE.md` missing its initial `@AGENTS.md`. |
 | Skill links | Install relative links in `.agents/skills/` and any real `.claude/skills/`. Preserve and report collisions. Remove retired core links. Report the directory-link command where Claude's directory is missing. |
+| Legacy guard path keys | When `.agents/hooks/agent-guard.json` holds `protected.files`, `dirs`, `names_anywhere`, `dirs_anywhere` or `names_allowed`, each item becomes a `secret_paths` rule (`path`, `path/`, `**/name`, `**/name/`, `!**/name`) in a top-level array inserted before the first table of `harness.toml`, and the keys leave the JSON file, in the sync commit. The core parser must read back exactly those rules. Refused before anything is written when `harness.toml` already declares `secret_paths` or a rule is invalid (a wildcard in a directory, whitespace, `..`). The report lists the rules for review. |
 | CI workflow | When no workflow runs `./dev ci`, the report points to `.harness/templates/ci.yml` and the owner-token push needed to install it. |
 | `harness/check-pins` | Check workflow and composite-action references. |
 | `harness/check-dependabot` | Check the Actions cooldown and directory coverage for local actions. |
 | `harness/check-bindings` | Verify that each client's hook invokes the guard. |
 | `harness/git-prune-merged.sh` | Remove local branches and clean worktrees after verifying the merged PR's exact tip. |
+| `harness/git-prune-abandoned.sh` | Report misplaced worktrees and preview local branch cleanup for PA's decision on each exact tip. |
 | `harness/commands` | Index commands, check their metadata and list pending actions for PA. |
-| `harness/skills/` | Nine shared commands. Each skill carries its instructions and client invocation policy. |
+| `harness/skills/` | Shared commands. Each skill carries its instructions and client invocation policy. |
 | `harness/skill-links` | Install or check skill discovery links. |
 | `harness/harness-sync` | Select a workshop tag and open a consumer sync PR as the bot. |
 | `harness/README.md`, `harness/templates/` | Consumer operating guide, starter files and CI skeleton. |
 | `harness/core.files` | Inventory read at the selected Git revision. |
-| `harness.toml`, `mise.toml`, `mise.lock` | The consumer's; never touched. |
+| `.github/workflows/mise-bump.yml` | Seeded from the selected core on the first local sync when absent. Bot sync PRs report the missing template for a separate owner push. |
+| `harness.toml`, `mise.toml`, `mise.lock` | The consumer's; never touched, except the `secret_paths` line the legacy guard key migration above inserts in `harness.toml`. |
 
 The sync refuses a target that is not the top of a work tree, is the workshop, has uncommitted changes, already has the branch, has a differing root file not named by `--keep-root`, or already has this core ("nothing changed"; a failed run leaves no branch); and a `--keep-root` that names no root file of the core. Without `--pr` nothing leaves the machine; with it the branch is pushed and one PR is opened with `gh`, its body holding the report. Credentials are the caller's: an agent wraps the whole command in `harness/gh-token.sh`.
 
 `./dev check` and `./dev ci` verify `.harness/CHECKSUMS` when `.harness/` exists: a changed or missing file, an executable bit that differs from the recorded mode, a symbolic link, or a file the list lacks, stops the run and names it. This detects an accident or a hand edit. It is not protection: an agent that can write `.harness/` can write `CHECKSUMS` too. The guard and review are what hold; the checksum makes drift visible. A consumer fixes drift by syncing again, never by editing `.harness/`. Tests: `tests/test_sync.py` (a disposable workshop and consumer; a one-byte change, an extra file, a symbolic link, a missing file and a changed mode are each caught; a differing root file is refused, kept with `--keep-root`, and a mistyped name refused; no git call names the revision after it is resolved).
+
+The inventory comparison ignores extra regular `.DS_Store` files under `.harness/`. Every path listed in `CHECKSUMS` still gets its content and mode verified.
 
 ## Workaround register and harness review
 

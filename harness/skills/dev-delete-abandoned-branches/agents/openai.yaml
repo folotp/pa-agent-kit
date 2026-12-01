@@ -1,0 +1,5 @@
+interface:
+  display_name: "PA Dev · Delete Abandoned Branches"
+  short_description: "Review and approve abandoned branches one at a time"
+policy:
+  allow_implicit_invocation: false

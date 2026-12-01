@@ -10,6 +10,7 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -54,10 +55,10 @@ class SyncTest(unittest.TestCase):
         git(self.consumer, "add", "-A")
         git(self.consumer, "commit", "-q", "-m", "init")
 
-    def sync(self, *extra, target=None, rev="harness-v0.1"):
+    def sync(self, *extra, target=None, rev="harness-v0.1", env=GIT_ENV):
         return subprocess.run(
             ["python3", "-B", str(self.workshop / "tools" / "sync" / "sync.py"), rev, str(target or self.consumer), *extra],
-            capture_output=True, text=True, env=GIT_ENV,
+            capture_output=True, text=True, env=env,
         )
 
     def test_copies_the_core_verbatim_with_checksums_in_one_commit(self):
@@ -65,16 +66,51 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(git(self.consumer, "branch", "--show-current").strip(), "harness-sync/harness-v0.1")
         self.assertEqual(git(self.consumer, "rev-list", "--count", "main..HEAD").strip(), "1")
-        for name in ("dev", "conf.awk", "gate", "guard", "core.files", "bindings/.claude/settings.json", "templates/AGENTS.shared.md"):
+        for name in ("dev", "conf.awk", "gate", "guard", "agent-guard", "core.files",
+                     "bindings/.claude/settings.json", "templates/AGENTS.shared.md", "lib/operator_docs.py"):
             self.assertEqual((self.consumer / ".harness" / name).read_bytes(), (ROOT / "harness" / name).read_bytes(), name)
         self.assertTrue(os.access(self.consumer / ".harness" / "dev", os.X_OK))
         self.assertFalse((self.consumer / ".harness" / "scripts").exists(), "a file core.files does not name is not core")
         lines = (self.consumer / ".harness" / "CHECKSUMS").read_text().splitlines()
         self.assertIn(f"755 {hashlib.sha256((ROOT / 'harness' / 'guard').read_bytes()).hexdigest()} guard", lines)
+        self.assertIn(f"755 {hashlib.sha256((ROOT / 'harness' / 'agent-guard').read_bytes()).hexdigest()} agent-guard", lines)
         self.assertIn(f"644 {hashlib.sha256((ROOT / 'harness' / 'conf.awk').read_bytes()).hexdigest()} conf.awk", lines)
         self.assertTrue(any(line.startswith("644 ") and line.endswith(" VERSION") for line in lines))
         self.assertTrue(any(line.endswith(" githooks/pre-push") and line.startswith("755 ") for line in lines))
         self.assertIn("commit ", (self.consumer / ".harness" / "VERSION").read_text())
+
+    def test_first_local_sync_seeds_the_mise_workflow_from_the_selected_core(self):
+        result = self.sync()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        workflow = self.consumer / ".github/workflows/mise-bump.yml"
+        self.assertEqual(workflow.read_bytes(), (self.workshop / "harness/templates/mise-bump.yml").read_bytes())
+        self.assertIn("/dev-run-with-owner-token for the push", result.stdout)
+
+    def test_local_sync_preserves_an_existing_mise_workflow(self):
+        workflow = self.consumer / ".github/workflows/mise-bump.yaml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text("name: Our mise bump\n")
+        git(self.consumer, "add", "-A")
+        git(self.consumer, "commit", "-qm", "consumer workflow")
+        result = self.sync()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(workflow.read_text(), "name: Our mise bump\n")
+        self.assertFalse(workflow.with_suffix(".yml").exists())
+
+    def test_bot_sync_reports_the_workflow_without_adding_it(self):
+        remote = self.tmp / "origin.git"
+        git(self.tmp, "init", "-q", "--bare", str(remote))
+        git(self.consumer, "remote", "add", "origin", str(remote))
+        stub = self.tmp / "gh"
+        stub.write_text("#!/bin/sh\n[ \"$1 $2\" = 'pr create' ]\n")
+        stub.chmod(0o755)
+        result = self.sync("--pr", env={**GIT_ENV, "PATH": str(self.tmp) + os.pathsep + os.environ["PATH"]})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        workflow = self.consumer / ".github/workflows/mise-bump.yml"
+        self.assertFalse(workflow.exists())
+        self.assertIn("`" + ".github/workflows/mise-bump.yml" + "` is absent", result.stdout)
+        self.assertEqual(git(self.consumer, "rev-parse", "HEAD"),
+                         git(remote, "rev-parse", "refs/heads/harness-sync/harness-v0.1"))
 
     def test_revision_without_starters_syncs_into_a_fresh_consumer(self):
         templates = ("AGENTS.md", "dependabot.yml", "ci.yml")
@@ -107,6 +143,23 @@ class SyncTest(unittest.TestCase):
         self.assertTrue(naming and all(args[0] == "rev-parse" for args in naming[:1]), naming)
         self.assertEqual([a for a in naming if a[0] not in ("rev-parse", "switch", "commit")], [], naming)
 
+    def test_recorded_keep_compares_both_old_templates(self):
+        self.assertEqual(self.sync().returncode, 0)
+        (self.consumer / "harness.toml").write_text('keep_root = ["CLAUDE.md", "dev"]\n')
+        for name in ("CLAUDE.md", "dev"):
+            with (self.consumer / name).open("a") as f:
+                f.write("# consumer\n")
+        git(self.consumer, "add", "-A")
+        git(self.consumer, "commit", "-qm", "record root files")
+        with (self.workshop / "harness/templates/dev").open("a") as f:
+            f.write("# upstream\n")
+        git(self.workshop, "commit", "-qam", "update dev template")
+        git(self.workshop, "tag", "harness-v0.2")
+        result = self.sync(rev="harness-v0.2")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"`CLAUDE.md` DIFFERS[^\n]*core template unchanged")
+        self.assertRegex(result.stdout, r"`dev` DIFFERS[^\n]*core template changed")
+
     def test_differing_root_file_is_refused_unless_kept(self):
         """K22: a differing root file leaves part of the core unwired; sync says what, and stops."""
         (self.consumer / ".claude").mkdir()
@@ -125,7 +178,7 @@ class SyncTest(unittest.TestCase):
         partly = self.sync("--keep-root", "dev")
         self.assertEqual(partly.returncode, 1)
         self.assertIn(".claude/settings.json", partly.stderr)
-        self.assertNotIn("dev: verify the core dispatcher", partly.stderr)
+        self.assertIn("dev: already selected to keep (no previous core template)", partly.stderr)
         self.assertIn("names no root file", self.sync("--keep-root", "settings.json").stderr)
 
     def test_root_files_are_installed_only_where_absent_and_never_overwritten(self):
@@ -136,10 +189,16 @@ class SyncTest(unittest.TestCase):
         result = self.sync("--keep-root", ".claude/settings.json")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.consumer / ".claude" / "settings.json").read_text(), '{"own": true}\n')
-        self.assertIn("`.claude/settings.json` DIFFERS from the core template; kept by --keep-root. Verify the core guard hook for Claude Code in the retained file", result.stdout)
+        self.assertIn("`.claude/settings.json` DIFFERS from the core template; kept by request. Verify the core guard hook for Claude Code in the retained file", result.stdout)
         self.assertTrue((self.consumer / "dev").is_file() and os.access(self.consumer / "dev", os.X_OK))
         self.assertTrue((self.consumer / ".codex" / "hooks.json").is_file())
         self.assertIn("`.claude/skills` is not the symlink", result.stdout)
+
+        git(self.workshop, "tag", "harness-v0.2")
+        following = self.sync(rev="harness-v0.2")
+        self.assertEqual(following.returncode, 1, following.stdout)
+        self.assertIn(".claude/settings.json: verify", following.stderr)
+        self.assertIn("core template unchanged", following.stderr)
 
     def test_installs_verifies_and_retires_only_core_skill_links(self):
         agents = self.consumer / ".agents/skills"
@@ -187,7 +246,7 @@ class SyncTest(unittest.TestCase):
                 result = self.sync()
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(own.read_text(), "version: 2\nupdates: []\n")
-                self.assertEqual(sorted(p.name for p in own.parent.iterdir()), [name])
+                self.assertEqual(sorted(p.name for p in own.parent.glob("dependabot.y*ml")), [name])
                 self.assertIn(f"`.github/{name}` kept as it is (the repository's own; `./dev check` judges", result.stdout)
 
     def test_agents_md_is_written_when_absent_with_the_shared_block_filled(self):
@@ -237,7 +296,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(line, result.stdout)
         self.assertIn("PA pushes that commit with the owner token (`/dev-run-with-owner-token`", result.stdout)
-        self.assertFalse((self.consumer / ".github" / "workflows").exists())
+        self.assertFalse((self.consumer / ".github/workflows/ci.yml").exists())
 
         self.setUp()
         own = self.consumer / ".github" / "workflows" / "build.yaml"
@@ -248,7 +307,8 @@ class SyncTest(unittest.TestCase):
         result = self.sync()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(line, result.stdout)
-        self.assertEqual(sorted(p.name for p in own.parent.iterdir()), ["build.yaml"])
+        self.assertEqual(sorted(p.name for p in own.parent.iterdir()), ["build.yaml", "mise-bump.yml"])
+        self.assertIn("run: ./dev ci", own.read_text())
 
     def test_the_workshops_agents_md_carries_the_current_shared_block(self):
         """The workshop's own AGENTS.md holds the block the sync lays down everywhere."""
@@ -275,6 +335,62 @@ class SyncTest(unittest.TestCase):
         text = (self.consumer / "AGENTS.md").read_text()
         self.assertTrue(text.startswith("top\n" + begin) and text.endswith(end + "\nown rules\n"))
         self.assertNotIn("old", text)
+
+    def legacy_consumer(self, protected, toml='profile = "plugin"\n\n[checks]\nnone = "true"\n'):
+        conf = self.consumer / ".agents/hooks/agent-guard.json"
+        conf.parent.mkdir(parents=True, exist_ok=True)
+        conf.write_text(json.dumps({"protected": protected, "scripts": []}, indent=4) + "\n")
+        (self.consumer / "harness.toml").write_text(toml)
+        git(self.consumer, "add", "-A")
+        git(self.consumer, "commit", "-q", "-m", "legacy guard")
+        return conf
+
+    def test_legacy_guard_path_keys_move_to_secret_paths_in_the_sync_commit(self):
+        # Review C4: the core guard reads only secret_paths, so the sync moves the rules atomically.
+        conf = self.legacy_consumer({
+            "files": ["secrets.yaml", "./state/*.json"], "dirs": ["runtime/", ".storage"],
+            "names_anywhere": ["*.vars*"], "dirs_anywhere": [".state/"], "names_allowed": ["*.vars.example"],
+            "hint": "use the workflow", "search": ["secret"],
+        })
+        result = self.sync("--keep-root", "CLAUDE.md")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rules = ['"secrets.yaml"', '"state/*.json"', '"runtime/"', '".storage/"', '"**/*.vars*"',
+                 '"**/.state/"', '"!**/*.vars.example"']
+        toml = (self.consumer / "harness.toml").read_text()
+        self.assertEqual(toml, 'profile = "plugin"\n\n'
+                         "# Paths no agent opens; moved from .agents/hooks/agent-guard.json by the core sync.\n"
+                         f"secret_paths = [{', '.join(rules)}]\n\n[checks]\nnone = \"true\"\n")
+        self.assertEqual(json.loads(conf.read_text()),
+                         {"protected": {"hint": "use the workflow", "search": ["secret"]}, "scripts": []})
+        self.assertIn('\n    "protected"', conf.read_text(), "the file's indentation is kept")
+        changed = git(self.consumer, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").split()
+        self.assertIn("harness.toml", changed)
+        self.assertIn(".agents/hooks/agent-guard.json", changed)
+        self.assertIn("legacy path keys moved to `harness.toml` `secret_paths` (7 rules", result.stdout)
+        # The synced core parses the result and the synced guard enforces it.
+        records = subprocess.run(["awk", "-f", str(self.consumer / ".harness/conf.awk"),
+                                  str(self.consumer / "harness.toml")], capture_output=True, text=True, check=True)
+        self.assertIn("conf\tsecret_paths\t" + " ".join(r.strip('"') for r in rules), records.stdout)
+
+    def test_legacy_guard_migration_refusals_write_nothing(self):
+        cases = (
+            ({"dirs": ["run*/"]}, 'profile = "plugin"\n', "cannot become secret_paths"),
+            ({"files": ["with space"]}, 'profile = "plugin"\n', "cannot become secret_paths"),
+            ({"files": ["../outside"]}, 'profile = "plugin"\n', "cannot become secret_paths"),
+            ({"files": [3]}, 'profile = "plugin"\n', "is not a list of strings"),
+            ({"files": ["a"]}, 'profile = "plugin"\nsecret_paths = ["b"]\n', "already declares secret_paths"),
+        )
+        for protected, toml, reason in cases:
+            with self.subTest(protected=protected):
+                conf = self.legacy_consumer(protected, toml)
+                before = git(self.consumer, "rev-parse", "HEAD")
+                result = self.sync("--keep-root", "CLAUDE.md")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(reason, result.stderr)
+                self.assertEqual(git(self.consumer, "branch", "--show-current").strip(), "main")
+                self.assertEqual(git(self.consumer, "rev-parse", "HEAD"), before)
+                self.assertEqual(git(self.consumer, "status", "--porcelain"), "")
+                self.assertIn("protected", json.loads(conf.read_text()))
 
     def test_refuses_a_dirty_target_the_workshop_itself_and_a_second_run(self):
         (self.consumer / "stray.txt").write_text("x")
@@ -319,7 +435,16 @@ class SyncTest(unittest.TestCase):
 
     def test_check_passes_on_a_clean_core_and_detects_every_kind_of_drift(self):
         env = self.synced_consumer_with_dispatcher()
+        result = subprocess.run(["bash", "dev", "check"], cwd=self.consumer, env=env,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        finder = self.consumer / ".harness" / "lib" / ".DS_Store"
+        finder.touch()
         self.assertEqual(run_dev(self.consumer, "check", env=env).returncode, 0)
+        finder.unlink()
+        finder.symlink_to("ending.sh")
+        self.assertIn("does not list", run_dev(self.consumer, "check", env=env).stderr)
+        finder.unlink()
         guard = self.consumer / ".harness" / "guard"
         original = guard.read_bytes()
         guard.write_bytes(original + b"#")  # one byte

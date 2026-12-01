@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash -p
 # commands: the index of dev- commands and of what waits for PA (24g row I4, 24i 'The index').
 # Core file; the skills /dev-help (list) and /dev-status (next --online) wrap it.
 #
@@ -7,6 +7,8 @@
 #   commands list --check      exit 1 on a dev- skill without a description, a name that differs
 #                              from its directory, or a name found twice (the same file reached
 #                              through two links counts once)
+#   commands check-docs [paths…]  check operator steps in repo-root Markdown files and directories
+#   commands dependabot        read-only queue and review order for Dependabot PRs on main
 #   commands next [--online]   what waits for PA, one line each with the command that does it
 #
 # Places read (by path and frontmatter only, nothing is run):
@@ -15,13 +17,16 @@
 #                   'Used by agents' instead
 #   This repository .agents/skills/dev-*, .claude/skills/dev-* that are not links into the core,
 #                   and .claude/commands/dev-*.md
+#   Repository agent workflows  other local skills and legacy commands
+#   Manual steps   explicit documentation reasons for steps with no dev- command
 #   Plugins         skills/dev-*/SKILL.md inside ~/.claude/plugins/cache/ and ~/.codex/plugins/cache/
 #   This Mac        ~/.claude/skills/dev-*, ~/.agents/skills/dev-*, ~/.gemini/config/skills/dev-*
 #
 # What waits for PA (`next`): offline, from local state only: git hooks not installed, local main
-# behind origin/main as of the last fetch, `gh` logged in with PA's own account. With --online
+# behind origin/main as of the last fetch, `gh` logged in with PA's own account, linked worktrees
+# outside the repository's Worktrees directory. With --online
 # (needs a bot token in GH_TOKEN, as `gh-token.sh <bot> --read-only --` gives): open pull requests,
-# local branches merged on GitHub (the prune script's --all --dry-run), draft releases, and, in a
+# local branches merged on GitHub, local branches with no upstream and no open PR, draft releases, and, in a
 # consumer, a core tag newer than .harness/VERSION (read from the public workshop, whose URL
 # HARNESS_WORKSHOP_URL overrides for tests).
 #
@@ -29,13 +34,21 @@
 # Exit 0, or 1 when `list --check` finds a problem, 2 on a usage error.
 set -euo pipefail
 
+# Online status and its branch helpers share the gate's system and Homebrew tool locations.
+if [ -n "${GH_TOKEN:-}" ]; then
+  export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin
+fi
+
 here_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 core_rel=$(basename "$here_dir") # .harness in a consumer, harness in the workshop
 TAB=$(printf '\t')
 
-ending() { printf 'done: %s\nleft for PA: %s\nnext: %s\n' "$1" "$2" "$3"; }
+# shellcheck disable=SC1091 # Installed beside the script in both core layouts.
+source "$here_dir/lib/ending.sh"
+# shellcheck disable=SC1091
+source "$here_dir/lib/branch-cleanup.sh"
 usage() {
-  printf 'usage: %s/commands list [--online] | list --check | next [--online]\n' "$core_rel" >&2
+  printf 'usage: %s/commands list [--online] | list --check | check-docs [paths…] | dependabot | next [--online]\n' "$core_rel" >&2
   ending "refused; nothing changed" "nothing" "/dev-help" >&2
   exit 2
 }
@@ -46,6 +59,52 @@ top=$(git rev-parse --show-toplevel 2>/dev/null) || {
   exit 2
 }
 cd "$top"
+
+operator_docs() {
+  local mode="$1" parsed extra
+  shift
+  if [ "$#" -eq 0 ] && [ -f harness.toml ]; then
+    parsed=$(/usr/bin/awk -f "$here_dir/conf.awk" harness.toml) || return
+    extra=$(printf '%s\n' "$parsed" | /usr/bin/awk -F "$TAB" '$1 == "conf" && $2 == "operator_docs" { print $3 }')
+    set -- --include "$extra"
+  fi
+  /usr/bin/python3 -IB "$here_dir/lib/operator_docs.py" "$mode" "$top" "$@"
+}
+
+if [ "${1:-}" = check-docs ]; then
+  shift
+  if operator_docs check "$@"; then
+    ending "check-docs passed" "nothing" "/dev-help"
+    exit 0
+  else
+    status=$?
+    ending "check-docs failed" "nothing" "fix each finding above and rerun the docs check" >&2
+    exit "$status"
+  fi
+fi
+
+if [ "${1:-}" = dependabot ]; then
+  [ "$#" -eq 1 ] || usage
+  if [ -z "${GH_TOKEN:-}" ]; then
+    printf 'commands: Dependabot triage requires the read-only bot wrapper\n' >&2
+    ending "triage refused; nothing changed" "nothing" "/dev-merge-dependabot-prs" >&2
+    exit 2
+  fi
+  status=0
+  if queue=$(gh pr list --app dependabot --state open --base main --limit 100 \
+      --json number,title,url,headRefOid,createdAt,isDraft,mergeable,mergeStateStatus,reviewDecision); then
+    /usr/bin/python3 -IB "$here_dir/lib/dependabot_prs.py" <<<"$queue" || status=$?
+  else
+    status=1
+  fi
+  case "$status" in
+    0) ending "Dependabot triage complete" "review the first eligible PR and its exact head above" "/dev-run-with-owner-token" ;;
+    4) ending "Dependabot triage complete; no PR eligible" "review the waiting PRs above" "/dev-merge-dependabot-prs" ;;
+    5) ending "no open Dependabot PRs on main" "nothing" "/dev-help" ;;
+    *) ending "Dependabot triage incomplete" "nothing" "/dev-merge-dependabot-prs" >&2; exit 1 ;;
+  esac
+  exit 0
+fi
 
 # ---------------------------------------------------------------------------------------------
 # Frontmatter: prints "name<TAB>description<TAB>audience" for one SKILL.md or command file, with
@@ -84,6 +143,7 @@ EOF
   [ "$name" != - ] || name=""
   [ "$desc" != - ] || desc=""
   if [ "$group" = core ] && [ "$audience" = agents ]; then group=agents; fi
+  if [ "$group" = workflow ] && [ -z "$name" ]; then name=${2##*/}; fi
   add "$group" "$name" "$desc" "$(basename "$2")" "$(real "$file")" "$3"
 }
 
@@ -94,13 +154,16 @@ for d in "$core_skills"/*/; do
 done
 
 for place in .agents/skills .claude/skills; do
-  for d in "$place"/dev-*; do
+  for d in "$place"/*; do
     [ -d "$d" ] || continue
     case "$(real "$d/SKILL.md")" in "$core_skills"/*) continue ;; esac # a link into the core
-    add_skill repo "$d" "$place"
+    case "${d##*/}" in
+      dev-*) add_skill repo "$d" "$place" ;;
+      *) add_skill workflow "$d" "$place" ;;
+    esac
   done
 done
-for f in .claude/commands/dev-*.md; do
+for f in .claude/commands/*.md; do
   [ -f "$f" ] || continue
   fm=$(frontmatter "$f")
   IFS="$TAB" read -r _ desc _ <<EOF
@@ -108,7 +171,8 @@ $fm
 EOF
   [ "$desc" != - ] || desc=""
   name=$(basename "$f" .md)
-  add repo "$name" "$desc" "$name" "$(real "$f")" ".claude/commands"
+  case "$name" in dev-*) group=repo ;; *) group=workflow ;; esac
+  add "$group" "$name" "$desc" "$name" "$(real "$f")" ".claude/commands"
 done
 
 plugin_places=0
@@ -146,14 +210,10 @@ waiting=""
 wait_item() { waiting="$waiting$1$TAB$2
 "; }
 
-repo_slug() {
-  git remote get-url origin 2>/dev/null | sed -E -n 's#^.*github\.com[:/]([^/]+/[^/]+)$#\1#p' | sed 's/\.git$//'
-}
-
 collect_waiting() { # collect_waiting ONLINE(0|1)
-  local hooks count slug latest have line rows
+  local hooks count slug latest have merged="" item rows worktree command
   hooks=$(git config --get core.hooksPath 2>/dev/null || true)
-  [ "$hooks" = "$core_rel/githooks" ] || wait_item "the core's git hooks are not installed in this clone" "./dev setup"
+  [ "$hooks" = "$core_rel/githooks" ] || wait_item "the core's git hooks are not installed in this clone" "$(terminal_step "$top" "./dev setup")"
   if git rev-parse -q --verify refs/remotes/origin/main >/dev/null && git rev-parse -q --verify refs/heads/main >/dev/null; then
     count=$(git rev-list --count main..origin/main)
     [ "$count" = 0 ] || wait_item "local main is $count commit(s) behind origin/main (as of the last fetch)" "/dev-update-local-repo"
@@ -161,6 +221,15 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
   if command -v gh >/dev/null 2>&1 && env -u GH_TOKEN -u GITHUB_TOKEN gh auth status >/dev/null 2>&1; then
     wait_item "gh is logged in with your own account, which agents must never use" "gh auth logout"
   fi
+  rows=$("$here_dir/git-prune-abandoned.sh" --outside-worktrees 2>/dev/null) || unread worktrees
+  while IFS="$TAB" read -r item worktree; do
+    [ -n "$item" ] || continue
+    case "$item" in
+      refs/heads/*) command="/dev-delete-abandoned-branches ${item#refs/heads/}" ;;
+      *) command=$(terminal_step "$top" "git -C $worktree status --short") ;;
+    esac
+    wait_item "worktree outside the repository's Worktrees directory: ${item#refs/heads/} at $worktree" "$command"
+  done <<<"$rows"
   [ "$1" = 1 ] || return 0
 
   if [ -z "${GH_TOKEN:-}" ]; then
@@ -168,7 +237,7 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
     wait_item "online checks skipped: no bot token in GH_TOKEN" "/dev-status"
     return 0
   fi
-  slug=$(repo_slug) || slug=""
+  slug=$(github_origin)
   if [ -z "$slug" ]; then
     unread "origin"
     wait_item "online checks skipped: origin is not a GitHub remote" "git remote -v"
@@ -186,11 +255,17 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
   done <<<"$rows"
 
   if [ -x "$here_dir/git-prune-merged.sh" ]; then
-    line=$("$here_dir/git-prune-merged.sh" --all --dry-run 2>/dev/null | sed -n 's/^git-prune-merged: would prune \([^ ]*\) .*/\1/p' | tr '\n' ' ' | sed 's/ $//') || unread merged-branches
-    [ -z "$line" ] || wait_item "local branches merged on GitHub: $line" "/dev-delete-merged-branches $line"
+    merged=$("$here_dir/git-prune-merged.sh" --all --dry-run 2>/dev/null | sed -n 's/^git-prune-merged: would prune \([^ ]*\) .*/\1/p' | tr '\n' ' ' | sed 's/ $//') || unread merged-branches
+    [ -z "$merged" ] || wait_item "local branches merged on GitHub: $merged" "/dev-delete-merged-branches $merged"
   else
     unread merged-branches
   fi
+  rows=$("$here_dir/git-prune-abandoned.sh" --list 2>/dev/null) || unread abandoned-branches
+  while IFS= read -r item; do
+    [ -n "$item" ] || continue
+    case " $merged " in *" $item "*) continue ;; esac
+    wait_item "local branch $item has no current upstream and no open PR" "/dev-delete-abandoned-branches $item"
+  done <<<"$rows"
 
   rows=$(gh release list --repo "$slug" --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName' 2>/dev/null) || unread draft-releases
   while IFS= read -r tag; do
@@ -229,7 +304,7 @@ print_group() { # print_group KEY TITLE [MISSING_LINE]
   lines=$(printf '%s' "$unique" | awk -F"$TAB" -v g="$1" '$1 == g {
       d = $3; p = index(d, ". "); if (p > 0) d = substr(d, 1, p)  # the first sentence
       if (length(d) > 110) d = substr(d, 1, 107) "..."
-      o = (g == "plugin" || g == "repo" || g == "mac") ? "  (" $6 ")" : ""
+      o = (g == "plugin" || g == "repo" || g == "mac" || g == "workflow") ? "  (" $6 ")" : ""
       printf "  /%s — %s%s\n", $2, d, o }' | sort)
   printf '%s\n' "$2"
   if [ -n "$lines" ]; then printf '%s\n' "$lines"; else printf '  %s\n' "${3:-none}"; fi
@@ -238,7 +313,7 @@ print_group() { # print_group KEY TITLE [MISSING_LINE]
 check_list() {
   local problems
   problems=$(printf '%s' "$unique" | awk -F"$TAB" '
-    NF == 0 { next }
+    NF == 0 || $1 == "workflow" { next }
     $1 != "repo" || $6 != ".claude/commands" {
       if ($2 != $4) printf "commands: %s (%s): name %s differs from its directory\n", $4, $6, ($2 == "" ? "(none)" : $2)
     }
@@ -251,7 +326,7 @@ check_list() {
     ending "list --check failed: $(printf '%s\n' "$problems" | wc -l | tr -d ' ') problem(s)" "nothing" "fix each line above, then $core_rel/commands list --check"
     exit 1
   fi
-  ending "list --check passed: $(printf '%s' "$unique" | awk 'NF { n++ } END { print n + 0 }') command(s), no problem" "nothing" "/dev-help"
+  ending "list --check passed: $(printf '%s' "$unique" | awk -F"$TAB" 'NF && $1 != "workflow" { n++ } END { print n + 0 }') command(s), no problem" "nothing" "/dev-help"
 }
 
 mode=${1:-}
@@ -273,6 +348,7 @@ done
 if [ "$check" = 1 ]; then check_list; exit 0; fi
 
 collect_waiting "$online"
+[ "$online" = 1 ] || printf 'local checks only; /dev-status asks GitHub\n'
 n_wait=$(waiting_count)
 if [ "$n_wait" = 0 ]; then left="nothing"; else left="the $n_wait item(s) under 'Waiting for you'"; fi
 
@@ -295,16 +371,26 @@ printf 'Waiting for you\n'
 print_waiting
 print_group core "Core"
 print_group repo "This repository"
+print_group workflow "Repository agent workflows"
+printf 'Manual steps\n'
+list_next=/dev-status
+if manual=$(operator_docs manual); then
+  printf '%s\n' "${manual:-  none}"
+else
+  unread "manual steps"
+  list_next="fix the manual-step source above, then /dev-help"
+  printf '  unavailable\n'
+fi
 if [ "$plugin_places" = 0 ]; then print_group plugin "Plugins" "none on this machine"; else print_group plugin "Plugins"; fi
 if [ "$mac_places" = 0 ]; then print_group mac "This Mac" "none on this machine"; else print_group mac "This Mac"; fi
 print_group agents "Used by agents"
 if [ "$core_rel" != harness ]; then
   # shellcheck disable=SC2016 # backticks are text here
-  printf 'Releases, plugins, sync and new repositories: `/dev-help` in pa-agent-kit\n'
+  printf 'Releases, plugins, new repositories and settings drift: `/dev-help` in pa-agent-kit\n'
 fi
-total=$(printf '%s' "$unique" | awk 'NF { n++ } END { print n + 0 }')
+total=$(printf '%s' "$unique" | awk -F"$TAB" 'NF && $1 != "workflow" { n++ } END { print n + 0 }')
 if [ -n "$incomplete" ]; then
-  ending "listed $total commands; status incomplete; unavailable:$incomplete" "$left" "/dev-status"
+  ending "listed $total commands; status incomplete; unavailable:$incomplete" "$left" "$list_next"
   exit 1
 fi
 if [ "$n_wait" = 0 ]; then

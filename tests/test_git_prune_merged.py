@@ -10,6 +10,7 @@ read through conf.awk, --all, and the output rule's three last lines.
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -131,6 +132,117 @@ class PruneTest(unittest.TestCase):
             self.assertEqual(self.prune(*args), 1, self.out)
             self.assertEqual(marker.read_text(), "kept\n")
             self.assertTrue(self.has_branch("feature"))
+
+    def test_ignored_file_created_during_verification_is_kept(self):
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        wt = self.wt("feature")
+        (self.repo / ".git/info/exclude").write_text("late-note.txt\n")
+        marker = wt / "late-note.txt"
+        git_path = shutil.which("git", path=self.env["PATH"])
+        stub = self.work / "bin/git"
+        stub.write_text('''#!/bin/bash
+if [ "$1" = -C ] && [ "$2" = "$FIXTURE_WORKTREE" ] && [ "${7:-}" = status ] &&
+    [ ! -e "$FIXTURE_MARKER" ]; then
+  "$REAL_GIT" "$@" || exit $?
+  printf 'keep' > "$FIXTURE_MARKER"
+  exit
+fi
+exec "$REAL_GIT" "$@"
+''')
+        stub.chmod(0o755)
+        self.env.update(REAL_GIT=git_path, FIXTURE_WORKTREE=os.path.realpath(wt), FIXTURE_MARKER=str(marker))
+        self.assertEqual(self.prune("feature"), 1, self.out)
+        self.assertIn("worktree status changed", self.out)
+        self.assertEqual(marker.read_text(), "keep")
+        self.assertTrue(self.has_branch("feature"))
+
+    def disposable_artifacts(self, wt, *, with_pip=False):
+        (self.repo / ".git/info/exclude").write_text(".DS_Store\n.venv/\nlocal-note.txt\n")
+        nested = wt / "nested with spaces"
+        nested.mkdir()
+        (nested / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+        args = [] if with_pip else ["--without-pip"]
+        subprocess.run([sys.executable, "-m", "venv", *args, str(wt / ".venv")],
+                       check=True, capture_output=True, timeout=45)
+        return nested / ".DS_Store", wt / ".venv"
+
+    def test_verified_ignored_artifacts_preview_and_cleanup(self):
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        wt = self.wt("feature")
+        finder, environment = self.disposable_artifacts(wt, with_pip=True)
+        self.assertEqual(self.prune("--dry-run", "feature"), 0, self.out)
+        self.assertIn("would prune feature", self.out)
+        self.assertIn(".DS_Store", self.out)
+        self.assertIn(".venv", self.out)
+        self.assertTrue(finder.is_file())
+        self.assertTrue(environment.is_dir())
+        self.assertTrue(self.has_branch("feature"))
+        self.assertEqual(self.prune("feature"), 0, self.out)
+        self.assertFalse(wt.exists())
+        self.assertFalse(self.has_branch("feature"))
+
+    def test_other_local_files_keep_all_merged_worktree_artifacts(self):
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        wt = self.wt("feature")
+        finder, environment = self.disposable_artifacts(wt)
+        for marker in (wt / "local-note.txt", wt / "untracked.txt", environment / "bin/draft.txt"):
+            with self.subTest(marker=marker.name):
+                marker.write_text("local work\n")
+                for args in (("--dry-run", "feature"), ("--all",)):
+                    self.assertEqual(self.prune(*args), 1, self.out)
+                    self.assertEqual(marker.read_text(), "local work\n")
+                    self.assertTrue(finder.is_file())
+                    self.assertTrue(environment.is_dir())
+                    self.assertTrue(self.has_branch("feature"))
+                marker.unlink()
+
+    def test_verified_artifacts_require_a_merged_pr_at_the_local_tip(self):
+        tip = self.new_branch("feature", worktree=True)
+        wt = self.wt("feature")
+        finder, environment = self.disposable_artifacts(wt)
+        self.assertEqual(self.prune("feature"), 1, self.out)
+        self.merged("feature", 5, tip)
+        self.git(wt, "commit", "-q", "--allow-empty", "-m", "after merge")
+        self.assertEqual(self.prune("feature"), 1, self.out)
+        self.assertIn("not the last commit", self.out)
+        self.assertTrue(finder.is_file())
+        self.assertTrue(environment.is_dir())
+        self.assertTrue(self.has_branch("feature"))
+
+    def test_same_size_edit_to_installed_source_keeps_worktree(self):
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        wt = self.wt("feature")
+        _, environment = self.disposable_artifacts(wt, with_pip=True)
+        source = next(environment.glob("lib/python*/site-packages/pip/__init__.py"))
+        record = next(environment.glob("lib/python*/site-packages/pip-*.dist-info/RECORD"))
+        source.write_bytes(b" " * source.stat().st_size)
+        edited = record.stat().st_mtime_ns + 1_000_000_000
+        os.utime(source, ns=(edited, edited))
+        self.assertEqual(self.prune("feature"), 1, self.out)
+        self.assertTrue(source.is_file())
+        self.assertTrue(self.has_branch("feature"))
+
+    def test_cleanup_preserves_namesake_files_and_symlinks(self):
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        wt = self.wt("feature")
+        (self.repo / ".git/info/exclude").write_text(".DS_Store\n.venv\n")
+        other = self.work / "elsewhere"
+        other.mkdir()
+        (other / "draft.txt").write_text("elsewhere\n")
+        (wt / ".venv").symlink_to(other, target_is_directory=True)
+        self.assertEqual(self.prune("feature"), 1, self.out)
+        self.assertEqual((other / "draft.txt").read_text(), "elsewhere\n")
+        (wt / ".venv").unlink()
+        (wt / ".venv").mkdir()
+        (wt / ".venv/notes").write_text("work\n")
+        self.assertEqual(self.prune("feature"), 1, self.out)
+        self.assertEqual((wt / ".venv/notes").read_text(), "work\n")
+        (wt / ".venv/notes").unlink()
+        (wt / ".venv").rmdir()
+        (wt / ".DS_Store").write_text("user data\n")
+        self.assertEqual(self.prune("feature"), 1, self.out)
+        self.assertEqual((wt / ".DS_Store").read_text(), "user data\n")
+        self.assertTrue(self.has_branch("feature"))
 
     def test_unreadable_status_preserves_branch_and_worktree(self):
         self.merged("feature", 5, self.new_branch("feature", worktree=True))

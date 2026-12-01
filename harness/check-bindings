@@ -10,10 +10,11 @@
 # For each binding of the core (bindings/ next to this file: `.claude/settings.json`,
 # `.codex/hooks.json`, `.agents/hooks.json`), the repository's file of the same path must exist,
 # be valid JSON and hold, in a `PreToolUse` list, a group with the binding's matcher and a hook
-# whose command is the binding's command. In the workshop the guard is `harness/guard`, in a
+# whose command and failure policy match the template. In the workshop the guard is `harness/guard`, in a
 # consumer `.harness/guard`: the expected command names the guard next to this file. Other hooks
 # and settings in the file are the repository's.
 #
+# It also reports legacy path keys left in .agents/hooks/agent-guard.json (see below).
 # Output, one line per finding, then exit 1; nothing and exit 0 when every binding is in place.
 # Needs jq, as the guard itself does. Runs on macOS /bin/bash 3.2.
 set -euo pipefail
@@ -41,6 +42,9 @@ for file in .claude/settings.json .codex/hooks.json .agents/hooks.json; do
   esac
   matcher="$(jq -r "$groups | .[0].matcher" "$binding")"
   command="$(jq -r "$groups | .[0].hooks[0].command" "$binding")"
+  failure="$(jq -c "$groups | .[0].hooks[0].onFailure" "$binding")"
+  failure_hint=""
+  if [ "$failure" != null ]; then failure_hint=", onFailure $failure"; fi
   from="/.harness/guard"
   to="/$base/guard"
   command="${command/$from/$to}"
@@ -50,16 +54,30 @@ for file in .claude/settings.json .codex/hooks.json .agents/hooks.json; do
   elif ! jq -es 'length == 1 and (.[0] | type == "object")' "$file" >/dev/null 2>&1; then
     findings="$findings$file is not valid JSON: fix it, then merge the PreToolUse entry of $base/bindings/$file
 "
-  elif ! jq -e --arg m "$matcher" --arg c "$command" \
+  elif ! jq -e --arg m "$matcher" --arg c "$command" --argjson f "$failure" \
     "((has(\"disableAllHooks\") | not) or .disableAllHooks == false) and ($groups | arrays | any(.matcher == \$m and
       (keys - [\"matcher\", \"hooks\"] == []) and ((.hooks // []) | arrays |
-      any((del(.timeout, .async, .statusMessage) == {type:\"command\", command:\$c})
+      any((del(.timeout, .async, .statusMessage, .onFailure) == {type:\"command\", command:\$c})
+          and (if \$f == null then (has(\"onFailure\") | not) else .onFailure == \$f end)
           and ((has(\"async\") | not) or .async == false)
           and ((has(\"timeout\") | not) or (.timeout | type == \"number\" and . >= 10))))))" "$file" >/dev/null; then
-    findings="$findings$file does not call the core guard: merge the PreToolUse entry of $base/bindings/$file into it (matcher '$matcher', command '$command')
+    findings="$findings$file does not call the core guard: merge the PreToolUse entry of $base/bindings/$file into it (matcher '$matcher', command '$command'$failure_hint)
 "
   fi
 done
+
+# Review C4: the core guard reads path rules only from harness.toml secret_paths and denies every
+# call while the forwarding config still holds a legacy path key, so the check names them too.
+guard_config=.agents/hooks/agent-guard.json
+if [ -f "$guard_config" ]; then
+  legacy="$(jq -r '(.protected // {}) | objects | keys_unsorted[]
+    | select(IN("files", "dirs", "names_anywhere", "dirs_anywhere", "names_allowed"))' "$guard_config" 2>/dev/null)" ||
+    legacy="(unreadable)"
+  if [ -n "$legacy" ]; then
+    findings="$findings$guard_config holds legacy path keys ($(printf '%s' "$legacy" | tr '\n' ' ' | sed 's/ $//')): the core guard denies every call until each rule moves to secret_paths in harness.toml; the core sync migrates them
+"
+  fi
+fi
 
 [ -z "$findings" ] && exit 0
 printf '%s' "$findings"

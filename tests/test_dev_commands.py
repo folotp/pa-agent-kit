@@ -41,6 +41,7 @@ class DevCommandsTest(unittest.TestCase):
         for script, args in {
             "dev": ["check", "extra"], "gate": ["unknown"], "gh-token.sh": ["owner"],
             "git-prune-merged.sh": ["--help"], "commands": ["unknown"], "harness-sync": ["--help"],
+            "git-prune-abandoned.sh": ["--help"],
         }.items():
             with self.subTest(script=script):
                 run = subprocess.run([CORE / script, *args], cwd=CORE.parent, text=True,

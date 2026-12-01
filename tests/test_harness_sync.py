@@ -63,6 +63,7 @@ class HarnessSyncTest(unittest.TestCase):
         self.git(self.tmp, "init", "-q", "--bare", "-b", "main", str(self.origin))
         self.consumer = self.tmp / "consumer"
         (self.consumer / ".harness").mkdir(parents=True)
+        shutil.copytree(ROOT / "harness" / "lib", self.consumer / ".harness" / "lib")
         shutil.copy2(ROOT / "harness" / "harness-sync", self.consumer / ".harness" / "harness-sync")
         (self.consumer / ".harness" / "VERSION").write_text("core harness-v0.1\ncommit 0\n")
         (self.consumer / "README.md").write_text("consumer\n")
@@ -158,6 +159,17 @@ class HarnessSyncTest(unittest.TestCase):
         self.assertFalse((self.tmp / "gh.log").exists())
         self.assertEqual(self.git(self.origin, "branch", "--list", "harness-sync/*"), "")
 
+    def test_worktree_creation_refusal_names_sandbox(self):
+        stub = self.tmp / "bin/git"
+        git_path = shutil.which("git")
+        stub.write_text('#!/bin/sh\nif [ "$1 $2" = "worktree add" ]; then exit 1; fi\n'
+                        f'exec "{git_path}" "$@"\n')
+        stub.chmod(0o755)
+        result = self.run_sync("harness-v0.2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("If the sandbox refused git worktree add", result.stderr)
+        self.assertFalse((self.tmp / "gh.log").exists())
+
     def test_requires_the_bot_wrapper_before_contacting_the_consumer_origin(self):
         for override in ({"GH_TOKEN": ""}, {"GIT_AUTHOR_NAME": "fixture"}):
             with self.subTest(override=list(override)):
@@ -196,6 +208,7 @@ class HarnessSyncTest(unittest.TestCase):
     def test_the_workshop_names_dev_sync(self):
         workshop = self.tmp / "ws"
         (workshop / "harness").mkdir(parents=True)
+        shutil.copytree(ROOT / "harness" / "lib", workshop / "harness" / "lib")
         shutil.copy2(ROOT / "harness" / "harness-sync", workshop / "harness" / "harness-sync")
         self.git(workshop, "init", "-q", "-b", "main")
         result = self.run_sync(cwd=workshop, script=workshop / "harness" / "harness-sync")

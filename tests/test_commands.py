@@ -5,6 +5,7 @@ conf.awk and a few skills; repository skills and commands; a scratch HOME with p
 user skills; a stub `gh`; and a bare repository standing in for the public workshop's tags.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -20,8 +21,23 @@ GH_STUB = """#!/usr/bin/env bash
 case "$1 $2" in
   "auth status") [ -n "${GH_LOGGED_IN:-}" ] ;;
   "pr list")
-    for a in "$@"; do [ "$a" = merged ] && { head=""; while [ $# -gt 0 ]; do [ "$1" = --head ] && head="$2"; shift; done
-      awk -v h="$head" '$1==h{print $2" "$3}' "$GH_MERGED"; exit 0; }; done
+    if [ "$3" = --app ] && [ "$4" = dependabot ]; then
+      [ "${GH_DEPENDABOT_FAIL:-}" = 1 ] && { printf '[]'; exit 1; }
+      cat "$GH_DEPENDABOT"
+      exit
+    fi
+    head=""; state=""
+    while [ $# -gt 0 ]; do
+      case "$1" in --head) head="$2" ;; --state) state="$2" ;; esac
+      shift
+    done
+    if [ "$state" = merged ]; then
+      awk -v h="$head" '$1==h{print $2" "$3}' "$GH_MERGED"; exit
+    fi
+    if [ -n "$head" ]; then
+      [ "$head" != "${GH_FAIL_HEAD:-}" ] || exit 1
+      awk -v h="$head" '$1==h{print $2; exit}' "$GH_OPEN_HEADS"; exit
+    fi
     cat "$GH_OPEN_PRS" ;;
   "release list") cat "$GH_RELEASES" ;;
   *) echo "stub gh: unexpected $*" >&2; exit 1 ;;
@@ -43,7 +59,7 @@ class CommandsTest(unittest.TestCase):
         bin_dir.mkdir()
         (bin_dir / "gh").write_text(GH_STUB)
         (bin_dir / "gh").chmod(0o755)
-        for name in ("merged", "open_prs", "releases"):
+        for name in ("merged", "open_prs", "open_heads", "releases"):
             (self.work / name).write_text("")
         self.env = {
             "PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(self.home),
@@ -51,13 +67,23 @@ class CommandsTest(unittest.TestCase):
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
             "GH_MERGED": str(self.work / "merged"), "GH_OPEN_PRS": str(self.work / "open_prs"),
+            "GH_OPEN_HEADS": str(self.work / "open_heads"),
             "GH_RELEASES": str(self.work / "releases"),
+            "GH_DEPENDABOT": str(self.work / "dependabot"),
         }
         self.repo = self.work / "repo"
         core = self.repo / ".harness"
         (core / "skills").mkdir(parents=True)
-        for name in ("commands", "harness-sync", "git-prune-merged.sh", "conf.awk"):
+        shutil.copytree(HARNESS / "lib", core / "lib")
+        for name in ("commands", "harness-sync", "git-prune-merged.sh", "git-prune-abandoned.sh", "conf.awk"):
             shutil.copy2(HARNESS / name, core / name)
+        # The production script uses a fixed search path. In the copied fixture that
+        # path names the stub; callers can still pass an unrelated PATH to the test.
+        commands = core / "commands"
+        fixed_path = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
+        script = commands.read_text()
+        self.assertEqual(script.count(f"PATH={fixed_path}"), 1)
+        commands.write_text(script.replace(f"PATH={fixed_path}", f"PATH={self.env['PATH']}"))
         self.write(".harness/skills/dev-help/SKILL.md", skill("dev-help", "Lists every dev- command."))
         self.write(".harness/skills/dev-run-ci-locally/SKILL.md",
                    skill("dev-run-ci-locally", "Runs the checks.", "metadata:\n  audience: agents\n"))
@@ -91,6 +117,13 @@ class CommandsTest(unittest.TestCase):
         self.lines = result.stdout.splitlines()
         return result.returncode
 
+    def run_abandoned(self, *args, **extra_env):
+        result = subprocess.run([str(self.repo / ".harness/git-prune-abandoned.sh"), *args],
+                                cwd=self.repo, env={**self.env, "GH_TOKEN": "fixture", **extra_env},
+                                capture_output=True, text=True, timeout=60)
+        self.out = result.stdout + result.stderr
+        return result.returncode
+
     def group(self, title):
         """The lines under one heading of `list`."""
         start = self.lines.index(title) + 1
@@ -107,6 +140,10 @@ class CommandsTest(unittest.TestCase):
         self.write(".agents/skills/dev-repo-thing/SKILL.md", skill("dev-repo-thing", "Repository thing."))
         os.symlink("../../.harness/skills/dev-help", self.repo / ".agents/skills/dev-help")  # a core link
         self.write(".claude/commands/dev-old.md", "---\ndescription: An old command.\n---\nBody\n")
+        self.write(".agents/skills/new-design/SKILL.md", skill("new-design", "Drafts a design."))
+        (self.repo / ".claude/skills").mkdir()
+        os.symlink("../../.agents/skills/new-design", self.repo / ".claude/skills/new-design")
+        self.write(".claude/commands/run-design.md", "---\ndescription: Runs a design review.\n---\nBody\n")
         for version in ("1.0.0", "1.1.0"):  # two cached versions, one line
             p = self.home / f".claude/plugins/cache/market/tools/{version}/skills/dev-plug/SKILL.md"
             p.parent.mkdir(parents=True)
@@ -121,11 +158,60 @@ class CommandsTest(unittest.TestCase):
             "/dev-old — An old command.  (.claude/commands)",
             "/dev-repo-thing — Repository thing.  (.agents/skills)",
         ])
+        self.assertEqual(self.group("Repository agent workflows"), [
+            "/new-design — Drafts a design.  (.agents/skills)",
+            "/run-design — Runs a design review.  (.claude/commands)",
+        ])
         self.assertEqual(self.group("Plugins"), ["/dev-plug — From a plugin.  (plugin tools)"])
         self.assertEqual(self.group("This Mac"), ["/dev-mine — Mine.  (~/.claude/skills)"])
-        self.assertEqual(self.lines[-4], "Releases, plugins, sync and new repositories: `/dev-help` in pa-agent-kit")
+        self.assertEqual(self.lines[-4], "Releases, plugins, new repositories and settings drift: `/dev-help` in pa-agent-kit")
         self.assertEqual(self.lines[-3], "done: listed 6 command(s); nothing waits for PA")
         self.assertTrue(self.lines[-1].startswith("next: "))
+
+    def test_manual_steps_link_to_the_runbook_and_skip_code_and_ignored_files(self):
+        self.write(".gitignore", "docs/ignored.md\n")
+        self.write("docs/ignored.md", "No command, because the ignored file is private.\n")
+        self.write("docs/runbooks/recovery.md",
+                   "# Recovery\n\nNo command, because recovery needs a console.\n")
+        self.write("cloudflare/README.md",
+                   "# Import\n\nNo command, because the import needs operator review.\n"
+                   "\n~~~\nNo command, because this line is an example.\n~~~\n")
+        self.assertEqual(self.run_commands("list"), 0, self.err)
+        steps = self.group("Manual steps")
+        self.assertEqual(len(steps), 2, steps)
+        self.assertIn("(<" + str(self.repo.resolve() / "cloudflare/README.md") + ":3>)", steps[0])
+        self.assertTrue(steps[0].endswith("No command, because the import needs operator review."))
+        self.assertTrue(steps[1].endswith("No command, because recovery needs a console."))
+
+    def test_docs_check_names_each_step_and_accepts_a_manual_reason(self):
+        path = self.write(
+            "docs/runbooks/steps.md",
+            "1. Use /dev-plugin-release.\n\n"
+            "   \x60\x60\x60sh\n   python3 scripts/tag-release.py example\n   \x60\x60\x60\n"
+            "2. Publish using \x60gh api -F draft=" + "false\x60.\n"
+            "3. For the recovery drill:\n"
+            "   No command, because the drill tests the console.\n\n"
+            "   ~~~sh\n   git pull\n   ~~~\n"
+            "4. For the remote recovery drill:\n"
+            "   ~~~sh\n   No command, because this example is inside code.\n   git pull\n   ~~~\n",
+        )
+        self.assertEqual(self.run_commands("check-docs", "docs"), 1)
+        self.assertEqual(self.out.count("needs its /dev- command or a manual reason"), 2)
+        self.assertIn("docs/runbooks/steps.md:6:", self.out)
+        self.assertIn("docs/runbooks/steps.md:16:", self.out)
+        self.assertIn("next: fix each finding above and rerun the docs check", self.err)
+        path.write_text(path.read_text().replace("2. Publish", "2. Use /dev-plugin-release to publish")
+                        .replace("4. For the remote recovery drill:", "4. Use /dev-update-local-repo."))
+        self.assertEqual(self.run_commands("check-docs", "docs"), 0, self.err)
+        self.assertIn("check-docs: OK (1 files)", self.out)
+
+    def test_unavailable_manual_source_names_the_command_to_retry(self):
+        config = self.repo / "harness.toml"
+        config.write_text(config.read_text() + 'operator_docs = ["missing.md"]\n')
+        self.assertEqual(self.run_commands("list"), 1)
+        self.assertIn("expected a Markdown file or directory in the repository: missing.md", self.err)
+        self.assertEqual(self.group("Manual steps"), ["unavailable"])
+        self.assertEqual(self.lines[-1], "next: fix the manual-step source above, then /dev-help")
 
     def test_missing_places_print_one_line(self):
         self.assertEqual(self.run_commands("list"), 0)
@@ -176,20 +262,20 @@ class CommandsTest(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.git("reset", "-q", "--hard", "HEAD~1")
         self.assertEqual(self.run_commands("next", GH_LOGGED_IN="1"), 0)
-        self.assertEqual(self.lines[1:4], [
-            "  - the core's git hooks are not installed in this clone: ./dev setup",
+        self.assertEqual(self.lines[2:5], [
+            f'  - the core\'s git hooks are not installed in this clone: cd "{self.repo.resolve()}" && ./dev setup',
             "  - local main is 1 commit(s) behind origin/main (as of the last fetch): /dev-update-local-repo",
             "  - gh is logged in with your own account, which agents must never use: gh auth logout",
         ])
         self.assertEqual(self.lines[-3:], [
             "done: 3 item(s) wait for PA",
             "left for PA: the 3 item(s) under 'Waiting for you'",
-            "next: ./dev setup",
+            f'next: cd "{self.repo.resolve()}" && ./dev setup',
         ])
 
     def test_next_with_nothing_waiting(self):
         self.assertEqual(self.run_commands("next"), 0)
-        self.assertEqual(self.lines, ["Waiting for you", "  nothing", "done: nothing waits for PA",
+        self.assertEqual(self.lines, ["local checks only; /dev-status asks GitHub", "Waiting for you", "  nothing", "done: nothing waits for PA",
                                       "left for PA: nothing", "next: /dev-help"])
 
     def test_online_without_a_token_says_so(self):
@@ -212,6 +298,7 @@ class CommandsTest(unittest.TestCase):
         tip = self.git("rev-parse", "feat/merged")
         (self.work / "merged").write_text(f"feat/merged 5 {tip}\n")
         self.git("branch", "feat/open")
+        (self.work / "open_heads").write_text("feat/open 7\n")
         self.git("tag", "harness-v1.0")
         self.git("tag", "harness-v1.10")
         self.git("tag", "harness-v1.9")
@@ -225,6 +312,202 @@ class CommandsTest(unittest.TestCase):
             "  - core harness-v1.10 is out; this repository has harness-v1.0: /dev-harness-sync harness-v1.10",
         ])
         self.assertTrue(self.git("rev-parse", "--verify", "feat/merged"))  # a dry run deleted nothing
+
+    def test_worktree_location_is_reported_offline_and_never_for_primary(self):
+        allowed = self.home / "Developer/Worktrees/demo"
+        allowed.mkdir(parents=True)
+        misplaced = self.work / "misplaced"
+        self.git("worktree", "add", "-qb", "rehearsal/inside", str(allowed / "inside"))
+        self.git("worktree", "add", "-qb", "rehearsal/outside", str(misplaced))
+        self.git("worktree", "add", "-q", "--detach", str(self.work / "spare"))
+        self.assertEqual(self.run_commands("next"), 0, self.err)
+        self.assertIn(
+            f"rehearsal/outside at {misplaced.resolve()}: /dev-delete-abandoned-branches rehearsal/outside",
+            self.out,
+        )
+        self.assertIn("detached at", self.out)
+        self.assertNotIn("rehearsal/inside", self.out)
+        self.assertNotIn(f"main at {self.repo.resolve()}", self.out)
+        self.assertNotIn("no open PR", self.out)
+
+    def test_online_status_lists_only_verified_abandoned_branches(self):
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        for name in ("no-upstream", "gone", "tracked", "open", "unavailable"):
+            self.git("branch", name)
+        self.git("branch", "--set-upstream-to=origin/main", "tracked")
+        self.git("config", "branch.gone.remote", "origin")
+        self.git("config", "branch.gone.merge", "refs/heads/gone")
+        (self.work / "open_heads").write_text("open 7\n")
+        self.assertEqual(self.run_commands("next", "--online", GH_TOKEN="fixture", GH_FAIL_HEAD="unavailable"), 1)
+        self.assertIn("/dev-delete-abandoned-branches no-upstream", self.out)
+        self.assertIn("/dev-delete-abandoned-branches gone", self.out)
+        for name in ("tracked", "open", "unavailable", "main"):
+            self.assertNotIn(f"local branch {name} ", self.out)
+        self.assertIn("abandoned-branches", self.out)
+
+    def test_abandoned_preview_shows_only_commits_missing_from_remote_refs(self):
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        self.git("commit", "-q", "--allow-empty", "-m", "Local rehearsal change")
+        self.git("branch", "rehearsal")
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        self.assertEqual(self.run_abandoned("rehearsal"), 0, self.out)
+        self.assertIn(f"Branch rehearsal at {tip}", self.out)
+        self.assertIn("Local rehearsal change", self.out)
+        self.assertNotIn(" init\n", self.out)
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+        # Review C3: the preview hands the deletion to PA's terminal; agents never run it.
+        self.assertIn("agents never run the deletion", self.out)
+        self.assertIn(f'next: to delete, PA runs in a terminal: cd "{self.repo.resolve()}" && '
+                      f".harness/gh-token.sh <bot> --read-only -- .harness/git-prune-abandoned.sh "
+                      f"--delete {tip} rehearsal", self.out)
+        self.assertEqual(self.run_abandoned("rehearsal", HARNESS_BOT="codex"), 0, self.out)
+        self.assertIn(".harness/gh-token.sh codex --read-only -- ", self.out)
+        self.assertNotEqual(self.run_abandoned("--delete", tip[:7], "rehearsal"), 0)
+        self.assertIn("approved tip", self.out)
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
+    def test_abandoned_delete_removes_only_the_approved_branch_and_worktree(self):
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        wt = self.work / "rehearsal with spaces"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        self.git("worktree", "add", "-qb", "other", str(self.work / "other"))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        self.assertEqual(self.run_abandoned("rehearsal"), 0, self.out)
+        self.assertTrue(wt.is_dir())
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 0, self.out)
+        self.assertFalse(wt.exists())
+        self.assertEqual(self.git("branch", "--list", "rehearsal"), "")
+        self.assertTrue((self.work / "other").is_dir())
+        self.assertTrue(self.git("rev-parse", "refs/heads/other"))
+
+    def test_abandoned_delete_rechecks_tip_open_pr_and_worktree_contents(self):
+        wt = self.work / "rehearsal"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        old_tip = self.git("rev-parse", "refs/heads/rehearsal")
+        self.git("commit", "-q", "--allow-empty", "-m", "new commit", cwd=wt)
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        self.assertEqual(self.run_abandoned("--delete", old_tip, "rehearsal"), 1)
+        self.assertIn("tip differs", self.out)
+        (self.work / "open_heads").write_text("rehearsal 7\n")
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1)
+        self.assertIn("open pull request #7", self.out)
+        (self.work / "open_heads").write_text("")
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal", GH_FAIL_HEAD="rehearsal"), 1)
+        self.assertIn("could not verify open pull requests", self.out)
+        self.git("update-ref", "refs/remotes/origin/rehearsal", "refs/heads/rehearsal")
+        self.git("branch", "--set-upstream-to=origin/rehearsal", "rehearsal")
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1)
+        self.assertIn("upstream is still present", self.out)
+        self.git("branch", "--unset-upstream", "rehearsal")
+        marker = wt / "private-draft"
+        marker.write_text("keep")
+        self.git("config", "core.excludesFile", str(self.work / "ignore"))
+        (self.work / "ignore").write_text("private-draft\n")
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1)
+        self.assertIn("including ignored files", self.out)
+        self.assertEqual(marker.read_text(), "keep")
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
+    def test_abandoned_preview_quotes_a_branch_name_for_the_shell(self):
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        self.git("branch", "odd$name;x")
+        tip = self.git("rev-parse", "refs/heads/odd$name;x")
+        self.assertEqual(self.run_abandoned("odd$name;x"), 0, self.out)
+        self.assertIn(f"--delete {tip} odd\\$name\\;x\n", self.out)
+
+    def test_abandoned_delete_keeps_an_ignored_file_created_during_verification(self):
+        # Review C8: git worktree remove discards ignored files, so the status is read again just
+        # before the removal. The fake git creates the file right after the first status read.
+        wt = self.work / "rehearsal"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        self.git("config", "core.excludesFile", str(self.work / "ignore"))
+        (self.work / "ignore").write_text("late-note.txt\n")
+        marker = wt / "late-note.txt"
+        stub = self.work / "bin/git"
+        stub.write_text('''#!/bin/bash
+if [ "$1" = -C ] && [ "$2" = "$FIXTURE_WORKTREE" ] && [ "${7:-}" = status ] &&
+    [ ! -e "$FIXTURE_MARKER" ]; then
+  "$REAL_GIT" "$@" || exit $?
+  printf 'keep' > "$FIXTURE_MARKER"
+  exit
+fi
+exec "$REAL_GIT" "$@"
+''')
+        stub.chmod(0o755)
+        # The real path: Git reports physical paths, and the temporary directory can be a symlink.
+        self.env.update(REAL_GIT=shutil.which("git", path="/usr/bin:/bin"),
+                        FIXTURE_WORKTREE=os.path.realpath(wt), FIXTURE_MARKER=str(marker))
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1, self.out)
+        self.assertIn("worktree gained local files during verification", self.out)
+        self.assertEqual(marker.read_text(), "keep")
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
+    def test_abandoned_cleanup_respects_protected_names(self):
+        self.write("harness.toml", 'profile = "plugin"\nprotected_branches = ["standing"]\n')
+        self.git("branch", "standing")
+        tip = self.git("rev-parse", "refs/heads/standing")
+        for branch in ("main", "standing"):
+            with self.subTest(branch=branch):
+                self.assertEqual(self.run_abandoned("--delete", tip, branch), 1)
+                self.assertIn(f"KEEP {branch}: protected branch name", self.out)
+                self.assertEqual(self.git("rev-parse", f"refs/heads/{branch}"), tip)
+
+    def test_online_commands_ignore_gh_on_the_caller_path(self):
+        other = self.work / "caller"
+        other.mkdir()
+        (other / "gh").write_text("#!/bin/bash\nexit 99\n")
+        (other / "gh").chmod(0o755)
+        (self.work / "dependabot").write_text("[]")
+        for args in (("dependabot",), ("next", "--online")):
+            with self.subTest(args=args):
+                self.assertEqual(
+                    self.run_commands(*args, GH_TOKEN="fixture", PATH=f"{other}:/usr/bin:/bin"), 0,
+                    self.out + self.err,
+                )
+
+    def test_dependabot_queue_orders_only_reviewable_heads(self):
+        queue = [
+            {
+                "number": number, "title": f"Bump fixture {number}",
+                "url": f"https://example.invalid/pull/{number}", "headRefOid": "a" * 40,
+                "createdAt": f"2026-11-{number:02d}T12:00:00Z", "isDraft": number == 1,
+                "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED" if number == 2 else "CLEAN",
+                "reviewDecision": "",
+            }
+            for number in (5, 1, 4, 2, 3)
+        ]
+        Path(self.env["GH_DEPENDABOT"]).write_text(json.dumps(queue))
+        before = self.git("status", "--short")
+        self.assertEqual(self.run_commands("dependabot", GH_TOKEN="fixture"), 0, self.err)
+        self.assertEqual([line.split()[0] for line in self.group("Review in this order")],
+                         ["#3", "#4", "#5"])
+        self.assertIn("head " + "a" * 40, self.group("Review in this order")[0])
+        self.assertIn("draft", self.group("Waiting")[0])
+        self.assertIn("merge state blocked", self.group("Waiting")[1])
+        self.assertEqual(self.lines[-1], "next: /dev-run-with-owner-token")
+        self.assertEqual(self.git("status", "--short"), before)
+
+    def test_dependabot_queue_handles_missing_auth_and_partial_data(self):
+        self.assertEqual(self.run_commands("dependabot"), 2)
+        self.assertIn("requires the read-only bot wrapper", self.err)
+        self.assertEqual(self.run_commands("dependabot", GH_TOKEN="fixture", GH_DEPENDABOT_FAIL="1"), 1)
+        self.assertIn("triage incomplete", self.err)
+        data = Path(self.env["GH_DEPENDABOT"])
+        data.write_text(json.dumps([{}] * 100))
+        self.assertEqual(self.run_commands("dependabot", GH_TOKEN="fixture"), 1)
+        self.assertIn("unexpected or incomplete queue", self.err)
+        data.write_text("[]")
+        self.assertEqual(self.run_commands("dependabot", GH_TOKEN="fixture"), 0)
+        self.assertEqual(self.lines[-3:], [
+            "done: no open Dependabot PRs on main", "left for PA: nothing", "next: /dev-help",
+        ])
+        data.write_text(json.dumps([{
+            "number": 1, "isDraft": True, "title": "Draft update",
+            "url": "https://example.invalid/pull/1", "createdAt": "2026-11-20T12:00:00Z",
+        }]))
+        self.assertEqual(self.run_commands("dependabot", GH_TOKEN="fixture"), 0)
+        self.assertIn("triage complete; no PR eligible", self.out)
 
     def test_usage_errors(self):
         for args in ((), ("bogus",), ("next", "--check"), ("list", "--check", "--online")):

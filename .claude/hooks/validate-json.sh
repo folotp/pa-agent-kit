@@ -8,20 +8,18 @@
 set -euo pipefail
 
 input=$(cat)
-file_path=$(printf '%s' "$input" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('tool_input',{}).get('file_path',''))")
+file_path=$(printf '%s' "$input" | /usr/bin/python3 -IB -c "import json,sys; d=json.load(sys.stdin); print(d.get('tool_input',{}).get('file_path',''))")
 
 [ -n "$file_path" ] || exit 0
 [ -f "$file_path" ] || exit 0
 
 case "$file_path" in
   *.json)
-    if ! python3 -m json.tool "$file_path" > /dev/null 2>/tmp/.claude-json-err; then
+    if ! errors=$(/usr/bin/python3 -IB -m json.tool "$file_path" 2>&1 >/dev/null); then
       echo "JSON syntax error in $file_path:" >&2
-      cat /tmp/.claude-json-err >&2
-      rm -f /tmp/.claude-json-err
+      printf '%s\n' "$errors" >&2
       exit 2
     fi
-    rm -f /tmp/.claude-json-err
     ;;
 esac
 
@@ -30,12 +28,10 @@ case "$file_path" in
     project_dir="${CLAUDE_PROJECT_DIR:-$(git -C "$(dirname "$file_path")" rev-parse --show-toplevel 2>/dev/null || true)}"
     validator="$project_dir/scripts/validate-marketplace.py"
     [ -x "$validator" ] || exit 0
-    if ! "$validator" --offline > /tmp/.claude-mkt-err 2>&1; then
-      cat /tmp/.claude-mkt-err >&2
-      rm -f /tmp/.claude-mkt-err
+    if ! errors=$(/usr/bin/python3 -IB "$validator" --offline 2>&1); then
+      printf '%s\n' "$errors" >&2
       exit 2
     fi
-    rm -f /tmp/.claude-mkt-err
     ;;
 esac
 
