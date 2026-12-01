@@ -401,6 +401,74 @@ PYCODE"""
                 if expected:
                     self.assertIn("releases stay drafts", result.stderr)
 
+    def test_owner_recipe_examples_are_data_only_in_one_workshop_skill_write(self):
+        config = json.loads((ROOT / ".codex/hooks.json").read_text())
+        hook = config["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        skill = "harness/skills/dev-run-with-owner-token/SKILL.md"
+        wrapper = "harness/gh-token.sh owner -- "
+        delete = next(command.split() for command in ALWAYS_DENIED if "--delete" in command.split())
+        delete[2], delete[3] = delete[3], delete[2]
+        remote_delete = wrapper + " ".join(delete)
+        merge = wrapper + next(command for command in ALWAYS_DENIED if command.split()[2:3] == ["merge"])
+        ready = wrapper + next(command for command in ALWAYS_DENIED if command.split()[2:3] == ["ready"])
+        force = wrapper + next(command for command in ALWAYS_DENIED if "--force" in command.split())
+        publish = wrapper + next(command for command in ALWAYS_DENIED if command.startswith("gh api --method PATCH"))
+        body = f"| Delete | `{remote_delete}` |\n| Merge | `{merge}` |\n| Publish | `{publish}` |"
+        source = f"cat > {skill} <<'DOC'\n{body}\nDOC"
+
+        def check(command, expected, directory=ROOT):
+            payload = claude(command, tool="exec_command")
+            payload["cwd"] = str(ROOT)
+            if directory is not None:
+                payload["tool_input"]["workdir"] = str(directory)
+            result = subprocess.run(
+                ["/bin/sh", "-c", hook], input=json.dumps(payload), cwd=ROOT,
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(result.returncode, expected, result.stderr)
+
+        for label, command, expected in (
+            ("one write", source, 0),
+            ("reversed redirections", f"cat <<'DOC' > {skill}\n{body}\nDOC", 0),
+            ("actual delete", remote_delete, 2),
+            ("actual merge", merge, 2),
+            ("real command after write", source + "\n" + remote_delete, 2),
+            ("real command before write", merge + "\n" + source, 2),
+            ("two writes", source + "\ncat > other.md <<'END'\ntext\nEND", 2),
+            ("other destination", source.replace(skill, "skills/example.md"), 2),
+            ("absolute destination", source.replace(skill, str(ROOT / skill)), 2),
+            ("unquoted delimiter", source.replace("'DOC'", "DOC"), 2),
+            ("unterminated", source.removesuffix("\nDOC"), 2),
+            ("pipeline", source.replace("<<'DOC'", "<<'DOC' | sh"), 2),
+            ("no owner wrapper", source.replace(wrapper, ""), 2),
+            ("ready still refused", source + "\n" + ready, 2),
+            ("force remains refused in text", source.replace(body, body + "\n" + force), 2),
+            ("ready remains refused in text", source.replace(body, body + "\n" + ready), 2),
+        ):
+            with self.subTest(label):
+                check(command, expected)
+        check(source, 0, None)  # A tool without workdir uses the hook event's cwd.
+        check(source, 2, str(ROOT) + "\n")
+        check(source, 2, "relative")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / skill
+            target.parent.mkdir(parents=True)
+            (root / ".git").mkdir()
+            target.write_text("original\n")
+            check(source, 0, root)
+            self.assertEqual(target.read_text(), "original\n", "the binding must only judge the request")
+            target.chmod(0o755)
+            check(source, 2, root)
+            target.unlink()
+            target.symlink_to(ROOT / skill)
+            check(source, 2, root)
+            target.unlink()
+            target.parent.rmdir()
+            target.parent.symlink_to((ROOT / skill).parent, target_is_directory=True)
+            check(source, 2, root)
+
     def test_bindings_match_the_templates(self):
         for path in (".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json"):
             with self.subTest(path):
