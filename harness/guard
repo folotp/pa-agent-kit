@@ -199,13 +199,34 @@ undraft_re="draft=([fF]([aA][lL][sS][eE])?|0)${end}"
 # gh api writes with -X/--method POST|PATCH|PUT, or by default as soon as it sends a field.
 api_write_re="[[:space:]](-X|--method)[[:space:]=]*([pP][oO][sS][tT]|[pP][aA][tT][cC][hH]|[pP][uU][tT])|[[:space:]](-f|-F|--field|--raw-field|--input)([[:space:]=]|$)"
 
-# Only relax the release API text match when the entire request consists of standalone
-# cat writes with literal input. Parse from the first line so a header inside a quoted
-# argument, nested shell, or another heredoc cannot start a trusted data region.
+# Owner command examples have a separate allowance, limited to the regular,
+# non-executable workshop skill in the request's actual working directory.
+owner_skill="harness/skills/dev-run-with-owner-token/SKILL.md"
+owner_example_re="${sep}(<core>/|harness/|\.harness/)gh-token\.sh[[:space:]]+owner[[:space:]]+--[[:space:]]+"
+owner_delete_re="${owner_example_re}git[[:space:]]+push[[:space:]]+origin[[:space:]]+--delete${end}"
+owner_merge_re="${owner_example_re}gh[[:space:]]+pr[[:space:]]+merge${end}"
+
+owner_skill_target() {
+  [ "$core" = harness ] || return 1
+  local cwd directory
+  cwd="$(printf '%s' "$payload" | jq -er '
+    (.tool_input.workdir // .toolCall.args.Cwd // .cwd)
+    | strings | select(startswith("/") and (test("[\u0000\r\n]") | not))
+  ' 2>/dev/null)" || return 1
+  [ -e "$cwd/.git" ] || return 1
+  for directory in harness harness/skills harness/skills/dev-run-with-owner-token; do
+    [ -d "$cwd/$directory" ] && [ ! -L "$cwd/$directory" ] || return 1
+  done
+  [ -f "$cwd/$owner_skill" ] && [ ! -L "$cwd/$owner_skill" ] && [ ! -x "$cwd/$owner_skill" ]
+}
+
+# Parse the entire request as standalone cat writes with literal input. A header
+# inside a quoted argument, nested shell or another heredoc does not start a write.
 literal_file_writes() {
   local line delimiter="" seen="" path="[a-zA-Z0-9_./-]+" gap="[[:blank:]]*"
+  local destination single_owner=1
   local marker="'([a-zA-Z_][a-zA-Z0-9_]*)'"
-  local output=">${gap}${path}"
+  local output=">${gap}(${path})"
   local first="^${gap}cat[[:blank:]]+${output}[[:blank:]]+<<${gap}${marker}${gap}$"
   local last="^${gap}cat[[:blank:]]+<<${gap}${marker}[[:blank:]]+${output}${gap}$"
   local remaining=$((${#cmd} + 1)) lines=0
@@ -217,22 +238,34 @@ literal_file_writes() {
     remaining=$((remaining - ${#line} - 1))
     if [ -n "$delimiter" ]; then
       if [ "$line" = "$delimiter" ]; then delimiter=""; fi
-    elif [[ "$line" =~ $first ]] || [[ "$line" =~ $last ]]; then
+      continue
+    fi
+    if [[ "$line" =~ $first ]]; then
+      destination=${BASH_REMATCH[1]}
+      delimiter=${BASH_REMATCH[2]}
+    elif [[ "$line" =~ $last ]]; then
       delimiter=${BASH_REMATCH[1]}
-      seen=1
-    elif [[ ! "$line" =~ ^[[:blank:]]*$ ]]; then
+      destination=${BASH_REMATCH[2]}
+    elif [[ "$line" =~ ^[[:blank:]]*$ ]]; then
+      continue
+    else
       return 1
     fi
+    if [ -n "$seen" ] || [ "$destination" != "$owner_skill" ]; then single_owner=""; fi
+    seen=1
   done < <(printf '%s\n' "$cmd")
   # EOF can also follow an interrupted producer. Account for every byte of cmd
   # plus the newline printed above before accepting a sequence of complete writes.
-  [ "$remaining" -eq 0 ] && [ -n "$seen" ] && [ -z "$delimiter" ]
+  [ "$remaining" -eq 0 ] && [ -n "$seen" ] && [ -z "$delimiter" ] || return 1
+  if [ -n "$single_owner" ] && owner_skill_target; then owner_recipe_write=1; fi
+  return 0
 }
 
-# Compute once, only for requests that might qualify. Every other policy still sees
-# both original views, including the literal text and destination of each write.
+# The existing release API allowance uses any complete literal write sequence.
+# The owner-recipe allowance additionally needs one write to the verified skill.
 literal_writes=""
-if [[ "$cmd" == *"<<"* && "$cmd" == *releases* ]] && literal_file_writes; then
+owner_recipe_write=""
+if [[ "$cmd" == *"<<"* && ( "$cmd" == *releases* || "$cmd" == *"$owner_skill"* ) ]] && literal_file_writes; then
   literal_writes=1
 fi
 
@@ -264,12 +297,16 @@ while IFS= read -r part; do
   fi
   if [[ "$part" =~ $push_re ]]; then
     [[ ! "$part" =~ $main_re ]] || deny "pushes to main go through a PR that PA merges: push a branch and open a draft PR as your bot (\`$core/gh-token.sh <bot> -- git push origin HEAD:refs/heads/<branch>\`, then \`gh pr create --draft\` through the same script)"
-    [[ ! "$part" =~ $force_re ]] || deny "force pushes, pushes of every branch and remote branch deletions are PA's: say why to PA, who decides; a merged branch is cleaned up with /dev-delete-merged-branches"
+    if [[ "$part" =~ $force_re ]] && { [ -z "$owner_recipe_write" ] || [[ ! "$part" =~ $owner_delete_re ]]; }; then
+      deny "force pushes, pushes of every branch and remote branch deletions are PA's: say why to PA, who decides; a merged branch is cleaned up with /dev-delete-merged-branches"
+    fi
   fi
   if [[ "$part" =~ $branch_re ]] && { [[ "$part" =~ $branch_D_re ]] || { [[ "$part" =~ $branch_delete_re ]] && [[ "$part" =~ $branch_force_re ]]; }; }; then
     deny "git branch -D deletes a branch without checking that it was merged: use /dev-delete-merged-branches (checks that GitHub shows the merge); git branch -d stays allowed"
   fi
-  [[ ! "$part" =~ $merge_re ]] || deny "PA merges PRs and marks them ready: tell PA the PR number; /dev-status lists it"
+  if [[ "$part" =~ $merge_re ]] && { [ -z "$owner_recipe_write" ] || [[ ! "$part" =~ $owner_merge_re ]]; }; then
+    deny "PA merges PRs and marks them ready: tell PA the PR number; /dev-status lists it"
+  fi
   api_release=""
   if [ -z "$literal_writes" ] && [[ "$part" =~ $api_release_re ]]; then api_release=1; fi
   if [[ "$part" =~ $release_create_re ]] || [[ "$part" =~ $release_edit_re ]] || [ -n "$api_release" ]; then
