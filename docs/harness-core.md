@@ -12,7 +12,7 @@ The workshop ships the shared dispatcher, checks, release gate, guard, Git hooks
 | `harness/gh-token.sh`, `harness/gh-token.md` | Agents' GitHub identities: a one-hour App token per command, and PA's token behind a Keychain prompt ('Token script'). |
 | `harness/check-pins` | Check workflow and composite-action references. |
 | `harness/check-dependabot` | Check the Actions cooldown and directory coverage for local actions. |
-| `harness/check-bindings` | Verify that each client's hook invokes the guard. |
+| `harness/check-bindings` | Verify each client's guard command, matcher and failure handling. |
 | `harness/git-prune-merged.sh` | Remove local branches and clean worktrees after verifying the merged PR's exact tip. |
 | `harness/git-prune-abandoned.sh` | Report misplaced worktrees and preview local branch cleanup for PA's decision on each exact tip. |
 | `harness/commands` | Index commands, check their metadata and list pending actions for PA. |
@@ -104,12 +104,13 @@ Rules, from report 2.4:
 
 ## `harness.toml`
 
-At the repository root. A restricted TOML subset, parsed by `harness/conf.awk` for both `harness/dev` and `harness/gate` (the `[gate]` table is described under 'Gate wrapper'); anything outside it is refused with the line number, so a typo cannot silently drop a check.
+At the repository root. The dispatcher, gate and guard share the restricted TOML parser in `harness/conf.awk`. The parser refuses unsupported syntax with a line number. The 'Gate wrapper' section describes the `[gate]` table.
 
 ```toml
 profile = "plugin"                         # plugin | tool | house-code | live-config
 tools = ["python3", "shellcheck"]          # commands that must resolve under mise
 keep_root = ["CLAUDE.md"]                  # optional: keep these consumer root files during sync
+secret_paths = ["private.yml", "state/", "**/*.db"]
 [checks]                                   # run in order by `./dev ci`, each through `bash -c`
 unit-tests = "python3 -B -m unittest discover -s tests -v"
 check = "python3 -B tools/specs/specs.py check"   # optional: one offline command for `./dev check` and `./dev ci`
@@ -335,15 +336,15 @@ Sessions 26 and 27 must enumerate every repository check and release entry, sour
 | Always | `gh pr merge` and `gh pr ready`, with any flags before the group or the verb (`gh -R o/r pr merge 5`, `gh pr -R o/r merge 5`; the same holds for `gh release` and `gh api` below); the REST merge endpoint; the GraphQL mutations `mergePullRequest`, `markPullRequestReadyForReview` and `enablePullRequestAutoMerge` anywhere in a command | PA merges and marks PRs ready (session 24, K2) |
 | Always | `gh release create` (or `new`) without `--draft`/`-d`; `--draft=false` (or `0`, `f`) on `gh release create` or `edit`; a `gh api` write to a `releases` path (a POST, PATCH or PUT, or any field) without `draft=true`, or with `draft=false` | PA prepares publication through /dev-plugin-release in the workshop or /dev-run-with-owner-token elsewhere; with immutability on, a published release is permanent (K8) |
 | Always | a local branch deleted by force: `git branch -D`, a short-flag cluster holding `D`, or a delete flag with a force flag in any order (`-d -f`, `-df`, `--delete --force`, `--force -d`, abbreviations); `git branch -d`, `-m`, `-M`, `-f` alone and `--list` pass | `/dev-delete-merged-branches` verifies the merge at the local tip. `/dev-delete-abandoned-branches` requires PA's decision for each inspected tip. |
-| Where nobody answers a prompt | `./dev apply`, `./dev deploy` (quoted, through a path, `mise exec`, `gh-token.sh` or `bash -c` too) and `gate release` / `gate --stage2` | the release confirms on the terminal and prompts in the Keychain |
+| Where nobody answers a prompt | `./dev apply`, `./dev deploy` (quoted, through a path, `mise exec`, `gh-token.sh` or `bash -c` too), and `gate release`, `gate --stage2` or `gate --baseline` | release and baseline recovery require an operator who can answer the terminal confirmation |
 
-"Where nobody answers a prompt" means: a Claude Code cloud session (`CLAUDE_CODE_REMOTE=true`); a permission mode other than `default`, `acceptEdits`, `plan` or `auto` (`bypassPermissions`, where session 12 saw an `ask` rule not prompt; `dontAsk`; a missing mode); and Antigravity, whose payload carries no mode. Everything else passes: the guard is not a permission system, and the repository's own rules and hooks (the connector guards of `ha-config`, for instance) stay beside it.
+"Where nobody answers a prompt" includes Claude Code cloud sessions (`CLAUDE_CODE_REMOTE=true`), Antigravity, and sessions with a missing or unrecognized permission mode. The attended modes are `default`, `acceptEdits`, `plan` and `auto`. Read-only gate checks are available in all modes.
 
 **Messages.** Each denial names the sanctioned way in the same line (24i's refusal rule): a `/dev-` command (`/dev-status` for a PR to merge, `/dev-delete-merged-branches` or `/dev-delete-abandoned-branches` for cleanup, `/dev-run-ci-locally` for a skipped hook, `/dev-check-release-readiness` for a release verb, `/dev-plugin-release` or `/dev-run-with-owner-token` to publish) or a command in backticks (the bot's push and draft PR, with the token script's path as the agent sees it: `harness/gh-token.sh` in the workshop, `.harness/gh-token.sh` in a consumer; `./dev setup` for a guard that cannot run). `tests/test_guard.py` checks every denial for one. A refusal is final: the agent runs what it names, or tells PA.
 
-It fails closed: no `jq`, a payload it cannot read, a judged command that is present but not a string (an array, a number), a command longer than 200,000 bytes, a split that jq did not finish, or an unknown agent denies the call. It uses bash 3.2 builtins and `jq` only (`/usr/bin/jq` ships with macOS; CI runners have it) and writes no temporary file (until session 24b a here-document did, and an unwritable temporary folder let every command through).
+The guard denies an unreadable payload, a missing, empty or non-string shell command, a command longer than 200,000 bytes, an incomplete command split or an unknown agent. The shell rules use Bash 3.2 and `jq`. The guard reads the repository config with `awk` and writes no temporary file.
 
-**Time.** The agents let a call through when its hook runs past the timeout (10 s in the bindings), so the guard must stay well under it on any command. Bash 3.2's `${var//…}` is quadratic (8 s for a 6 KB command in a UTF-8 locale) and so are jq's regex functions on a long string (31 s for 190 KB), so the guard uses neither on the whole command: jq builds both views below one character at a time (`explode` and `foreach`), passes on only the simple commands that name `git`, `gh`, `dev`, `gate` or a PullRequest mutation, and bash judges those. Measured on a Mac: 0.07 s for 6 KB, 0.4 s for 50 KB, 1.5 s for 190 KB; `tests/test_guard.py` holds a 180 KB case to under 5 s. Longer commands are refused: split them.
+**Time.** Codex can allow a call after a client-enforced timeout, so the guard bounds its work. Bash 3.2's `${var//…}` and jq regex functions can take quadratic time on long input. The guard builds both views in jq one character at a time (`explode` and `foreach`) and passes only candidate commands to Bash. Measured on a Mac, the shell rules took 0.07 s for 6 KB, 0.4 s for 50 KB and 1.5 s for 190 KB. `tests/test_guard.py` checks a 180 KB case against a 5 s limit. The path and forwarding helper has its own 8 s deadline.
 
 Commands are matched as text, in two views, and a denial in either denies:
 
@@ -359,10 +360,17 @@ What it cannot see, by design (it reads text, not the shell's evaluation):
 - a bare `git push` (or `git push origin HEAD`) while the checked-out branch is `main`: the destination comes from the branch and its upstream, not the text (the core's `pre-push` hook refuses it, 'Git hooks', where `./dev setup` installed the hooks);
 - variables, command substitutions and `${IFS}` tricks (`b=main; git push origin HEAD:$b`), and git or shell aliases, functions or `push.default`/`remote.*.push` settings defined elsewhere (config files, the environment, `GIT_CONFIG_*`);
 - interpreters and scripts: `python3 -c`, `node -e`, a script file, `make`, a GraphQL query read from a file (`-f query=@file`), `curl` to the REST API;
-- other GitHub REST writes to `main` (`/merges`, `/contents`, `/git/refs`): branch protection holds them in the workshop; in the live repositories the gate refuses to release past any commit on `main` that is not a PR merged by PA (check 5, since session 24c);
-- tools other than the shell (the matchers are `Bash` and `run_command`).
+- other GitHub REST writes to `main` (`/merges`, `/contents`, `/git/refs`): branch protection holds them in the workshop; in the live repositories the gate refuses to release past any commit on `main` that is not a PR merged by PA (check 5, since session 24c).
 
-Early warning, not the boundary (report 2.3): an agent with a shell can edit the guard or its bindings, and a hook that cannot start (missing file, not executable) lets the call through in all three agents.
+### Protected paths and repository hooks
+
+The optional top-level `secret_paths` array in `harness.toml` uses paths relative to the checkout root. File patterns match case-insensitively and accept shell-style filename wildcards. A trailing slash protects a literal directory and its descendants. A leading `**/` matches a single filename pattern or literal directory name at any depth. A leading `!**/` exempts a filename from the anywhere filename rules. Directory protections still apply inside an exempt filename's parent.
+
+`harness/agent-guard` checks named shell paths, file and search arguments, and every named file in a Codex patch, including move destinations. It checks both lexical and symlink-resolved paths. Broad searches and runtime path construction still require client filesystem permissions. Start Codex without `-s` and omit `sandbox_mode` from loaded config when the repository has a Codex permission profile.
+
+Repositories with agent-specific forwarding can keep `.agents/hooks/agent-guard.json` for `scripts` and `mcp_servers`, plus any repository-specific search and refusal settings under `protected`. The path rules themselves come from `secret_paths`. In Codex and Antigravity the helper normalizes the tool payload and calls the matching repository hooks. Claude Code keeps its direct bindings for those hooks. The helper uses `/usr/bin/python3` and the standard library. A repository with an empty path list and no forwarding config only runs the shell rules.
+
+The hook is an early warning layer. Keep the client filesystem and GitHub permissions in place.
 
 ### Bindings
 
@@ -370,9 +378,9 @@ Templates in `harness/bindings/`, copied to the repository root by `./dev sync` 
 
 | Agent | File | Matcher | Payload read | Deny |
 |---|---|---|---|---|
-| Claude Code | `.claude/settings.json` | `Bash` | `tool_name`, `tool_input.command`, `permission_mode` | exit 2, reason on stderr |
-| Codex | `.codex/hooks.json` | `Bash` (also matches `exec_command`) | same fields as Claude Code | exit 2, reason on stderr |
-| Antigravity | `.agents/hooks.json` | `run_command` | `toolCall.name`, `toolCall.args.CommandLine` | `{"decision":"deny","reason":…}` on stdout, exit 0 |
+| Claude Code | `.claude/settings.json` | Shell, file-editing, file-read and search tools | `tool_name`, `tool_input`, `permission_mode` | exit 2, reason on stderr. `onFailure: "block"` handles command failure. |
+| Codex | `.codex/hooks.json` | All tools | Same fields as Claude Code | Exit 2, reason on stderr. The binding maps other nonzero statuses, including a missing executable, to exit 2. |
+| Antigravity | `.agents/hooks.json` | All tools | `toolCall.name`, `toolCall.args` | `{"decision":"deny","reason":…}` on stdout, exit 0 |
 
 Codex loads project hooks only in a trusted project, and only after the hooks themselves are reviewed and trusted (`/hooks`); a changed hook is skipped until it is trusted again. Codex and Antigravity run the command from the session's directory, so their bindings find the root with `git rev-parse --show-toplevel`.
 

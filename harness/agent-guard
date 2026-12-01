@@ -1,0 +1,346 @@
+#!/usr/bin/python3 -IB
+"""Judge paths and forward repository hooks for the three agents.
+
+Called by guard with the agent name, the parsed secret_paths list and the JSON payload on stdin.
+An optional .agents/hooks/agent-guard.json supplies repository hook forwarding and search hints.
+
+It turns the agent's payload into Claude Code's shape (a tool name and its input) and judges it:
+  - protected paths (harness.toml, secret_paths), for the three agents: file tools, searches,
+    apply_patch (each file of the patch) and shell commands that name such a path;
+  - for Codex and Antigravity only, the repository's Claude Code hooks ("scripts"), run on the
+    translated call. Claude Code binds those itself.
+Claude Code's `ask` has no counterpart here: Codex lets a call through when a hook answers `ask`,
+so an `ask` is a denial. Antigravity's payload has no permission mode, so it counts as unattended.
+So does a Codex mode that does not ask (`codex exec` reports bypassPermissions).
+
+Failures deny: an unreadable payload, a shell call with no command, a script that ends with
+anything but 0 or 2, and more than 8 seconds of work (Codex lets a call through when its hook
+crashes or times out: measured in session 30b, 0.172.0). Antigravity 1.5.16 names its tools
+read_file/write_file/edit_file, its documentation view_file/write_to_file/...: every tool is
+judged by its path-like arguments, whatever its name.
+
+Early warning, not a boundary: paths in a shell command are matched as text, so a variable, a
+glob, a directory search (`grep -r x .`) or an interpreter is not seen, and an agent with a shell
+can edit this file. The layers below it: Claude Code's Read deny rules, the Codex permission
+profile (.codex/config.toml), and the credentials PA releases. Python 3.9, stdlib only.
+"""
+import fnmatch
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+ROOT = os.path.dirname(HERE)
+AGENT = sys.argv[1] if len(sys.argv) > 1 else ""
+SHELL_TOOLS = {"bash", "shell", "exec_command", "local_shell", "run_command"}
+ATTENDED = {"default", "acceptEdits", "plan", "auto"}
+PATH_KEY = re.compile(r"path|file|dir", re.I)
+CONTENT_KEY = re.compile(r"content|replacement|^target$|query|summary", re.I)
+GLOB_KEYS = {"glob", "Includes", "Pattern"}
+SEGMENT = re.compile(r"[;&|\n()`]")
+TOKEN = re.compile(r"[\s<>=,:@{}]+")
+# Commands that name a path without opening it, unless they redirect or take a pattern file.
+NAME_ONLY = re.compile(r"^\s*(git\s+(check-ignore|ls-files|status)|test|\[\[?)\s")
+NOT_NAME_ONLY = re.compile(r"[<>]|\s(-\w*X|--exclude)")
+
+
+class Deny(Exception):
+    pass
+
+
+def finish_deny(reason):
+    if AGENT == "antigravity":
+        print(json.dumps({"decision": "deny", "reason": "agent-guard: " + reason}))
+        sys.exit(0)
+    print("blocked by agent-guard: " + reason, file=sys.stderr)
+    sys.exit(2)
+
+
+# --- protected paths ---------------------------------------------------------------------------
+
+def checkouts():
+    """This checkout and its sibling worktrees: an anchored pattern protects each of them."""
+    roots = [ROOT]
+    try:
+        out = subprocess.run(
+            ["git", "-C", ROOT, "worktree", "list", "--porcelain"], capture_output=True, text=True,
+            timeout=3, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"},
+        ).stdout
+        roots += [line[9:] for line in out.splitlines() if line.startswith("worktree ")]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return list(dict.fromkeys(roots + [os.path.realpath(r) for r in roots]))
+
+
+class Paths:
+    def __init__(self, rules, conf):
+        self.files = []
+        self.dirs = []
+        self.names = []
+        self.allowed_names = []
+        self.any_dirs = set()
+        markers = []
+        for rule in rules:
+            allow = rule.startswith("!")
+            pattern = rule.removeprefix("!").casefold()
+            anywhere = pattern.startswith("**/")
+            relative = pattern.removeprefix("**/").removeprefix("./")
+            directory = relative.endswith("/")
+            name = relative.rstrip("/")
+            if allow:
+                self.allowed_names.append(name)
+            elif anywhere and directory:
+                self.any_dirs.add(name)
+            elif anywhere:
+                self.names.append(name)
+            elif directory:
+                self.dirs.append(name)
+            else:
+                self.files.append(name)
+            if not allow:
+                # Search selectors can contain braces and negations. Recognize explicit name
+                # fragments there as the consumer guard did, without trying to expand a glob.
+                marker = relative.lstrip("*").rstrip("*")
+                if relative.startswith("*.") and len(marker) > 3:
+                    marker = marker.lstrip(".")
+                if marker and not any(char in marker for char in "*?[]"):
+                    markers.append(marker)
+        self.search = [p.casefold() for p in conf.get("search", markers)]
+        self.search_content = bool(conf.get("search_in_grep_pattern"))
+        self.hint = str(conf.get("hint", "")).strip()
+        self._roots = None
+
+    @property
+    def roots(self):
+        if self._roots is None:
+            self._roots = checkouts()
+        return self._roots
+
+    def refuse(self, what):
+        # The forwarding config can name the repository's approved workflow.
+        way = f"{self.hint}, or tell PA what you need from it" if self.hint else "tell PA what you need from it"
+        raise Deny(
+            f"{what} is protected here (secrets, state or runtime data, see AGENTS.md): an agent "
+            f"never opens, searches or changes it, with any tool; {way}. "
+            "If your text only mentions the name, put it in a file (`git commit -F`)"
+        )
+
+    def check(self, path, cwd, shell=False):
+        if not path or "\0" in path:
+            return
+        raw = os.path.expanduser(path)
+        if os.path.isabs(raw):
+            full = [raw]
+        else:
+            full = [os.path.join(cwd or ROOT, raw)]
+            if shell:  # after a `cd`, or from another directory
+                full += [os.path.join(r, raw) for r in self.roots]
+        for f in full:
+            for c in {os.path.normpath(f), os.path.realpath(f)}:
+                c = c.casefold()
+                parts = c.strip("/").split("/")
+                if any(fnmatch.fnmatchcase(parts[-1], n) for n in self.names) and not any(
+                        fnmatch.fnmatchcase(parts[-1], n) for n in self.allowed_names):
+                    self.refuse(path)
+                if self.any_dirs.intersection(parts):
+                    self.refuse(path)
+                for r in self.roots if (self.files or self.dirs) else []:
+                    rel = c[len(r) + 1:] if c.startswith(r.casefold() + "/") else None
+                    if rel is None:
+                        continue
+                    if any(rel.count("/") == p.count("/") and fnmatch.fnmatchcase(rel, p) for p in self.files):
+                        self.refuse(path)
+                    if any(rel == d or rel.startswith(d + "/") for d in self.dirs):
+                        self.refuse(path)
+
+    def check_glob(self, text, cwd):
+        low = (text or "").casefold()
+        if not any(char in low for char in "*?{}[]"):
+            self.check(text, cwd)
+        # A last component that can only match an allowed name; alternatives and negations cannot.
+        head, _, last = low.rpartition("/")
+        if not re.search(r"[{}\[\]!,\s\\|()]", low) and any(fnmatch.fnmatchcase(last, n) for n in self.allowed_names):
+            low = head + "/"
+        if any(s in low for s in self.search):
+            self.refuse(f"the search pattern '{text}'")
+
+    def check_shell(self, command, cwd):
+        if len(command) > 200000:
+            raise Deny("the command is too long to judge: put its payload in a file")
+        plain = re.sub(r"\\\n", "", command)
+        plain = re.sub(r"[\"'\\]", "", plain)
+        substitution = "$(" in plain or "`" in plain
+        for segment in SEGMENT.split(plain):
+            if not substitution and NAME_ONLY.match(segment):
+                open_at = NOT_NAME_ONLY.search(segment)
+                if not open_at:
+                    continue
+                segment = segment[open_at.start():]
+            for token in TOKEN.split(segment):
+                if token:
+                    self.check(token, cwd, shell=True)
+
+
+# --- payloads to Claude Code's shape -----------------------------------------------------------
+
+def patch_files(text):
+    files = re.findall(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)\s*$", text, re.M)
+    if not files:
+        raise Deny("cannot read the files of the patch")
+    return files
+
+
+def server_name(conf, name):
+    key = name.replace("-", "_")
+    return conf.get("mcp_servers", {}).get(key.casefold(), key)
+
+
+def mcp_tool(conf, tool):
+    """mcp__server__tool (Codex), mcp_server_tool (Antigravity, eager) -> Claude Code's name."""
+    match = re.match(r"^mcp__(.+?)__(.+)$", tool)
+    if match:
+        return f"mcp__{server_name(conf, match.group(1))}__{match.group(2)}"
+    for key in sorted(conf.get("mcp_servers", {}), key=len, reverse=True):
+        if tool.casefold().startswith(f"mcp_{key}_"):
+            return f"mcp__{conf['mcp_servers'][key]}__{tool[len(key) + 5:]}"
+    return None
+
+
+def calls(payload, conf):
+    """The call as a list of (tool name, tool input) in Claude Code's shape, and its cwd."""
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else ROOT
+    if AGENT == "antigravity":
+        call = payload["toolCall"]
+        tool, args = call["name"], call.get("args") or {}
+    else:
+        tool, args = payload["tool_name"], payload.get("tool_input") or {}
+    if not isinstance(tool, str) or not tool or not isinstance(args, dict):
+        raise Deny("cannot read the hook payload")
+
+    if tool.casefold() in SHELL_TOOLS:
+        command = args.get("CommandLine" if AGENT == "antigravity" else "command")
+        if not isinstance(command, str) or not command:
+            raise Deny("a shell call with no readable command")
+        workdir = args.get("Cwd" if AGENT == "antigravity" else "workdir")
+        if isinstance(workdir, str) and workdir:
+            cwd = os.path.join(cwd, os.path.expanduser(workdir))
+        return [("Bash", {"command": command})], cwd
+    if tool == "apply_patch":
+        command = args.get("command")
+        if not isinstance(command, str):
+            raise Deny("a patch that cannot be read")
+        return [("Edit", {"file_path": f}) for f in patch_files(command)], cwd
+    if tool == "call_mcp_tool":
+        server, name = args.get("ServerName"), args.get("ToolName")
+        if not isinstance(server, str) or not isinstance(name, str):
+            raise Deny("an MCP call with no server or tool name")
+        inner = args.get("Arguments")
+        return [(f"mcp__{server_name(conf, server)}__{name}", inner if isinstance(inner, dict) else {})], cwd
+    name = mcp_tool(conf, tool) if tool.startswith("mcp_") else None
+    if name:
+        return [(name, args)], cwd
+    return [(tool, args)], cwd
+
+
+def strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from strings(item)
+
+
+def judge_paths(paths, tool, args, cwd):
+    if tool == "Bash":
+        paths.check_shell(args["command"], cwd)
+        return
+    if tool.startswith("mcp__"):
+        return
+    for key, value in args.items():
+        if key in GLOB_KEYS or (key == "pattern" and tool == "Glob"):
+            for text in strings(value):
+                paths.check_glob(text, cwd)
+        elif key == "pattern" and tool == "Grep":
+            if paths.search_content and not args.get("glob"):
+                for text in strings(value):
+                    paths.check_glob(text, cwd)
+        elif PATH_KEY.search(key) and not CONTENT_KEY.search(key):
+            for text in strings(value):
+                paths.check(text, cwd)
+
+
+# --- the repository's Claude Code hooks, for the other agents ----------------------------------
+
+def work_dirs(cwd):
+    """Where the call runs, and the checkout that holds it (this one if it is in no checkout).
+
+    check-git-safety.sh reads the branch from CLAUDE_PROJECT_DIR, or from a `cd` or `git -C`,
+    possibly relative: both must be the call's, not the guard's.
+    """
+    if not os.path.isdir(cwd):
+        return ROOT, ROOT
+    top = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    return cwd, top.stdout.strip() if top.returncode == 0 and top.stdout.strip() else ROOT
+
+
+def run_scripts(conf, tool, args, cwd, mode):
+    if not any(re.search(entry["match"], tool) for entry in conf.get("scripts", [])):
+        return
+    run_in, project = work_dirs(cwd)
+    payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": args,
+                          "cwd": cwd, "permission_mode": mode})
+    for entry in conf.get("scripts", []):
+        if not re.search(entry["match"], tool):
+            continue
+        name = entry["script"]
+        run = subprocess.run(["/bin/bash", os.path.join(ROOT, name)], input=payload, text=True,
+                             capture_output=True, cwd=run_in, env={**os.environ, "CLAUDE_PROJECT_DIR": project})
+        if run.returncode == 2:
+            raise Deny(run.stderr.strip() or f"{name} refused the call")
+        if run.returncode != 0:
+            raise Deny(f"{name} failed ({run.returncode}): ask PA to run `cd \"{ROOT}\" && ./dev setup` "
+                       "in PA's own terminal, then retry")
+        if run.stdout.strip():
+            decision = json.loads(run.stdout)["hookSpecificOutput"]
+            if decision["permissionDecision"] != "allow":
+                raise Deny(f"{decision.get('permissionDecisionReason', name)}; it needs PA's answer, "
+                           "which this agent's hook cannot ask for: tell PA, or use Claude Code")
+
+
+def main():
+    if AGENT not in ("claude", "codex", "antigravity"):
+        raise Deny(f"unknown agent '{AGENT}': the hook binding is wrong")
+    signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(Deny("took too long to judge the call")))
+    signal.alarm(8)
+    conf_path = os.path.join(ROOT, ".agents", "hooks", "agent-guard.json")
+    if os.path.islink(conf_path):
+        raise Deny("the repository hook forwarding config is a symlink: tell PA")
+    try:
+        with open(conf_path, encoding="utf-8") as f:
+            conf = json.load(f)
+    except FileNotFoundError:
+        conf = {}
+    payload = json.load(sys.stdin)
+    if not isinstance(payload, dict):
+        raise Deny("cannot read the hook payload")
+    found, cwd = calls(payload, conf)
+    mode = payload.get("permission_mode") if AGENT == "codex" else ""
+    if mode not in ATTENDED:
+        mode = "bypassPermissions"
+    paths = Paths(sys.argv[2].split(), conf.get("protected", {}))
+    for tool, args in found:
+        judge_paths(paths, tool, args, cwd)
+        if AGENT != "claude":
+            run_scripts(conf, tool, args, cwd, mode)
+
+
+try:
+    main()
+except Deny as error:
+    finish_deny(str(error))
+except Exception as error:  # fail closed
+    finish_deny(f"cannot judge the call ({type(error).__name__}): run `cd \"{ROOT}\" && ./dev check`, "
+                "then retry, or tell PA")

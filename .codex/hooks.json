@@ -2,11 +2,11 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": ".*",
         "hooks": [
           {
             "type": "command",
-            "command": "\"$(git rev-parse --show-toplevel)/harness/guard\" codex",
+            "command": "root=\"$(git rev-parse --show-toplevel)\" && \"$root/harness/guard\" codex || exit 2",
             "timeout": 10
           }
         ]

@@ -65,12 +65,14 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(git(self.consumer, "branch", "--show-current").strip(), "harness-sync/harness-v0.1")
         self.assertEqual(git(self.consumer, "rev-list", "--count", "main..HEAD").strip(), "1")
-        for name in ("dev", "conf.awk", "gate", "guard", "core.files", "bindings/.claude/settings.json", "templates/AGENTS.shared.md"):
+        for name in ("dev", "conf.awk", "gate", "guard", "agent-guard", "core.files",
+                     "bindings/.claude/settings.json", "templates/AGENTS.shared.md"):
             self.assertEqual((self.consumer / ".harness" / name).read_bytes(), (ROOT / "harness" / name).read_bytes(), name)
         self.assertTrue(os.access(self.consumer / ".harness" / "dev", os.X_OK))
         self.assertFalse((self.consumer / ".harness" / "scripts").exists(), "a file core.files does not name is not core")
         lines = (self.consumer / ".harness" / "CHECKSUMS").read_text().splitlines()
         self.assertIn(f"755 {hashlib.sha256((ROOT / 'harness' / 'guard').read_bytes()).hexdigest()} guard", lines)
+        self.assertIn(f"755 {hashlib.sha256((ROOT / 'harness' / 'agent-guard').read_bytes()).hexdigest()} agent-guard", lines)
         self.assertIn(f"644 {hashlib.sha256((ROOT / 'harness' / 'conf.awk').read_bytes()).hexdigest()} conf.awk", lines)
         self.assertTrue(any(line.startswith("644 ") and line.endswith(" VERSION") for line in lines))
         self.assertTrue(any(line.endswith(" githooks/pre-push") and line.startswith("755 ") for line in lines))

@@ -150,12 +150,12 @@ RELEASES = [
 ]
 
 
-def run_guard(agent, payload, env=None, path=SYSTEM_PATH):
+def run_guard(agent, payload, env=None, path=SYSTEM_PATH, guard=GUARD):
     full_env = {"PATH": path}
     full_env.update(env or {})
     data = payload if isinstance(payload, str) else json.dumps(payload)
     return subprocess.run(
-        ["/bin/bash", str(GUARD), agent], input=data, env=full_env, capture_output=True, text=True, timeout=30
+        ["/bin/bash", str(guard), agent], input=data, env=full_env, capture_output=True, text=True, timeout=30
     )
 
 
@@ -217,6 +217,16 @@ class GuardTest(unittest.TestCase):
                 self.assertDenied(run_guard("claude", claude(command, "")), "permission mode 'not given'")
                 self.assertDenied(run_guard("claude", claude(command), {"CLAUDE_CODE_REMOTE": "true"}), "a cloud session")
                 self.assertDenied(run_guard("antigravity", antigravity(command)), "release verbs", "antigravity")
+
+    def test_baseline_recovery_requires_an_attended_session(self):
+        for command in ("./dev gate --baseline HEAD", "mise exec -- ./dev gate --baseline HEAD",
+                        ".harness/gate --baseline HEAD", ".harness/gate check --baseline HEAD"):
+            with self.subTest(command=command):
+                self.assertAllowed(run_guard("claude", claude(command)))
+                self.assertDenied(run_guard("claude", claude(command), {"CLAUDE_CODE_REMOTE": "true"}), "baseline recovery")
+                self.assertDenied(run_guard("codex", claude(command, "dontAsk")), "baseline recovery")
+                self.assertDenied(run_guard("antigravity", antigravity(command)), "baseline recovery", "antigravity")
+        self.assertAllowed(run_guard("codex", claude("./dev gate HEAD", "dontAsk")))
 
     def test_other_tools_are_not_judged(self):
         self.assertAllowed(run_guard("claude", claude("git push origin main", tool="Read")))
@@ -306,10 +316,20 @@ class GuardTest(unittest.TestCase):
                 self.assertDenied(run_guard("claude", claude(value)), "not a string")
                 self.assertDenied(run_guard("codex", claude(value, "bypassPermissions")), "not a string")
                 self.assertDenied(run_guard("antigravity", antigravity(value)), "not a string", "antigravity")
-        # A tool that is not judged keeps passing whatever it carries; a missing command passes.
+        # File tools do not use the shell command field.
         self.assertAllowed(run_guard("claude", claude(["git", "push", "origin", "main"], tool="Read")))
-        self.assertAllowed(run_guard("claude", {"tool_name": "Bash", "tool_input": {}, "permission_mode": "default"}))
-        self.assertAllowed(run_guard("claude", claude(None)))
+
+    def test_missing_empty_and_whitespace_shell_commands_are_denied(self):
+        for command in (None, "", " \t\n"):
+            for agent, payload in (("claude", claude(command)), ("codex", claude(command)),
+                                   ("antigravity", antigravity(command))):
+                with self.subTest(agent=agent, command=command):
+                    self.assertDenied(run_guard(agent, payload), "has no command", agent)
+        for agent, payload in (("claude", {"tool_name": "Bash", "tool_input": {}}),
+                               ("codex", {"tool_name": "Bash", "tool_input": {}}),
+                               ("antigravity", {"toolCall": {"name": "run_command", "args": {}}})):
+            with self.subTest(agent=agent, field="absent"):
+                self.assertDenied(run_guard(agent, payload), "has no command", agent)
 
     # 24g I2 (24f F2): a local branch deleted by force, with nothing checking that it was merged.
     BRANCH_FORCE_DELETES = [
@@ -423,15 +443,113 @@ PYCODE"""
 
     def test_templates_call_the_guard_with_their_agent(self):
         for path, agent, matcher in (
-            (".claude/settings.json", "claude", "Bash"),
-            (".codex/hooks.json", "codex", "Bash"),
-            (".agents/hooks.json", "antigravity", "run_command"),
+            (".claude/settings.json", "claude", "Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob"),
+            (".codex/hooks.json", "codex", ".*"),
+            (".agents/hooks.json", "antigravity", ".*"),
         ):
             with self.subTest(path):
                 data = json.loads((ROOT / "harness" / "bindings" / path).read_text())
                 entry = (data["hooks"] if "hooks" in data else data["harness-guard"])["PreToolUse"][0]
                 self.assertEqual(entry["matcher"], matcher)
-                self.assertTrue(entry["hooks"][0]["command"].endswith(f'/.harness/guard" {agent}'))
+                hook = entry["hooks"][0]
+                suffix = " || exit 2" if agent == "codex" else ""
+                self.assertTrue(hook["command"].endswith(f'/.harness/guard" {agent}{suffix}'))
+                self.assertEqual(hook.get("onFailure"), "block" if agent == "claude" else None)
+
+    def test_codex_binding_denies_a_missing_or_crashing_guard(self):
+        path = ROOT / "harness" / "bindings" / ".codex" / "hooks.json"
+        hook = json.loads(path.read_text())["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q", tmp], check=True)
+            guard = Path(tmp) / ".harness" / "guard"
+            guard.parent.mkdir()
+            for script in (None, "#!/bin/sh\nexit 17\n", "#!/bin/sh\nexit 2\n", "#!/bin/sh\nexit 0\n"):
+                if script:
+                    guard.write_text(script)
+                    guard.chmod(0o755)
+                result = subprocess.run(["/bin/sh", "-c", hook], cwd=tmp, input="{}",
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 0 if script and "exit 0" in script else 2, result.stderr)
+
+class AgentGuardTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.core = self.root / ".harness"
+        self.core.mkdir()
+        for name in ("guard", "conf.awk", "agent-guard"):
+            shutil.copy2(ROOT / "harness" / name, self.core / name)
+        self.config = self.root / "harness.toml"
+        self.config.write_text('secret_paths = ["private.txt", "runtime/", "**/.state/", "**/*.vars*", '
+                               '"!**/*.vars.example"]\n')
+
+    def call(self, agent, tool, args, denied=False, reason="protected here"):
+        if agent == "antigravity":
+            payload = {"toolCall": {"name": tool, "args": args}, "cwd": str(self.root),
+                       "lastUserInput": "notes referring to private.txt"}
+        else:
+            payload = {"tool_name": tool, "tool_input": args, "cwd": str(self.root), "permission_mode": "default"}
+        with self.subTest(agent=agent, tool=tool, args=args):
+            result = run_guard(agent, payload, guard=self.core / "guard")
+            if denied and agent == "antigravity":
+                self.assertEqual(result.returncode, 0, result.stderr)
+                decision = json.loads(result.stdout)
+                self.assertEqual(decision["decision"], "deny")
+                self.assertIn(reason, decision["reason"])
+            elif denied:
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(reason, result.stderr)
+            else:
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_shell_paths_for_all_three_agents(self):
+        for agent, tool, key in (("claude", "Bash", "command"), ("codex", "Bash", "command"),
+                                 ("antigravity", "run_command", "CommandLine")):
+            for cmd in ("cat private.txt", "ls runtime", "ls folder/.state/data", "cat vars/test.vars.bak"):
+                self.call(agent, tool, {key: cmd}, denied=True)
+            for cmd in ("cat vars/test.vars.example", "test -e private.txt", "cat docs/private.txt", "git status"):
+                self.call(agent, tool, {key: cmd})
+
+    def test_shell_working_directory_is_used(self):
+        self.config.write_text('secret_paths = ["subdir/private.txt"]\n')
+        self.call("codex", "Bash", {"command": "cat private.txt", "workdir": "subdir"}, denied=True)
+        self.call("antigravity", "run_command", {"CommandLine": "cat private.txt", "Cwd": "subdir"}, denied=True)
+
+    def test_file_patch_and_search_payloads(self):
+        (self.root / "redirect.txt").symlink_to("private.txt")
+        self.call("claude", "Read", {"file_path": "redirect.txt"}, denied=True)
+        self.call("claude", "NotebookEdit", {"notebook_path": "runtime/data"}, denied=True)
+        self.call("claude", "Grep", {"path": "private.txt", "pattern": "example"}, denied=True)
+        self.call("claude", "Glob", {"pattern": "**/*.vars"}, denied=True)
+        self.call("claude", "Glob", {"pattern": "**/*.vars.example"})
+        self.call("claude", "Glob", {"pattern": "{*.vars,*.vars.example}"}, denied=True)
+        patch = "*** Begin Patch\n*** Update File: public.txt\n*** Move to: private.txt\n*** End Patch\n"
+        self.call("codex", "apply_patch", {"command": patch}, denied=True)
+        self.call("codex", "apply_patch", {"command": patch.replace("private.txt", "notes.txt")})
+        self.call("antigravity", "read_file", {"Path": "folder/.state/data"}, denied=True)
+        self.call("antigravity", "replace_file_content", {"TargetFile": "private.txt"}, denied=True)
+        self.call("antigravity", "find_by_name", {"Pattern": "*.vars"}, denied=True)
+        self.call("antigravity", "write_file", {"Path": "public.txt", "Content": "mentions private.txt"})
+
+    def test_invalid_configuration_and_missing_helper_deny(self):
+        (self.core / "agent-guard").unlink()
+        self.call("codex", "Bash", {"command": "git status"}, denied=True, reason="agent-guard did not run")
+        for setting in ('"private.txt"', '["../private.txt"]', '["!private.txt"]', '["runtime*/"]'):
+            self.config.write_text(f'secret_paths = {setting}\n')
+            self.call("claude", "Read", {"file_path": "public.txt"}, denied=True, reason="cannot read harness.toml")
+
+    def test_repository_hook_is_forwarded_for_codex_and_antigravity(self):
+        conf = self.root / ".agents" / "hooks" / "agent-guard.json"
+        conf.parent.mkdir(parents=True)
+        conf.write_text(json.dumps({"mcp_servers": {"example": "Example"},
+                                    "scripts": [{"match": "^mcp__Example__", "script": "forward.sh"}]}))
+        (self.root / "forward.sh").write_text("echo 'repository hook refused' >&2\nexit 2\n")
+        self.call("codex", "mcp__example__write", {}, denied=True, reason="repository hook refused")
+        self.call("antigravity", "call_mcp_tool", {"ServerName": "example", "ToolName": "write"},
+                  denied=True, reason="repository hook refused")
+        self.call("claude", "mcp__example__write", {})
 
 
 if __name__ == "__main__":

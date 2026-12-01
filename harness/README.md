@@ -25,7 +25,7 @@ A repository can name its kept root files in a top-level `harness.toml` array su
 - **Pins** (`check-pins`): every `uses:` in `.github/workflows/` and `.github/actions/**/action.yml` names a full 40-character commit SHA, with the version in a comment (`@<sha> # v7.0.1`); a local `./` action and a digest-pinned `docker://` image pass.
 - **Dependabot** (`check-dependabot`): with workflows, `.github/dependabot.yml` has a `github-actions` entry with `cooldown: default-days:` of 7 or more, and lists every local action that calls a remote one under `directories` (for example `"/"` and `"/.github/actions/*"`). Schedule, groups and prefix are the repository's.
 - **Skill links** (`skill-links`) verifies discovery links against the synced skill directories and reports missing, conflicting or retired links.
-- **Guard bindings** (`check-bindings`): `.claude/settings.json`, `.codex/hooks.json` and `.agents/hooks.json` each call `.harness/guard`. A repository with its own file merges the `PreToolUse` entry of `.harness/bindings/<file>` into it; until then the check fails on purpose, because the agent would otherwise run without the guard.
+- **Guard bindings** (`check-bindings`): `.claude/settings.json`, `.codex/hooks.json` and `.agents/hooks.json` each call `.harness/guard`. A repository with its own file merges the `PreToolUse` entry of `.harness/bindings/<file>` into it, including the template's failure handling.
 
 ## What the sync writes, and what it leaves to the repository
 
@@ -37,6 +37,8 @@ A repository can name its kept root files in a top-level `harness.toml` array su
 ## Guard and tokens
 
 The guard (`.harness/guard`) refuses PA's actions (merge, ready, push to `main`, force push, published release, skipped hooks, `git branch -D`) and names the sanctioned way in the same line. A refusal is final. Run what it names or tell PA. Agents act on GitHub as their bot through `.harness/gh-token.sh <bot> -- …`. PA's own token is released one command at a time with `owner -- …`, documented in `.harness/gh-token.md`.
+
+Set the top-level `secret_paths` array in `harness.toml` to protect paths named by the three clients. The helper uses system Python and works alongside each client's filesystem permissions. For a Codex permission profile, start Codex without `-s` and omit `sandbox_mode` from loaded configuration.
 
 `/dev-status` reports merged branches, branches whose upstream is absent or gone and that have no open PR, and linked worktrees outside `~/Developer/Worktrees/<repo>/`. Use `/dev-delete-merged-branches` when a merged PR matches the local tip. Use `/dev-delete-abandoned-branches <branch>` to review the exact tip, local commits and worktree of an abandoned branch, then get PA's decision for that branch. Both commands preserve `main`, `master` and the repository's standing branches in `harness.toml` under `protected_branches`.
 

@@ -197,12 +197,31 @@ class BindingCheckTest(unittest.TestCase):
         code, lines = self.run_in(root)
         self.assertEqual(code, 1)
         self.assertEqual(lines, [".claude/settings.json does not call the core guard: merge the PreToolUse entry of "
-                                 ".harness/bindings/.claude/settings.json into it (matcher 'Bash', command "
-                                 "'\"$CLAUDE_PROJECT_DIR/.harness/guard\" claude')"])
+                                 ".harness/bindings/.claude/settings.json into it "
+                                 "(matcher 'Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob', command "
+                                 "'\"$CLAUDE_PROJECT_DIR/.harness/guard\" claude', onFailure \"block\")"])
         # Merged next to the repository's own hook: passes.
-        own["hooks"]["PreToolUse"][0]["hooks"].append({"type": "command", "command": "\"$CLAUDE_PROJECT_DIR/.harness/guard\" claude"})
+        template = json.loads((HARNESS / "bindings" / ".claude/settings.json").read_text())
+        own["hooks"]["PreToolUse"].extend(template["hooks"]["PreToolUse"])
         self.place(root, ".claude/settings.json", json.dumps(own))
         self.assertEqual(self.run_in(root), (0, []))
+
+    def test_claude_binding_check_requires_blocking_failure_policy(self):
+        root = self.consumer()
+        for name in self.FILES:
+            self.place(root, name)
+        data = json.loads((root / ".claude/settings.json").read_text())
+        hook = data["hooks"]["PreToolUse"][0]["hooks"][0]
+        for policy in ("continue", None):
+            with self.subTest(policy=policy):
+                if policy is None:
+                    hook.pop("onFailure")
+                else:
+                    hook["onFailure"] = policy
+                self.place(root, ".claude/settings.json", json.dumps(data))
+                code, lines = self.run_in(root)
+                self.assertEqual(code, 1)
+                self.assertIn('onFailure "block"', lines[0])
 
     def test_the_guard_must_be_a_pre_tool_use_hook_with_the_bindings_matcher(self):
         root = self.consumer()

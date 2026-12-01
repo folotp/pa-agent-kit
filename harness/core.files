@@ -5,6 +5,7 @@ dev
 conf.awk
 gate
 guard
+agent-guard
 check-pins
 check-dependabot
 check-bindings

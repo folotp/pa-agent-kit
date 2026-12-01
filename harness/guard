@@ -13,7 +13,8 @@
 #     branch deleted by force (`git branch -D`, `-d -f`, `--delete --force`: nothing checked that
 #     it was merged; the core's prune script deletes only what GitHub shows merged);
 #   - where nobody answers a prompt (a Claude Code cloud session, a permission mode that does not
-#     ask, or a mode the hook cannot see): the release verbs, `./dev apply` and `./dev deploy`.
+#     ask, or a mode the hook cannot see): the release verbs and baseline recovery.
+# The agent-guard helper checks protected paths and forwards repository hooks after these rules.
 # Each denial names the sanctioned way instead (24i's refusal rule): a `/dev-` command or the exact
 # command to run, so that an agent never has to guess and never retries the refusal another way.
 # Anything else passes. Patterns are matched on the command text after shell quoting is removed,
@@ -23,8 +24,8 @@
 # Early warning, not the boundary: an agent with a shell can edit this file or its bindings. The
 # boundary is the credentials PA releases (report 2.3). It fails closed: no jq, a payload it
 # cannot read (a command that is not a string included), a command too long to judge in time or
-# an unknown agent denies the call. Uses bash 3.2 builtins and jq only (macOS /bin/bash), and
-# writes no temporary file.
+# an unknown agent denies the call. Uses bash 3.2 (macOS /bin/bash), awk and jq, and writes no
+# temporary file. Repositories with path rules or a forwarding config also use system Python.
 set -uo pipefail
 LC_ALL=C
 
@@ -32,7 +33,8 @@ agent="${1:-}"
 
 # The core directory this guard runs from (`.harness` in a consumer, `harness` in the workshop):
 # messages name the token script by the path the agent can run.
-core="$(basename "$(dirname "$0")")"
+guard_dir="$(dirname "$0")"
+core="$(basename "$guard_dir")"
 case "$core" in harness | .harness) ;; *) core=.harness ;; esac
 
 # Claude Code and Codex deny on exit 2 with the reason on stderr; Antigravity reads a decision on
@@ -53,6 +55,27 @@ deny() {
 IFS= read -r -d '' payload || true
 command -v jq >/dev/null 2>&1 || deny "jq is missing, so the guard cannot read the call: install jq (\`./dev setup\` checks the tools), then retry"
 
+judge_agent_call() {
+  local root="$guard_dir/.." settings paths="" kind key value
+  if [ -f "$root/harness.toml" ]; then
+    settings="$(awk -f "$guard_dir/conf.awk" "$root/harness.toml")" ||
+      deny "cannot read harness.toml for protected paths: tell PA, who runs \`./dev check\`"
+    while IFS=$'\t' read -r kind key value; do
+      if [ "$kind" = conf ] && [ "$key" = secret_paths ]; then paths="$value"; break; fi
+    done < <(printf '%s\n' "$settings")
+  fi
+  if [ -n "$paths" ] || [ -e "$root/.agents/hooks/agent-guard.json" ] || [ -L "$root/.agents/hooks/agent-guard.json" ]; then
+    # Keep the helper's protocol and diagnostics. An unexpected invocation failure still denies.
+    local status=0
+    printf '%s' "$payload" | "$guard_dir/agent-guard" "$agent" "$paths" || status=$?
+    case "$status" in
+      0 | 2) exit "$status" ;;
+      *) deny "agent-guard did not run ($status): tell PA, who runs \`./dev check\`" ;;
+    esac
+  fi
+  exit 0
+}
+
 case "$agent" in
   claude | codex)
     tool="$(printf '%s' "$payload" | jq -er '.tool_name | strings' 2>/dev/null)" || deny "cannot read the hook payload: run \`./dev setup\` (it checks the guard and its tools), then retry"
@@ -67,14 +90,14 @@ case "$agent" in
   *) deny "unknown agent '$agent' (claude, codex or antigravity): the hook binding is wrong; \`./dev check\` names the entry to merge from $core/bindings/" ;;
 esac
 
-# Only shell commands are judged. apply_patch (Codex) carries a patch in .tool_input.command.
-case "$tool" in Bash | shell | exec_command | local_shell | run_command) ;; *) exit 0 ;; esac
+# Only shell tools get the shell policy. The helper sees the original payload for other tools.
+case "$tool" in Bash | shell | exec_command | local_shell | run_command) ;; *) judge_agent_call ;; esac
 
 # A judged command that is present but not a string (an array, a number, an object) denies: the
 # agent may still run it, and the guard cannot say what it is.
 cmd="$(printf '%s' "$payload" | jq -r "$cmd_path"' | if . == null then "" elif type == "string" then . else error("not a string") end' 2>/dev/null)" ||
   deny "cannot read the hook payload: the command is not a string; send it as one command string, or tell PA if the client cannot (\`./dev check\` checks the hook bindings)"
-[ -n "$cmd" ] || exit 0
+[[ "$cmd" = *[![:space:]]* ]] || deny "a shell call has no command: send a non-empty command string"
 
 # A hook that runs past its timeout lets the call through in the agents, so a command too long to
 # judge quickly denies instead (session 24b: about 0.3 s per 50 KB here; the bindings allow 10 s).
@@ -163,6 +186,7 @@ end="([[:space:];&|)]|$)"
 # points.
 release_re="${sep}dev[[:space:]]+(apply|deploy)${end}"
 gate_re="${sep}gate[[:space:]]+(release|--stage2)${end}"
+baseline_re="${sep}gate[[:space:]]+(check[[:space:]]+)?--baseline${end}"
 # The GraphQL mutations that merge a PR, mark it ready or set it to merge itself (gh api graphql,
 # curl, …).
 mutation_re="(mergePullRequest|markPullRequestReadyForReview|enablePullRequestAutoMerge)"
@@ -250,6 +274,9 @@ while IFS= read -r part; do
     complete=1
     continue
   fi
+  if [ -n "$unattended" ] && [[ "$part" =~ $baseline_re ]]; then
+    deny "baseline recovery is not available in $unattended: tell PA which release record needs recovery; PA follows the Baseline procedure in the harness documentation"
+  fi
   if [ -n "$unattended" ] && { [[ "$part" =~ $release_re ]] || [[ "$part" =~ $gate_re ]]; }; then
     if [[ "$cmd" =~ ^\./dev[[:space:]]+(apply|deploy)$ ]]; then
       verb=${BASH_REMATCH[1]}
@@ -299,4 +326,4 @@ while IFS= read -r part; do
 done < <(printf '%s' "$cmd" | jq -Rrs "$views" 2>/dev/null)
 [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 
-exit 0
+judge_agent_call
