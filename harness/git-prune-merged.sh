@@ -47,6 +47,8 @@ refuse() { printf 'git-prune-merged: KEEP %s: %s\n' "$1" "$2" >&2; }
 # The output rule's three lines, on stdout (or stderr for a usage error).
 # shellcheck disable=SC1091 # Installed beside the script in both core layouts.
 source "$here_dir/lib/ending.sh"
+# shellcheck disable=SC1091
+source "$here_dir/lib/branch-cleanup.sh"
 
 # A usage error or an unreadable repository: nothing was looked at, nothing changed. Exit 2.
 stop() {
@@ -83,12 +85,8 @@ top=$(git rev-parse --show-toplevel 2>/dev/null) || stop "not inside a git repos
 
 # Protected names: the two defaults plus the repository's own standing branches. A harness.toml
 # that conf.awk refuses stops the run: a typo there must not unprotect a branch.
-protected="main master"
-if [ -f "$top/harness.toml" ]; then
-  conf=$(awk -f "$here_dir/conf.awk" "$top/harness.toml") || stop "harness.toml is refused (line above)" "fix harness.toml, then /dev-delete-merged-branches"
-  extra=$(printf '%s\n' "$conf" | awk -F'\t' '$1 == "conf" && $2 == "protected_branches" { print $3 }')
-  protected="$protected${extra:+ $extra}"
-fi
+protected=$(protected_branch_names "$here_dir" "$top") ||
+  stop "harness.toml is refused (line above)" "fix harness.toml, then /dev-delete-merged-branches"
 
 # owner/name from the origin remote: https://github.com/o/n(.git) or git@github.com:o/n(.git)
 origin_url=$(git remote get-url origin 2>/dev/null) || stop "no origin remote"

@@ -20,8 +20,18 @@ GH_STUB = """#!/usr/bin/env bash
 case "$1 $2" in
   "auth status") [ -n "${GH_LOGGED_IN:-}" ] ;;
   "pr list")
-    for a in "$@"; do [ "$a" = merged ] && { head=""; while [ $# -gt 0 ]; do [ "$1" = --head ] && head="$2"; shift; done
-      awk -v h="$head" '$1==h{print $2" "$3}' "$GH_MERGED"; exit 0; }; done
+    head=""; state=""
+    while [ $# -gt 0 ]; do
+      case "$1" in --head) head="$2" ;; --state) state="$2" ;; esac
+      shift
+    done
+    if [ "$state" = merged ]; then
+      awk -v h="$head" '$1==h{print $2" "$3}' "$GH_MERGED"; exit
+    fi
+    if [ -n "$head" ]; then
+      [ "$head" != "${GH_FAIL_HEAD:-}" ] || exit 1
+      awk -v h="$head" '$1==h{print $2; exit}' "$GH_OPEN_HEADS"; exit
+    fi
     cat "$GH_OPEN_PRS" ;;
   "release list") cat "$GH_RELEASES" ;;
   *) echo "stub gh: unexpected $*" >&2; exit 1 ;;
@@ -43,7 +53,7 @@ class CommandsTest(unittest.TestCase):
         bin_dir.mkdir()
         (bin_dir / "gh").write_text(GH_STUB)
         (bin_dir / "gh").chmod(0o755)
-        for name in ("merged", "open_prs", "releases"):
+        for name in ("merged", "open_prs", "open_heads", "releases"):
             (self.work / name).write_text("")
         self.env = {
             "PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(self.home),
@@ -51,13 +61,14 @@ class CommandsTest(unittest.TestCase):
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
             "GH_MERGED": str(self.work / "merged"), "GH_OPEN_PRS": str(self.work / "open_prs"),
+            "GH_OPEN_HEADS": str(self.work / "open_heads"),
             "GH_RELEASES": str(self.work / "releases"),
         }
         self.repo = self.work / "repo"
         core = self.repo / ".harness"
         (core / "skills").mkdir(parents=True)
         shutil.copytree(HARNESS / "lib", core / "lib")
-        for name in ("commands", "harness-sync", "git-prune-merged.sh", "conf.awk"):
+        for name in ("commands", "harness-sync", "git-prune-merged.sh", "git-prune-abandoned.sh", "conf.awk"):
             shutil.copy2(HARNESS / name, core / name)
         self.write(".harness/skills/dev-help/SKILL.md", skill("dev-help", "Lists every dev- command."))
         self.write(".harness/skills/dev-run-ci-locally/SKILL.md",
@@ -90,6 +101,13 @@ class CommandsTest(unittest.TestCase):
         self.out = result.stdout
         self.err = result.stderr
         self.lines = result.stdout.splitlines()
+        return result.returncode
+
+    def run_abandoned(self, *args, **extra_env):
+        result = subprocess.run([str(self.repo / ".harness/git-prune-abandoned.sh"), *args],
+                                cwd=self.repo, env={**self.env, "GH_TOKEN": "fixture", **extra_env},
+                                capture_output=True, text=True, timeout=60)
+        self.out = result.stdout + result.stderr
         return result.returncode
 
     def group(self, title):
@@ -213,6 +231,7 @@ class CommandsTest(unittest.TestCase):
         tip = self.git("rev-parse", "feat/merged")
         (self.work / "merged").write_text(f"feat/merged 5 {tip}\n")
         self.git("branch", "feat/open")
+        (self.work / "open_heads").write_text("feat/open 7\n")
         self.git("tag", "harness-v1.0")
         self.git("tag", "harness-v1.10")
         self.git("tag", "harness-v1.9")
@@ -226,6 +245,104 @@ class CommandsTest(unittest.TestCase):
             "  - core harness-v1.10 is out; this repository has harness-v1.0: /dev-harness-sync harness-v1.10",
         ])
         self.assertTrue(self.git("rev-parse", "--verify", "feat/merged"))  # a dry run deleted nothing
+
+    def test_worktree_location_is_reported_offline_and_never_for_primary(self):
+        allowed = self.home / "Developer/Worktrees/demo"
+        allowed.mkdir(parents=True)
+        misplaced = self.work / "misplaced"
+        self.git("worktree", "add", "-qb", "rehearsal/inside", str(allowed / "inside"))
+        self.git("worktree", "add", "-qb", "rehearsal/outside", str(misplaced))
+        self.git("worktree", "add", "-q", "--detach", str(self.work / "spare"))
+        self.assertEqual(self.run_commands("next"), 0, self.err)
+        self.assertIn(
+            f"rehearsal/outside at {misplaced.resolve()}: /dev-delete-abandoned-branches rehearsal/outside",
+            self.out,
+        )
+        self.assertIn("detached at", self.out)
+        self.assertNotIn("rehearsal/inside", self.out)
+        self.assertNotIn(f"main at {self.repo.resolve()}", self.out)
+        self.assertNotIn("no open PR", self.out)
+
+    def test_online_status_lists_only_verified_abandoned_branches(self):
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        for name in ("no-upstream", "gone", "tracked", "open", "unavailable"):
+            self.git("branch", name)
+        self.git("branch", "--set-upstream-to=origin/main", "tracked")
+        self.git("config", "branch.gone.remote", "origin")
+        self.git("config", "branch.gone.merge", "refs/heads/gone")
+        (self.work / "open_heads").write_text("open 7\n")
+        self.assertEqual(self.run_commands("next", "--online", GH_TOKEN="fixture", GH_FAIL_HEAD="unavailable"), 1)
+        self.assertIn("/dev-delete-abandoned-branches no-upstream", self.out)
+        self.assertIn("/dev-delete-abandoned-branches gone", self.out)
+        for name in ("tracked", "open", "unavailable", "main"):
+            self.assertNotIn(f"local branch {name} ", self.out)
+        self.assertIn("abandoned-branches", self.out)
+
+    def test_abandoned_preview_shows_only_commits_missing_from_remote_refs(self):
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        self.git("commit", "-q", "--allow-empty", "-m", "Local rehearsal change")
+        self.git("branch", "rehearsal")
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        self.assertEqual(self.run_abandoned("rehearsal"), 0, self.out)
+        self.assertIn(f"Branch rehearsal at {tip}", self.out)
+        self.assertIn("Local rehearsal change", self.out)
+        self.assertNotIn(" init\n", self.out)
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+        self.assertNotEqual(self.run_abandoned("--delete", tip[:7], "rehearsal"), 0)
+        self.assertIn("approved tip", self.out)
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
+    def test_abandoned_delete_removes_only_the_approved_branch_and_worktree(self):
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        wt = self.work / "rehearsal with spaces"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        self.git("worktree", "add", "-qb", "other", str(self.work / "other"))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        self.assertEqual(self.run_abandoned("rehearsal"), 0, self.out)
+        self.assertTrue(wt.is_dir())
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 0, self.out)
+        self.assertFalse(wt.exists())
+        self.assertEqual(self.git("branch", "--list", "rehearsal"), "")
+        self.assertTrue((self.work / "other").is_dir())
+        self.assertTrue(self.git("rev-parse", "refs/heads/other"))
+
+    def test_abandoned_delete_rechecks_tip_open_pr_and_worktree_contents(self):
+        wt = self.work / "rehearsal"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        old_tip = self.git("rev-parse", "refs/heads/rehearsal")
+        self.git("commit", "-q", "--allow-empty", "-m", "new commit", cwd=wt)
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        self.assertEqual(self.run_abandoned("--delete", old_tip, "rehearsal"), 1)
+        self.assertIn("tip differs", self.out)
+        (self.work / "open_heads").write_text("rehearsal 7\n")
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1)
+        self.assertIn("open pull request #7", self.out)
+        (self.work / "open_heads").write_text("")
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal", GH_FAIL_HEAD="rehearsal"), 1)
+        self.assertIn("could not verify open pull requests", self.out)
+        self.git("update-ref", "refs/remotes/origin/rehearsal", "refs/heads/rehearsal")
+        self.git("branch", "--set-upstream-to=origin/rehearsal", "rehearsal")
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1)
+        self.assertIn("upstream is still present", self.out)
+        self.git("branch", "--unset-upstream", "rehearsal")
+        marker = wt / "private-draft"
+        marker.write_text("keep")
+        self.git("config", "core.excludesFile", str(self.work / "ignore"))
+        (self.work / "ignore").write_text("private-draft\n")
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1)
+        self.assertIn("including ignored files", self.out)
+        self.assertEqual(marker.read_text(), "keep")
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
+    def test_abandoned_cleanup_respects_protected_names(self):
+        self.write("harness.toml", 'profile = "plugin"\nprotected_branches = ["standing"]\n')
+        self.git("branch", "standing")
+        tip = self.git("rev-parse", "refs/heads/standing")
+        for branch in ("main", "standing"):
+            with self.subTest(branch=branch):
+                self.assertEqual(self.run_abandoned("--delete", tip, branch), 1)
+                self.assertIn(f"KEEP {branch}: protected branch name", self.out)
+                self.assertEqual(self.git("rev-parse", f"refs/heads/{branch}"), tip)
 
     def test_usage_errors(self):
         for args in ((), ("bogus",), ("next", "--check"), ("list", "--check", "--online")):

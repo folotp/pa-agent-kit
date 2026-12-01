@@ -36,7 +36,9 @@ A repository can name its kept root files in a top-level `harness.toml` array su
 
 ## Guard and tokens
 
-The guard (`.harness/guard`) refuses PA's actions (merge, ready, push to `main`, force push, published release, skipped hooks, `git branch -D`) and names the sanctioned way in the same line. A refusal is final: run what it names, or tell PA. Agents act on GitHub as their bot through `.harness/gh-token.sh <bot> -- …`; PA's own token is released one command at a time with `owner -- …`: see `.harness/gh-token.md`. Merged branches are deleted with `/dev-delete-merged-branches` (`.harness/git-prune-merged.sh`: only when GitHub shows the merge at the local tip); a repository's standing branches go in `harness.toml` as `protected_branches = ["…"]`, and the script never deletes them, nor `main` or `master`.
+The guard (`.harness/guard`) refuses PA's actions (merge, ready, push to `main`, force push, published release, skipped hooks, `git branch -D`) and names the sanctioned way in the same line. A refusal is final. Run what it names or tell PA. Agents act on GitHub as their bot through `.harness/gh-token.sh <bot> -- …`. PA's own token is released one command at a time with `owner -- …`, documented in `.harness/gh-token.md`.
+
+`/dev-status` reports merged branches, branches whose upstream is absent or gone and that have no open PR, and linked worktrees outside `~/Developer/Worktrees/<repo>/`. Use `/dev-delete-merged-branches` when a merged PR matches the local tip. Use `/dev-delete-abandoned-branches <branch>` to review the exact tip, local commits and worktree of an abandoned branch, then get PA's decision for that branch. Both commands preserve `main`, `master` and the repository's standing branches in `harness.toml` under `protected_branches`.
 
 ## Cloud sessions
 

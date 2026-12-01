@@ -1,6 +1,6 @@
 ---
 name: dev-status
-description: Shows what waits for you, each item with its command. PRs to merge or mark ready, merged branches to delete, main behind GitHub, hooks not installed, draft releases, a newer core, gh logged in. Run when PA types /dev-status.
+description: Shows what waits for you, each item with its command. Includes PRs, local branch and worktree cleanup, a stale main, missing hooks, draft releases, a newer core and a personal GitHub login. Run when PA types /dev-status.
 disable-model-invocation: true
 ---
 
@@ -16,7 +16,7 @@ Reads local state and, as the bot, GitHub's; changes nothing.
 <core>/gh-token.sh <bot> -- <core>/commands next --online
 ```
 
-The token is the bot's ordinary one, not `--read-only`: GitHub shows draft releases only to a token that may write. The command itself only reads (`gh pr list`, `gh release list`, the prune script's `--all --dry-run`, `git ls-remote` of the public workshop). If the token cannot be minted (no Keychain item for the bot, a denied dialog), run `<core>/commands next --online` without a token to report verified local items and the incomplete online check.
+The bot's ordinary token shows GitHub draft releases. The command reads PRs and releases, checks branch cleanup eligibility, inventories linked worktrees, and reads current core tags from the public workshop. If the token cannot be minted (no Keychain item for the bot, a denied dialog), run `<core>/commands next --online` without a token to report verified local items and the incomplete online check.
 
 ## Relay
 

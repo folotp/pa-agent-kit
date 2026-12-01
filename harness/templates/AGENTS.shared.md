@@ -3,7 +3,7 @@
 
 Same text in every repository that uses the harness core; copied from `harness/templates/AGENTS.shared.md` by the core sync. Change it in the core, not here.
 
-- Work on a named feature branch, in a separate worktree per editing agent. Never change another checkout.
+- Work on a named feature branch, in a separate worktree per editing agent under `~/Developer/Worktrees/<repo>/`. Never change another checkout. Remove the rehearsal worktrees your session made before ending it.
 - Commit, push and open PRs as your own bot identity; a person merges. Never merge, force-push, push to `main` or release, and never bypass main protection. The guard hook refuses these early; it is a warning, not the boundary.
 - Local macOS Codex with per-command approvals: from the current repository root, first run `git ls-files -- .harness/gh-token.sh harness/gh-token.sh` in the sandbox. Use the single path it prints as the executable for this checkout, including any leading dot. If the result is empty or ambiguous, stop and report it.
 - For the scope check, call `exec_command` with `cmd="<returned path> codex --read-only --info"`, `workdir` set to that repository root, `sandbox_permissions="require_escalated"` and a justification naming the operation. For a GitHub read use `<returned path> codex --read-only -- gh …`. Request escalation on the first wrapper call for each exact command without a prefix rule. For an explicitly authorized owner operation use the same fields with `owner -- CMD`. PA approves the separate Keychain prompt. If escalation is unavailable or refused, stop and report it.

@@ -282,7 +282,7 @@ while IFS= read -r part; do
     [[ ! "$part" =~ $force_re ]] || deny "force pushes, pushes of every branch and remote branch deletions are PA's: say why to PA, who decides; a merged branch is cleaned up with /dev-delete-merged-branches"
   fi
   if [[ "$part" =~ $branch_re ]] && { [[ "$part" =~ $branch_D_re ]] || { [[ "$part" =~ $branch_delete_re ]] && [[ "$part" =~ $branch_force_re ]]; }; }; then
-    deny "git branch -D deletes a branch without checking that it was merged: use /dev-delete-merged-branches (checks that GitHub shows the merge); git branch -d stays allowed"
+    deny "git branch -D can discard local work: use /dev-delete-merged-branches for merged PRs or ask PA to review /dev-delete-abandoned-branches; git branch -d stays allowed"
   fi
   [[ ! "$part" =~ $merge_re ]] || deny "PA merges PRs and marks them ready: tell PA the PR number; /dev-status lists it"
   api_release=""

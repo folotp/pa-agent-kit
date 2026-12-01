@@ -351,9 +351,11 @@ class GuardTest(unittest.TestCase):
     def test_a_forced_branch_deletion_is_denied_with_the_prune_command(self):
         for command in self.BRANCH_FORCE_DELETES:
             with self.subTest(command):
-                self.assertDenied(run_guard("claude", claude(command)), "/dev-delete-merged-branches")
-                self.assertDenied(run_guard("codex", claude(command, "bypassPermissions")), "/dev-delete-merged-branches")
-                self.assertDenied(run_guard("antigravity", antigravity(command)), "/dev-delete-merged-branches", "antigravity")
+                for agent, payload in (("claude", claude(command)), ("codex", claude(command, "bypassPermissions")),
+                                       ("antigravity", antigravity(command))):
+                    result = run_guard(agent, payload)
+                    self.assertDenied(result, "/dev-delete-merged-branches", agent)
+                    self.assertDenied(result, "ask PA to review /dev-delete-abandoned-branches", agent)
 
     def test_branch_commands_that_do_not_force_a_deletion_pass(self):
         for command in self.BRANCH_PASSES:

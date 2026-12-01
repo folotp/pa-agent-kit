@@ -19,9 +19,10 @@
 #   This Mac        ~/.claude/skills/dev-*, ~/.agents/skills/dev-*, ~/.gemini/config/skills/dev-*
 #
 # What waits for PA (`next`): offline, from local state only: git hooks not installed, local main
-# behind origin/main as of the last fetch, `gh` logged in with PA's own account. With --online
+# behind origin/main as of the last fetch, `gh` logged in with PA's own account, linked worktrees
+# outside the repository's Worktrees directory. With --online
 # (needs a bot token in GH_TOKEN, as `gh-token.sh <bot> --read-only --` gives): open pull requests,
-# local branches merged on GitHub (the prune script's --all --dry-run), draft releases, and, in a
+# local branches merged on GitHub, local branches with no upstream and no open PR, draft releases, and, in a
 # consumer, a core tag newer than .harness/VERSION (read from the public workshop, whose URL
 # HARNESS_WORKSHOP_URL overrides for tests).
 #
@@ -35,6 +36,8 @@ TAB=$(printf '\t')
 
 # shellcheck disable=SC1091 # Installed beside the script in both core layouts.
 source "$here_dir/lib/ending.sh"
+# shellcheck disable=SC1091
+source "$here_dir/lib/branch-cleanup.sh"
 usage() {
   printf 'usage: %s/commands list [--online] | list --check | next [--online]\n' "$core_rel" >&2
   ending "refused; nothing changed" "nothing" "/dev-help" >&2
@@ -147,12 +150,8 @@ waiting=""
 wait_item() { waiting="$waiting$1$TAB$2
 "; }
 
-repo_slug() {
-  git remote get-url origin 2>/dev/null | sed -E -n 's#^.*github\.com[:/]([^/]+/[^/]+)$#\1#p' | sed 's/\.git$//'
-}
-
 collect_waiting() { # collect_waiting ONLINE(0|1)
-  local hooks count slug latest have line rows
+  local hooks count slug latest have merged="" item rows worktree command
   hooks=$(git config --get core.hooksPath 2>/dev/null || true)
   [ "$hooks" = "$core_rel/githooks" ] || wait_item "the core's git hooks are not installed in this clone" "$(terminal_step "$top" "./dev setup")"
   if git rev-parse -q --verify refs/remotes/origin/main >/dev/null && git rev-parse -q --verify refs/heads/main >/dev/null; then
@@ -162,6 +161,15 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
   if command -v gh >/dev/null 2>&1 && env -u GH_TOKEN -u GITHUB_TOKEN gh auth status >/dev/null 2>&1; then
     wait_item "gh is logged in with your own account, which agents must never use" "gh auth logout"
   fi
+  rows=$("$here_dir/git-prune-abandoned.sh" --outside-worktrees 2>/dev/null) || unread worktrees
+  while IFS="$TAB" read -r item worktree; do
+    [ -n "$item" ] || continue
+    case "$item" in
+      refs/heads/*) command="/dev-delete-abandoned-branches ${item#refs/heads/}" ;;
+      *) command=$(terminal_step "$top" "git -C $worktree status --short") ;;
+    esac
+    wait_item "worktree outside the repository's Worktrees directory: ${item#refs/heads/} at $worktree" "$command"
+  done <<<"$rows"
   [ "$1" = 1 ] || return 0
 
   if [ -z "${GH_TOKEN:-}" ]; then
@@ -169,7 +177,7 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
     wait_item "online checks skipped: no bot token in GH_TOKEN" "/dev-status"
     return 0
   fi
-  slug=$(repo_slug) || slug=""
+  slug=$(github_origin)
   if [ -z "$slug" ]; then
     unread "origin"
     wait_item "online checks skipped: origin is not a GitHub remote" "git remote -v"
@@ -187,11 +195,17 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
   done <<<"$rows"
 
   if [ -x "$here_dir/git-prune-merged.sh" ]; then
-    line=$("$here_dir/git-prune-merged.sh" --all --dry-run 2>/dev/null | sed -n 's/^git-prune-merged: would prune \([^ ]*\) .*/\1/p' | tr '\n' ' ' | sed 's/ $//') || unread merged-branches
-    [ -z "$line" ] || wait_item "local branches merged on GitHub: $line" "/dev-delete-merged-branches $line"
+    merged=$("$here_dir/git-prune-merged.sh" --all --dry-run 2>/dev/null | sed -n 's/^git-prune-merged: would prune \([^ ]*\) .*/\1/p' | tr '\n' ' ' | sed 's/ $//') || unread merged-branches
+    [ -z "$merged" ] || wait_item "local branches merged on GitHub: $merged" "/dev-delete-merged-branches $merged"
   else
     unread merged-branches
   fi
+  rows=$("$here_dir/git-prune-abandoned.sh" --list 2>/dev/null) || unread abandoned-branches
+  while IFS= read -r item; do
+    [ -n "$item" ] || continue
+    case " $merged " in *" $item "*) continue ;; esac
+    wait_item "local branch $item has no current upstream and no open PR" "/dev-delete-abandoned-branches $item"
+  done <<<"$rows"
 
   rows=$(gh release list --repo "$slug" --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName' 2>/dev/null) || unread draft-releases
   while IFS= read -r tag; do

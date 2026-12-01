@@ -14,8 +14,9 @@ The workshop ships the shared dispatcher, checks, release gate, guard, Git hooks
 | `harness/check-dependabot` | Check the Actions cooldown and directory coverage for local actions. |
 | `harness/check-bindings` | Verify that each client's hook invokes the guard. |
 | `harness/git-prune-merged.sh` | Remove local branches and clean worktrees after verifying the merged PR's exact tip. |
+| `harness/git-prune-abandoned.sh` | Report misplaced worktrees and preview local branch cleanup for PA's decision on each exact tip. |
 | `harness/commands` | Index commands, check their metadata and list pending actions for PA. |
-| `harness/skills/` | Nine shared commands. Each skill carries its instructions and client invocation policy. |
+| `harness/skills/` | Shared commands. Each skill carries its instructions and client invocation policy. |
 | `harness/skill-links` | Install or check skill discovery links. |
 | `harness/harness-sync` | Select a workshop tag and open a consumer sync PR as the bot. |
 | `harness/README.md`, `harness/templates/` | Consumer operating guide, starter files and CI skeleton. |
@@ -36,8 +37,8 @@ Every core file serves two or more repositories and is tested in the workshop. T
 | Mise pins | Core template of the update job (`templates/mise-bump.yml`), adopted by copy like `ci.yml`; Dependabot has no mise ecosystem. The repository owns the workflow file, its schedule and its commit prefix. |
 | Agent instructions | Core starter and marked shared block. Repository sections contain local rules. |
 | CI | Core skeleton and missing-workflow report. The repository owns workflow files, aggregate jobs and any Claude job result checks. |
-| Commands and guidance | Core index, status, nine skills, discovery links, refusal guidance and next-step output. Workshop tests cover the command contract. |
-| Branch cleanup | Core exact-tip prune with repository-specific protected branch names. Other local Git safety hooks stay with their owners. |
+| Commands and guidance | Core index, status, shared skills, discovery links, refusal guidance and next-step output. Workshop tests cover the command contract. |
+| Branch cleanup | Core exact-tip cleanup of merged or PA-approved abandoned branches, with repository-specific protected branch names. |
 | Sync | Consumer launcher in core. Revision reader, installer, fixtures and tests in the workshop. |
 | Core documentation | The consumer guide and token recipes ship with the core. The design history and runbooks live here. |
 | Plugin operations | Version enforcement, manifests, packaging, release, workshop commands and marketplace docs stay in the workshop. |
@@ -327,12 +328,12 @@ Sessions 26 and 27 must enumerate every repository check and release entry, sour
 | Always | a push to `main` or `master`; a push of every branch (`--all`, `--mirror`, a bare `:`) or of a wildcard refspec (`refs/heads/*:…`); a force push (`--force`, `-f`, `--force-with-lease`, `--force-if-includes`, `+refspec`, a short-flag cluster holding `f` such as `-fu`); a remote branch deletion (`--delete`, `-d`, `:branch`, `--prune`); git's abbreviations of those long options (`--forc`, `--del`); a skipped git hook (`--no-verify` on any git command, `git commit -n`, `-c core.hooksPath=` or `--config-env=core.hooksPath=` on any git command); a git alias defined on the command line (`-c alias.…`) | PA merges; the git hooks run `./dev check` |
 | Always | `gh pr merge` and `gh pr ready`, with any flags before the group or the verb (`gh -R o/r pr merge 5`, `gh pr -R o/r merge 5`; the same holds for `gh release` and `gh api` below); the REST merge endpoint; the GraphQL mutations `mergePullRequest`, `markPullRequestReadyForReview` and `enablePullRequestAutoMerge` anywhere in a command | PA merges and marks PRs ready (session 24, K2) |
 | Always | `gh release create` (or `new`) without `--draft`/`-d`; `--draft=false` (or `0`, `f`) on `gh release create` or `edit`; a `gh api` write to a `releases` path (a POST, PATCH or PUT, or any field) without `draft=true`, or with `draft=false` | PA prepares publication through /dev-plugin-release in the workshop or /dev-run-with-owner-token elsewhere; with immutability on, a published release is permanent (K8) |
-| Always | a local branch deleted by force: `git branch -D`, a short-flag cluster holding `D`, or a delete flag with a force flag in any order (`-d -f`, `-df`, `--delete --force`, `--force -d`, abbreviations); `git branch -d`, `-m`, `-M`, `-f` alone and `--list` pass | nothing checks that a force-deleted branch was merged; `/dev-delete-merged-branches` deletes only what GitHub shows merged at the local tip (24g I2, 24f F2) |
+| Always | a local branch deleted by force: `git branch -D`, a short-flag cluster holding `D`, or a delete flag with a force flag in any order (`-d -f`, `-df`, `--delete --force`, `--force -d`, abbreviations); `git branch -d`, `-m`, `-M`, `-f` alone and `--list` pass | `/dev-delete-merged-branches` verifies the merge at the local tip. `/dev-delete-abandoned-branches` requires PA's decision for each inspected tip. |
 | Where nobody answers a prompt | `./dev apply`, `./dev deploy` (quoted, through a path, `mise exec`, `gh-token.sh` or `bash -c` too) and `gate release` / `gate --stage2` | the release confirms on the terminal and prompts in the Keychain |
 
 "Where nobody answers a prompt" means: a Claude Code cloud session (`CLAUDE_CODE_REMOTE=true`); a permission mode other than `default`, `acceptEdits`, `plan` or `auto` (`bypassPermissions`, where session 12 saw an `ask` rule not prompt; `dontAsk`; a missing mode); and Antigravity, whose payload carries no mode. Everything else passes: the guard is not a permission system, and the repository's own rules and hooks (the connector guards of `ha-config`, for instance) stay beside it.
 
-**Messages.** Each denial names the sanctioned way in the same line (24i's refusal rule): a `/dev-` command (`/dev-status` for a PR to merge, `/dev-delete-merged-branches`, `/dev-run-ci-locally` for a skipped hook, `/dev-check-release-readiness` for a release verb, `/dev-plugin-release` or `/dev-run-with-owner-token` to publish) or a command in backticks (the bot's push and draft PR, with the token script's path as the agent sees it: `harness/gh-token.sh` in the workshop, `.harness/gh-token.sh` in a consumer; `./dev setup` for a guard that cannot run). `tests/test_guard.py` checks every denial for one. A refusal is final: the agent runs what it names, or tells PA.
+**Messages.** Each denial names the sanctioned way in the same line (24i's refusal rule): a `/dev-` command (`/dev-status` for a PR to merge, `/dev-delete-merged-branches` or `/dev-delete-abandoned-branches` for cleanup, `/dev-run-ci-locally` for a skipped hook, `/dev-check-release-readiness` for a release verb, `/dev-plugin-release` or `/dev-run-with-owner-token` to publish) or a command in backticks (the bot's push and draft PR, with the token script's path as the agent sees it: `harness/gh-token.sh` in the workshop, `.harness/gh-token.sh` in a consumer; `./dev setup` for a guard that cannot run). `tests/test_guard.py` checks every denial for one. A refusal is final: the agent runs what it names, or tells PA.
 
 It fails closed: no `jq`, a payload it cannot read, a judged command that is present but not a string (an array, a number), a command longer than 200,000 bytes, a split that jq did not finish, or an unknown agent denies the call. It uses bash 3.2 builtins and `jq` only (`/usr/bin/jq` ships with macOS; CI runners have it) and writes no temporary file (until session 24b a here-document did, and an unwritable temporary folder let every command through).
 
@@ -449,8 +450,9 @@ In the consumer, on a new branch `harness-sync/<rev>` and in one commit:
 | `harness/check-dependabot` | Check the Actions cooldown and directory coverage for local actions. |
 | `harness/check-bindings` | Verify that each client's hook invokes the guard. |
 | `harness/git-prune-merged.sh` | Remove local branches and clean worktrees after verifying the merged PR's exact tip. |
+| `harness/git-prune-abandoned.sh` | Report misplaced worktrees and preview local branch cleanup for PA's decision on each exact tip. |
 | `harness/commands` | Index commands, check their metadata and list pending actions for PA. |
-| `harness/skills/` | Nine shared commands. Each skill carries its instructions and client invocation policy. |
+| `harness/skills/` | Shared commands. Each skill carries its instructions and client invocation policy. |
 | `harness/skill-links` | Install or check skill discovery links. |
 | `harness/harness-sync` | Select a workshop tag and open a consumer sync PR as the bot. |
 | `harness/README.md`, `harness/templates/` | Consumer operating guide, starter files and CI skeleton. |
