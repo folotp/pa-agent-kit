@@ -16,9 +16,6 @@
 # the caller's, never revoked here: it expires within the hour.
 # Owner mode (owner -- CMD) exports PA's token to CMD and everything CMD
 # starts, for as long as they run; nothing here can narrow or revoke it.
-# The mode was called `pa` until session 24h (row C6 of 24g); `pa` is now
-# refused with one line naming `owner`, and the Keychain item moved from
-# github-pa-token to github-owner-token (PA re-creates it once).
 set -euo pipefail
 
 readonly API="https://api.github.com"

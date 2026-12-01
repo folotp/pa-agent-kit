@@ -24,8 +24,9 @@ What it writes in the target, on a new branch `harness-sync/<rev>`, in one commi
      replaced when both markers are present, otherwise reported.
   4. Link core skills into .agents/skills and any real .claude/skills directory.
      Report collisions, retire obsolete core links, and report a missing Claude directory link.
-  5. A CI workflow is never written (a bot cannot push one): when no workflow runs `./dev ci`, the
-     report names `templates/ci.yml` and PA's push.
+  5. Report missing CI and mise-bump workflows. The first local sync can seed mise-bump.yml
+     from the selected core when it is absent. The report names PA's owner-token push.
+     The bot PR path leaves workflows out of the sync commit.
 `harness.toml` and `mise.toml` belong to the consumer and are never touched.
 
 With `--pr` the branch is pushed and one PR is opened with `gh`, its body holding the report. The
@@ -48,6 +49,9 @@ from pathlib import Path
 
 WORKSHOP = Path(__file__).resolve().parent.parent.parent
 BEGIN, END = "<!-- harness:shared:begin -->", "<!-- harness:shared:end -->"
+MISE_STARTER = ".github/workflows/mise-bump.yml"
+MISE_ALTERNATE = ".github/workflows/mise-bump.yaml"
+MISE_TEMPLATE = "templates/mise-bump.yml"
 SKILLS_COMMAND = "mkdir -p .agents/skills .claude && ln -s ../.agents/skills .claude/skills"
 
 
@@ -221,7 +225,7 @@ def template_change(target, source, template):
     return "core template unchanged" if unchanged else "core template changed"
 
 
-def install(target, rev, commit, files, kept=(), changes=None):
+def install(target, rev, commit, files, kept=(), changes=None, seed_mise=False):
     """Write the target tree. Returns the report lines. `kept` are differing root files that
     the caller or repository named; main() refused any other differing root file before."""
     if changes is None:
@@ -257,6 +261,17 @@ def install(target, rev, commit, files, kept=(), changes=None):
                 f"in the retained file (compare with `.harness/{source}`): {changes[dest]}")
 
     report.extend(write_when_absent(target, files))
+    if MISE_TEMPLATE in files and not any(
+        (target / path).exists() for path in (MISE_STARTER, MISE_ALTERNATE)
+    ):
+        if seed_mise:
+            mode, data = files[MISE_TEMPLATE]
+            write(target / MISE_STARTER, data, mode)
+            report.append(f"- `{MISE_STARTER}` written from `.harness/{MISE_TEMPLATE}`. "
+                          "PA pushes this branch with `/dev-run-with-owner-token`.")
+        else:
+            report.append(f"- `{MISE_STARTER}` is absent. Copy `.harness/{MISE_TEMPLATE}` "
+                          "when adopting the bump workflow. PA pushes that commit with `/dev-run-with-owner-token`.")
 
     agents = target / "AGENTS.md"
     template = files["templates/AGENTS.shared.md"][1].decode()
@@ -348,9 +363,13 @@ def main(argv):
             f"root files differ from the core templates at {args.rev}:\n{lines}\n"
             "Make each one the template (delete it and sync again, or merge the template into it), "
             "or keep it on purpose with --keep-root <file> or a harness.toml keep_root array.")
+    seed_mise = MISE_TEMPLATE in files and not args.pr and not (target / ".harness/VERSION").exists()
+    if seed_mise:
+        check_destination(target, MISE_STARTER)
+        check_destination(target, MISE_ALTERNATE)
     git(target, "switch", "-c", branch)
     try:
-        report = install(target, args.rev, commit, files, kept=kept, changes=changes)
+        report = install(target, args.rev, commit, files, kept=kept, changes=changes, seed_mise=seed_mise)
         git(target, "add", "-A")
         if not git(target, "status", "--porcelain").stdout.strip():
             raise SyncError("nothing changed: the target already has this core")
@@ -372,8 +391,10 @@ def main(argv):
         if pr.returncode != 0:
             raise SyncError(f"gh pr create failed: {pr.stderr.strip()}")
         print(pr.stdout.strip())
+    elif git(target, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD", "--", MISE_STARTER).stdout.strip():
+        print(f"Branch {branch} committed in {target}. Review the workflow and use /dev-run-with-owner-token for the push.")
     else:
-        print(f"Branch {branch} committed in {target}. Review `git show`, then push it and open the PR (or rerun with --pr).")
+        print(f"Branch {branch} committed in {target}. Review the commit, then push it and open the PR.")
     return 0
 
 

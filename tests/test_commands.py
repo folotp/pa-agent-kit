@@ -5,6 +5,7 @@ conf.awk and a few skills; repository skills and commands; a scratch HOME with p
 user skills; a stub `gh`; and a bare repository standing in for the public workshop's tags.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -20,6 +21,11 @@ GH_STUB = """#!/usr/bin/env bash
 case "$1 $2" in
   "auth status") [ -n "${GH_LOGGED_IN:-}" ] ;;
   "pr list")
+    if [ "$3" = --app ] && [ "$4" = dependabot ]; then
+      [ "${GH_DEPENDABOT_FAIL:-}" = 1 ] && { printf '[]'; exit 1; }
+      cat "$GH_DEPENDABOT"
+      exit
+    fi
     head=""; state=""
     while [ $# -gt 0 ]; do
       case "$1" in --head) head="$2" ;; --state) state="$2" ;; esac
@@ -63,6 +69,7 @@ class CommandsTest(unittest.TestCase):
             "GH_MERGED": str(self.work / "merged"), "GH_OPEN_PRS": str(self.work / "open_prs"),
             "GH_OPEN_HEADS": str(self.work / "open_heads"),
             "GH_RELEASES": str(self.work / "releases"),
+            "GH_DEPENDABOT": str(self.work / "dependabot"),
         }
         self.repo = self.work / "repo"
         core = self.repo / ".harness"
@@ -396,6 +403,49 @@ class CommandsTest(unittest.TestCase):
                 self.assertEqual(self.run_abandoned("--delete", tip, branch), 1)
                 self.assertIn(f"KEEP {branch}: protected branch name", self.out)
                 self.assertEqual(self.git("rev-parse", f"refs/heads/{branch}"), tip)
+
+    def test_dependabot_queue_orders_only_reviewable_heads(self):
+        queue = [
+            {
+                "number": number, "title": f"Bump fixture {number}",
+                "url": f"https://example.invalid/pull/{number}", "headRefOid": "a" * 40,
+                "createdAt": f"2026-11-{number:02d}T12:00:00Z", "isDraft": number == 1,
+                "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED" if number == 2 else "CLEAN",
+                "reviewDecision": "",
+            }
+            for number in (5, 1, 4, 2, 3)
+        ]
+        Path(self.env["GH_DEPENDABOT"]).write_text(json.dumps(queue))
+        before = self.git("status", "--short")
+        self.assertEqual(self.run_commands("dependabot", GH_TOKEN="fixture"), 0, self.err)
+        self.assertEqual([line.split()[0] for line in self.group("Review in this order")],
+                         ["#3", "#4", "#5"])
+        self.assertIn("head " + "a" * 40, self.group("Review in this order")[0])
+        self.assertIn("draft", self.group("Waiting")[0])
+        self.assertIn("merge state blocked", self.group("Waiting")[1])
+        self.assertEqual(self.lines[-1], "next: /dev-run-with-owner-token")
+        self.assertEqual(self.git("status", "--short"), before)
+
+    def test_dependabot_queue_handles_missing_auth_and_partial_data(self):
+        self.assertEqual(self.run_commands("dependabot"), 2)
+        self.assertIn("requires the read-only bot wrapper", self.err)
+        self.assertEqual(self.run_commands("dependabot", GH_TOKEN="fixture", GH_DEPENDABOT_FAIL="1"), 1)
+        self.assertIn("triage incomplete", self.err)
+        data = Path(self.env["GH_DEPENDABOT"])
+        data.write_text(json.dumps([{}] * 100))
+        self.assertEqual(self.run_commands("dependabot", GH_TOKEN="fixture"), 1)
+        self.assertIn("unexpected or incomplete queue", self.err)
+        data.write_text("[]")
+        self.assertEqual(self.run_commands("dependabot", GH_TOKEN="fixture"), 0)
+        self.assertEqual(self.lines[-3:], [
+            "done: no open Dependabot PRs on main", "left for PA: nothing", "next: /dev-help",
+        ])
+        data.write_text(json.dumps([{
+            "number": 1, "isDraft": True, "title": "Draft update",
+            "url": "https://example.invalid/pull/1", "createdAt": "2026-11-20T12:00:00Z",
+        }]))
+        self.assertEqual(self.run_commands("dependabot", GH_TOKEN="fixture"), 0)
+        self.assertIn("triage complete; no PR eligible", self.out)
 
     def test_usage_errors(self):
         for args in ((), ("bogus",), ("next", "--check"), ("list", "--check", "--online")):

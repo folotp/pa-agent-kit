@@ -8,6 +8,7 @@
 #                              from its directory, or a name found twice (the same file reached
 #                              through two links counts once)
 #   commands check-docs [paths…]  check operator steps in repo-root Markdown files and directories
+#   commands dependabot        read-only queue and review order for Dependabot PRs on main
 #   commands next [--online]   what waits for PA, one line each with the command that does it
 #
 # Places read (by path and frontmatter only, nothing is run):
@@ -42,7 +43,7 @@ source "$here_dir/lib/ending.sh"
 # shellcheck disable=SC1091
 source "$here_dir/lib/branch-cleanup.sh"
 usage() {
-  printf 'usage: %s/commands list [--online] | list --check | check-docs [paths…] | next [--online]\n' "$core_rel" >&2
+  printf 'usage: %s/commands list [--online] | list --check | check-docs [paths…] | dependabot | next [--online]\n' "$core_rel" >&2
   ending "refused; nothing changed" "nothing" "/dev-help" >&2
   exit 2
 }
@@ -75,6 +76,29 @@ if [ "${1:-}" = check-docs ]; then
     ending "check-docs failed" "nothing" "fix each finding above and rerun the docs check" >&2
     exit "$status"
   fi
+fi
+
+if [ "${1:-}" = dependabot ]; then
+  [ "$#" -eq 1 ] || usage
+  if [ -z "${GH_TOKEN:-}" ]; then
+    printf 'commands: Dependabot triage requires the read-only bot wrapper\n' >&2
+    ending "triage refused; nothing changed" "nothing" "/dev-merge-dependabot-prs" >&2
+    exit 2
+  fi
+  status=0
+  if queue=$(gh pr list --app dependabot --state open --base main --limit 100 \
+      --json number,title,url,headRefOid,createdAt,isDraft,mergeable,mergeStateStatus,reviewDecision); then
+    /usr/bin/python3 -IB "$here_dir/lib/dependabot_prs.py" <<<"$queue" || status=$?
+  else
+    status=1
+  fi
+  case "$status" in
+    0) ending "Dependabot triage complete" "review the first eligible PR and its exact head above" "/dev-run-with-owner-token" ;;
+    4) ending "Dependabot triage complete; no PR eligible" "review the waiting PRs above" "/dev-merge-dependabot-prs" ;;
+    5) ending "no open Dependabot PRs on main" "nothing" "/dev-help" ;;
+    *) ending "Dependabot triage incomplete" "nothing" "/dev-merge-dependabot-prs" >&2; exit 1 ;;
+  esac
+  exit 0
 fi
 
 # ---------------------------------------------------------------------------------------------

@@ -54,10 +54,10 @@ class SyncTest(unittest.TestCase):
         git(self.consumer, "add", "-A")
         git(self.consumer, "commit", "-q", "-m", "init")
 
-    def sync(self, *extra, target=None, rev="harness-v0.1"):
+    def sync(self, *extra, target=None, rev="harness-v0.1", env=GIT_ENV):
         return subprocess.run(
             ["python3", "-B", str(self.workshop / "tools" / "sync" / "sync.py"), rev, str(target or self.consumer), *extra],
-            capture_output=True, text=True, env=GIT_ENV,
+            capture_output=True, text=True, env=env,
         )
 
     def test_copies_the_core_verbatim_with_checksums_in_one_commit(self):
@@ -77,6 +77,39 @@ class SyncTest(unittest.TestCase):
         self.assertTrue(any(line.startswith("644 ") and line.endswith(" VERSION") for line in lines))
         self.assertTrue(any(line.endswith(" githooks/pre-push") and line.startswith("755 ") for line in lines))
         self.assertIn("commit ", (self.consumer / ".harness" / "VERSION").read_text())
+
+    def test_first_local_sync_seeds_the_mise_workflow_from_the_selected_core(self):
+        result = self.sync()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        workflow = self.consumer / ".github/workflows/mise-bump.yml"
+        self.assertEqual(workflow.read_bytes(), (self.workshop / "harness/templates/mise-bump.yml").read_bytes())
+        self.assertIn("/dev-run-with-owner-token for the push", result.stdout)
+
+    def test_local_sync_preserves_an_existing_mise_workflow(self):
+        workflow = self.consumer / ".github/workflows/mise-bump.yaml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text("name: Our mise bump\n")
+        git(self.consumer, "add", "-A")
+        git(self.consumer, "commit", "-qm", "consumer workflow")
+        result = self.sync()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(workflow.read_text(), "name: Our mise bump\n")
+        self.assertFalse(workflow.with_suffix(".yml").exists())
+
+    def test_bot_sync_reports_the_workflow_without_adding_it(self):
+        remote = self.tmp / "origin.git"
+        git(self.tmp, "init", "-q", "--bare", str(remote))
+        git(self.consumer, "remote", "add", "origin", str(remote))
+        stub = self.tmp / "gh"
+        stub.write_text("#!/bin/sh\n[ \"$1 $2\" = 'pr create' ]\n")
+        stub.chmod(0o755)
+        result = self.sync("--pr", env={**GIT_ENV, "PATH": str(self.tmp) + os.pathsep + os.environ["PATH"]})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        workflow = self.consumer / ".github/workflows/mise-bump.yml"
+        self.assertFalse(workflow.exists())
+        self.assertIn("`" + ".github/workflows/mise-bump.yml" + "` is absent", result.stdout)
+        self.assertEqual(git(self.consumer, "rev-parse", "HEAD"),
+                         git(remote, "rev-parse", "refs/heads/harness-sync/harness-v0.1"))
 
     def test_revision_without_starters_syncs_into_a_fresh_consumer(self):
         templates = ("AGENTS.md", "dependabot.yml", "ci.yml")
@@ -212,7 +245,7 @@ class SyncTest(unittest.TestCase):
                 result = self.sync()
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(own.read_text(), "version: 2\nupdates: []\n")
-                self.assertEqual(sorted(p.name for p in own.parent.iterdir()), [name])
+                self.assertEqual(sorted(p.name for p in own.parent.glob("dependabot.y*ml")), [name])
                 self.assertIn(f"`.github/{name}` kept as it is (the repository's own; `./dev check` judges", result.stdout)
 
     def test_agents_md_is_written_when_absent_with_the_shared_block_filled(self):
@@ -262,7 +295,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(line, result.stdout)
         self.assertIn("PA pushes that commit with the owner token (`/dev-run-with-owner-token`", result.stdout)
-        self.assertFalse((self.consumer / ".github" / "workflows").exists())
+        self.assertFalse((self.consumer / ".github/workflows/ci.yml").exists())
 
         self.setUp()
         own = self.consumer / ".github" / "workflows" / "build.yaml"
@@ -273,7 +306,8 @@ class SyncTest(unittest.TestCase):
         result = self.sync()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(line, result.stdout)
-        self.assertEqual(sorted(p.name for p in own.parent.iterdir()), ["build.yaml"])
+        self.assertEqual(sorted(p.name for p in own.parent.iterdir()), ["build.yaml", "mise-bump.yml"])
+        self.assertIn("run: ./dev ci", own.read_text())
 
     def test_the_workshops_agents_md_carries_the_current_shared_block(self):
         """The workshop's own AGENTS.md holds the block the sync lays down everywhere."""

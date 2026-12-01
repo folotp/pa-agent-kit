@@ -17,6 +17,7 @@ A repository can name its kept root files in a top-level `harness.toml` array su
 | `ci` | The same, then the core command index, operator documentation and every check of `harness.toml`'s `[checks]`, in order. Before every push; CI runs it too. |
 | `update-local-repo` | Brings the main checkout's `main` up to GitHub's (fetch, fast-forward only), runs `setup`, prunes merged branches (with a bot token), and says when the agent must restart. Refuses, changing nothing, on uncommitted files or local commits GitHub lacks. `/dev-update-local-repo` runs it as your bot. |
 | `gate`, `apply` / `deploy` | The release gate, in a repository with a `[gate]` table (`/dev-check-release-readiness`). |
+| `commands dependabot` | Read-only queue of Dependabot PRs into `main`. Use `/dev-merge-dependabot-prs` with the bot wrapper. |
 | `commands [args…]` | Opens the local command index. Use `commands list --check` to validate its commands or `commands check-docs [paths…]` to validate operator handoffs. |
 | `x <command…>` | Any command under the pinned tools. |
 | `<verb>` | The repository's own verbs, from `harness.toml`'s `[verbs]`. |
@@ -38,7 +39,7 @@ Name the relevant `/dev-…` command in the same paragraph or list item as a raw
 
 - Replaced as a whole: `.harness/`. Replaced between its markers: the shared block of `AGENTS.md`.
 - Written only when absent, then the repository's own: `dev`, the three binding files, `CLAUDE.md` (first line `@AGENTS.md`), `AGENTS.md` (`.harness/templates/AGENTS.md`), `.github/dependabot.yml` (`.harness/templates/dependabot.yml`). A differing `dev`, binding or `CLAUDE.md` stops the sync unless kept on purpose.
-- Never written, only reported: a CI workflow. `.harness/templates/ci.yml` is the skeleton (pinned mise, `./dev setup`, `./dev ci`); copying it is PA's push, because a bot cannot push a workflow file.
+- A first local sync can seed the missing mise-bump workflow. PA pushes that branch through `/dev-run-with-owner-token`. Bot sync PRs leave workflows to a separate owner step. The CI workflow is always reported separately. `.harness/templates/ci.yml` is the skeleton (pinned mise, `./dev setup`, `./dev ci`); copying it is PA's push, because a bot cannot push a workflow file.
 - Never touched: `harness.toml`, `mise.toml`, `mise.lock`.
 
 ## Guard and tokens
