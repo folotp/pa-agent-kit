@@ -22,7 +22,8 @@
 #   3. a pull request from the branch is merged on GitHub, and its last commit is exactly the
 #      local branch tip, so nothing was committed after it;
 #   4. if a worktree has the branch checked out: it is not the current directory, and
-#      `git status --porcelain` is empty there (untracked files count).
+#      Git reports no local changes except verified ignored Finder data or generated Python
+#      environments. Git itself removes the verified worktree, including these artifacts.
 # Then the worktree is removed (`git worktree remove`, no --force) and the branch is deleted
 # (forced, which is safe after check 3).
 #
@@ -80,6 +81,13 @@ if [ "$all" = 1 ]; then
 else
   [ "${#branches[@]}" -gt 0 ] || usage
 fi
+
+worktree_status() {
+  local worktree=$1
+  shift
+  git -C "$worktree" -c core.fsmonitor=false -c core.untrackedCache=false status \
+    --porcelain --untracked-files=all --ignored=matching --ignore-submodules=none "$@"
+}
 
 top=$(git rev-parse --show-toplevel 2>/dev/null) || stop "not inside a git repository"
 
@@ -139,6 +147,7 @@ for b in ${branches[@]+"${branches[@]}"}; do
 
   wt=$(git worktree list --porcelain \
     | awk -v ref="branch refs/heads/$b" '/^worktree /{w=substr($0,10)} $0==ref{print w; exit}')
+  artifacts=""
   if [ -n "$wt" ]; then
     wt_real=$(cd "$wt" 2>/dev/null && pwd -P) || wt_real=$wt
     case "$here/" in
@@ -151,14 +160,18 @@ for b in ${branches[@]+"${branches[@]}"}; do
       if grep -Eq '^([a-z]|S) ' <<<"$flags"; then
         refuse "$b" "index hides local changes"; status=1; kept+=("$b"); continue
       fi
-      changes=$(git -C "$wt" -c core.fsmonitor=false -c core.untrackedCache=false status --porcelain --untracked-files=all --ignored --ignore-submodules=none) || {
+      changes=$(worktree_status "$wt") || {
         refuse "$b" "cannot read worktree status"; status=1; kept+=("$b"); continue
       }
     else
       changes=""
     fi
     if [ -n "$changes" ]; then
-      refuse "$b" "worktree $wt has uncommitted or untracked files (including ignored files)"; status=1; kept+=("$b"); continue
+      if ! artifacts=$(worktree_status "$wt" -z |
+          /usr/bin/python3 -I -S -B "$here_dir/lib/worktree-artifacts.py" "$wt"); then
+        refuse "$b" "worktree $wt has uncommitted or untracked files (including unverified ignored files)"
+        status=1; kept+=("$b"); continue
+      fi
     fi
   fi
 
@@ -166,11 +179,14 @@ for b in ${branches[@]+"${branches[@]}"}; do
     refuse "$b" "tip changed during verification"; status=1; kept+=("$b"); continue
   fi
   if [ "$dry_run" = 1 ]; then
-    say "would prune $b (PR #$pr merged at ${tip:0:7})${wt:+, removing worktree $wt}"
+    say "would prune $b (PR #$pr merged at ${tip:0:7})${wt:+, removing worktree $wt}${artifacts:+ with $artifacts}"
     pruned+=("$b")
     continue
   fi
   if [ -n "$wt" ] && [ -d "$wt" ]; then
+    if [ "$(git -C "$wt" symbolic-ref -q HEAD)" != "refs/heads/$b" ]; then
+      refuse "$b" "worktree branch changed"; status=1; kept+=("$b"); continue
+    fi
     git worktree remove "$wt" || { refuse "$b" "git worktree remove failed for $wt"; status=1; kept+=("$b"); continue; }
   elif [ -n "$wt" ]; then
     git worktree prune # the directory is already gone; drop its stale record
@@ -183,7 +199,7 @@ for b in ${branches[@]+"${branches[@]}"}; do
   git update-ref -d "refs/heads/$b" "$tip" || {
     refuse "$b" "could not delete verified tip"; status=1; kept+=("$b"); continue
   }
-  say "pruned $b (PR #$pr merged at ${tip:0:7})${wt:+, worktree $wt removed}"
+  say "pruned $b (PR #$pr merged at ${tip:0:7})${wt:+, worktree $wt removed}${artifacts:+ with $artifacts}"
   pruned+=("$b")
 done
 

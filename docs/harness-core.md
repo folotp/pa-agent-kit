@@ -87,6 +87,12 @@ Session 25 closed the stale pa-toolkit path references in PR #99.
 
 Both `check` and `ci` check action pins, Dependabot coverage, guard bindings and skill links before running repository checks. In `harness.toml`, the optional top-level array `protected_branches = ["integration"]` adds local names to the prune script’s built-in protection for `main` and `master`.
 
+### Merged worktree cleanup
+
+`/dev-delete-merged-branches` and the cleanup in `/dev-update-local-repo` use the same script. After verifying the merged PR and exact tip, the script checks every local file reported by Git. It recognizes regular ignored `.DS_Store` files by their Finder header. To recognize an ignored `.venv`, it checks the environment configuration, interpreter links, standard directory layout and installed wheel inventories. Unexpected files or directories produce a KEEP result for the entire worktree. The verifier uses the system Python when artifacts are present and reads metadata without running the worktree's Python. A dry run lists eligible artifacts and leaves the worktree in place. Actual cleanup uses Git's ordinary worktree removal.
+
+Workshop `./dev check` and `./dev ci` use the tools pinned by mise and create no worktree-local virtual environment. For plugin checks that use uv, set `UV_PROJECT_ENVIRONMENT` to a dedicated absolute scratch path for the invocation. Finder can recreate `.DS_Store` when a worktree is browsed. The terminal avoids that source of local files.
+
 Rules, from report 2.4:
 
 - `./dev` runs ordinary verbs under `mise exec --locked`. The update verb fetches before setup installs changed pins. Release verbs enter the gate’s clean environment.

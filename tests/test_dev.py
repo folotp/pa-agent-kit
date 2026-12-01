@@ -8,6 +8,7 @@ pinned tools: `./dev setup` first. Fixtures are disposable directories; nothing 
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -446,7 +447,7 @@ class UpdateLocalRepoTest(unittest.TestCase):
     def update(self, **extra):
         return run_dev(self.clone, "update-local-repo", env={**self.env, **extra})
 
-    def test_update_preserves_ignored_marker_and_reports_incomplete_prune(self):
+    def update_prune_fixture(self):
         # Local bare origin stands in for GitHub even though prune sees a GitHub URL.
         url = "https://github.com/example/fixture.git"
         self.git(self.clone, "remote", "set-url", "origin", url)
@@ -468,15 +469,31 @@ class UpdateLocalRepoTest(unittest.TestCase):
         self.git(self.dir / "origin.git", "fetch", str(self.clone), "main:main")
         wt = self.dir / "feature"
         self.git(self.clone, "worktree", "add", "-qb", "feature", str(wt))
-        (self.clone / ".git/info/exclude").write_text("local-note.txt\n")
+        (self.clone / ".git/info/exclude").write_text("local-note.txt\n.DS_Store\n.venv/\n")
+        params = {"PATH": str(bin_dir) + ":" + self.env["PATH"], "GH_TOKEN": "fixture",
+                  "MERGED_TIP": self.git(self.clone, "rev-parse", "feature").stdout.strip()}
+        return wt, params
+
+    def test_update_preserves_ignored_marker_and_reports_incomplete_prune(self):
+        wt, params = self.update_prune_fixture()
         marker = wt / "local-note.txt"
         marker.write_text("kept\n")
-        result = self.update(PATH=str(bin_dir) + ":" + self.env["PATH"], GH_TOKEN="fixture",
-                             MERGED_TIP=self.git(self.clone, "rev-parse", "feature").stdout.strip())
+        result = self.update(**params)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("setup passed; cleanup incomplete", result.stdout)
         self.assertEqual(marker.read_text(), "kept\n")
         self.assertEqual(self.git(self.clone, "rev-parse", "--verify", "feature").returncode, 0)
+
+    def test_update_prunes_merged_worktree_with_verified_artifacts(self):
+        wt, params = self.update_prune_fixture()
+        (wt / ".DS_Store").write_bytes(b"\x00\x00\x00\x01Bud1")
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(wt / ".venv")],
+                       check=True, capture_output=True, timeout=45)
+        result = self.update(**params)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("setup passed; branches: pruned 1: feature", result.stdout)
+        self.assertFalse(wt.exists())
+        self.assertNotEqual(self.git(self.clone, "rev-parse", "--verify", "feature", check=False).returncode, 0)
 
     def test_fast_forward_setup_and_idempotence(self):
         self.upstream_commit()
