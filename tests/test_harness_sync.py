@@ -125,6 +125,30 @@ class HarnessSyncTest(unittest.TestCase):
         self.assertEqual(self.git(self.consumer, "status", "--porcelain").strip(), "?? wip.txt")
         self.assert_no_leftovers()
 
+    def test_sync_preserves_consumer_review_guidelines_without_a_duplicate_heading(self):
+        prefix = "# Consumer instructions\n\n"
+        old_shared = (
+            "<!-- harness:shared:begin -->\n"
+            "## Shared block\n\n"
+            "- Shared rule.\n"
+            "## Review guidelines\n\n"
+            "Old shared review rules.\n"
+            "<!-- harness:shared:end -->\n"
+        )
+        suffix = "\n## Review guidelines\n\nKeep consumer review rules.\n"
+        (self.consumer / "AGENTS.md").write_text(prefix + old_shared + suffix)
+        self.git(self.consumer, "add", "AGENTS.md")
+        self.git(self.consumer, "commit", "-qm", "consumer review guidelines")
+        self.git(self.consumer, "push", "-q", "origin", "main")
+
+        result = self.run_sync()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        synced = self.origin_file("harness-sync/harness-v0.10", "AGENTS.md")
+        self.assertIn("\n\n## Harness review guidelines\n\n", synced)
+        self.assertEqual(synced.splitlines().count("## Review guidelines"), 1)
+        shared = (ROOT / "harness/templates/AGENTS.shared.md").read_text()
+        self.assertEqual(synced, prefix + shared + suffix)
+
     def test_a_named_tag(self):
         result = self.run_sync("harness-v0.2")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

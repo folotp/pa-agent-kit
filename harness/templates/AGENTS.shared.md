@@ -18,7 +18,8 @@ Same text in every repository that uses the harness core; copied from `harness/t
 - Commands for PA are skills named `dev-<subject>-<action>`; never reuse a core `dev-` name.
 - A refusal by the guard, a hook or the gate is final: do not retry it another way; run the command its message names, or tell PA.
 - Commit and PR titles follow Conventional Commits.
-## Review guidelines
+
+## Harness review guidelines
 
 Flag these as P0 or P1 when the diff allows the failure in practice.
 
