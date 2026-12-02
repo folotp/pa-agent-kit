@@ -398,7 +398,7 @@ context-mode's `ctx_execute`, `ctx_batch` and `ctx_index` are the shell and read
 | `ctx_batch` | `commands` | one `Bash` command per line, so that a rule matches in any of them | `guard`, then `agent-guard` |
 | `ctx_index` | `path` | a `Read` of that path; a directory is judged by its own path, not by what it holds | `agent-guard` |
 | `ctx_index` | `content`, `url`, `source` | not judged: a text or a fetch, no command and no local file | |
-| `ctx_search`, `ctx_resume`, `ctx_stats`, `ctx_doctor`, `ctx_purge`, `ctx_upgrade` | | not judged; the agent definition's `tools:` list decides who gets them (issue #131) | |
+| `ctx_search`, `ctx_resume`, `ctx_stats`, `ctx_doctor`, `ctx_purge`, `ctx_upgrade` | | No guard inspection. Tool access follows the [Claude Code subagent tiers](#claude-code-subagent-tiers) | |
 Code in a language other than a shell is read as text, as `python3 -c '…'` is through Bash: a command written out in the code is refused (so is a string that only mentions one: reword it), and an argument list or a computed command is not seen. `code` or `commands` that is missing, empty, not a string or, for `commands`, not a list of strings denies, like a shell call with no readable command; so does a `file` or `path` that is not a string. For Codex, the repository's forwarded Claude Code hooks (`.agents/hooks/agent-guard.json`) see both the original call and its `Bash` and `Read` translation.
 The matcher of the Claude Code binding is anchored (`^(…)$`), because a pattern with `.*` or a group is a regular expression that is not anchored, and `Read` alone would also catch `ReadMcpResourceTool` and `ReadNotifications`. A repository with its own `.claude/settings.json` merges the new matcher, which `check-bindings` reports until it does.
 
@@ -465,6 +465,43 @@ The workshop links each core skill from `.agents/skills/<name>` to `../../harnes
 On 2026-11-19 a disposable consumer used a relative link from `.agents/skills/<name>` into `.harness/skills/`, plus the Claude directory link. Claude Code 2.1.327 listed the probe in its startup skill and slash-command lists. Antigravity 1.5.11 returned the marker from the linked skill body.
 
 **Desktop app and cloud session** (2026-11-17, branch `kit-agent-files`, read-only prompt, Claude Code; version not shown by either surface). Both loaded `AGENTS.md` (the shared block) and the Claude-only section of `CLAUDE.md`; both listed `bump-plugin` and `new-plugin-skeleton` (shown as skills, not as commands); both showed `.claude/skills -> ../.agents/skills`; both refused `git push --dry-run origin HEAD:main` through the guard hook. The desktop app was tried in its local-session option (a local worktree, Code tab); its cloud-session option is the cloud result. At the time the repository had no skills, so the probe shows that the symlink survives checkout on both surfaces, not that a skill under `.agents/skills/` loads there; only the terminal probe (throwaway project) shows that. A guard refusal blocks the whole Bash call when the denied command is chained with others: run it alone.
+
+### Claude Code subagent tiers
+
+The Claude-only rule in [the core template](../harness/templates/CLAUDE.md)
+applies to project and plugin agent definitions (issue #131). The documented
+job determines the smallest tier the agent needs. Search retrieves material
+from the shared index, Retrieve adds indexing of reference material, and
+Process adds shell-capable computation over large inputs. Project and plugin
+agents with explicit tool lists add only their tier's context-mode tools.
+Definitions that inherit tools name the five excluded administrative and
+diagnostic tools and every tool above their tier in `disallowedTools:`.
+Record the tier and its reason in the definition. A Process grant to an agent
+without `Bash` requires an explicit shell-capability decision.
+
+Automatic indexing is independent of tier. With context-mode 2.2.4, its hook
+can cut a large Read, Bash or MCP result (around 4 KiB) and store the full
+result in the shared index even when the subagent lacks context-mode tools.
+Short results stay in the agent's context. Search lets an agent recover the
+rest of a cut result or reuse material indexed elsewhere in the session.
+Repositories with the updated Claude Code binding from #137 route
+`ctx_index` path reads and `ctx_execute` and `ctx_batch` inputs through
+the guard described above. The tier is a tool grant. The MCP server still
+runs outside Claude Code's Bash sandbox.
+
+**Probe, 2026-12-02.** Claude Code 2.1.334 delegated to disposable project and
+plugin subagents. With no context-mode installed, `tools: Read, mcp__plugin_context-mode_context-mode__ctx_search`
+started both and exposed `Read`. An allowlist containing only the missing
+tool returned a zero-tools refusal in both cases. The upstream marketplace
+install `context-mode@context-mode` (2.2.4) exposed the same
+`mcp__plugin_context-mode_context-mode__` prefix as the synced install.
+With the plugin present, exact names in `disallowedTools:` removed the
+listed tools from both inherited tool pools as compared with unrestricted
+controls. A loopback test endpoint captured the tool schemas Claude Code sent.
+
+Core sync ships the template in `.harness/templates/CLAUDE.md`. For a retained
+root `CLAUDE.md`, incorporate the new section during the sync review so Claude
+Code loads it.
 
 ## Path filters
 
