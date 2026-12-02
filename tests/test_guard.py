@@ -689,14 +689,14 @@ class AgentGuardTest(unittest.TestCase):
         self.config.write_text('secret_paths = ["private.txt", "runtime/", "**/.state/", "**/*.vars*", '
                                '"!**/*.vars.example"]\n')
 
-    def call(self, agent, tool, args, denied=False, reason="protected here"):
+    def call(self, agent, tool, args, denied=False, reason="protected here", env=None):
         if agent == "antigravity":
             payload = {"toolCall": {"name": tool, "args": args}, "cwd": str(self.root),
                        "lastUserInput": "notes referring to private.txt"}
         else:
             payload = {"tool_name": tool, "tool_input": args, "cwd": str(self.root), "permission_mode": "default"}
         with self.subTest(agent=agent, tool=tool, args=args):
-            result = run_guard(agent, payload, guard=self.core / "guard")
+            result = run_guard(agent, payload, env=env, guard=self.core / "guard")
             if denied and agent == "antigravity":
                 self.assertEqual(result.returncode, 0, result.stderr)
                 decision = json.loads(result.stdout)
@@ -716,6 +716,39 @@ class AgentGuardTest(unittest.TestCase):
                 self.call(agent, tool, {key: cmd}, denied=True)
             for cmd in ("cat vars/test.vars.example", "test -e private.txt", "cat docs/private.txt", "git status"):
                 self.call(agent, tool, {key: cmd})
+
+    def test_only_plain_search_patterns_are_exempt_from_directory_rules(self):
+        self.config.write_text('secret_paths = ["tts/", "**/runtime/", ".storage/", "secrets.yaml", '
+                               '"**/*.db"]\n')
+        (self.root / "cache").symlink_to("tts")
+        allowed = (
+            "grep -rn tts packages", "grep -rn -- tts packages",
+            "grep -rn runtime packages", "grep -rn tts.speak packages",
+        )
+        denied = (
+            "ls tts", "ls ./tts", "ls tts/", "ls tts/*", "ls ./tts/*", "ls folder/runtime",
+            'ls "tts"', "ls 'tts'", 'ls t""ts', r"ls t\ts", "ls cache",
+            "grep --file=tts packages", "grep --file='tts' packages", "grep -f tts packages",
+            "grep -rn -e tts packages", "grep -rn tts --file=patterns.txt", "grep -rn tts -fpatterns.txt",
+            "grep -rn x tts", "grep -rn tts tts", "grep -rn tts cache", "grep -rn tts tts/*",
+            "grep -rn ./tts packages", "grep -rn tts/ packages", "grep -rn tts/* packages",
+            "grep -rn 'tts' packages", 'grep -rn "tts" packages', 'grep -rn t""ts packages',
+            "grep -rn .storage packages", "grep -rn secrets.yaml packages", "grep -rn example.db packages",
+            "grep -rn tts >tts", "grep -rn tts packages; ls tts", "grep -rn tts *",
+            'grep -rn tts "$dir"', 'grep -rn tts "$(printf %s tts)"',
+            'dir=tts; ls "$dir"', 'ls "${dir:-tts}"',
+            'ls "$(printf %s tts)"', 'ls "`printf %s tts`"', 'ls "$(printf %s ./tts)"',
+        )
+        for agent, tool, key in (("claude", "Bash", "command"), ("codex", "Bash", "command"),
+                                 ("antigravity", "run_command", "CommandLine")):
+            for command in allowed:
+                self.call(agent, tool, {key: command})
+            for command in denied:
+                self.call(agent, tool, {key: command}, denied=True)
+            self.call(agent, tool, {key: "grep -rn tts packages"}, denied=True, env={"GREP_OPTIONS": "-f patterns"})
+        self.call("codex", "Read", {"file_path": "tts"}, denied=True)
+        self.call("codex", "Glob", {"pattern": "tts/*"}, denied=True)
+        self.call("codex", "Bash", {"command": "grep -rn tts packages", "workdir": "tts"}, denied=True)
 
     def test_shell_working_directory_is_used(self):
         self.config.write_text('secret_paths = ["subdir/private.txt"]\n')
