@@ -386,8 +386,21 @@ What it cannot see, by design (it reads text, not the shell's evaluation):
 
 - a bare `git push` (or `git push origin HEAD`) while the checked-out branch is `main`: the destination comes from the branch and its upstream, not the text (the core's `pre-push` hook refuses it, 'Git hooks', where `./dev setup` installed the hooks);
 - variables, command substitutions and `${IFS}` tricks (`b=main; git push origin HEAD:$b`), and git or shell aliases, functions or `push.default`/`remote.*.push` settings defined elsewhere (config files, the environment, `GIT_CONFIG_*`);
-- interpreters and scripts: `python3 -c`, `node -e`, a script file, `make`, a GraphQL query read from a file (`-f query=@file`), `curl` to the REST API;
+- interpreters and scripts: `python3 -c`, `node -e`, a script file, `make`, a GraphQL query read from a file (`-f query=@file`), `curl` to the REST API. The same holds for the `code` of `ctx_execute` (below): `os.system("git push origin HEAD:main")` is refused, `subprocess.run(["git", "push", "origin", "HEAD:main"])` is not;
 - other GitHub REST writes to `main` (`/merges`, `/contents`, `/git/refs`): branch protection holds them in the workshop; in the live repositories the gate refuses to release past any commit on `main` that is not a PR merged by PA (check 5, since session 24c).
+
+### context-mode tools
+context-mode's `ctx_execute`, `ctx_batch` and `ctx_index` are the shell and read tools of an agent that has the plugin (issue #135). Measured on context-mode 2.2.4 (2026-12-02), `ctx_execute` runs outside Claude Code's Bash sandbox: a write outside the sandbox's allow-list succeeded, because an MCP server is a separate process. Its code shows no reader of `permissions.deny` either, and a repository's guard is a hook, not a permission rule. So the guard judges these tools itself, in Claude Code and in Codex (the tool is `mcp__<server>__ctx_…`; any server name is accepted, `mcp__plugin_context-mode_context-mode__` in Claude Code). Antigravity is not covered, because context-mode does not support it.
+| Tool | Argument | Judged as | By |
+|---|---|---|---|
+| `ctx_execute` | `code`, in any `language` | a `Bash` command: every shell rule of the table above, as text | `guard`, then `agent-guard` for protected paths |
+| `ctx_execute` | `file` | a `Read` of that path | `agent-guard` |
+| `ctx_batch` | `commands` | one `Bash` command per line, so that a rule matches in any of them | `guard`, then `agent-guard` |
+| `ctx_index` | `path` | a `Read` of that path; a directory is judged by its own path, not by what it holds | `agent-guard` |
+| `ctx_index` | `content`, `url`, `source` | not judged: a text or a fetch, no command and no local file | |
+| `ctx_search`, `ctx_resume`, `ctx_stats`, `ctx_doctor`, `ctx_purge`, `ctx_upgrade` | | not judged; the agent definition's `tools:` list decides who gets them (issue #131) | |
+Code in a language other than a shell is read as text, as `python3 -c '…'` is through Bash: a command written out in the code is refused (so is a string that only mentions one: reword it), and an argument list or a computed command is not seen. `code` or `commands` that is missing, empty, not a string or, for `commands`, not a list of strings denies, like a shell call with no readable command; so does a `file` or `path` that is not a string. For Codex, the repository's forwarded Claude Code hooks (`.agents/hooks/agent-guard.json`) see both the original call and its `Bash` and `Read` translation.
+The matcher of the Claude Code binding is anchored (`^(…)$`), because a pattern with `.*` or a group is a regular expression that is not anchored, and `Read` alone would also catch `ReadMcpResourceTool` and `ReadNotifications`. A repository with its own `.claude/settings.json` merges the new matcher, which `check-bindings` reports until it does.
 
 ### Protected paths and repository hooks
 
@@ -405,7 +418,7 @@ Templates in `harness/bindings/`, copied to the repository root by `./dev sync` 
 
 | Agent | File | Matcher | Payload read | Deny |
 |---|---|---|---|---|
-| Claude Code | `.claude/settings.json` | Shell, file-editing, file-read and search tools | `tool_name`, `tool_input`, `permission_mode` | exit 2, reason on stderr. `onFailure: "block"` handles command failure. |
+| Claude Code | `.claude/settings.json` | Shell, file-editing, file-read and search tools, and context-mode's `ctx_execute`, `ctx_batch` and `ctx_index` | `tool_name`, `tool_input`, `permission_mode` | exit 2, reason on stderr. `onFailure: "block"` handles command failure. |
 | Codex | `.codex/hooks.json` | All tools | Same fields as Claude Code | Exit 2, reason on stderr. The binding maps other nonzero statuses, including a missing executable, to exit 2. |
 | Antigravity | `.agents/hooks.json` | All tools | `toolCall.name`, `toolCall.args` | `{"decision":"deny","reason":…}` on stdout, exit 0 |
 

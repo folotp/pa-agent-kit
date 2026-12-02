@@ -5,7 +5,8 @@
 # Bindings: harness/bindings/ (templates) and the repository's .claude/settings.json,
 # .codex/hooks.json and .agents/hooks.json. Contract: docs/harness-core.md, 'Guard'.
 #
-# It reads one shell command an agent is about to run and denies:
+# It reads one shell command an agent is about to run (also the code of context-mode's ctx_execute
+# and the commands of its ctx_batch, docs 'context-mode tools') and denies:
 #   - always: a push to main or master, a push of every branch or of a wildcard refspec, a force
 #     push, a remote branch deletion, a git hook skipped (--no-verify, commit -n, -c
 #     core.hooksPath=), a git alias defined on the command line, a PR merged, marked ready or set
@@ -93,7 +94,20 @@ case "$agent" in
 esac
 
 # Only shell tools get the shell policy. The helper sees the original payload for other tools.
-case "$tool" in Bash | shell | exec_command | local_shell | run_command) ;; *) judge_agent_call ;; esac
+# context-mode's code-running tools are shell tools in effect (issue #135): they run what they are
+# given in the project folder, outside the Bash sandbox, and no hook of its own refuses a git rule.
+# ctx_execute carries one program in `code` (any language: judged as text, as `python3 -c '…'` is
+# through Bash); ctx_batch carries a list of shell commands, which are judged as one command per
+# line (a newline starts a simple command in both views). ctx_index reads a path, not a command:
+# only the helper judges it. Claude Code and Codex name them mcp__<server>__ctx_*.
+case "$tool" in
+  mcp__*__ctx_execute) cmd_path='.tool_input.code' ;;
+  mcp__*__ctx_batch)
+    cmd_path='(.tool_input.commands // null) | if type == "array" and all(type == "string") then join("\n") elif . == null then null else error("commands are not strings") end'
+    ;;
+  Bash | shell | exec_command | local_shell | run_command) ;;
+  *) judge_agent_call ;;
+esac
 
 # A judged command that is present but not a string (an array, a number, an object) denies: the
 # agent may still run it, and the guard cannot say what it is.

@@ -8,6 +8,7 @@ It needs jq on the system PATH, as in a real hook.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -17,6 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GUARD = ROOT / "harness" / "guard"
+CLAUDE_MATCHER = "^(Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|mcp__.*__ctx_(execute|batch|index))$"
 SYSTEM_PATH = "/usr/bin:/bin"
 
 ALWAYS_DENIED = [
@@ -167,6 +169,16 @@ def antigravity(command, tool="run_command"):
     return {"toolCall": {"name": tool, "args": {"CommandLine": command, "Cwd": "/x"}}, "conversationId": "c"}
 
 
+# context-mode's tool names as each client spells them: Claude Code names the plugin's server
+# `plugin_context-mode_context-mode`; Codex replaces hyphens with underscores in a server name.
+CONTEXT_MODE = {"claude": "mcp__plugin_context-mode_context-mode__", "codex": "mcp__context_mode__"}
+CONTEXT_MODE_AGENTS = tuple(CONTEXT_MODE)
+
+
+def context_mode(agent, tool, args, mode="default"):
+    return {"tool_name": CONTEXT_MODE[agent] + tool, "tool_input": args, "permission_mode": mode, "cwd": "/x"}
+
+
 class GuardTest(unittest.TestCase):
     def assertDenied(self, result, message="", agent="claude"):
         if agent == "antigravity":
@@ -232,6 +244,84 @@ class GuardTest(unittest.TestCase):
         self.assertAllowed(run_guard("claude", claude("git push origin main", tool="Read")))
         self.assertAllowed(run_guard("codex", claude("*** push origin main", "bypassPermissions", tool="apply_patch")))
         self.assertAllowed(run_guard("antigravity", antigravity("git push origin main", tool="view_file")))
+
+    def test_context_mode_code_gets_the_shell_policy(self):
+        # Issue #135: ctx_execute and ctx_batch run shell text outside the Bash sandbox, so each
+        # refusal and each pass of a Bash call holds through them, in both clients.
+        for agent in CONTEXT_MODE_AGENTS:
+            for command in ALWAYS_DENIED:
+                with self.subTest(agent=agent, command=command):
+                    self.assertDenied(run_guard(agent, context_mode(
+                        agent, "ctx_execute", {"language": "shell", "code": command, "intent": "x"})))
+                    self.assertDenied(run_guard(agent, context_mode(
+                        agent, "ctx_batch", {"commands": ["git status", command], "queries": ["q"]})))
+            for command in ALWAYS_ALLOWED:
+                with self.subTest(agent=agent, command=command):
+                    self.assertAllowed(run_guard(agent, context_mode(
+                        agent, "ctx_execute", {"language": "shell", "code": command})))
+                    self.assertAllowed(run_guard(agent, context_mode(
+                        agent, "ctx_batch", {"commands": [command, "git status --short"], "queries": ["q"]})))
+
+    def test_context_mode_release_verbs_follow_the_permission_mode(self):
+        for agent in CONTEXT_MODE_AGENTS:
+            payload = context_mode(agent, "ctx_execute", {"language": "shell", "code": "./dev deploy --check"})
+            self.assertAllowed(run_guard(agent, payload))
+            payload["permission_mode"] = "bypassPermissions"
+            self.assertDenied(run_guard(agent, payload), "permission mode 'bypassPermissions'")
+
+    def test_context_mode_code_in_other_languages_is_judged_as_text(self):
+        # Text, like `python3 -c '…'` through Bash: a command written out in the code is refused, an
+        # argument list is not seen (see 'What it cannot see' in docs/harness-core.md).
+        for agent in CONTEXT_MODE_AGENTS:
+            for language, code in (
+                ("python", 'import os\nos.system("git push origin HEAD:main")'),
+                ("python", 'print("git push --force origin feat")'),
+                ("javascript", 'require("child_process").execSync("gh pr merge 5")'),
+            ):
+                with self.subTest(agent=agent, code=code):
+                    self.assertDenied(run_guard(agent, context_mode(
+                        agent, "ctx_execute", {"language": language, "code": code})))
+            for language, code in (
+                ("python", "# it's fine, don't fail\nimport json\nprint(json.dumps({'a': 1}))"),
+                ("python", 'import re\nprint(len(re.findall(r"a|b", "abc")) & 1)'),
+                ("python", 'import subprocess\nprint(subprocess.run(["git", "log", "-1"]).stdout)'),
+                ("javascript", "const a = `x ${1 + 1} | y`; console.log(a, /'/.test(\"it's\"));"),
+            ):
+                with self.subTest(agent=agent, code=code):
+                    self.assertAllowed(run_guard(agent, context_mode(
+                        agent, "ctx_execute", {"language": language, "code": code})))
+
+    def test_context_mode_calls_that_cannot_be_read_deny(self):
+        for agent in CONTEXT_MODE_AGENTS:
+            for tool, args in (
+                ("ctx_execute", {"language": "shell"}),
+                ("ctx_execute", {"language": "shell", "code": ""}),
+                ("ctx_execute", {"language": "shell", "code": "  \n"}),
+                ("ctx_execute", {"language": "shell", "code": ["git status"]}),
+                ("ctx_execute", {"language": "shell", "code": {"a": "git status"}}),
+                ("ctx_batch", {"queries": ["q"]}),
+                ("ctx_batch", {"commands": [], "queries": ["q"]}),
+                ("ctx_batch", {"commands": [""], "queries": ["q"]}),
+                ("ctx_batch", {"commands": "git status", "queries": ["q"]}),
+                ("ctx_batch", {"commands": ["git status", 5], "queries": ["q"]}),
+                ("ctx_batch", {"commands": ["git status", None], "queries": ["q"]}),
+            ):
+                with self.subTest(agent=agent, tool=tool, args=args):
+                    self.assertDenied(run_guard(agent, context_mode(agent, tool, args)))
+
+    def test_other_context_mode_tools_are_not_shell_policy_targets(self):
+        # The shell policy reads code and commands only. A search query, indexed text or a path names
+        # a denied command without running it; paths are judged by agent-guard (AgentGuardTest).
+        for agent in CONTEXT_MODE_AGENTS:
+            for tool, args in (
+                ("ctx_search", {"queries": ["git push origin main"]}),
+                ("ctx_index", {"content": "git push origin main", "source": "notes"}),
+                ("ctx_index", {"path": "docs/api.md"}),
+                ("ctx_resume", {}),
+                ("ctx_stats", {}),
+            ):
+                with self.subTest(agent=agent, tool=tool):
+                    self.assertAllowed(run_guard(agent, context_mode(agent, tool, args)))
 
     def test_long_commands_are_judged_well_within_the_hook_timeout(self):
         # Codex second read of 24b: the bindings give the hook 10 s and a timed-out hook lets the
@@ -541,7 +631,7 @@ PYCODE"""
 
     def test_templates_call_the_guard_with_their_agent(self):
         for path, agent, matcher in (
-            (".claude/settings.json", "claude", "Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob"),
+            (".claude/settings.json", "claude", CLAUDE_MATCHER),
             (".codex/hooks.json", "codex", ".*"),
             (".agents/hooks.json", "antigravity", ".*"),
         ):
@@ -553,6 +643,23 @@ PYCODE"""
                 suffix = " || exit 2" if agent == "codex" else ""
                 self.assertTrue(hook["command"].endswith(f'/.harness/guard" {agent}{suffix}'))
                 self.assertEqual(hook.get("onFailure"), "block" if agent == "claude" else None)
+
+    def test_claude_matcher_covers_the_tools_the_guard_judges_and_nothing_near_them(self):
+        # Claude Code reads a matcher with anything but letters, digits, `_` and `|` as a regular
+        # expression that is not anchored; the matcher anchors itself, so that `Read` does not also
+        # catch ReadMcpResourceTool or ReadNotifications.
+        judged = ("Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "Read", "Grep", "Glob",
+                  *(CONTEXT_MODE["claude"] + tool for tool in ("ctx_execute", "ctx_batch", "ctx_index")),
+                  "mcp__context-mode__ctx_execute")
+        not_judged = ("ReadMcpResourceTool", "ReadNotifications", "WebFetch", "Agent", "BashOutput",
+                      CONTEXT_MODE["claude"] + "ctx_search", CONTEXT_MODE["claude"] + "ctx_purge",
+                      CONTEXT_MODE["claude"] + "ctx_execute_all", "xmcp__a__ctx_execute")
+        for name in judged:
+            with self.subTest(name):
+                self.assertTrue(re.search(CLAUDE_MATCHER, name))
+        for name in not_judged:
+            with self.subTest(name):
+                self.assertFalse(re.search(CLAUDE_MATCHER, name))
 
     def test_codex_binding_denies_a_missing_or_crashing_guard(self):
         path = ROOT / "harness" / "bindings" / ".codex" / "hooks.json"
@@ -648,6 +755,73 @@ class AgentGuardTest(unittest.TestCase):
         self.call("antigravity", "call_mcp_tool", {"ServerName": "example", "ToolName": "write"},
                   denied=True, reason="repository hook refused")
         self.call("claude", "mcp__example__write", {})
+
+    def test_context_mode_tools_are_judged_by_the_paths_they_run_or_read(self):
+        # Issue #135: protected paths named in the code or commands of ctx_execute and ctx_batch,
+        # in ctx_execute's `file` and in ctx_index's `path`, as for Bash and Read.
+        for agent in CONTEXT_MODE_AGENTS:
+            prefix = CONTEXT_MODE[agent]
+            for tool, args in (
+                ("ctx_execute", {"language": "shell", "code": "cat private.txt"}),
+                ("ctx_execute", {"language": "shell", "code": "ls runtime"}),
+                ("ctx_execute", {"language": "python", "code": "print(open('folder/.state/data').read())"}),
+                ("ctx_execute", {"language": "shell", "code": "wc -l notes.md", "file": "private.txt"}),
+                ("ctx_execute", {"language": "shell", "code": "wc -l notes.md", "file": "runtime/data"}),
+                ("ctx_batch", {"commands": ["git status", "cat private.txt"], "queries": ["q"]}),
+                ("ctx_index", {"path": "private.txt"}),
+                ("ctx_index", {"path": "folder/.state/data", "source": "x"}),
+                ("ctx_index", {"path": "runtime"}),
+            ):
+                self.call(agent, prefix + tool, args, denied=True)
+            for tool, args in (
+                ("ctx_execute", {"language": "shell", "code": "git status"}),
+                ("ctx_execute", {"language": "shell", "code": "wc -l notes.md", "file": "public.txt"}),
+                ("ctx_execute", {"language": "shell", "code": "cat vars/test.vars.example"}),
+                ("ctx_batch", {"commands": ["git status", "git log -1"], "queries": ["q"]}),
+                ("ctx_index", {"path": "docs"}),
+                ("ctx_index", {"content": "notes referring to private.txt", "source": "notes"}),
+                ("ctx_index", {"url": "https://example.com/private.txt"}),
+                ("ctx_search", {"queries": ["private.txt"]}),
+            ):
+                self.call(agent, prefix + tool, args)
+
+    def test_context_mode_arguments_of_the_wrong_type_deny(self):
+        for agent in CONTEXT_MODE_AGENTS:
+            prefix = CONTEXT_MODE[agent]
+            # The shell policy of `guard` refuses code and commands it cannot read before this helper
+            # runs, so the helper's own refusals of them are checked by calling it directly.
+            for tool, args, reason in (
+                ("ctx_execute", {"language": "shell", "code": ["git status"]}, "no readable code"),
+                ("ctx_execute", {"language": "shell", "code": " "}, "no readable code"),
+                ("ctx_batch", {"commands": "git status", "queries": ["q"]}, "no readable commands"),
+                ("ctx_batch", {"commands": ["git status", 5], "queries": ["q"]}, "no readable commands"),
+                ("ctx_batch", {"commands": [], "queries": ["q"]}, "no commands"),
+            ):
+                payload = {"tool_name": prefix + tool, "tool_input": args, "cwd": str(self.root)}
+                self.call(agent, prefix + tool, args, denied=True, reason="")
+                result = subprocess.run([str(self.core / "agent-guard"), agent, ""], input=json.dumps(payload),
+                                        capture_output=True, text=True, timeout=30)
+                with self.subTest(agent=agent, helper=tool, args=args):
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertIn(reason, result.stderr)
+            # A path that is not a string is the helper's alone to read.
+            self.call(agent, prefix + "ctx_execute", {"language": "shell", "code": "ls", "file": 5},
+                      denied=True, reason="is not a string")
+            self.call(agent, prefix + "ctx_index", {"path": ["private.txt"]},
+                      denied=True, reason="is not a string")
+
+    def test_context_mode_calls_reach_the_forwarded_repository_hooks(self):
+        # The original call keeps its name, and its shell text is also offered as a Bash call, so a
+        # repository's Claude Code hook on either one runs for Codex.
+        conf = self.root / ".agents" / "hooks" / "agent-guard.json"
+        conf.parent.mkdir(parents=True)
+        (self.root / "forward.sh").write_text("echo 'repository hook refused' >&2\nexit 2\n")
+        for match in ("^mcp__Example__ctx_execute$", "^Bash$"):
+            conf.write_text(json.dumps({"mcp_servers": {"example": "Example"},
+                                        "scripts": [{"match": match, "script": "forward.sh"}]}))
+            self.call("codex", "mcp__example__ctx_execute", {"language": "shell", "code": "git status"},
+                      denied=True, reason="repository hook refused")
+        self.call("codex", "mcp__example__ctx_search", {"queries": ["q"]})
 
     def test_legacy_path_keys_deny_every_call_until_migrated(self):
         # Review C4: the core reads path rules only from secret_paths. A legacy key left in the
