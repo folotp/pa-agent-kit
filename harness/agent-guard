@@ -43,6 +43,15 @@ CONTENT_KEY = re.compile(r"content|replacement|^target$|query|summary", re.I)
 GLOB_KEYS = {"glob", "Includes", "Pattern"}
 SEGMENT = re.compile(r"[;&|\n()`]")
 TOKEN = re.compile(r"[\s<>=,:@{}]+")
+# Only a standalone grep with literal operands and flags that take no value has an
+# unambiguous positional pattern. Later options or shell expansion could shift it to a path.
+BARE_GREP_PATTERN = re.compile(
+    r"[ \t]*grep(?:[ \t]+-[EFGHILPRchilnqrsvwx]+)*(?:[ \t]+--)?"
+    r"[ \t]+(?P<pattern>[A-Za-z0-9_][A-Za-z0-9_.-]*)"
+    r"(?:[ \t]+[A-Za-z0-9_./][A-Za-z0-9_./+-]*)+[ \t]*\n?"
+)
+# Also inspect literal words supplied by shell parameter operators such as ${name:-path}.
+PARAMETER_WORD = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?[=+?-]([^{}]*)\}")
 # Commands that name a path without opening it, unless they redirect or take a pattern file.
 NAME_ONLY = re.compile(r"^\s*(git\s+(check-ignore|ls-files|status)|test|\[\[?)\s")
 NOT_NAME_ONLY = re.compile(r"[<>]|\s(-\w*X|--exclude)")
@@ -133,7 +142,7 @@ class Paths:
             "If your text only mentions the name, put it in a file (`git commit -F`)"
         )
 
-    def check(self, path, cwd, shell=False):
+    def check(self, path, cwd, shell=False, bare_pattern=False):
         if not path or "\0" in path:
             return
         raw = os.path.expanduser(path)
@@ -150,7 +159,7 @@ class Paths:
                 if any(fnmatch.fnmatchcase(parts[-1], n) for n in self.names) and not any(
                         fnmatch.fnmatchcase(parts[-1], n) for n in self.allowed_names):
                     self.refuse(path)
-                if self.any_dirs.intersection(parts):
+                if not bare_pattern and self.any_dirs.intersection(parts):
                     self.refuse(path)
                 for r in self.roots if (self.files or self.dirs) else []:
                     rel = c[len(r) + 1:] if c.startswith(r.casefold() + "/") else None
@@ -158,7 +167,7 @@ class Paths:
                         continue
                     if any(rel.count("/") == p.count("/") and fnmatch.fnmatchcase(rel, p) for p in self.files):
                         self.refuse(path)
-                    if any(rel == d or rel.startswith(d + "/") for d in self.dirs):
+                    if not bare_pattern and any(rel == d or rel.startswith(d + "/") for d in self.dirs):
                         self.refuse(path)
 
     def check_glob(self, text, cwd):
@@ -175,6 +184,14 @@ class Paths:
     def check_shell(self, command, cwd):
         if len(command) > 200000:
             raise Deny("the command is too long to judge: put its payload in a file")
+        # Classify the pattern before flattening loses the original quoting and delimiters.
+        # Check it separately so the exemption never reaches another occurrence of that word.
+        search = BARE_GREP_PATTERN.fullmatch(command)
+        # BSD grep can take additional flags, including -f, from its environment.
+        if search and not os.environ.get("GREP_OPTIONS"):
+            self.check(search["pattern"], cwd, shell=True, bare_pattern=True)
+            start, end = search.span("pattern")
+            command = command[:start] + command[end:]
         plain = re.sub(r"\\\n", "", command)
         plain = re.sub(r"[\"'\\]", "", plain)
         substitution = "$(" in plain or "`" in plain
@@ -184,9 +201,10 @@ class Paths:
                 if not open_at:
                     continue
                 segment = segment[open_at.start():]
-            for token in TOKEN.split(segment):
-                if token:
-                    self.check(token, cwd, shell=True)
+            for text in (segment, *PARAMETER_WORD.findall(segment)):
+                for token in TOKEN.split(text):
+                    if token:
+                        self.check(token, cwd, shell=True)
 
 
 # --- payloads to Claude Code's shape -----------------------------------------------------------
