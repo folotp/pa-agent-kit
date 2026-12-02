@@ -48,7 +48,7 @@ The guard (`.harness/guard`) refuses PA's actions (merge, ready, push to `main`,
 
 Set the top-level `secret_paths` array in `harness.toml` to protect paths named by the three clients. The helper uses system Python and works alongside each client's filesystem permissions. For a Codex permission profile, start Codex without `-s` and omit `sandbox_mode` from loaded configuration.
 
-`/dev-status` reports merged branches, branches whose upstream is absent or gone and that have no open PR, and linked worktrees outside `~/Developer/Worktrees/<repo>/`. Use `/dev-delete-merged-branches` when a merged PR matches the local tip. Use `/dev-delete-abandoned-branches <branch>` to review the exact tip, local commits and worktree of an abandoned branch, then get PA's decision for that branch. Agents only preview: PA runs the deletion command the preview prints in a terminal, and the guard refuses it to agents. Both commands preserve `main`, `master` and the repository's standing branches in `harness.toml` under `protected_branches`.
+`/dev-status` reports merged branches, branches whose upstream is absent or gone and that have no open PR, and linked worktrees outside `~/Developer/Worktrees/<repo>/`. Use `/dev-delete-merged-branches` when a merged PR contains the local commits, including equivalent changes after a rebase. Use `/dev-delete-abandoned-branches <branch>` to review the exact tip, local commits and worktree of an abandoned branch, then get PA's decision for that branch. Agents only preview: PA runs the deletion command the preview prints in a terminal, and the guard refuses it to agents. Both commands preserve `main`, `master` and the repository's standing branches in `harness.toml` under `protected_branches`.
 
 ## Cloud sessions
 

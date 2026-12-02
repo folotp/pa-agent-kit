@@ -84,7 +84,7 @@ guard refuses `git branch -D`. Use `/dev-delete-merged-branches`: it runs
 ```
 
 which deletes the local branch (and its worktree, when clean) only when GitHub
-shows a merged PR from that branch whose last commit is exactly the local tip.
+shows a merged PR with the same tip or verified equivalent commit changes, regardless of the PR's head branch name.
 
 ## Run one command as the owner
 

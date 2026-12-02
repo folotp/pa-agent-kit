@@ -22,7 +22,22 @@ CONF_AWK = ROOT / "harness" / "conf.awk"
 # The stub prints "<number> <headRefOid>" for each fixture row whose branch is the --head value.
 GH_STUB = """#!/usr/bin/env bash
 [ -n "${GH_FAIL:-}" ] && { echo "HTTP 401: Bad credentials" >&2; exit 1; }
-head=""; while [ $# -gt 0 ]; do [ "$1" = "--head" ] && head="$2"; shift; done
+if [ "$1" = api ]; then
+  case "$3" in
+    */pulls[?]*) awk '{print $2, $3, $1}' "$GH_FIXTURE" ;;
+    *) awk -v endpoint="$3" 'index(endpoint, "/pulls/" $1 "/commits?") {print $2}' "$GH_COMMITS" ;;
+  esac
+  exit
+fi
+head=""; state=""
+while [ $# -gt 0 ]; do
+  case "$1" in --head) head="$2" ;; --state) state="$2" ;; esac
+  shift
+done
+if [ "$state" = open ]; then
+  [ "$head" != "${GH_OPEN_HEAD:-}" ] || printf '139\n'
+  exit 0
+fi
 awk -v h="$head" '$1==h{print $2" "$3}' "$GH_FIXTURE"
 """
 
@@ -37,10 +52,12 @@ class PruneTest(unittest.TestCase):
         (bin_dir / "gh").chmod(0o755)
         self.fixture = self.work / "fixture"
         self.fixture.write_text("")
+        self.commits = self.work / "commits"
+        self.commits.write_text("")
         self.env = {
             "PATH": f"{bin_dir}:/usr/bin:/bin",
             "HOME": str(self.work),
-            "GH_FIXTURE": str(self.fixture),
+            "GH_FIXTURE": str(self.fixture), "GH_COMMITS": str(self.commits),
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
@@ -85,6 +102,127 @@ class PruneTest(unittest.TestCase):
         return subprocess.run(["git", "rev-parse", "--verify", "-q", f"refs/heads/{name}"], cwd=self.repo,
                               env=self.env, capture_output=True).returncode == 0
 
+    def rebased_and_squashed(self, *, pr_branch="feature"):
+        """Make GitHub's rewritten commits reachable only through the remote's PR ref."""
+        branch = "feature"
+        wt = self.wt(branch)
+        shared_file = "feature.txt"
+        base_text = "old header\n" + "unchanged context\n" * 8 + "old footer\n"
+        (self.repo / shared_file).write_text(base_text)
+        self.git(self.repo, "add", shared_file)
+        self.git(self.repo, "commit", "-qm", "add a shared file")
+        self.git(self.repo, "worktree", "add", "-qb", branch, str(wt))
+        local_commits = []
+        for name, content in [(shared_file, base_text.replace("old header", "feature header")),
+                              ("follow-up.txt", "follow-up.txt\n")]:
+            (wt / name).write_text(content)
+            self.git(wt, "add", name)
+            self.git(wt, "commit", "-qm", f"add {name}")
+            local_commits.append(self.git(wt, "rev-parse", "HEAD"))
+
+        bare = self.work / "origin.git"
+        upstream = self.work / "github"
+        self.git(self.work, "clone", "-q", "--bare", str(self.repo), str(bare))
+        self.git(self.work, "clone", "-q", str(bare), str(upstream))
+        (upstream / shared_file).write_text(base_text.replace("old footer", "upstream footer"))
+        self.git(upstream, "add", shared_file)
+        self.git(upstream, "commit", "-qm", "update base")
+        self.git(upstream, "switch", "-qc", "rewritten")
+        rewritten = []
+        for oid in local_commits:
+            self.git(upstream, "cherry-pick", oid)
+            rewritten.append(self.git(upstream, "rev-parse", "HEAD"))
+        self.git(upstream, "push", "-q", "origin", "HEAD:refs/pull/138/head")
+        self.git(upstream, "switch", "-q", "main")
+        self.git(upstream, "merge", "--squash", "rewritten")
+        self.git(upstream, "commit", "-qm", "Squash-merge PR #138")
+        self.git(upstream, "push", "-q", "origin", "main", ":refs/heads/feature")
+        self.assertNotEqual(self.git(upstream, "rev-parse", "main"), rewritten[-1])
+        self.assertEqual(self.git(upstream, "rev-parse", "main^{tree}"),
+                         self.git(upstream, "rev-parse", "rewritten^{tree}"))
+
+        # Redirect Git transport to the bare fixture while preserving the GitHub URL for gh.
+        self.git(self.repo, "config", f"url.{bare}.insteadOf", "https://github.com/example/demo.git")
+        shim = self.work / "bin/git"
+        shim.write_text("""#!/bin/bash
+if [ "$*" = "remote get-url origin" ]; then
+  exec /usr/bin/git config --get remote.origin.url
+fi
+exec /usr/bin/git "$@"
+""")
+        shim.chmod(0o755)
+        self.git(self.repo, "update-ref", "refs/remotes/origin/feature", local_commits[-1])
+        self.merged(pr_branch, 138, rewritten[-1])
+        self.commits.write_text("".join(f"138 {oid}\n" for oid in rewritten))
+        return branch, local_commits[-1]
+
+    def test_rebased_merged_pr_proves_every_commit_without_the_remote_branch(self):
+        branch, tip = self.rebased_and_squashed()
+        refs_before = self.git(self.repo, "show-ref")
+        self.assertEqual(self.prune("--dry-run", branch), 0, self.out)
+        self.assertIn(f"PR #138 merged; equivalent commit changes through local tip {tip[:7]}", self.out)
+        self.assertEqual(self.git(self.repo, "show-ref"), refs_before)
+        self.assertTrue(self.wt(branch).is_dir())
+        self.assertEqual(self.prune(branch), 0, self.out)
+        self.assertFalse(self.has_branch(branch))
+        self.assertFalse(self.wt(branch).exists())
+
+    def test_equivalent_commits_match_a_merged_pr_from_another_branch(self):
+        branch, tip = self.rebased_and_squashed(pr_branch="different-pr-head")
+        self.assertEqual(self.prune("--all", "--dry-run"), 0, self.out)
+        self.assertIn(f"PR #138 merged from another branch; equivalent commit changes through local tip {tip[:7]}",
+                      self.out)
+        self.assertTrue(self.wt(branch).is_dir())
+        self.assertEqual(self.prune(branch), 0, self.out)
+        self.assertFalse(self.has_branch(branch))
+        self.assertFalse(self.wt(branch).exists())
+
+    def test_cross_branch_equivalence_keeps_a_whitespace_only_local_difference(self):
+        branch, _ = self.rebased_and_squashed(pr_branch="different-pr-head")
+        wt = self.wt(branch)
+        (wt / "follow-up.txt").write_text("follow-up.txt \n")
+        self.git(wt, "add", "follow-up.txt")
+        self.git(wt, "commit", "--amend", "--no-edit")
+        self.assertEqual(self.prune(branch), 1, self.out)
+        self.assertIn("no merged pull request matches this branch", self.out)
+        self.assertTrue(self.has_branch(branch))
+        self.assertTrue(wt.is_dir())
+
+    def test_cross_branch_equivalence_keeps_a_branch_with_an_open_pr(self):
+        branch, _ = self.rebased_and_squashed(pr_branch="different-pr-head")
+        self.assertEqual(self.prune(branch, GH_OPEN_HEAD=branch), 1, self.out)
+        self.assertIn("open pull request #139", self.out)
+        self.assertTrue(self.has_branch(branch))
+        self.assertTrue(self.wt(branch).is_dir())
+
+    def test_rebased_merged_pr_keeps_extra_local_commits_even_when_net_tree_matches(self):
+        branch, original_tip = self.rebased_and_squashed()
+        wt = self.wt(branch)
+        (wt / "extra").write_text("keep local work\n")
+        self.git(wt, "add", "extra")
+        self.git(wt, "commit", "-qm", "add local-only work")
+        self.git(wt, "revert", "--no-edit", "HEAD")
+        self.assertEqual(self.git(wt, "rev-parse", "HEAD^{tree}"),
+                         self.git(wt, "rev-parse", f"{original_tip}^{{tree}}"))
+        self.assertEqual(self.prune(branch), 1, self.out)
+        self.assertIn("full commit history could not be matched", self.out)
+        self.assertTrue(self.has_branch(branch))
+        self.assertTrue(wt.is_dir())
+
+        self.fixture.write_text(self.fixture.read_text().replace("feature", "different-pr-head"))
+        self.assertEqual(self.prune(branch), 1, self.out)
+        self.assertIn("no merged pull request matches this branch", self.out)
+        self.assertTrue(self.has_branch(branch))
+        self.assertTrue(wt.is_dir())
+
+    def test_rebased_merged_pr_keeps_branch_when_the_pr_commit_list_is_incomplete(self):
+        branch, _ = self.rebased_and_squashed()
+        first, _ = self.commits.read_text().splitlines()
+        self.commits.write_text(first + "\n")
+        self.assertEqual(self.prune(branch), 1, self.out)
+        self.assertTrue(self.has_branch(branch))
+        self.assertTrue(self.wt(branch).is_dir())
+
     # --- the eleven cases of the script's first home
 
     def test_a_merged_tip_matches_clean_worktree(self):
@@ -99,7 +237,7 @@ class PruneTest(unittest.TestCase):
         self.assertEqual(self.prune("fix/b"), 1)
         self.assertTrue(self.has_branch("fix/b"))
         self.assertTrue(self.wt("fix/b").exists())
-        self.assertIn("not the last commit", self.out)
+        self.assertIn("full commit history could not be matched", self.out)
 
     def test_c_no_merged_pull_request_is_kept(self):
         self.new_branch("fix/c")
@@ -204,7 +342,7 @@ exec "$REAL_GIT" "$@"
         self.merged("feature", 5, tip)
         self.git(wt, "commit", "-q", "--allow-empty", "-m", "after merge")
         self.assertEqual(self.prune("feature"), 1, self.out)
-        self.assertIn("not the last commit", self.out)
+        self.assertIn("full commit history could not be matched", self.out)
         self.assertTrue(finder.is_file())
         self.assertTrue(environment.is_dir())
         self.assertTrue(self.has_branch("feature"))

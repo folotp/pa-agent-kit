@@ -39,6 +39,8 @@ case "$1 $2" in
       awk -v h="$head" '$1==h{print $2; exit}' "$GH_OPEN_HEADS"; exit
     fi
     cat "$GH_OPEN_PRS" ;;
+  "api --paginate")
+    case "$3" in */pulls[?]*) awk '{print $2, $3, $1}' "$GH_MERGED" ;; esac ;;
   "release list") cat "$GH_RELEASES" ;;
   *) echo "stub gh: unexpected $*" >&2; exit 1 ;;
 esac
@@ -93,7 +95,20 @@ class CommandsTest(unittest.TestCase):
         self.git("config", "core.hooksPath", ".harness/githooks")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "init")
-        self.git("remote", "add", "origin", "https://github.com/example/demo.git")
+        url = "https://github.com/example/demo.git"
+        self.origin = self.work / "origin.git"
+        self.git("clone", "-q", "--bare", str(self.repo), str(self.origin))
+        self.git("remote", "add", "origin", url)
+        self.git("config", f"url.{self.origin}.insteadOf", url)
+        # Redirect Git transport to the bare fixture and keep the diagnostic GitHub URL.
+        shim = bin_dir / "git"
+        shim.write_text("""#!/bin/bash
+if [ "$*" = "remote get-url origin" ]; then
+  exec /usr/bin/git config --get remote.origin.url
+fi
+exec /usr/bin/git "$@"
+""")
+        shim.chmod(0o755)
         # The workshop's tags, in a bare repository.
         self.workshop = self.work / "workshop.git"
         subprocess.run(["git", "init", "-q", "--bare", str(self.workshop)], env=self.env, check=True)
@@ -366,6 +381,41 @@ class CommandsTest(unittest.TestCase):
         self.assertIn("approved tip", self.out)
         self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
 
+    def test_abandoned_preview_prunes_a_deleted_remote_branch_before_comparing_commits(self):
+        self.git("switch", "-qc", "rehearsal")
+        self.git("commit", "-qm", "Previously pushed commit", "--allow-empty")
+        self.git("push", "-q", "--set-upstream", "origin", "rehearsal")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "main")
+        self.git("update-ref", "-d", "refs/heads/rehearsal", cwd=self.origin)
+        tracking = "refs/remotes/origin/rehearsal"
+        self.assertEqual(self.git("rev-parse", tracking), tip)
+        self.assertEqual(self.run_abandoned("rehearsal"), 0, self.out)
+        self.assertIn("Previously pushed commit", self.out)
+        self.assertNotIn(tracking, self.git("for-each-ref", "--format=%(refname)", "refs/remotes/"))
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
+        self.git("update-ref", tracking, tip)
+        self.assertEqual(self.run_commands("next", "--online", GH_TOKEN="fixture"), 0, self.err)
+        self.assertIn("/dev-delete-abandoned-branches rehearsal", self.out)
+        self.assertNotIn(tracking, self.git("for-each-ref", "--format=%(refname)", "refs/remotes/"))
+
+        self.git("push", "-q", "origin", "rehearsal")
+        self.git("update-ref", "-d", tracking)
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1, self.out)
+        self.assertIn("upstream is still present", self.out)
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
+    def test_abandoned_check_fails_closed_when_origin_is_unavailable(self):
+        self.git("branch", "rehearsal")
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        self.origin.rename(self.work / "unavailable.git")
+        for args in (("rehearsal",), ("--delete", tip, "rehearsal"), ("--list",)):
+            with self.subTest(args=args):
+                self.assertNotEqual(self.run_abandoned(*args), 0)
+                self.assertIn("could not refresh origin", self.out)
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
     def test_abandoned_delete_removes_only_the_approved_branch_and_worktree(self):
         self.git("update-ref", "refs/remotes/origin/main", "main")
         wt = self.work / "rehearsal with spaces"
@@ -394,10 +444,10 @@ class CommandsTest(unittest.TestCase):
         (self.work / "open_heads").write_text("")
         self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal", GH_FAIL_HEAD="rehearsal"), 1)
         self.assertIn("could not verify open pull requests", self.out)
-        self.git("update-ref", "refs/remotes/origin/rehearsal", "refs/heads/rehearsal")
-        self.git("branch", "--set-upstream-to=origin/rehearsal", "rehearsal")
+        self.git("push", "-q", "--set-upstream", "origin", "rehearsal")
         self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1)
         self.assertIn("upstream is still present", self.out)
+        self.git("update-ref", "-d", "refs/heads/rehearsal", cwd=self.origin)
         self.git("branch", "--unset-upstream", "rehearsal")
         marker = wt / "private-draft"
         marker.write_text("keep")
@@ -431,6 +481,9 @@ if [ "$1" = -C ] && [ "$2" = "$FIXTURE_WORKTREE" ] && [ "${7:-}" = status ] &&
   "$REAL_GIT" "$@" || exit $?
   printf 'keep' > "$FIXTURE_MARKER"
   exit
+fi
+if [ "$*" = "remote get-url origin" ]; then
+  exec "$REAL_GIT" config --get remote.origin.url
 fi
 exec "$REAL_GIT" "$@"
 ''')

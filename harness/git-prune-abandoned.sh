@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Inspect one branch by default. Deletion requires PA's approval for the full tip shown
 # in that preview, and PA runs the --delete mode in a terminal: the guard refuses it to agents
-# (review C3), because it removes commits that exist nowhere else. The two listing modes supply
-# read-only input to commands next.
+# (review C3), because it removes commits that may exist nowhere else. The listing modes supply
+# input to commands next and preserve local branches and worktrees.
 set -euo pipefail
 
 here_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
@@ -60,7 +60,16 @@ open_pr() {
 }
 has_upstream() { [ -n "$1" ] && [ "$2" != '[gone]' ]; }
 
+# Refresh only origin's branch-tracking namespace. A ref deleted on GitHub should neither
+# block preview nor hide local-only commits. A branch recreated on GitHub must block deletion.
+refresh_origin() {
+  git fetch --quiet --atomic --prune --no-tags --no-prune-tags --no-recurse-submodules \
+    --no-auto-maintenance --no-write-fetch-head --refmap= origin \
+    '+refs/heads/*:refs/remotes/origin/*'
+}
+
 if [ "$mode" = --list ]; then
+  refresh_origin || stop 2 "could not refresh origin's branch-tracking refs"
   rows=$(LC_ALL=C git for-each-ref --format='%(refname) %(upstream) %(upstream:track)' refs/heads/) ||
     stop 2 "cannot read local branches"
   incomplete=0
@@ -90,6 +99,7 @@ tip=$(git rev-parse --verify -q "$ref^{commit}") || keep "no such local branch"
 if [ "$mode" = delete ] && [ "$approved_tip" != "$tip" ]; then
   keep "tip differs from the approved tip; run a new preview"
 fi
+refresh_origin || keep "could not refresh origin's branch-tracking refs"
 row=$(LC_ALL=C git for-each-ref --format='%(refname) %(upstream) %(upstream:track)' "$ref") ||
   keep "cannot read upstream"
 read -r found upstream tracking <<<"$row"
