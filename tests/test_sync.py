@@ -160,6 +160,83 @@ class SyncTest(unittest.TestCase):
         self.assertRegex(result.stdout, r"`CLAUDE.md` DIFFERS[^\n]*core template unchanged")
         self.assertRegex(result.stdout, r"`dev` DIFFERS[^\n]*core template changed")
 
+    def merge_sync_branch(self, rev="harness-v0.1"):
+        git(self.consumer, "switch", "-q", "main")
+        git(self.consumer, "merge", "-q", "--ff-only", f"harness-sync/{rev}")
+        git(self.consumer, "branch", "-q", "-d", f"harness-sync/{rev}")
+
+    def upstream_dev_change(self, tag="harness-v0.2"):
+        with (self.workshop / "harness/templates/dev").open("a") as f:
+            f.write("# upstream\n")
+        git(self.workshop, "commit", "-qam", "update dev template")
+        git(self.workshop, "tag", tag)
+        return (self.workshop / "harness/templates/dev").read_bytes()
+
+    def test_root_file_equal_to_the_previous_template_is_updated_without_keep(self):
+        """Issue #126: equal to the previous core template, updated; changed by the repository, or
+        with no previous template to compare, refused unless kept."""
+        with self.subTest("equal"):
+            self.assertEqual(self.sync().returncode, 0)
+            self.merge_sync_branch()
+            new = self.upstream_dev_change()
+            result = self.sync(rev="harness-v0.2")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((self.consumer / "dev").read_bytes(), new)
+            self.assertTrue(os.access(self.consumer / "dev", os.X_OK))
+            self.assertIn("`dev` updated to the core template (it was the previous core's template, unchanged)", result.stdout)
+            self.assertNotIn("DIFFERS", result.stdout)
+
+        with self.subTest("equal but kept"):
+            self.setUp()
+            self.assertEqual(self.sync().returncode, 0)
+            self.merge_sync_branch()
+            old = (self.consumer / "dev").read_bytes()
+            self.upstream_dev_change()
+            result = self.sync("--keep-root", "dev", rev="harness-v0.2")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((self.consumer / "dev").read_bytes(), old)
+            self.assertRegex(result.stdout, r"`dev` DIFFERS[^\n]*core template changed; the file is the previous core template")
+
+        with self.subTest("changed"):
+            self.setUp()
+            self.assertEqual(self.sync().returncode, 0)
+            self.merge_sync_branch()
+            with (self.consumer / "dev").open("a") as f:
+                f.write("# consumer\n")
+            git(self.consumer, "commit", "-qam", "own dev")
+            self.upstream_dev_change()
+            result = self.sync(rev="harness-v0.2")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("dev: verify the core dispatcher", result.stderr)
+            self.assertIn("(core template changed)", result.stderr)
+            self.assertTrue((self.consumer / "dev").read_text().endswith("# consumer\n"))
+
+        with self.subTest("root file absent"):
+            self.setUp()
+            self.assertEqual(self.sync().returncode, 0)
+            self.merge_sync_branch()
+            git(self.consumer, "rm", "-q", "dev")
+            git(self.consumer, "commit", "-qm", "no dev")
+            new = self.upstream_dev_change()
+            result = self.sync(rev="harness-v0.2")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((self.consumer / "dev").read_bytes(), new)
+            self.assertIn("`dev` installed (was absent)", result.stdout)
+
+        with self.subTest("previous template absent"):
+            self.setUp()
+            # No previous core: a dev equal to the template of a later core is still not the
+            # template of the core this repository was synced to, so nothing proves it unchanged.
+            self.upstream_dev_change()
+            dev = self.consumer / "dev"
+            dev.write_bytes((ROOT / "harness/templates/dev").read_bytes())
+            dev.chmod(0o755)
+            git(self.consumer, "add", "-A")
+            git(self.consumer, "commit", "-qm", "dev copied by hand")
+            result = self.sync(rev="harness-v0.2")
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertRegex(result.stderr, r"dev: verify the core dispatcher [^\n]* before keeping this file \(no previous core template\)")
+
     def test_differing_root_file_is_refused_unless_kept(self):
         """K22: a differing root file leaves part of the core unwired; sync says what, and stops."""
         (self.consumer / ".claude").mkdir()
@@ -181,14 +258,15 @@ class SyncTest(unittest.TestCase):
         self.assertIn("dev: already selected to keep (no previous core template)", partly.stderr)
         self.assertIn("names no root file", self.sync("--keep-root", "settings.json").stderr)
 
-    def test_root_files_are_installed_only_where_absent_and_never_overwritten(self):
+    def test_root_files_are_installed_where_absent_and_kept_ones_keep_their_own_entries(self):
         (self.consumer / ".claude").mkdir()
         (self.consumer / ".claude" / "settings.json").write_text('{"own": true}\n')
         git(self.consumer, "add", "-A")
         git(self.consumer, "commit", "-q", "-m", "own settings")
         result = self.sync("--keep-root", ".claude/settings.json")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.consumer / ".claude" / "settings.json").read_text(), '{"own": true}\n')
+        self.assertEqual(json.loads((self.consumer / ".claude" / "settings.json").read_text()),
+                         {"own": True, **json.loads(self.binding(".claude/settings.json"))})
         self.assertIn("`.claude/settings.json` DIFFERS from the core template; kept by request. Verify the core guard hook for Claude Code in the retained file", result.stdout)
         self.assertTrue((self.consumer / "dev").is_file() and os.access(self.consumer / "dev", os.X_OK))
         self.assertTrue((self.consumer / ".codex" / "hooks.json").is_file())
@@ -199,6 +277,96 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(following.returncode, 1, following.stdout)
         self.assertIn(".claude/settings.json: verify", following.stderr)
         self.assertIn("core template unchanged", following.stderr)
+
+    def binding(self, name):
+        return (self.workshop / "harness/bindings" / name).read_text()
+
+    def keep_binding(self, name, text):
+        path = self.consumer / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        git(self.consumer, "add", "-A")
+        git(self.consumer, "commit", "-qm", f"own {name}")
+        return self.sync("--keep-root", name)
+
+    def check_bindings(self):
+        return subprocess.run([str(self.consumer / ".harness/check-bindings")], cwd=self.consumer,
+                              capture_output=True, text=True)
+
+    def test_kept_binding_files_get_the_missing_core_guard_entry(self):
+        """Issue #127, merge: the core entry is appended, the repository's entries stay as they were."""
+        own = {
+            "permissions": {"allow": ["Bash(ls:*)"]},
+            "hooks": {
+                "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "own-pre"}]}],
+                "PostToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "own-post"}]}],
+            },
+            "model": "x",
+        }
+        result = self.keep_binding(".claude/settings.json", json.dumps(own, indent=4) + "\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = (self.consumer / ".claude/settings.json").read_text()
+        merged = json.loads(text)
+        core = json.loads(self.binding(".claude/settings.json"))["hooks"]["PreToolUse"]
+        self.assertEqual(list(merged), ["permissions", "hooks", "model"])
+        self.assertEqual(merged["hooks"]["PreToolUse"], own["hooks"]["PreToolUse"] + core)
+        self.assertEqual({k: v for k, v in merged.items() if k != "hooks"}, {k: v for k, v in own.items() if k != "hooks"})
+        self.assertEqual(merged["hooks"]["PostToolUse"], own["hooks"]["PostToolUse"])
+        self.assertIn('\n    "permissions"', text, "the file's indentation is kept")
+        self.assertIn("`.claude/settings.json`: the core guard entry of `.harness/bindings/.claude/settings.json` "
+                      "was added to it; the repository's own entries are unchanged", result.stdout)
+        self.assertEqual(self.check_bindings().stdout, "")
+        self.assertIn(".claude/settings.json", git(self.consumer, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"))
+
+        with self.subTest("antigravity"):
+            self.setUp()
+            own = {"own-hook": {"PreToolUse": [{"matcher": "x", "hooks": [{"type": "command", "command": "own"}]}]}}
+            result = self.keep_binding(".agents/hooks.json", json.dumps(own) + "\n")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            merged = json.loads((self.consumer / ".agents/hooks.json").read_text())
+            self.assertEqual(merged, {**own, **json.loads(self.binding(".agents/hooks.json"))})
+            self.assertEqual(self.check_bindings().stdout, "")
+
+        with self.subTest("older core entry"):
+            self.setUp()
+            older = json.loads(self.binding(".claude/settings.json"))
+            older["hooks"]["PreToolUse"][0]["matcher"] = "^(Bash|Edit)$"
+            result = self.keep_binding(".claude/settings.json", json.dumps(older, indent=2) + "\n")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            merged = json.loads((self.consumer / ".claude/settings.json").read_text())
+            self.assertEqual(merged["hooks"]["PreToolUse"][0], older["hooks"]["PreToolUse"][0], "not removed")
+            self.assertIn("it already held an older core guard entry", result.stdout)
+            self.assertEqual(self.check_bindings().stdout, "")
+
+        with self.subTest("already present"):
+            self.setUp()
+            text = self.binding(".codex/hooks.json").replace('{\n  "hooks"', '{\n  "own": 1,\n  "hooks"', 1)
+            result = self.keep_binding(".codex/hooks.json", text)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((self.consumer / ".codex/hooks.json").read_text(), text, "not rewritten")
+            self.assertNotIn("core guard entry", result.stdout)
+
+    def test_kept_binding_files_that_cannot_take_the_entry_are_restored_and_reported(self):
+        """Issue #127, report: when a merge cannot make check-bindings pass, the file keeps its bytes
+        and the report names exactly the entries to add."""
+        core = json.dumps(json.loads(self.binding(".claude/settings.json"))["hooks"]["PreToolUse"])
+        for text in ('{"disableAllHooks": true}\n', '{"hooks": []}\n', "{not json\n", "[]\n"):
+            with self.subTest(text=text):
+                self.setUp()
+                result = self.keep_binding(".claude/settings.json", text)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((self.consumer / ".claude/settings.json").read_text(), text)
+                self.assertIn("`.claude/settings.json` does NOT call the core guard and the sync could not add it "
+                              "(check-bindings: .claude/settings.json ", result.stdout)
+                self.assertIn(f"Add to its `hooks.PreToolUse` list these groups: `{core}`", result.stdout)
+        with self.subTest("antigravity key taken"):
+            self.setUp()
+            text = '{"harness-guard": {"enabled": false}}\n'
+            result = self.keep_binding(".agents/hooks.json", text)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((self.consumer / ".agents/hooks.json").read_text(), text)
+            entries = json.dumps(json.loads(self.binding(".agents/hooks.json")))
+            self.assertIn(f"Add to its top-level object these keys: `{entries}`", result.stdout)
 
     def test_installs_verifies_and_retires_only_core_skill_links(self):
         agents = self.consumer / ".agents/skills"
@@ -371,6 +539,21 @@ class SyncTest(unittest.TestCase):
         records = subprocess.run(["awk", "-f", str(self.consumer / ".harness/conf.awk"),
                                   str(self.consumer / "harness.toml")], capture_output=True, text=True, check=True)
         self.assertIn("conf\tsecret_paths\t" + " ".join(r.strip('"') for r in rules), records.stdout)
+
+    def test_secret_paths_goes_above_the_comment_that_introduces_the_first_table(self):
+        """Issue #128: the migrated key never separates a table from its introducing comment."""
+        self.legacy_consumer({"files": ["secrets.yaml"]}, toml=(
+            'profile = "plugin"\n\n# Kept apart from [checks] by a blank line.\n\n'
+            "# Checks that ./dev check runs,\n# one command per name.\n"
+            '[checks]\nnone = "true"\n'))
+        result = self.sync()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.consumer / "harness.toml").read_text(), (
+            'profile = "plugin"\n\n# Kept apart from [checks] by a blank line.\n\n'
+            "# Paths no agent opens; moved from .agents/hooks/agent-guard.json by the core sync.\n"
+            'secret_paths = ["secrets.yaml"]\n\n'
+            "# Checks that ./dev check runs,\n# one command per name.\n"
+            '[checks]\nnone = "true"\n'))
 
     def test_legacy_guard_migration_refusals_write_nothing(self):
         cases = (
