@@ -13,7 +13,7 @@ The workshop ships the shared dispatcher, checks, release gate, guard, Git hooks
 | `harness/check-pins` | Check workflow and composite-action references. |
 | `harness/check-dependabot` | Check the Actions cooldown and directory coverage for local actions. |
 | `harness/check-bindings` | Verify each client's guard command, matcher and failure handling. |
-| `harness/git-prune-merged.sh` | Remove local branches and clean worktrees after verifying the merged PR's exact tip. |
+| `harness/git-prune-merged.sh` | Remove local branches and clean worktrees after verifying their commits against a merged PR. |
 | `harness/git-prune-abandoned.sh` | Report misplaced worktrees and preview local branch cleanup for PA's decision on each exact tip. |
 | `harness/commands` | Index commands, check their metadata and list pending actions for PA. |
 | `harness/skills/` | Shared commands. Each skill carries its instructions and client invocation policy. |
@@ -90,7 +90,11 @@ Both `check` and `ci` check action pins, Dependabot coverage, guard bindings and
 
 ### Merged worktree cleanup
 
-`/dev-delete-merged-branches` and the cleanup in `/dev-update-local-repo` use the same script. After verifying the merged PR and exact tip, the script checks every local file reported by Git. It recognizes regular ignored `.DS_Store` files by their Finder header. To recognize an ignored `.venv`, it checks the environment configuration, interpreter links, standard directory layout and installed wheel inventories. Unexpected files or directories produce a KEEP result for the entire worktree. The verifier uses the system Python when artifacts are present and reads metadata without running the worktree's Python. A dry run lists eligible artifacts and leaves the worktree in place. Actual cleanup uses Git's ordinary worktree removal.
+`/dev-delete-merged-branches` and the cleanup in `/dev-update-local-repo` use the same script. An exact match to the merged PR head proves that the local branch was included. If GitHub rebased the PR before squash-merging it, the script compares each local commit with the corresponding commit in the merged PR. It verifies the ordered history and compares affected paths, file modes and old and new contents. When the base changed a file touched by the local commit, it applies each patch to the other commit's parent in a temporary index and requires both resulting trees to match exactly. It reports equivalent commit changes when the proof succeeds. If the branch name yields no match, it checks merged PRs from other head branches and identifies a cross-branch match in its output. An open PR for the local branch blocks this fallback. Extra local commits, merge commits in rewritten histories, or patches that cannot be applied cleanly in both directions produce a KEEP result.
+
+`/dev-update-local-repo` prunes stale `origin` tracking refs during its fetch. `/dev-delete-abandoned-branches` refreshes and prunes those refs before checking upstreams and reporting local-only commits. `/dev-status` uses the same refresh when listing abandoned branches online. If GitHub deleted the remote branch, its stale tracking ref no longer blocks the preview. If the refresh fails, the abandoned check stops until it can verify the remote. Cleanup of a merged branch uses the GitHub PR directly and does not rely on tracking refs.
+
+After verifying the merged PR and local branch, the script checks every local file reported by Git. It recognizes regular ignored `.DS_Store` files by their Finder header. To recognize an ignored `.venv`, it checks the environment configuration, interpreter links, standard directory layout and installed wheel inventories. Unexpected files or directories produce a KEEP result for the entire worktree. The verifier uses the system Python when artifacts are present and reads metadata without running the worktree's Python. A dry run lists eligible artifacts and leaves the worktree in place. Actual cleanup uses Git's ordinary worktree removal.
 
 Workshop `./dev check` and `./dev ci` use the tools pinned by mise and create no worktree-local virtual environment. For plugin checks that use uv, set `UV_PROJECT_ENVIRONMENT` to a dedicated absolute scratch path for the invocation. Finder can recreate `.DS_Store` when a worktree is browsed. The terminal avoids that source of local files.
 
@@ -545,7 +549,7 @@ In the consumer, on a new branch `harness-sync/<rev>` and in one commit:
 | `harness/check-pins` | Check workflow and composite-action references. |
 | `harness/check-dependabot` | Check the Actions cooldown and directory coverage for local actions. |
 | `harness/check-bindings` | Verify that each client's hook invokes the guard. |
-| `harness/git-prune-merged.sh` | Remove local branches and clean worktrees after verifying the merged PR's exact tip. |
+| `harness/git-prune-merged.sh` | Remove local branches and clean worktrees after verifying their commits against a merged PR. |
 | `harness/git-prune-abandoned.sh` | Report misplaced worktrees and preview local branch cleanup for PA's decision on each exact tip. |
 | `harness/commands` | Index commands, check their metadata and list pending actions for PA. |
 | `harness/skills/` | Shared commands. Each skill carries its instructions and client invocation policy. |

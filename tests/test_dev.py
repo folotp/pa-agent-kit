@@ -559,9 +559,12 @@ class UpdateLocalRepoTest(unittest.TestCase):
 
     def test_fast_forward_setup_and_idempotence(self):
         self.upstream_commit()
+        stale = "refs/remotes/origin/deleted-on-github"
+        self.git(self.clone, "update-ref", stale, "main")
         result = self.update()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("update-local-repo: main fast-forwarded", result.stdout)
+        self.assertNotIn(stale, self.git(self.clone, "for-each-ref", "refs/remotes/").stdout)
         self.assertIn("update-local-repo: ./dev setup passed", result.stdout)
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD").stdout, self.git(self.other, "rev-parse", "HEAD").stdout)
         lines = result.stdout.splitlines()

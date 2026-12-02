@@ -119,7 +119,7 @@ update_local_repo() {
   working_changes=$(git status --porcelain) || die "cannot read main worktree status" "/dev-update-local-repo"
   [ -z "$working_changes" ] ||
     die "the main checkout $main_wt has uncommitted or untracked files" "commit them on a branch or remove them, then /dev-update-local-repo" "decide what to keep of the changes in $main_wt"
-  git fetch --quiet origin || die "git fetch origin failed (line above)" "check the network and the remote, then /dev-update-local-repo"
+  git fetch --quiet --prune --no-prune-tags origin || die "git fetch --prune origin failed (line above)" "check the network and the remote, then /dev-update-local-repo"
   count="$(git rev-list --count origin/main..main)"
   [ "$count" = 0 ] ||
     die "local main has $count commit(s) that origin/main lacks: they would be lost or merged" "git log origin/main..main, then move them to a branch" "decide what happens to those commits"

@@ -11,16 +11,16 @@
 # Usage (from the main checkout, never from inside the worktree being removed):
 #   .harness/gh-token.sh <bot> -- .harness/git-prune-merged.sh [--dry-run] BRANCH...
 #   .harness/gh-token.sh <bot> -- .harness/git-prune-merged.sh [--dry-run] --all
-# (in the workshop the paths are harness/…). --all considers every local branch: one without a
-# merged pull request is skipped quietly (it is still being worked on), every other refusal is
-# reported as for a named branch.
+# (in the workshop the paths are harness/…). --all considers every local branch: a branch
+# with no matching merged PR is skipped quietly, while a refusal for a verified merge is reported
+# as for a named branch.
 #
 # For each branch, every check must pass, or the branch is left alone:
 #   1. the name is not protected: main, master, and the `protected_branches` array of the
 #      repository's harness.toml (read through conf.awk; standing branches a repository keeps);
 #   2. the local branch exists;
-#   3. a pull request from the branch is merged on GitHub, and its last commit is exactly the
-#      local branch tip, so nothing was committed after it;
+#   3. a pull request is merged on GitHub, and its head is the local tip or its history proves
+#      that every local branch commit was included, even under another head branch name;
 #   4. if a worktree has the branch checked out: it is not the current directory, and
 #      Git reports no local changes except verified ignored Finder data or generated Python
 #      environments. Git itself removes the verified worktree, including these artifacts.
@@ -101,6 +101,82 @@ origin_url=$(git remote get-url origin 2>/dev/null) || stop "no origin remote"
 repo_slug=$(printf '%s\n' "$origin_url" | sed -E -n 's#^.*github\.com[:/]([^/]+/[^/]+)$#\1#p' | sed 's/\.git$//')
 [ -n "$repo_slug" ] || stop "origin is not a GitHub remote: $origin_url"
 
+# Prove a rewritten local history against an ordered prefix of the merged PR, comparing
+# every commit so that a local-only change followed by a revert cannot pass.
+rebased_pr_matches() (
+  export GIT_NO_REPLACE_OBJECTS=1
+  local number=$1 head=$2 local_tip=$3 commits first pr_parent pr_commit
+  local local_parent local_commits local_commit local_change pr_change
+  [[ "$number" =~ ^[0-9]+$ && "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
+  commits=$(gh api --paginate "repos/$repo_slug/pulls/$number/commits?per_page=100" \
+    --jq '.[].sha') || return 1
+  first=${commits%%$'\n'*}
+  [[ "$first" =~ ^[0-9a-f]{40}$ ]] || return 1
+  # GitHub's hidden PR ref survives branch deletion. Fetch objects without updating refs,
+  # tags or FETCH_HEAD, then require the exact head reported for the merged PR.
+  if ! git cat-file -e "$head^{commit}" 2>/dev/null; then
+    git fetch --quiet --no-tags --no-prune --no-prune-tags --no-recurse-submodules --no-auto-maintenance \
+      --no-write-fetch-head --refmap= origin "refs/pull/$number/head" || return 1
+  fi
+  pr_parent=$(git rev-parse --verify "$first^") || return 1
+  local_parent=$(git merge-base "$local_tip" "$pr_parent") || return 1
+  local_commits=$(git rev-list --reverse "$local_parent..$local_tip") || return 1
+  [ -n "$local_commits" ] || return 1
+
+  while IFS= read -r pr_commit; do
+    [[ "$pr_commit" =~ ^[0-9a-f]{40}$ ]] || return 1
+    # Check the complete PR chain, even after reaching the local tip. Missing pages,
+    # merges or a head changed between requests cannot establish equivalence.
+    [ "$(git rev-list --parents -n 1 "$pr_commit")" = "$pr_commit $pr_parent" ] || return 1
+    if IFS= read -r local_commit <&3; then
+      [ "$(git rev-list --parents -n 1 "$local_commit")" = "$local_commit $local_parent" ] || return 1
+      if [ "$local_commit" != "$pr_commit" ]; then
+        local_change=$(commit_change "$local_parent" "$local_commit") || return 1
+        pr_change=$(commit_change "$pr_parent" "$pr_commit") || return 1
+        [ -n "$local_change" ] && [ -n "$pr_change" ] || return 1
+        if [ "$local_change" != "$pr_change" ]; then
+          # A rebase may keep the same change on top of edits elsewhere in a file.
+          # Matching paths alone is insufficient and a patch may apply at another
+          # occurrence of the same context. Require both exact resulting trees.
+          [ "$(cut -f 2- <<<"$local_change")" = "$(cut -f 2- <<<"$pr_change")" ] || return 1
+          changes_replay "$local_parent" "$local_commit" "$pr_parent" "$pr_commit" || return 1
+        fi
+      fi
+      local_parent=$local_commit
+    fi
+    pr_parent=$pr_commit
+  done <<<"$commits" 3<<<"$local_commits"
+  [ "$local_parent" = "$local_tip" ] && [ "$pr_parent" = "$head" ]
+)
+
+commit_change() {
+  git diff-tree --no-commit-id --raw --no-abbrev --no-renames --no-relative \
+    --ignore-submodules=none -r "$1" "$2"
+}
+
+# Apply each patch to the other commit's parent in a disposable index. Git apply
+# preserves whitespace and refuses conflicts; the worktrees and real index stay untouched.
+changes_replay() (
+  local index_dir
+  index_dir=$(mktemp -d "${TMPDIR:-/tmp}/git-prune-merged.XXXXXX") || return 1
+  trap 'rm -f "$index_dir/index" "$index_dir/index.lock"; rmdir "$index_dir"' EXIT
+  export GIT_INDEX_FILE="$index_dir/index"
+  cd "$top" || return 1
+  patch_replays "$1" "$2" "$3" "$4" && patch_replays "$3" "$4" "$1" "$2"
+)
+
+patch_replays() {
+  local expected actual
+  expected=$(git rev-parse --verify "$4^{tree}") || return 1
+  git -c core.splitIndex=false read-tree --reset "$3" || return 1
+  git diff --no-ext-diff --no-textconv --no-renames --no-relative --ignore-submodules=none \
+    --binary --full-index --unified=3 --no-color --submodule=short \
+    --src-prefix=a/ --dst-prefix=b/ "$1" "$2" |
+    git -c core.splitIndex=false apply --cached --no-ignore-whitespace --whitespace=nowarn - || return 1
+  actual=$(git -c core.splitIndex=false write-tree) || return 1
+  [ "$actual" = "$expected" ]
+}
+
 if [ "$all" = 1 ]; then
   names=$(git for-each-ref --format='%(refname:short)' refs/heads/) || stop "cannot enumerate branches"
   while IFS= read -r b; do
@@ -109,6 +185,35 @@ if [ "$all" = 1 ]; then
     branches+=("$b")
   done <<<"$names"
 fi
+
+# Reuse the repository-wide list for all branches in this run. The REST endpoint
+# includes closed, unmerged PRs, so require a merge timestamp before trusting a head.
+all_heads=""
+all_heads_loaded=0
+load_merged_heads() {
+  if [ "$all_heads_loaded" = 0 ]; then
+    all_heads=$(gh api --paginate "repos/$repo_slug/pulls?state=closed&sort=updated&per_page=100" \
+      --jq '.[] | select(.merged_at != null) | "\(.number) \(.head.sha) \(.head.ref)"' 2>&1) || return 1
+    all_heads_loaded=1
+  fi
+}
+
+match_pr() {
+  local candidates=$1 candidate_tip=$2 label=${3:-} number oid
+  while read -r number oid; do
+    if [ "$oid" = "$candidate_tip" ]; then
+      printf 'PR #%s merged at %s%s\n' "$number" "${candidate_tip:0:7}" "$label"
+      return 0
+    fi
+  done <<<"$candidates"
+  while read -r number oid; do
+    if rebased_pr_matches "$number" "$oid" "$candidate_tip" 2>/dev/null; then
+      printf 'PR #%s merged%s; equivalent commit changes through local tip %s\n' "$number" "$label" "${candidate_tip:0:7}"
+      return 0
+    fi
+  done <<<"$candidates"
+  return 1
+}
 
 here=$(pwd -P)
 status=0
@@ -130,19 +235,29 @@ for b in ${branches[@]+"${branches[@]}"}; do
       --json number,headRefOid --jq '.[] | "\(.number) \(.headRefOid)"' 2>&1); then
     refuse "$b" "could not ask GitHub ($(printf '%s' "$heads" | tr '\n' ' '))"; status=1; kept+=("$b"); continue
   fi
-  pr=""
-  while read -r num oid; do
-    [ -n "${num:-}" ] || continue
-    if [ "$oid" = "$tip" ]; then pr="$num"; break; fi
-  done <<<"$heads"
-  if [ -z "$pr" ]; then
-    if [ -z "$heads" ]; then
-      if [ "$all" = 1 ]; then open=$((open + 1)); continue; fi
-      refuse "$b" "no merged pull request from this branch"
-    else
-      refuse "$b" "local tip ${tip:0:7} is not the last commit of any merged pull request from it (commits after the merge, or a different branch of the same name)"
+  if ! match=$(match_pr "$heads" "$tip"); then
+    # Preserve a local branch still in use by an open PR before looking under other names.
+    if ! active=$(gh pr list --repo "$repo_slug" --state open --head "$b" --limit 1 \
+        --json number --jq '.[0].number // empty' 2>&1); then
+      refuse "$b" "could not check for an open pull request"; status=1; kept+=("$b"); continue
     fi
-    status=1; kept+=("$b"); continue
+    if [ -n "$active" ]; then
+      if [ "$all" = 1 ]; then open=$((open + 1)); continue; fi
+      refuse "$b" "open pull request #$active"; status=1; kept+=("$b"); continue
+    fi
+    if ! load_merged_heads; then
+      refuse "$b" "could not list merged pull requests from other branches"; status=1; kept+=("$b"); continue
+    fi
+    other_heads=$(awk -v branch="$b" '$3 != branch { print $1, $2 }' <<<"$all_heads")
+    if ! match=$(match_pr "$other_heads" "$tip" " from another branch"); then
+      if [ -z "$heads" ]; then
+        if [ "$all" = 1 ]; then open=$((open + 1)); continue; fi
+        refuse "$b" "no merged pull request matches this branch"
+      else
+        refuse "$b" "local tip ${tip:0:7} is not the last commit of any merged PR from it, and its full commit history could not be matched"
+      fi
+      status=1; kept+=("$b"); continue
+    fi
   fi
 
   wt=$(git worktree list --porcelain \
@@ -179,7 +294,7 @@ for b in ${branches[@]+"${branches[@]}"}; do
     refuse "$b" "tip changed during verification"; status=1; kept+=("$b"); continue
   fi
   if [ "$dry_run" = 1 ]; then
-    say "would prune $b (PR #$pr merged at ${tip:0:7})${wt:+, removing worktree $wt}${artifacts:+ with $artifacts}"
+    say "would prune $b ($match)${wt:+, removing worktree $wt}${artifacts:+ with $artifacts}"
     pruned+=("$b")
     continue
   fi
@@ -209,7 +324,7 @@ for b in ${branches[@]+"${branches[@]}"}; do
   git update-ref -d "refs/heads/$b" "$tip" || {
     refuse "$b" "could not delete verified tip"; status=1; kept+=("$b"); continue
   }
-  say "pruned $b (PR #$pr merged at ${tip:0:7})${wt:+, worktree $wt removed}${artifacts:+ with $artifacts}"
+  say "pruned $b ($match)${wt:+, worktree $wt removed}${artifacts:+ with $artifacts}"
   pruned+=("$b")
 done
 
