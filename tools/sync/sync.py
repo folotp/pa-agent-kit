@@ -11,10 +11,15 @@ What it writes in the target, on a new branch `harness-sync/<rev>`, in one commi
      Every file is read from the resolved commit, not the revision name. `.harness/VERSION` records
      the revision and commit; `.harness/CHECKSUMS` lists mode, sha256 and path per file, which
      `./dev check` verifies. The checksum detects drift, not tampering: an agent could change both.
-  2. Root files, written only where the target has none: the `dev` shim, the agent bindings of
-     `harness/bindings/` and the `CLAUDE.md` stub. The consumer's own files are never overwritten,
-     but one that differs leaves part of the core unwired, so sync refuses (exit 1, nothing
-     written) unless `--keep-root <file>` or harness.toml keep_root names it; a kept file is reported with what stays unwired.
+  2. Root files: the `dev` shim, the agent bindings of `harness/bindings/` and the `CLAUDE.md`
+     stub. Written where the target has none, and replaced where the target's file is still byte
+     for byte the previous core's template (committed under `.harness/`, issue #126): nothing of
+     the consumer's is lost. Any other differing file leaves part of the core unwired, so sync
+     refuses (exit 1, nothing written) unless `--keep-root <file>` or harness.toml keep_root names
+     it; a kept file is reported with what stays unwired. A kept binding file that the synced
+     `check-bindings` finds without the core guard entry gets that entry appended, the file's own
+     entries untouched (issue #127); when that cannot make the check pass, the file keeps its bytes
+     and the report gives the exact entry to add.
   2b. Starting points (STARTERS), written only where the target has none and never compared after:
      `AGENTS.md` from `templates/AGENTS.md` (a heading and an empty marked block, filled in step 3)
      and `.github/dependabot.yml` from `templates/dependabot.yml`. An existing one is kept and
@@ -30,7 +35,8 @@ What it writes in the target, on a new branch `harness-sync/<rev>`, in one commi
   6. Migrate the legacy path keys of `.agents/hooks/agent-guard.json` (`protected.files`, `dirs`,
      `names_anywhere`, `dirs_anywhere`, `names_allowed`, read by repository guards before
      harness-v1.4) into the top-level `secret_paths` array of `harness.toml`, rule for rule, in the
-     same commit as the core (review C4): the core guard reads only `secret_paths` and denies every
+     same commit as the core (review C4), inserted above the first table and the comment lines
+     that introduce it (issue #128): the core guard reads only `secret_paths` and denies every
      call while a legacy key remains, so the move cannot be left for later. Refused, before anything
      is written, when `harness.toml` already declares `secret_paths` or the core parser rejects a rule.
 Otherwise `harness.toml` and `mise.toml` belong to the consumer and are never touched.
@@ -41,7 +47,8 @@ script never reads or prints a token. Without `--pr` nothing leaves the machine.
 
 Refuses: a target that is not the top of a git work tree, is this repository, or has uncommitted
 changes; an existing branch of the same name; a core file whose name contains whitespace.
-Stdlib and git only.
+Stdlib and git only, plus jq when a kept binding file is checked: the synced `check-bindings`
+needs it, as the guard does; without it the report says the kept bindings could not be checked.
 """
 
 import argparse
@@ -229,6 +236,19 @@ def conf_records(config):
     return [tuple(line.split("\t", 2)) for line in result.stdout.splitlines()]
 
 
+def split_before_first_table(toml):
+    """Split harness.toml where a new top-level key goes: before the first table (a top-level key
+    must precede it) and before the comment lines directly above that table, which introduce it
+    (issue #128). A comment separated from the table by a blank line is not moved."""
+    lines = toml.splitlines(keepends=True)
+    table = next((i for i, line in enumerate(lines) if line.startswith("[")), None)
+    if table is None:
+        return toml, ""
+    while table > 0 and re.match(r"[ \t]*#", lines[table - 1]):
+        table -= 1
+    return "".join(lines[:table]), "".join(lines[table:])
+
+
 def legacy_migration(target):
     """Plan the move of legacy guard path keys into harness.toml secret_paths (review C4).
 
@@ -272,9 +292,7 @@ def legacy_migration(target):
         raise SyncError(f"harness.toml already declares secret_paths and {GUARD_CONFIG} still holds "
                         f"protected.{', protected.'.join(legacy)}: merge those rules into secret_paths "
                         "by hand and delete the keys, then sync again")
-    # A top-level key must precede the first table.
-    table = re.search(r"(?m)^\[", old_toml)
-    head, tail = (old_toml[:table.start()], old_toml[table.start():]) if table else (old_toml, "")
+    head, tail = split_before_first_table(old_toml)
     if head and not head.endswith("\n"):
         head += "\n"
     line = "secret_paths = [" + ", ".join(f'"{rule}"' for rule in rules) + "]\n"
@@ -293,29 +311,161 @@ def legacy_migration(target):
     parsed = [value for kind, key, value in records if (kind, key) == ("conf", "secret_paths")]
     if parsed != [" ".join(rules)]:
         raise SyncError(f"the core parser did not read back the migrated secret_paths of {GUARD_CONFIG}")
-    indent = re.search(r'(?m)^( +)"', old_json)
-    new_json = json.dumps(conf, indent=len(indent.group(1)) if indent else 2, ensure_ascii=False) + "\n"
-    return new_toml, new_json, rules
+    return new_toml, json_like(conf, old_json), rules
+
+
+def json_like(data, old_text):
+    """Serialize `data` with the indentation of `old_text` (2 when none is found), keys in order."""
+    indent = re.search(r'(?m)^( +)"', old_text)
+    return json.dumps(data, indent=len(indent.group(1)) if indent else 2, ensure_ascii=False) + "\n"
+
+
+def binding_findings(target, bindings):
+    """Run the synced `.harness/check-bindings`, the one judge of whether a binding file calls the
+    core guard. Returns ({binding file: its finding}, [lines naming no binding file]); its other
+    finding, legacy guard keys, is left to `./dev check`."""
+    result = subprocess.run([str(target / ".harness" / "check-bindings")], cwd=target,
+                            capture_output=True, text=True)
+    findings, other = {}, []
+    # Findings are on stdout. stderr carries jq's own message for a file whose shape it cannot
+    # walk, which still yields a finding; it counts only when no finding explains the exit.
+    for line in result.stdout.splitlines():
+        name = line.split(" ", 1)[0]
+        if name in bindings:
+            findings.setdefault(name, line)
+        elif name != GUARD_CONFIG and line.strip():
+            other.append(line)
+    if result.returncode and not findings and not other:
+        other.append(result.stderr.strip() or f"check-bindings exited {result.returncode}")
+    return findings, other
+
+
+ANTIGRAVITY_BINDING = ".agents/hooks.json"
+
+
+def core_entries(dest, template):
+    """The entries of a core binding template that a repository's file must hold: for
+    Antigravity the template's top-level keys (a dict), otherwise its `hooks.PreToolUse` groups."""
+    core = json.loads(template)
+    return core if dest == ANTIGRAVITY_BINDING else core["hooks"]["PreToolUse"]
+
+
+def merged_binding(dest, current, template):
+    """Return `current` (bytes) with the core entries of `template` added, or None when its shape
+    does not allow a merge. Append-only (issue #127): a Claude Code or Codex file gets the core
+    group appended to `hooks.PreToolUse`, an Antigravity file gets the core's top-level key; none
+    of the repository's own keys, groups or hooks is changed or removed, and an existing key of the
+    core's name is left for the report."""
+    try:
+        conf = json.loads(current.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(conf, dict):
+        return None
+    entries = core_entries(dest, template)
+    if dest == ANTIGRAVITY_BINDING:
+        if any(key in conf for key in entries):
+            return None
+        conf.update(entries)
+    else:
+        hooks = conf.setdefault("hooks", {})
+        groups = hooks.setdefault("PreToolUse", []) if isinstance(hooks, dict) else None
+        if not isinstance(groups, list):
+            return None
+        groups.extend(entries)
+    return json_like(conf, current.decode("utf-8")).encode()
+
+
+def guard_commands(data):
+    """Every hook `command` string in a binding file's JSON (bytes); empty when it does not parse."""
+    try:
+        stack, commands = [json.loads(data.decode("utf-8"))], set()
+    except (UnicodeDecodeError, ValueError):
+        return set()
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            if isinstance(node.get("command"), str):
+                commands.add(node["command"])
+            stack.extend(node.values())
+        elif isinstance(node, list):
+            stack.extend(node)
+    return commands
+
+
+def merge_core_bindings(target, files, dests):
+    """Give each kept binding file in `dests` the core guard entry it lacks (issue #127).
+
+    check-bindings decides which files lack it; only those are rewritten, so a file that already
+    calls the guard keeps its bytes. A merged file is checked again, and restored when it still
+    fails (hooks disabled, a shape the merge cannot extend): then the report names the exact
+    entries to add by hand. Returns the report lines."""
+    findings, other = binding_findings(target, dests)
+    if other:
+        return [f"- The kept bindings ({', '.join(f'`{d}`' for d in dests)}) could not be checked "
+                f"(`.harness/check-bindings`: {'; '.join(other)}): run `./dev check` and merge what it names"]
+    originals = {}
+    for dest in sorted(findings):
+        path = target / dest
+        original = path.read_bytes()
+        merged = merged_binding(dest, original, files[f"bindings/{dest}"][1])
+        if merged is not None:
+            path.write_bytes(merged)
+            originals[dest] = original
+    remaining = binding_findings(target, dests)[0] if originals else findings
+    report = []
+    for dest in sorted(findings):
+        if dest not in remaining:
+            template = files[f"bindings/{dest}"][1]
+            older = guard_commands(template) & guard_commands(originals[dest])
+            report.append(f"- `{dest}`: the core guard entry of `.harness/bindings/{dest}` was added to it; "
+                          "the repository's own entries are unchanged"
+                          + ("; it already held an older core guard entry (same command, other matcher or "
+                             "settings), which now runs the guard a second time: remove it by hand" if older else ""))
+            continue
+        if dest in originals:
+            (target / dest).write_bytes(originals[dest])
+        entries = json.dumps(core_entries(dest, files[f"bindings/{dest}"][1]), ensure_ascii=False)
+        where = "top-level object these keys" if dest == ANTIGRAVITY_BINDING else "`hooks.PreToolUse` list these groups"
+        report.append(f"- `{dest}` does NOT call the core guard and the sync could not add it "
+                      f"(check-bindings: {remaining[dest]}). Add to its {where}: `{entries}`")
+    return report
+
+
+def previous_template(target, source):
+    """Return (mode, bytes) of `.harness/<source>` as committed at the target's HEAD, the core it
+    was last synced to, or None when that core did not have it (or there was none)."""
+    path = f".harness/{source}"
+    entry = git(target, "ls-tree", "HEAD", "--", path).stdout
+    if not entry:
+        return None
+    mode, kind, oid = entry.split("\t", 1)[0].split()
+    if kind != "blob":
+        raise SyncError(f"{path}: expected a tracked core template")
+    return int(mode, 8) & 0o777, git(target, "cat-file", "blob", oid, text=False).stdout
+
+
+def equals_previous_template(target, dest, source):
+    """Whether the root file `dest` is still byte for byte the previous core's template (issue
+    #126): then it holds nothing of the repository's, and the sync may replace it."""
+    previous = previous_template(target, source)
+    return previous is not None and (target / dest).read_bytes() == previous[1]
 
 
 def template_change(target, source, template):
     """Compare the template committed with the consumer's previous core, including its mode."""
-    path = f".harness/{source}"
-    entry = git(target, "ls-tree", "HEAD", "--", path).stdout
-    if not entry:
+    previous = previous_template(target, source)
+    if previous is None:
         return "no previous core template"
-    mode, kind, oid = entry.split("\t", 1)[0].split()
-    if kind != "blob":
-        raise SyncError(f"{path}: expected a tracked core template")
-    previous = git(target, "cat-file", "blob", oid, text=False).stdout
-    unchanged = int(mode, 8) & 0o777 == template[0] and previous == template[1]
-    return "core template unchanged" if unchanged else "core template changed"
+    return "core template unchanged" if previous == template else "core template changed"
 
 
-def install(target, rev, commit, files, kept=(), changes=None, seed_mise=False, migration=None):
+def install(target, rev, commit, files, kept=(), changes=None, seed_mise=False, migration=None, updated=()):
     """Write the target tree. Returns the report lines. `kept` are differing root files that
-    the caller or repository named; main() refused any other differing root file before.
-    `migration` is the plan of legacy_migration(), validated before anything was written."""
+    the caller or repository named; `updated` are differing root files that still equal the
+    previous core's template, replaced by the new one; main() refused any other differing root
+    file before. `migration` is the plan of legacy_migration(), validated before anything was
+    written."""
     if changes is None:
         changes = {dest: template_change(target, source, files[source])
                    for dest, source in root_files(files).items() if dest in kept}
@@ -341,6 +491,9 @@ def install(target, rev, commit, files, kept=(), changes=None, seed_mise=False, 
         if not path.exists():
             write(path, data, mode)
             report.append(f"- `{dest}` installed (was absent)")
+        elif dest in updated:
+            write(path, data, mode)
+            report.append(f"- `{dest}` updated to the core template (it was the previous core's template, unchanged)")
         elif path.read_bytes() != data:
             if dest not in kept:
                 raise SyncError(f"{dest} differs from the core template and was not named with --keep-root")
@@ -399,6 +552,12 @@ def install(target, rev, commit, files, kept=(), changes=None, seed_mise=False, 
                       f"({len(rules)} rules: {', '.join(f'`{rule}`' for rule in rules)}). Compare them with "
                       "the removed keys before merging; the core guard reads only `secret_paths`.")
 
+    # After the migration, so that check-bindings judges the bindings only.
+    kept_bindings = sorted(dest for dest, source in root_files(files).items()
+                           if source.startswith("bindings/") and dest in kept and (target / dest).is_file())
+    if kept_bindings and "check-bindings" in files:
+        report.extend(merge_core_bindings(target, files, kept_bindings))
+
     if "templates/ci.yml" in files and not runs_dev_ci(target):
         report.append(
             "- No workflow under `.github/workflows/` runs `./dev ci`: copy `.harness/templates/ci.yml` to "
@@ -446,9 +605,16 @@ def main(argv):
     unknown = sorted(kept - set(roots))
     if unknown:
         raise SyncError(f"harness.toml keep_root or --keep-root names no root file of the core: {', '.join(unknown)} (root files: {', '.join(sorted(roots))})")
-    # A differing root file leaves part of the core unwired (finding K22): refused unless named.
+    differing = differing_roots(target, files)
+    # Still the previous core's template: nothing of the repository's is lost by replacing it
+    # (issue #126). A file named to keep stays kept: that choice is explicit.
+    unchanged = {dest for dest in differing if equals_previous_template(target, dest, roots[dest])}
+    updated = sorted(unchanged - kept)
+    # Any other differing root file leaves part of the core unwired (finding K22): refused unless named.
     changes = {dest: template_change(target, roots[dest], files[roots[dest]])
-               for dest in differing_roots(target, files)}
+               + ("; the file is the previous core template, so the sync would update it if not kept"
+                  if dest in unchanged else "")
+               for dest in differing if dest not in updated}
     refused = [dest for dest in changes if dest not in kept]
     if refused:
         lines = "\n".join(
@@ -467,7 +633,7 @@ def main(argv):
     git(target, "switch", "-c", branch)
     try:
         report = install(target, args.rev, commit, files, kept=kept, changes=changes, seed_mise=seed_mise,
-                         migration=migration)
+                         migration=migration, updated=updated)
         git(target, "add", "-A")
         if not git(target, "status", "--porcelain").stdout.strip():
             raise SyncError("nothing changed: the target already has this core")

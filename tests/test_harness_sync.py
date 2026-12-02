@@ -6,6 +6,7 @@ repository is the consumer's origin; a stub `gh` records the PR it is asked to o
 touches this repository or the network.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -147,10 +148,31 @@ class HarnessSyncTest(unittest.TestCase):
 
         result = self.run_sync("--keep-root", "CLAUDE.md", "--keep-root", ".claude/settings.json")
         self.assertEqual(result.returncode, 0, result.stderr)
-        for name, content in custom.items():
-            self.assertEqual(self.origin_file("harness-sync/harness-v0.10", name), content)
-            self.assertIn(f"`{name}` DIFFERS", (self.tmp / "gh.log").read_text())
+        branch = "harness-sync/harness-v0.10"
+        self.assertEqual(self.origin_file(branch, "CLAUDE.md"), custom["CLAUDE.md"])
+        # A kept binding keeps its own entries and gains the core guard entry it lacked (#127).
+        self.assertEqual(json.loads(self.origin_file(branch, ".claude/settings.json")),
+                         json.loads((ROOT / "harness/bindings/.claude/settings.json").read_text()))
+        pr_body = (self.tmp / "gh.log").read_text()
+        for name in custom:
+            self.assertIn(f"`{name}` DIFFERS", pr_body)
+        self.assertIn("`.claude/settings.json`: the core guard entry", pr_body)
         self.assert_no_leftovers()
+
+    def test_root_file_equal_to_the_previous_template_is_updated_in_the_pr(self):
+        """#126 through the launcher: the previous template is read from origin/main's .harness."""
+        templates = self.consumer / ".harness/templates"
+        templates.mkdir()
+        (templates / "CLAUDE.md").write_text("@AGENTS.md\nAn older stub.\n")
+        (self.consumer / "CLAUDE.md").write_text("@AGENTS.md\nAn older stub.\n")
+        self.git(self.consumer, "add", "-A")
+        self.git(self.consumer, "commit", "-qm", "older core stub")
+        self.git(self.consumer, "push", "-q", "origin", "main")
+        result = self.run_sync("harness-v0.2")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.origin_file("harness-sync/harness-v0.2", "CLAUDE.md"),
+                         (ROOT / "harness/templates/CLAUDE.md").read_text())
+        self.assertIn("`CLAUDE.md` updated to the core template", (self.tmp / "gh.log").read_text())
 
     def test_already_at_the_tag_changes_nothing(self):
         result = self.run_sync("harness-v0.1")

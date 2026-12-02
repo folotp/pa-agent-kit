@@ -3,9 +3,11 @@
 #
 # Usage: check-bindings   (from the repository root; `./dev check` and `./dev ci` run it)
 #
-# Why: `./dev sync` writes a binding file only where the repository has none. A repository with its
-# own `.claude/settings.json` (both live repositories) keeps it, and Claude Code would then run with
-# no core guard, silently. This check makes that loud until the entry is merged.
+# Why: a repository may keep its own binding file (both live repositories keep `.claude/settings.json`).
+# `./dev sync` runs this check on each kept file and appends the core entry where it is missing,
+# but it cannot fix every file (hooks disabled, invalid JSON), and a later hand edit can drop the
+# entry; Claude Code would then run with no core guard, silently. This check makes that loud until
+# the entry is merged. It is also the one definition of "calls the core guard" that the sync uses.
 #
 # For each binding of the core (bindings/ next to this file: `.claude/settings.json`,
 # `.codex/hooks.json`, `.agents/hooks.json`), the repository's file of the same path must exist,

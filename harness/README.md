@@ -6,7 +6,7 @@
 
 Repository scripts can source `.harness/lib/ending.sh` to print the same three lines. Use `terminal_step "$repo_root" "./dev setup"` to format a terminal command for the primary checkout registered by Git, including from a linked worktree. Paths under the home directory use `$HOME`.
 
-A repository can name its kept root files in a top-level `harness.toml` array such as `keep_root = ["CLAUDE.md"]`. `/dev-harness-sync` reports whether the corresponding core templates changed.
+A repository can name its kept root files in a top-level `harness.toml` array such as `keep_root = ["CLAUDE.md"]`. `/dev-harness-sync` reports whether the corresponding core templates changed, and adds the core guard entry to a kept hook binding file that lacks it (or names the exact entry when it cannot). A root file that is still the previous core's template needs no entry: the sync updates it.
 
 ## Verbs (`./dev`)
 
