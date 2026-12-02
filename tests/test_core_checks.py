@@ -222,7 +222,8 @@ class BindingCheckTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(lines, [".claude/settings.json does not call the core guard: merge the PreToolUse entry of "
                                  ".harness/bindings/.claude/settings.json into it "
-                                 "(matcher 'Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob', command "
+                                 "(matcher '^(Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|"
+                                 "mcp__.*__ctx_(execute|batch|index))$', command "
                                  "'\"$CLAUDE_PROJECT_DIR/.harness/guard\" claude', onFailure \"block\")"])
         # Merged next to the repository's own hook: passes.
         template = json.loads((HARNESS / "bindings" / ".claude/settings.json").read_text())

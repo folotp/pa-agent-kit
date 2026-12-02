@@ -6,7 +6,8 @@ An optional .agents/hooks/agent-guard.json supplies repository hook forwarding a
 
 It turns the agent's payload into Claude Code's shape (a tool name and its input) and judges it:
   - protected paths (harness.toml, secret_paths), for the three agents: file tools, searches,
-    apply_patch (each file of the patch) and shell commands that name such a path;
+    apply_patch (each file of the patch), shell commands that name such a path, and, for the
+    agents that have context-mode, its ctx_execute, ctx_batch and ctx_index (context_mode_calls);
   - for Codex and Antigravity only, the repository's Claude Code hooks ("scripts"), run on the
     translated call. Claude Code binds those itself.
 Claude Code's `ask` has no counterpart here: Codex lets a call through when a hook answers `ask`,
@@ -213,6 +214,48 @@ def mcp_tool(conf, tool):
     return None
 
 
+CONTEXT_MODE_TOOL = re.compile(r"^mcp__.+__ctx_(execute|batch|index)$")
+
+
+def context_mode_calls(tool, args):
+    """The shell command and file reads that a context-mode tool call stands for (issue #135).
+
+    They run in the project folder, outside the Bash sandbox, and no other hook sees their arguments:
+      - ctx_execute runs `code`, in any language: it is judged as shell text, as `python3 -c '…'` is
+        through Bash, and `file` is read;
+      - ctx_batch runs `commands`: one per line, which starts a simple command in both guard views;
+      - ctx_index reads `path`: a directory is judged by its own path, not by what it holds. Its `content`
+        and `url` are out of scope.
+    The result is in Claude Code's shape ("Bash" and "Read"), for the path rules and the forwarded
+    repository hooks. An argument of the wrong type denies, as a shell call with no readable command
+    does: the guard cannot say what would run.
+    """
+    match = CONTEXT_MODE_TOOL.match(tool)
+    if not match:
+        return []
+    kind, found = match.group(1), []
+    if kind == "execute":
+        code = args.get("code")
+        if not isinstance(code, str) or not code.strip():
+            raise Deny("a context-mode call with no readable code: send `code` as a non-empty string")
+        found.append(("Bash", {"command": code}))
+    elif kind == "batch":
+        commands = args.get("commands")
+        if not isinstance(commands, list) or not all(isinstance(c, str) for c in commands):
+            raise Deny("a context-mode call with no readable commands: send `commands` as a list of strings")
+        if not "\n".join(commands).strip():
+            raise Deny("a context-mode call with no commands: send at least one non-empty command")
+        found.append(("Bash", {"command": "\n".join(commands)}))
+    key = "path" if kind == "index" else "file" if kind == "execute" else None
+    value = args.get(key) if key else None
+    if value is not None:
+        if not isinstance(value, str):
+            raise Deny(f"a context-mode call whose `{key}` is not a string: the guard cannot say what it reads")
+        if value:
+            found.append(("Read", {"file_path": value}))
+    return found
+
+
 def calls(payload, conf):
     """The call as a list of (tool name, tool input) in Claude Code's shape, and its cwd."""
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else ROOT
@@ -244,9 +287,9 @@ def calls(payload, conf):
         inner = args.get("Arguments")
         return [(f"mcp__{server_name(conf, server)}__{name}", inner if isinstance(inner, dict) else {})], cwd
     name = mcp_tool(conf, tool) if tool.startswith("mcp_") else None
-    if name:
-        return [(name, args)], cwd
-    return [(tool, args)], cwd
+    tool = name or tool
+    # The original call stays first: the forwarded repository hooks match on its name.
+    return [(tool, args), *context_mode_calls(tool, args)], cwd
 
 
 def strings(value):
