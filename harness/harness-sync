@@ -14,13 +14,13 @@
 #
 # What it does, in a consumer:
 #   1. Refuses, changing nothing, when this repository is already at <tag> (.harness/VERSION).
-#   2. Fetches origin and checks out origin/main into a temporary worktree: the sync never
+#   2. Fetches origin and checks out origin/main into a named worktree: the sync never
 #      touches this checkout, its branch or its uncommitted files.
 #   3. Clones <tag> of the public workshop (HARNESS_WORKSHOP_URL overrides its URL, for tests)
-#      into the same temporary directory, shallow, and runs that tag's own tools/sync/sync.py on the
-#      temporary worktree with --pr: one commit on branch harness-sync/<tag>, pushed, one PR, its
+#      into a temporary directory, shallow, and runs that tag's own tools/sync/sync.py on the
+#      named worktree with --pr: one commit on branch harness-sync/<tag>, pushed, one PR, its
 #      body holding the sync report (docs/harness-core.md, 'Sync').
-#   4. Removes the temporary directory and worktree, also on failure or Ctrl-C. The local branch
+#   4. Removes the workshop clone on exit. A blocked candidate keeps its worktree. The local branch
 #      harness-sync/<tag> stays; /dev-delete-merged-branches removes it after PA's merge.
 # In the workshop itself there is nothing to fetch: it refuses and names `./dev sync`, which
 # syncs another checkout from this one.
@@ -37,6 +37,8 @@ readonly TAG_RE='^harness-v[0-9]+\.[0-9]+$'
 
 # shellcheck disable=SC1091 # Installed beside the script in both core layouts.
 source "$here_dir/lib/ending.sh"
+# shellcheck disable=SC1091
+source "$here_dir/lib/preflight.sh"
 # refuse REASON NEXT [EXIT]: a refusal changes nothing.
 refuse() {
   printf 'harness-sync: %s\n' "$1" >&2
@@ -55,6 +57,12 @@ latest_tag() {
 
 # Keep the option pairs in "$@" for verbatim forwarding. The tagged installer
 # owns the list of eligible files and checks every explicit preservation choice.
+resume=""
+if [ "${1:-}" = --resume ]; then
+  [ "$#" -ge 3 ] || usage
+  resume=$2
+  shift 2
+fi
 tag=""
 case "${1:-}" in
   --latest) [ "$#" -eq 1 ] || usage; latest_tag; exit 0 ;;
@@ -88,7 +96,45 @@ printf '%s\n' "$tag" | grep -Eq "$TAG_RE" || refuse "'$tag' is not a core tag (h
 if [ -z "${GH_TOKEN:-}" ] || [[ ${GIT_AUTHOR_NAME:-} != *'[bot]' ]]; then
   refuse "sync needs the GitHub App identity" "$(terminal_step "$top" ".harness/gh-token.sh <bot> -- .harness/harness-sync $tag")"
 fi
-git fetch --quiet origin || refuse "git fetch origin failed (line above)" "check the network and the bot token, then /dev-harness-sync $tag"
+branch="harness-sync/$tag"
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+primary=$(dirname "$common")
+checkout="$HOME/Developer/Worktrees/$(basename "$primary")/harness-sync-$tag"
+bot=${HARNESS_BOT:-codex}
+printf -v retry 'cd %q && %q %q -- %q %q' "$top" "$core_rel/gh-token.sh" "$bot" "$core_rel/harness-sync" "$tag"
+for option in "$@"; do printf -v retry '%s %q' "$retry" "$option"; done
+# A merged branch may still exist locally. If the remote tip already exists in
+# this object database, recognize an up-to-date consumer before probing a new branch.
+remote_main=$(git ls-remote --exit-code origin refs/heads/main) ||
+  refuse "cannot reach origin/main; fetch and sync pending" "$retry"
+remote_main=${remote_main%%[[:space:]]*}
+if [ -z "$resume" ] && [ "$(git show "$remote_main:.harness/VERSION" 2>/dev/null | sed -n '1s/^core //p' || true)" = "$tag" ]; then
+  echo "harness-sync: this repository is already at core $tag"
+  ending "nothing changed: already at core $tag" "nothing" "/dev-status"
+  exit 0
+fi
+if [ -z "$resume" ]; then
+  if git cat-file -e "$remote_main:harness.toml" 2>/dev/null && [ -f "$here_dir/conf.awk" ]; then
+    git show "$remote_main:harness.toml" | /usr/bin/awk -f "$here_dir/conf.awk" | probe_endpoints ||
+      refuse "consumer prerequisites blocked; offline check available, sync and full CI pending" "$retry"
+  fi
+  reuse=0
+  if [ -d "$checkout" ] &&
+     [ "$(git -C "$checkout" rev-parse --show-toplevel 2>/dev/null)" = "$checkout" ] &&
+     [ "$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir)" = "$common" ]; then
+    marker=$(git -C "$checkout" rev-parse --path-format=absolute --git-path harness-sync-preflight)
+    if [ -f "$marker" ]; then
+      reuse=1
+    fi
+  fi
+  if [ "$reuse" = 0 ]; then
+    preflight_worktree "$checkout" "$branch" || refuse "worktree preflight failed" "$retry"
+  fi
+else
+  [ -d "$checkout" ] && [ "$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir)" = "$common" ] ||
+    refuse "resume worktree missing or belongs to another repository" "/dev-status"
+fi
+git fetch --quiet origin || refuse "git fetch origin failed; worktree, CI and publication pending" "$retry"
 git rev-parse --verify --quiet origin/main >/dev/null || refuse "origin has no main branch" "/dev-help"
 
 have=$(git show origin/main:.harness/VERSION 2>/dev/null | sed -n '1s/^core //p' || true)
@@ -100,7 +146,7 @@ fi
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/harness-sync.XXXXXX")
 cleanup() {
-  git worktree remove --force "$tmp/checkout" >/dev/null 2>&1 || true
+  if [ "${drop_checkout:-0}" = 1 ]; then git worktree remove "$checkout" || true; fi
   rm -rf "$tmp"
 }
 trap cleanup EXIT
@@ -112,20 +158,63 @@ git -C "$tmp/workshop" fetch --quiet --depth 1 "$WORKSHOP_URL" "refs/tags/$tag:r
   || refuse "core tag $tag could not be fetched from $WORKSHOP_URL (line above)" "/dev-harness-sync (the newest core tag)"
 git -C "$tmp/workshop" checkout --quiet --detach "refs/tags/$tag"
 [ -f "$tmp/workshop/tools/sync/sync.py" ] || refuse "core tag $tag has no tools/sync/sync.py" "/dev-harness-sync (the newest core tag)"
-git worktree add --quiet --detach "$tmp/checkout" origin/main \
-  || refuse "could not check out origin/main into a temporary worktree (line above). If the sandbox refused git worktree add, run /dev-harness-sync outside the sandbox" "/dev-harness-sync $tag"
+# Older tags ship their own publisher, which can push before running consumer
+# CI. The updated workshop engine can install those same historical core bytes.
+protocol=$(/usr/bin/python3 -IB "$tmp/workshop/tools/sync/sync.py" --publication-protocol 2>/dev/null) || protocol=""
+if [ "$protocol" != consumer-ci-v1 ]; then
+  ending "fetched tag $tag; its installer predates consumer CI verification" \
+    "run the updated workshop installer against a named consumer worktree" \
+    "from the updated workshop, /dev-harness-sync $tag for $primary" >&2
+  exit 1
+fi
+options=(--pr "$@")
+if [ -n "$resume" ]; then
+  options+=(--resume "$resume")
+elif [ "$reuse" = 1 ]; then
+  base=$(git rev-parse origin/main)
+  if [ "$(cat "$marker")" != "$tag $base" ] ||
+     [ "$(git -C "$checkout" rev-parse HEAD)" != "$base" ] ||
+     [ -n "$(git -C "$checkout" branch --show-current)" ] ||
+     [ -n "$(git -C "$checkout" status --porcelain)" ]; then
+    refuse "retained checkout or origin/main changed; inspect $checkout" "cd $(printf '%q' "$checkout") && git status"
+  fi
+else
+  mkdir -p "$(dirname "$checkout")"
+  git worktree add --quiet --detach "$checkout" origin/main ||
+    refuse "If the sandbox refused git worktree add, the named worktree is pending" "$retry"
+  drop_checkout=1
+fi
 
 echo "harness-sync: core ${have:-(none)} -> $tag, from origin/main"
-if /usr/bin/python3 -IB "$tmp/workshop/tools/sync/sync.py" "$tag" "$tmp/checkout" --pr "$@"; then
+if HARNESS_SYNC_LAUNCHER=1 /usr/bin/python3 -IB "$tmp/workshop/tools/sync/sync.py" "$tag" "$checkout" "${options[@]}"; then
+  drop_checkout=1
   ending "core $tag committed on harness-sync/$tag from origin/main, pushed, PR opened as the bot (link above); this checkout is unchanged" \
     "review and merge the PR once its checks pass, and any step the report above gives PA" \
     "after PA's merge, /dev-update-local-repo"
 else
-  next="retry /dev-harness-sync $tag after reviewing the reported template changes and naming any file to preserve with --keep-root <file> or harness.toml keep_root"
-  if git show-ref --verify --quiet "refs/heads/harness-sync/$tag"; then
-    next="inspect git show harness-sync/$tag and the error above; resume the push or PR from that branch"
+  rc=$?
+  next=$retry
+  left="review the reported failure and resume the pending steps"
+  if [ "$rc" = 75 ] && [ -z "$resume" ]; then
+    drop_checkout=0
+    marker=$(git -C "$checkout" rev-parse --path-format=absolute --git-path harness-sync-preflight)
+    printf '%s %s\n' "$tag" "$(git -C "$checkout" rev-parse HEAD)" > "$marker"
+    left="correct the reported prerequisite in $checkout, then retry"
+    if [ -f "$checkout/mise.toml" ]; then
+      printf -v trust 'mise trust %q' "$checkout/mise.toml"
+      left="$left. If mise reported an untrusted config, inspect that file and run $trust in Terminal if you trust it"
+    fi
+  elif [ "$(git -C "$checkout" branch --show-current)" = "$branch" ]; then
+    drop_checkout=0
+    record=$(git -C "$checkout" rev-parse --path-format=absolute --git-path harness-sync-candidate)
+    if [ -f "$record" ]; then
+      IFS= read -r candidate < "$record"
+      printf -v next 'cd %q && %q %q -- %q --resume %q %q' "$checkout" "$top/$core_rel/gh-token.sh" "$bot" "$top/$core_rel/harness-sync" "$candidate" "$tag"
+    else
+      printf -v next 'cd %q && git status' "$checkout"
+    fi
   fi
-  ending "the sync to core $tag failed (lines above); this checkout is unchanged" "nothing" \
+  ending "the sync to core $tag failed (lines above); this checkout is unchanged" "$left" \
     "$next" >&2
   exit 1
 fi

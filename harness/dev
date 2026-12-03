@@ -46,12 +46,22 @@ die() {
 source "${self%/*}/lib/ending.sh"
 # shellcheck disable=SC1091 # Installed beside the script in both core layouts.
 source "${self%/*}/lib/mise.sh"
+# shellcheck disable=SC1091
+source "${self%/*}/lib/preflight.sh"
 setup_step=$(terminal_step "$root" "./dev setup")
 
 parse_conf() {
   [ -f harness.toml ] || die "harness.toml not found in $root"
   /usr/bin/awk -f "${self%/*}/conf.awk" harness.toml
 }
+
+hooks_path="$(basename "$(dirname "$self")")/githooks"
+if [ "${1:-}" = preflight ]; then
+  case "${2:-}" in
+    worktree) [ "$#" = 4 ] && preflight_worktree "$3" "$4"; exit $? ;;
+    setup) [ "$#" = 2 ] && preflight_setup "$hooks_path"; exit $? ;;
+  esac
+fi
 
 parsed=""
 fixed_verbs=""
@@ -83,14 +93,32 @@ mise_bin="$(find_mise "${1:-}")" ||
 
 # The core's git hooks (pre-commit, pre-push), relative to the work tree so that every worktree
 # uses its own checkout's copy: harness/githooks in the workshop, .harness/githooks in a consumer.
-hooks_path="$(basename "$(dirname "$self")")/githooks"
+
+
+if [ "${1:-}" = preflight ]; then
+  case "${2:-}" in
+    check|ci)
+      [ "$#" = 2 ] || exit 2
+      "$mise_bin" exec --locked -- true || { echo "blocked: locked mise configuration" >&2; exit 1; }
+      if [ "$2" = ci ]; then
+        probe_endpoints <<< "$parsed"
+      fi ;;
+    *) echo "usage: ./dev preflight worktree DEST BRANCH | setup | check | ci" >&2; exit 2 ;;
+  esac
+  exit $?
+fi
 
 # `setup` is the only verb that installs anything (auto_install is off in mise.toml): the locked
 # tools, and the git hooks (core.hooksPath, written only when it differs: the agent sandbox cannot
 # write .git/config, so PA runs setup in a terminal).
 if [ "${1:-}" = "setup" ]; then
   [ "$#" -eq 1 ] || die "usage: ./dev setup" "./dev setup"
-  "$mise_bin" install --locked
+  preflight_setup "$hooks_path" || die "setup configuration blocked" "$setup_step" "setup pending"
+  "$mise_bin" config ls >/dev/null || die "mise configuration unreadable; install pending" "$setup_step"
+  "$mise_bin" install --locked || {
+    ending "locked tool installation failed" "verify installed tools; hook setup and offline check pending" "$setup_step" >&2
+    exit 1
+  }
   if [ "$(git config --get core.hooksPath || true)" != "$hooks_path" ]; then
     git config core.hooksPath "$hooks_path" ||
       die "cannot set core.hooksPath to $hooks_path (the agent sandbox cannot write .git/config)" "$setup_step" "run setup in your own terminal"
@@ -119,12 +147,26 @@ update_local_repo() {
   working_changes=$(git status --porcelain) || die "cannot read main worktree status" "/dev-update-local-repo"
   [ -z "$working_changes" ] ||
     die "the main checkout $main_wt has uncommitted or untracked files" "commit them on a branch or remove them, then /dev-update-local-repo" "decide what to keep of the changes in $main_wt"
+  preflight_setup "$hooks_path" || die "setup configuration blocked before fetch" "$setup_step"
+  git ls-remote --exit-code origin refs/heads/main >/dev/null || die "cannot reach origin/main; fetch pending" "/dev-update-local-repo"
   git fetch --quiet --prune --no-prune-tags origin || die "git fetch --prune origin failed (line above)" "check the network and the remote, then /dev-update-local-repo"
   count="$(git rev-list --count origin/main..main)"
-  [ "$count" = 0 ] ||
-    die "local main has $count commit(s) that origin/main lacks: they would be lost or merged" "git log origin/main..main, then move them to a branch" "decide what happens to those commits"
+  if [ "$count" != 0 ]; then
+    ending "fetch complete; local main has $count commit(s) that origin/main lacks" "decide what happens to those commits" "git log origin/main..main" >&2
+    return 1
+  fi
   before="$(git rev-parse HEAD)"
-  git merge --ff-only --quiet origin/main || die "the fast-forward of main failed (line above)" "/dev-update-local-repo"
+  local incoming_core
+  incoming_core=$(basename "$(dirname "$self")")
+  if ! git cat-file -e "origin/main:$incoming_core/dev" 2>/dev/null; then
+    ending "fetch complete; incoming setup dispatcher missing" "fast-forward, setup and cleanup pending" "/dev-update-local-repo"
+    return 1
+  fi
+  preflight_setup "$hooks_path" || { ending "fetch complete; setup configuration blocked" "fast-forward, setup and cleanup pending" "/dev-update-local-repo"; return 1; }
+  git merge --ff-only --quiet origin/main || {
+    ending "fetch complete; fast-forward failed" "setup and cleanup pending" "/dev-update-local-repo" >&2
+    return 1
+  }
   after="$(git rev-parse HEAD)"
   if [ "$before" = "$after" ]; then
     changed="already up to date at ${after:0:7}"
@@ -167,6 +209,10 @@ fi
 # re-run; verify_tools below still refuses any tool that resolves outside mise.
 if [ -z "${DEV_UNDER_MISE:-}" ]; then
   export DEV_UNDER_MISE=1
+  if [[ ${1:-} = check || ${1:-} = ci ]]; then
+    "$mise_bin" exec --locked -- true ||
+      die "locked mise configuration blocked; $1 pending" "cd $(printf '%q' "$root") && ./dev $1"
+  fi
   exec "$mise_bin" exec --locked -- "$self" "$@"
 fi
 
@@ -323,8 +369,14 @@ case "$cmd" in
     [ -n "$checks" ] || die "harness.toml: no checks"
     while IFS="$(printf '\t')" read -r name command_line; do
       [ -n "$name" ] || continue
+      pending=$(printf '%s' "$checks" | awk -F '\t' -v start="$name" '$1 == start {found=1} found {print $1}' | paste -sd, -)
+      endpoint=$(printf '%s\n' "$parsed" | awk -F '\t' -v check="$name" '$1=="endpoint" && $2==check {print $3}')
+      if [ -n "$endpoint" ] && ! check_endpoint "$endpoint"; then
+        ending "offline checks passed; blocked: $name needs $endpoint" "pending: $pending" "cd $(printf '%q' "$root") && ./dev ci"
+        exit 1
+      fi
       echo "== $name"
-      run_check "$command_line" || die "check failed: $name" "fix what it reports, then /dev-run-ci-locally"
+      run_check "$command_line" || { ending "check failed: $name" "rerun: $pending" "cd $(printf '%q' "$root") && ./dev ci" >&2; exit 1; }
     done <<EOF
 $checks
 EOF

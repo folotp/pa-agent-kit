@@ -8,6 +8,7 @@ touches this repository or the network.
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -47,6 +48,8 @@ class HarnessSyncTest(unittest.TestCase):
         shutil.copytree(ROOT / "harness", src / "harness", ignore=shutil.ignore_patterns("__pycache__"))
         (src / "tools" / "sync").mkdir(parents=True)
         shutil.copy2(ROOT / "tools" / "sync" / "sync.py", src / "tools" / "sync" / "sync.py")
+        (src / "harness/templates/dev").write_text(
+            '#!/bin/sh\n[ -z "${GH_TOKEN:-}" ] && [ "$1" != "${BLOCK_GATE:-}" ]\n')
         self.git(src, "init", "-q", "-b", "main")
         for tag in TAGS:
             (src / "release").write_text(tag + "\n")
@@ -62,13 +65,17 @@ class HarnessSyncTest(unittest.TestCase):
         # The consumer: at core harness-v0.1, its main on a bare origin.
         self.origin = self.tmp / "origin.git"
         self.git(self.tmp, "init", "-q", "--bare", "-b", "main", str(self.origin))
-        self.consumer = self.tmp / "consumer"
+        self.consumer = self.tmp / "consumer with space"
         (self.consumer / ".harness").mkdir(parents=True)
         shutil.copytree(ROOT / "harness" / "lib", self.consumer / ".harness" / "lib")
         shutil.copy2(ROOT / "harness" / "harness-sync", self.consumer / ".harness" / "harness-sync")
         (self.consumer / ".harness" / "VERSION").write_text("core harness-v0.1\ncommit 0\n")
         (self.consumer / "README.md").write_text("consumer\n")
+        wrapper = self.consumer / ".harness/gh-token.sh"
+        wrapper.write_text('#!/bin/sh\n[ "$1 $2" = "codex --" ] || exit 2\nshift 2\nexec "$@"\n')
+        wrapper.chmod(0o755)
         self.git(self.consumer, "init", "-q", "-b", "main")
+        self.git(self.consumer, "config", "core.hooksPath", ".harness/githooks")
         self.git(self.consumer, "add", "-A")
         self.git(self.consumer, "commit", "-q", "-m", "init")
         self.git(self.consumer, "remote", "add", "origin", str(self.origin))
@@ -95,7 +102,39 @@ class HarnessSyncTest(unittest.TestCase):
 
     def assert_no_leftovers(self):
         self.assertEqual(len(self.git(self.consumer, "worktree", "list").splitlines()), 1)
-        self.assertEqual(list((self.tmp / "t").iterdir()), [])
+        # Apple tooling may populate its own cache in the isolated TMPDIR.
+        self.assertEqual([p for p in (self.tmp / "t").iterdir() if p.name != "xcrun_db"], [])
+
+    def test_trust_and_retry_reuses_the_detached_preflight_worktree(self):
+        self.env["MISE_PARANOID"] = "1"
+        mise = shutil.which("mise") or "/opt/homebrew/bin/mise"
+        config = self.consumer / "mise.toml"
+        config.write_text('[env]\nHARNESS_TRUST_FIXTURE = "1"\n')
+        self.git(self.consumer, "add", "mise.toml")
+        self.git(self.consumer, "commit", "-qm", "consumer mise config")
+        self.git(self.consumer, "push", "-q", "origin", "main")
+        subprocess.run([mise, "trust", str(config)], cwd=self.consumer, env=self.env, check=True,
+                       capture_output=True)
+        failed = self.run_sync("harness-v0.2")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("mise trust", failed.stderr)
+        retained = Path(self.env["HOME"]) / "Developer/Worktrees" / self.consumer.name / "harness-sync-harness-v0.2"
+        self.assertEqual(self.git(retained, "branch", "--show-current"), "")
+        metadata = self.git(retained, "rev-parse", "--absolute-git-dir")
+        retry = self.assert_ending(failed, "the sync").removeprefix("next: ")
+        subprocess.run([mise, "trust", str(retained / "mise.toml")], cwd=retained, env=self.env,
+                       check=True, capture_output=True)
+        # A local edit must survive a refused retry.
+        scratch = retained / "local-work"
+        scratch.touch()
+        blocked = subprocess.run(["/bin/bash", "-c", retry], cwd=self.tmp, env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("retained checkout or origin/main changed", blocked.stderr)
+        self.assertEqual(self.git(retained, "rev-parse", "--absolute-git-dir"), metadata)
+        scratch.unlink()
+        resumed = subprocess.run(["/bin/bash", "-c", retry], cwd=self.tmp, env=self.env, capture_output=True, text=True)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assert_no_leftovers()
 
     def test_latest_is_the_highest_number(self):
         result = self.run_sync("--latest")
@@ -148,6 +187,19 @@ class HarnessSyncTest(unittest.TestCase):
         self.assertEqual(synced.splitlines().count("## Review guidelines"), 1)
         shared = (ROOT / "harness/templates/AGENTS.shared.md").read_text()
         self.assertEqual(synced, prefix + shared + suffix)
+
+    def test_older_tag_cannot_publish_without_consumer_ci(self):
+        src = self.tmp / "workshop-src"
+        engine = src / "tools/sync/sync.py"
+        engine.write_text("import sys\nsys.exit(2)\n")
+        self.git(src, "commit", "-qam", "historical installer without publication protocol")
+        self.git(src, "tag", "harness-v0.11")
+        self.git(src, "push", str(self.workshop), "refs/tags/harness-v0.11")
+        result = self.run_sync("harness-v0.11")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("predates consumer CI verification", result.stderr)
+        self.assertEqual(self.git(self.origin, "branch", "--list", "harness-sync/*"), "")
+        self.assert_no_leftovers()
 
     def test_a_named_tag(self):
         result = self.run_sync("harness-v0.2")
@@ -268,12 +320,44 @@ class HarnessSyncTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("not inside a git repository", result.stderr)
 
+    def test_blocked_consumer_gates_resume_without_publishing_early(self):
+        for gate in ("check", "ci"):
+            with self.subTest(gate=gate):
+                result = self.run_sync("harness-v0.2", BLOCK_GATE=gate)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"consumer ./dev {gate} exited", result.stderr)
+                self.assertEqual(self.git(self.origin, "branch", "--list", "harness-sync/*"), "")
+                self.assertFalse((self.tmp / "gh.log").exists())
+                command = result.stderr.split("next: ")[-1].strip()
+                resumed = subprocess.run(["/bin/bash", "-c", command], cwd=self.tmp,
+                                         env=self.env, capture_output=True, text=True)
+                self.assertEqual(resumed.returncode, 0, resumed.stderr)
+                self.assert_no_leftovers()
+                if gate == "check":
+                    self.setUp()
+
+    def test_resume_recognizes_pr_already_created_for_candidate(self):
+        result = self.run_sync("harness-v0.2", GH_FAIL="1")
+        args = shlex.split(result.stderr.split(" --resume ")[-1])
+        head = self.git(self.origin, "rev-parse", "refs/heads/harness-sync/harness-v0.2").strip()
+        existing = [{"headRefOid": head, "state": "OPEN", "isCrossRepository": False, "url": "fixture/pr/7"}]
+        (self.tmp / "bin/gh").write_text(
+            "#!/bin/sh\n" + f"[ \"$2\" = list ] || exit 2\necho '{json.dumps(existing)}'\n")
+        resumed = self.run_sync("--resume", *args)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertIn("fixture/pr/7", resumed.stdout)
+        self.assert_no_leftovers()
+
     def test_a_failed_pr_is_reported_and_cleaned_up(self):
         result = self.run_sync("harness-v0.2", GH_FAIL="1")
         self.assertEqual(result.returncode, 1)
         self.assertIn("gh pr create failed", result.stderr)
-        self.assertEqual(self.assert_ending(result, "the sync to core harness-v0.2 failed"),
-                         "next: inspect git show harness-sync/harness-v0.2 and the error above; resume the push or PR from that branch")
+        next_step = self.assert_ending(result, "the sync to core harness-v0.2 failed")
+        args = shlex.split(next_step.split(" --resume ", 1)[1])
+        gh = self.tmp / "bin/gh"
+        gh.write_text('#!/bin/sh\nif [ "$2" = list ]; then echo "[]"; else echo created; fi\n')
+        resumed = self.run_sync("--resume", *args)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assert_no_leftovers()
 
 

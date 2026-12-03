@@ -22,6 +22,7 @@ function check_secret_path(rule,   exception, anywhere, directory, parts, count,
   }
 }
 /^[[:space:]]*(#.*)?$/ { next }
+/^\[check_endpoints\]$/ { section = "check_endpoints"; next }
 /^\[checks\]$/ { section = "checks"; next }
 /^\[verbs\]$/ { section = "verbs"; next }
 /^\[gate\]$/ { section = "gate"; next }
@@ -48,12 +49,16 @@ function check_secret_path(rule,   exception, anywhere, directory, parts, count,
     gsub(/, */, " ", val)
     kind = "a"
   } else bad("unsupported value")
-  if (section == "checks") {
+  if (section == "check_endpoints") {
+    if (kind != "s" || val !~ /^https:\/\/[a-zA-Z0-9.-]+(\/[a-zA-Z0-9._~\/-]*)?$/) bad("expected a public HTTPS endpoint")
+    endpoints[key] = NR
+    print "endpoint\t" key "\t" val
+  } else if (section == "checks") {
     if (kind != "s") bad("a check is a string")
     print "check\t" key "\t" val
   } else if (section == "verbs") {
     if (kind != "s") bad("a verb is a string")
-    if (index(" setup check ci commands update-local-repo gate apply deploy x ", " " key " ")) bad("verb name is reserved: " key)
+    if (index(" preflight setup check ci commands update-local-repo gate apply deploy x ", " " key " ")) bad("verb name is reserved: " key)
     print "verb\t" key "\t" val
   } else if (section == "gate") {
     if (!((kind == "s" && index(" repo merger verb release ci checks_app ", " " key " ")) ||
@@ -70,6 +75,10 @@ function check_secret_path(rule,   exception, anywhere, directory, parts, count,
   }
 }
 END {
+  for (key in endpoints) if (!failed && !(("checks" SUBSEP key) in seen)) {
+    NR = endpoints[key]
+    bad("endpoint names an undeclared check: " key)
+  }
   if (!failed && fixed_verbs != "") {
     n = split(fixed_verbs, fixed, " ")
     for (i = 1; i <= n; i++) {

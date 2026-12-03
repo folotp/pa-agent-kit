@@ -6,6 +6,10 @@
 # when it has an executable one. Bypassable with --no-verify, which the guard denies to agents:
 # a convenience, not a control (GitHub's protection of main is the control where it exists).
 # stdin, one line per ref: <local ref> <local sha> <remote ref> <remote sha>
+# Git transport uses the bot token. Sync verification hooks need only local files.
+if [ "${HARNESS_SYNC_PUSH:-}" = 1 ]; then
+  unset GH_TOKEN GITHUB_TOKEN DEV_UNDER_MISE
+fi
 refs="$(cat)"
 while read -r _ _ remote_ref _; do
   case "$remote_ref" in
