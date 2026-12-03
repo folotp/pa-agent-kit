@@ -146,11 +146,50 @@ metadata-only Terminal command in the error before considering any item change.
 If metadata succeeds but the value read fails, check access to that specific
 item. For owner mode, establish whether PA saw and approved the one-time prompt.
 
-Local Codex uses the per-command approval recipe in the shared block of
-`AGENTS.md`. If the wrapper ran in the default sandbox and the item was
-invisible, request escalation once for the same authorized operation. If it
-already ran with escalation, report both lookup results. A tool approval
-refusal happens before the wrapper starts. Leave the working credential in place.
+### Local Codex on macOS
+
+Use the per-command approval recipe in the shared block of `AGENTS.md`.
+Resolve the tracked wrapper in the checkout first. Run its
+`codex --read-only --info` form with escalation and verify that it reports the
+intended repository with read-only permissions. Confirm access with a separate
+escalated repository read, such as
+`harness/gh-token.sh codex --read-only -- gh repo view --json nameWithOwner`
+in the workshop. In a consumer checkout, use `.harness/gh-token.sh`.
+
+To compare launch contexts, run this metadata-only command with the same
+account in interactive Terminal, in the default Codex command sandbox and in
+an escalated Codex command. Record the launch context and the exit status.
+The command discards all Keychain output.
+
+```sh
+/usr/bin/security find-generic-password -s github-app-key -a codex >/dev/null 2>&1
+printf 'Keychain metadata lookup exit %s\n' "$?"
+```
+
+During the issue #144 investigation, interactive Terminal found the item and
+the scoped wrapper check succeeded. One local Codex session reached the
+wrapper after escalation and reported exit 44 for both metadata and value
+lookup. A later local Codex session using the same account reported metadata
+exit 44 in the default sandbox and exit 0 after escalation. In that session,
+the escalated scope check and an issue read succeeded as the repository's
+Codex bot. The results establish that visibility can differ across execution
+contexts. The reason for the earlier escalated failure remains unknown.
+
+If a wrapper call in the default sandbox cannot see the item, request
+escalation once for the same authorized operation. If escalation is refused
+or unavailable, stop. A tool approval refusal happens before the wrapper
+starts. If the escalated wrapper runs and reports a lookup failure, stop and
+report both exit statuses. Give PA the checkout path and the one pending
+wrapped command to run in interactive Terminal.
+
+In Terminal, PA checks the same item's metadata with the command above. If
+it succeeds, PA verifies the repository and read-only scope with
+`harness/gh-token.sh codex --read-only --info` from the workshop checkout
+(`.harness/gh-token.sh codex --read-only --info` in a consumer checkout).
+PA then runs the supplied wrapped command from that checkout if the scope
+matches and the operation is still authorized. If either Terminal check
+fails, stop there and report its result. Keep the existing Keychain item in
+place. Share only exit statuses and sanitized wrapper output.
 
 GitHub API failures report the request, HTTP status and GitHub message. For
 example, HTTP 404 on the repository installation lookup can indicate the App
