@@ -30,7 +30,20 @@ Every plugin lives under `plugins/<name>/` of this repository. The Claude catalo
 
 ## Releases
 
-Merging a version bump is the release: see [docs/releases.md](docs/releases.md).
+A plugin version bump ships to installs following main when it merges. See the [release guide](docs/releases.md) for GitHub releases and the harness.
+
+## Browse by component
+
+| Component | Issues | Pull requests | Releases and updates |
+| --- | --- | --- | --- |
+| Marketplace | [Open issues](https://github.com/folotp/pa-agent-kit/issues?q=is%3Aissue+is%3Aopen+label%3A%22area%3A+marketplace%22) | [Open PRs](https://github.com/folotp/pa-agent-kit/pulls?q=is%3Apr+is%3Aopen+label%3A%22area%3A+marketplace%22) | [Marketplace changelog](docs/marketplace-changelog.md) |
+| Harness core | [Open issues](https://github.com/folotp/pa-agent-kit/issues?q=is%3Aissue+is%3Aopen+label%3A%22area%3A+harness%22) | [Open PRs](https://github.com/folotp/pa-agent-kit/pulls?q=is%3Apr+is%3Aopen+label%3A%22area%3A+harness%22) | [Releases](https://github.com/folotp/pa-agent-kit/releases?q=tag%3Aharness-v+draft%3Afalse) |
+| Organon | [Open issues](https://github.com/folotp/pa-agent-kit/issues?q=is%3Aissue+is%3Aopen+label%3A%22area%3A+plugin%2Forganon%22) | [Open PRs](https://github.com/folotp/pa-agent-kit/pulls?q=is%3Apr+is%3Aopen+label%3A%22area%3A+plugin%2Forganon%22) | [Releases](https://github.com/folotp/pa-agent-kit/releases?q=tag%3Aorganon%2Fv+draft%3Afalse) |
+| PA Toolkit | [Open issues](https://github.com/folotp/pa-agent-kit/issues?q=is%3Aissue+is%3Aopen+label%3A%22area%3A+plugin%2Fpa-toolkit%22) | [Open PRs](https://github.com/folotp/pa-agent-kit/pulls?q=is%3Apr+is%3Aopen+label%3A%22area%3A+plugin%2Fpa-toolkit%22) | [Releases](https://github.com/folotp/pa-agent-kit/releases?q=tag%3Apa-toolkit%2Fv+draft%3Afalse) |
+| ProjectionLab | [Open issues](https://github.com/folotp/pa-agent-kit/issues?q=is%3Aissue+is%3Aopen+label%3A%22area%3A+plugin%2Fprojectionlab%22) | [Open PRs](https://github.com/folotp/pa-agent-kit/pulls?q=is%3Apr+is%3Aopen+label%3A%22area%3A+plugin%2Fprojectionlab%22) | [Releases](https://github.com/folotp/pa-agent-kit/releases?q=tag%3Aprojectionlab%2Fv+draft%3Afalse) |
+| Session Telemetry | [Open issues](https://github.com/folotp/pa-agent-kit/issues?q=is%3Aissue+is%3Aopen+label%3A%22area%3A+plugin%2Fsession-telemetry%22) | [Open PRs](https://github.com/folotp/pa-agent-kit/pulls?q=is%3Apr+is%3Aopen+label%3A%22area%3A+plugin%2Fsession-telemetry%22) | [Releases](https://github.com/folotp/pa-agent-kit/releases?q=tag%3Asession-telemetry%2Fv+draft%3Afalse) |
+
+Remove the open-state filter to include past work. See [how component labels are applied](docs/protected-main.md#component-labels) and [how to list published releases by exact tag prefix](docs/releases.md#find-releases-by-component).
 
 ## Layout
 

@@ -49,4 +49,4 @@ jobs:
 
           Opened by `.github/workflows/harness-review-due.yml`. The workaround register is `docs/workaround-register.md`; the skill is `.agents/skills/dev-harness-review/SKILL.md`.
           BODY
-          gh issue create --title "Harness review due ($(date -u +%Y-%m))" --label "$label" --body-file "$RUNNER_TEMP/body.md"
+          gh issue create --title "Harness review due ($(date -u +%Y-%m))" --label "$label" --label "area: harness" --body-file "$RUNNER_TEMP/body.md"

@@ -1,5 +1,16 @@
 # Releases and the `stable` pin
 
+## Find releases by component
+
+The [component index](../README.md#browse-by-component) links to GitHub release searches. A plugin's tags begin with its manifest name and `/v`. Harness tags begin with `harness-v`. For the complete published history of one family, filter the paginated release list by exact prefix. This example lists Organon. Substitute the corresponding prefix for another component.
+
+```bash
+gh api --method GET 'repos/folotp/pa-agent-kit/releases?per_page=100' --paginate \
+  --jq '.[] | select((.draft | not) and (.tag_name | startswith("organon/v"))) | [.tag_name, .html_url] | @tsv'
+```
+
+Agents use the repository's read-only GitHub token wrapper for this command. Marketplace announcements are dated entries in the [marketplace changelog](marketplace-changelog.md).
+
 ## How a release happens
 
 Use /dev-help to find the workshop release command. Run `/dev-plugin-release <plugin>` in Claude Code or invoke the same skill by name in Codex or Antigravity. Run it again after each checkpoint.
