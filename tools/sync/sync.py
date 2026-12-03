@@ -80,7 +80,12 @@ LEGACY_PATH_RULES = {"files": "{}", "dirs": "{}/", "names_anywhere": "**/{}",
 
 
 class SyncError(Exception):
-    pass
+    exit_code = 1
+
+
+class PreflightBlocked(SyncError):
+    """The detached checkout still contains the original files PA needs to inspect."""
+    exit_code = 75
 
 
 def git(cwd, *args, check=True, text=True, env=None):
@@ -788,7 +793,7 @@ def main(argv):
         result = subprocess.run(["/bin/bash", str(probe), branch], cwd=target,
                                 env=verification_env())
         if result.returncode:
-            raise SyncError("consumer preflight blocked before migration; offline verification: ./dev check; "
+            raise PreflightBlocked("consumer preflight blocked before migration; offline verification: ./dev check; "
                             "candidate checks, push and PR pending")
     git(target, "switch", "-c", branch)
     try:
@@ -839,4 +844,4 @@ if __name__ == "__main__":
         sys.exit(main(sys.argv[1:]))
     except SyncError as error:
         print(f"sync: {error}", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(error.exit_code)

@@ -105,6 +105,37 @@ class HarnessSyncTest(unittest.TestCase):
         # Apple tooling may populate its own cache in the isolated TMPDIR.
         self.assertEqual([p for p in (self.tmp / "t").iterdir() if p.name != "xcrun_db"], [])
 
+    def test_trust_and_retry_reuses_the_detached_preflight_worktree(self):
+        self.env["MISE_PARANOID"] = "1"
+        mise = shutil.which("mise") or "/opt/homebrew/bin/mise"
+        config = self.consumer / "mise.toml"
+        config.write_text('[env]\nHARNESS_TRUST_FIXTURE = "1"\n')
+        self.git(self.consumer, "add", "mise.toml")
+        self.git(self.consumer, "commit", "-qm", "consumer mise config")
+        self.git(self.consumer, "push", "-q", "origin", "main")
+        subprocess.run([mise, "trust", str(config)], cwd=self.consumer, env=self.env, check=True,
+                       capture_output=True)
+        failed = self.run_sync("harness-v0.2")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn("mise trust", failed.stderr)
+        retained = Path(self.env["HOME"]) / "Developer/Worktrees" / self.consumer.name / "harness-sync-harness-v0.2"
+        self.assertEqual(self.git(retained, "branch", "--show-current"), "")
+        metadata = self.git(retained, "rev-parse", "--absolute-git-dir")
+        retry = self.assert_ending(failed, "the sync").removeprefix("next: ")
+        subprocess.run([mise, "trust", str(retained / "mise.toml")], cwd=retained, env=self.env,
+                       check=True, capture_output=True)
+        # A local edit must survive a refused retry.
+        scratch = retained / "local-work"
+        scratch.touch()
+        blocked = subprocess.run(["/bin/bash", "-c", retry], cwd=self.tmp, env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("retained checkout or origin/main changed", blocked.stderr)
+        self.assertEqual(self.git(retained, "rev-parse", "--absolute-git-dir"), metadata)
+        scratch.unlink()
+        resumed = subprocess.run(["/bin/bash", "-c", retry], cwd=self.tmp, env=self.env, capture_output=True, text=True)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assert_no_leftovers()
+
     def test_latest_is_the_highest_number(self):
         result = self.run_sync("--latest")
         self.assertEqual((result.returncode, result.stdout), (0, "harness-v0.10\n"), result.stderr)

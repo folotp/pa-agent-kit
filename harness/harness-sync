@@ -118,7 +118,18 @@ if [ -z "$resume" ]; then
     git show "$remote_main:harness.toml" | /usr/bin/awk -f "$here_dir/conf.awk" | probe_endpoints ||
       refuse "consumer prerequisites blocked; offline check available, sync and full CI pending" "$retry"
   fi
-  preflight_worktree "$checkout" "$branch" || refuse "worktree preflight failed" "$retry"
+  reuse=0
+  if [ -d "$checkout" ] &&
+     [ "$(git -C "$checkout" rev-parse --show-toplevel 2>/dev/null)" = "$checkout" ] &&
+     [ "$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir)" = "$common" ]; then
+    marker=$(git -C "$checkout" rev-parse --path-format=absolute --git-path harness-sync-preflight)
+    if [ -f "$marker" ]; then
+      reuse=1
+    fi
+  fi
+  if [ "$reuse" = 0 ]; then
+    preflight_worktree "$checkout" "$branch" || refuse "worktree preflight failed" "$retry"
+  fi
 else
   [ -d "$checkout" ] && [ "$(git -C "$checkout" rev-parse --path-format=absolute --git-common-dir)" = "$common" ] ||
     refuse "resume worktree missing or belongs to another repository" "/dev-status"
@@ -159,6 +170,14 @@ fi
 options=(--pr "$@")
 if [ -n "$resume" ]; then
   options+=(--resume "$resume")
+elif [ "$reuse" = 1 ]; then
+  base=$(git rev-parse origin/main)
+  if [ "$(cat "$marker")" != "$tag $base" ] ||
+     [ "$(git -C "$checkout" rev-parse HEAD)" != "$base" ] ||
+     [ -n "$(git -C "$checkout" branch --show-current)" ] ||
+     [ -n "$(git -C "$checkout" status --porcelain)" ]; then
+    refuse "retained checkout or origin/main changed; inspect $checkout" "cd $(printf '%q' "$checkout") && git status"
+  fi
 else
   mkdir -p "$(dirname "$checkout")"
   git worktree add --quiet --detach "$checkout" origin/main ||
@@ -173,8 +192,19 @@ if HARNESS_SYNC_LAUNCHER=1 /usr/bin/python3 -IB "$tmp/workshop/tools/sync/sync.p
     "review and merge the PR once its checks pass, and any step the report above gives PA" \
     "after PA's merge, /dev-update-local-repo"
 else
+  rc=$?
   next=$retry
-  if [ "$(git -C "$checkout" branch --show-current)" = "$branch" ]; then
+  left="review the reported failure and resume the pending steps"
+  if [ "$rc" = 75 ] && [ -z "$resume" ]; then
+    drop_checkout=0
+    marker=$(git -C "$checkout" rev-parse --path-format=absolute --git-path harness-sync-preflight)
+    printf '%s %s\n' "$tag" "$(git -C "$checkout" rev-parse HEAD)" > "$marker"
+    left="correct the reported prerequisite in $checkout, then retry"
+    if [ -f "$checkout/mise.toml" ]; then
+      printf -v trust 'mise trust %q' "$checkout/mise.toml"
+      left="$left. If mise reported an untrusted config, inspect that file and run $trust in Terminal if you trust it"
+    fi
+  elif [ "$(git -C "$checkout" branch --show-current)" = "$branch" ]; then
     drop_checkout=0
     record=$(git -C "$checkout" rev-parse --path-format=absolute --git-path harness-sync-candidate)
     if [ -f "$record" ]; then
@@ -184,7 +214,7 @@ else
       printf -v next 'cd %q && git status' "$checkout"
     fi
   fi
-  ending "the sync to core $tag failed (lines above); this checkout is unchanged" "review the reported failure and resume the pending steps" \
+  ending "the sync to core $tag failed (lines above); this checkout is unchanged" "$left" \
     "$next" >&2
   exit 1
 fi
