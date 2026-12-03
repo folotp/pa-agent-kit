@@ -8,6 +8,17 @@
 
 **Dependabot.** `.github/dependabot.yml` updates the SHA-pinned GitHub Actions only: monthly, one grouped PR, releases at least 7 days old (report 2.8). Its PRs pass the same required check as any other. The file has the same settings as the core template `harness/templates/dependabot.yml` (a test keeps them equal), which `./dev sync` writes into a consumer that has none; the core check `harness/check-dependabot` (run by `./dev check` and `./dev ci`) requires a `github-actions` entry with a cooldown of 7 days or more that covers every local action calling a remote one. **Pins.** Every `uses:` in `.github/workflows/` names a full 40-character commit SHA (a local `./` action or a `docker://` image digest excepted), because a tag or branch can be moved to other code; the core check `harness/check-pins` (run by `./dev check` and `./dev ci`; tested by `PinnedActionsTest` in `tests/test_workflows.py`) fails on any other reference, in workflows and in local actions (`.github/actions/**/action.yml`), with the version in a trailing comment (`# v7.0.1`) for Dependabot. The repository setting 'Require actions to be pinned to a full-length commit SHA' (Settings, Actions, General; PA sets it) makes GitHub refuse such a job at run time as well.
 
+## Component labels
+
+When opening or triaging an issue or PR, apply the labels for the components it affects. Keep any existing labels for priority, issue type or automation.
+
+- Use `area: marketplace` for catalog listings, installation and shared marketplace validation, packaging and plugin release tooling.
+- Use `area: harness` for the core, its client bindings and its workshop release and sync tooling. Add it to scheduled harness review issues alongside `harness-review`, which the workflow uses to find an existing review.
+- Use `area: plugin/<name>` for work on a plugin. A plugin bump may update the README version table as part of the same change. Apply the marketplace label as well if the PR changes the catalog itself.
+- Apply multiple component labels for cross-component work. Use the scope of the issue or diff to choose labels. Release notes may mention unrelated work from the same commit range.
+
+When adding a plugin, create its component label and add its Issues, Pull requests and Releases links to the [component index](../README.md#browse-by-component). Record significant catalog changes in the [marketplace changelog](marketplace-changelog.md).
+
 ## Source map and contracts
 
 | Source | Responsibility |

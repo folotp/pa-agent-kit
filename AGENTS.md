@@ -49,6 +49,7 @@ the requested repository and that each owner action still gets a separate prompt
 
 ### Plugins and release
 
+- Apply the relevant component labels when opening or triaging issues and PRs. See [Component labels](docs/protected-main.md#component-labels).
 - Plugin sources are in-repo only (`plugins/<name>/`), listed by relative path. Version source of truth: `plugin.json`. Merging a version bump is the release.
 - Never set `version` in both `plugin.json` and the marketplace entry: `plugin.json` wins silently.
 - Never re-introduce the legacy `commit` field on github sources.
