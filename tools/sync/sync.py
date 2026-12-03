@@ -19,7 +19,8 @@ What it writes in the target, on a new branch `harness-sync/<rev>`, in one commi
      it; a kept file is reported with what stays unwired. A kept binding file that the synced
      `check-bindings` finds without the core guard entry gets that entry appended, the file's own
      entries untouched (issue #127); when that cannot make the check pass, the file keeps its bytes
-     and the report gives the exact entry to add.
+     and the report gives the exact entry to add. A unique previous-template group is replaced
+     in place. Ambiguous guard ownership refuses the sync before the branch is created.
   2b. Starting points (STARTERS), written only where the target has none and never compared after:
      `AGENTS.md` from `templates/AGENTS.md` (a heading and an empty marked block, filled in step 3)
      and `.github/dependabot.yml` from `templates/dependabot.yml`. An existing one is kept and
@@ -41,7 +42,8 @@ What it writes in the target, on a new branch `harness-sync/<rev>`, in one commi
      is written, when `harness.toml` already declares `secret_paths` or the core parser rejects a rule.
 Otherwise `harness.toml` and `mise.toml` belong to the consumer and are never touched.
 
-With `--pr` the branch is pushed and one PR is opened with `gh`, its body holding the report. The
+With `--pr` the consumer runs offline verification before commit and full CI before push. A
+blocked candidate keeps a per-worktree checkpoint for `--resume`. On success the branch is pushed and one PR is opened with `gh`, its body holding the report. The
 caller supplies the credentials (an agent runs the whole command under harness/gh-token.sh); this
 script never reads or prints a token. Without `--pr` nothing leaves the machine.
 
@@ -56,6 +58,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -80,8 +83,8 @@ class SyncError(Exception):
     pass
 
 
-def git(cwd, *args, check=True, text=True):
-    result = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=text)
+def git(cwd, *args, check=True, text=True, env=None):
+    result = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=text, env=env)
     if check and result.returncode != 0:
         detail = result.stderr if text else result.stderr.decode(errors="replace")
         raise SyncError(f"git {' '.join(args[:2])} failed: {detail.strip()}")
@@ -393,6 +396,60 @@ def guard_commands(data):
     return commands
 
 
+def binding_replacements(target, roots, files, kept):
+    """Determine ownership from the committed baseline before switching branches."""
+    replacements = {}
+    for dest in sorted(kept):
+        source = roots[dest]
+        path = target / dest
+        if not source.startswith("bindings/") or not path.is_file():
+            continue
+        previous = previous_template(target, source)
+        incoming = files[source][1]
+        try:
+            current = json.loads(path.read_bytes())
+        except (ValueError, UnicodeError):
+            continue  # The existing missing-binding checker diagnoses malformed files.
+        if not isinstance(current, dict):
+            continue
+        keyed = dest == ANTIGRAVITY_BINDING
+        hooks = current.get("hooks", {})
+        groups = current if keyed else hooks.get("PreToolUse") if isinstance(hooks, dict) else None
+        if not isinstance(groups, dict if keyed else list):
+            continue
+        old = core_entries(dest, previous[1]) if previous else {}
+        new = core_entries(dest, incoming)
+        commands = guard_commands(incoming) | (guard_commands(previous[1]) if previous else set())
+        candidates = []
+        for key, group in (groups.items() if keyed else enumerate(groups)):
+            group_commands = guard_commands(json.dumps(group).encode())
+            if ((keyed and key in new) or commands & group_commands
+                    or any(".harness/guard" in command for command in group_commands)):
+                candidates.append(key)
+        if not candidates:
+            continue
+        key = candidates[0]
+        group = groups[key]
+        if len(candidates) == 1:
+            if keyed:
+                if key in new and group == new[key]:
+                    continue
+                owned = key in old and group == old[key] and key in new
+                counterpart = new.get(key)
+            else:
+                if group in new:
+                    continue
+                owned = len(old) == len(new) == 1 and group in old
+                counterpart = new[0] if owned else None
+            if owned:
+                groups[key] = counterpart
+                replacements[dest] = json_like(current, path.read_text()).encode()
+                continue
+        locations = ", ".join(str(i) if keyed else f"hooks.PreToolUse[{i}]" for i in candidates)
+        raise SyncError(f"{dest}: ambiguous core guard ownership at {locations}; review these entries")
+    return replacements
+
+
 def merge_core_bindings(target, files, dests):
     """Give each kept binding file in `dests` the core guard entry it lacks (issue #127).
 
@@ -416,12 +473,8 @@ def merge_core_bindings(target, files, dests):
     report = []
     for dest in sorted(findings):
         if dest not in remaining:
-            template = files[f"bindings/{dest}"][1]
-            older = guard_commands(template) & guard_commands(originals[dest])
             report.append(f"- `{dest}`: the core guard entry of `.harness/bindings/{dest}` was added to it; "
-                          "the repository's own entries are unchanged"
-                          + ("; it already held an older core guard entry (same command, other matcher or "
-                             "settings), which now runs the guard a second time: remove it by hand" if older else ""))
+                          "the repository's own entries are unchanged")
             continue
         if dest in originals:
             (target / dest).write_bytes(originals[dest])
@@ -577,6 +630,81 @@ def runs_dev_ci(target):
     return subprocess.run([str(probe), "--ci-step"], cwd=target, check=False).returncode == 0
 
 
+def verification_env():
+    """Consumer verification runs without the publishing token or workshop mise context."""
+    env = os.environ.copy()
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "DEV_UNDER_MISE"):
+        env.pop(name, None)
+    return env
+
+
+def consumer_check(target, verb):
+    result = subprocess.run(["./dev", verb], cwd=target, env=verification_env())
+    if result.returncode:
+        raise SyncError(f"consumer ./dev {verb} exited {result.returncode}; publication pending")
+
+
+def worktree_file(target, name):
+    """Git resolves private metadata for this checkout, including linked worktrees."""
+    return Path(git(target, "rev-parse", "--path-format=absolute", "--git-path", name).stdout.strip())
+
+
+def checkpoint(target, value):
+    """Save the expected candidate before running external commands that may change it."""
+    path = worktree_file(target, "harness-sync-candidate")
+    path.write_text(value + "\n")
+    return path
+
+
+def commit_checked(target, rev, message):
+    tree = git(target, "write-tree").stdout
+    head = git(target, "rev-parse", "HEAD").stdout.strip()
+    checkpoint(target, f"{head}.{tree.strip()}")
+    consumer_check(target, "check")
+    if (git(target, "diff", "--quiet", check=False).returncode
+            or git(target, "ls-files", "--others", "--exclude-standard").stdout
+            or tree != git(target, "write-tree").stdout):
+        raise SyncError("consumer check changed the candidate; review the worktree")
+    git(target, "commit", "-q", "-m", f"chore: sync harness core {rev}", "-m", message.read_text(), env=verification_env())
+    message.unlink()
+
+
+def publish(target, branch, rev, body):
+    head = git(target, "rev-parse", "HEAD").stdout.strip()
+    record = checkpoint(target, head)
+    consumer_check(target, "ci")
+    if git(target, "status", "--porcelain").stdout.strip() or git(target, "rev-parse", "HEAD").stdout.strip() != head:
+        raise SyncError("consumer CI changed the candidate; review the worktree before publishing")
+    remote = git(target, "ls-remote", "--heads", "origin", f"refs/heads/{branch}").stdout.split()
+    if remote and remote[0] != head:
+        raise SyncError(f"remote {branch} differs from verified HEAD; review before publishing")
+    if not remote:
+        git(target, "push", "origin", f"HEAD:refs/heads/{branch}",
+            env={**os.environ, "HARNESS_SYNC_PUSH": "1"})
+    else:
+        existing = subprocess.run(["gh", "pr", "list", "--state", "all", "--head", branch,
+                                   "--json", "url,headRefOid,state,isCrossRepository"], cwd=target,
+                                  capture_output=True, text=True)
+        if existing.returncode:
+            raise SyncError(f"could not inspect existing PR: {existing.stderr.strip()}")
+        for pr in json.loads(existing.stdout):
+            if not pr["isCrossRepository"] and pr["headRefOid"] == head:
+                if pr["state"] == "CLOSED":
+                    raise SyncError("the candidate PR was closed; review before continuing")
+                record.unlink()
+                print(pr["url"])
+                return
+    title = f"chore: sync harness core {rev}"
+    pr = subprocess.run(
+        ["gh", "pr", "create", "--head", branch, "--title", title, "--body", body],
+        cwd=target, capture_output=True, text=True,
+    )
+    if pr.returncode != 0:
+        raise SyncError(f"gh pr create failed: {pr.stderr.strip()}")
+    record.unlink()
+    print(pr.stdout.strip())
+
+
 def main(argv):
     parser = argparse.ArgumentParser(prog="./dev sync", description=__doc__.split("\n")[0])
     parser.add_argument("rev", help="core tag (harness-vX.Y) or commit-ish of this repository")
@@ -584,6 +712,10 @@ def main(argv):
     parser.add_argument("--pr", action="store_true", help="push the branch and open the PR with gh")
     parser.add_argument("--keep-root", action="append", default=[], metavar="FILE",
                         help="keep this differing root file (dev, CLAUDE.md, a binding) as it is; repeatable")
+    parser.add_argument("--resume", metavar="HEAD", help="publish a verified existing candidate")
+    if argv == ["--publication-protocol"]:
+        print("consumer-ci-v1")
+        return 0
     args = parser.parse_args(argv)
 
     target = Path(args.target).resolve()
@@ -592,10 +724,30 @@ def main(argv):
         raise SyncError(f"{target} is not the top of a git work tree")
     if target == WORKSHOP:
         raise SyncError("the target is the workshop itself")
-    if git(target, "status", "--porcelain").stdout.strip():
+    if not args.resume and git(target, "status", "--porcelain").stdout.strip():
         raise SyncError("the target has uncommitted changes; sync starts from a clean tree")
     commit = git(WORKSHOP, "rev-parse", "--verify", f"{args.rev}^{{commit}}").stdout.strip()
     branch = "harness-sync/" + re.sub(r"[^A-Za-z0-9._-]", "-", args.rev)
+    message = worktree_file(target, "harness-sync-message")
+    if args.resume:
+        record = worktree_file(target, "harness-sync-candidate")
+        if not record.is_file() or record.read_text().strip() != args.resume:
+            raise SyncError("resume checkpoint differs; inspect the candidate before proceeding")
+        head, _, tree = args.resume.partition(".")
+        if (not args.pr or git(target, "branch", "--show-current").stdout.strip() != branch
+                or git(target, "rev-parse", "HEAD").stdout.strip() != head
+                or (target / ".harness/VERSION").read_text().splitlines() != [f"core {args.rev}", f"commit {commit}"]):
+            raise SyncError("resume requires the original clean sync branch, candidate HEAD and core revision")
+        if tree:
+            if git(target, "diff", "--quiet", check=False).returncode or git(target, "ls-files", "--others", "--exclude-standard").stdout:
+                raise SyncError("unstaged changes in sync candidate; review the worktree")
+            if not message.is_file() or git(target, "write-tree").stdout.strip() != tree:
+                raise SyncError("staged candidate changed; review the worktree")
+            commit_checked(target, args.rev, message)
+        if git(target, "status", "--porcelain").stdout.strip():
+            raise SyncError("resume requires a clean candidate")
+        publish(target, branch, args.rev, git(target, "log", "-1", "--format=%b").stdout)
+        return 0
     if git(target, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", check=False).returncode == 0:
         raise SyncError(f"branch {branch} already exists in the target")
 
@@ -625,37 +777,57 @@ def main(argv):
             f"root files differ from the core templates at {args.rev}:\n{lines}\n"
             "Make each one the template (delete it and sync again, or merge the template into it), "
             "or keep it on purpose with --keep-root <file> or a harness.toml keep_root array.")
+    replacements = binding_replacements(target, roots, files, kept)
     migration = legacy_migration(target)
     seed_mise = MISE_TEMPLATE in files and not args.pr and not (target / ".harness/VERSION").exists()
     if seed_mise:
         check_destination(target, MISE_STARTER)
         check_destination(target, MISE_ALTERNATE)
+    if args.pr:
+        probe = WORKSHOP / "harness/lib/preflight.sh"
+        result = subprocess.run(["/bin/bash", str(probe), branch], cwd=target,
+                                env=verification_env())
+        if result.returncode:
+            raise SyncError("consumer preflight blocked before migration; offline verification: ./dev check; "
+                            "candidate checks, push and PR pending")
     git(target, "switch", "-c", branch)
     try:
+        for dest, data in replacements.items():
+            (target / dest).write_bytes(data)
         report = install(target, args.rev, commit, files, kept=kept, changes=changes, seed_mise=seed_mise,
                          migration=migration, updated=updated)
+        report.extend(f"- Replaced the previous core guard in place in `{dest}`." for dest in replacements)
         git(target, "add", "-A")
         if not git(target, "status", "--porcelain").stdout.strip():
             raise SyncError("nothing changed: the target already has this core")
         body = f"Sync the harness core at `{args.rev}` ({commit[:12]}).\n\n" + "\n".join(report) + "\n"
-        git(target, "commit", "-q", "-m", f"chore: sync harness core {args.rev}", "-m", body)
     except SyncError:
-        git(target, "switch", "-", check=False)
-        git(target, "branch", "-D", branch, check=False)
+        # A partial install can contain work the operator needs to inspect.
+        if not git(target, "status", "--porcelain").stdout.strip():
+            git(target, "switch", "-", check=False)
+            git(target, "branch", "-d", branch, check=False)
         raise
     print(body)
+    if args.pr:
+        message.write_text(body)
+        try:
+            commit_checked(target, args.rev, message)
+            publish(target, branch, args.rev, body)
+        except SyncError:
+            record = worktree_file(target, "harness-sync-candidate")
+            if record.exists() and os.environ.get("HARNESS_SYNC_LAUNCHER") != "1":
+                wrapper = target / ".harness/gh-token.sh"
+                command = [str(wrapper), os.environ.get("HARNESS_BOT", "codex"), "--",
+                           "/usr/bin/python3", "-IB", str(Path(__file__).resolve()),
+                           args.rev, str(target), "--pr", "--resume", record.read_text().strip()]
+                print(f"Terminal: cd {shlex.quote(str(target))} && {shlex.join(command)}", file=sys.stderr)
+            raise
+    else:
+        git(target, "commit", "-q", "-m", f"chore: sync harness core {args.rev}", "-m", body)
     print(git(target, "show", "--stat", "--format=", "HEAD").stdout)
     if args.pr:
-        git(target, "push", "origin", f"HEAD:refs/heads/{branch}")
-        title = f"chore: sync harness core {args.rev}"
-        pr = subprocess.run(
-            ["gh", "pr", "create", "--head", branch, "--title", title, "--body", body],
-            cwd=target, capture_output=True, text=True,
-        )
-        if pr.returncode != 0:
-            raise SyncError(f"gh pr create failed: {pr.stderr.strip()}")
-        print(pr.stdout.strip())
-    elif git(target, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD", "--", MISE_STARTER).stdout.strip():
+        return 0
+    if git(target, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD", "--", MISE_STARTER).stdout.strip():
         print(f"Branch {branch} committed in {target}. Review the workflow and use /dev-run-with-owner-token for the push.")
     else:
         print(f"Branch {branch} committed in {target}. Review the commit, then push it and open the PR.")

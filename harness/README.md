@@ -6,12 +6,13 @@
 
 Repository scripts can source `.harness/lib/ending.sh` to print the same three lines. Use `terminal_step "$repo_root" "./dev setup"` to format a terminal command for the primary checkout registered by Git, including from a linked worktree. Paths under the home directory use `$HOME`.
 
-A repository can name its kept root files in a top-level `harness.toml` array such as `keep_root = ["CLAUDE.md"]`. `/dev-harness-sync` reports whether the corresponding core templates changed, and adds the core guard entry to a kept hook binding file that lacks it (or names the exact entry when it cannot). A root file that is still the previous core's template needs no entry: the sync updates it.
+A repository can name its kept root files in a top-level `harness.toml` array such as `keep_root = ["CLAUDE.md"]`. `/dev-harness-sync` reports whether the corresponding core templates changed, and adds the core guard entry to a kept hook binding file that lacks it (or names the exact entry when it cannot). A unique previous-template guard in a retained binding is replaced in place. A conflicting group stops the sync and its JSON location is reported. Sync validates the migrated consumer with offline checks and full CI before publishing. The Terminal handoff reuses the named worktree and checks the expected candidate before continuing. A root file that is still the previous core's template needs no entry: the sync updates it.
 
 ## Verbs (`./dev`)
 
 | Verb | What it does |
 |---|---|
+| `preflight` | Check `worktree DEST BRANCH`, `setup`, `check` or `ci` in the current execution context. A consumer can declare public HTTPS discovery URLs by check name in the optional `[check_endpoints]` table. |
 | `setup` | Installs the pinned tools of `mise.toml` and the core's git hooks. Once per clone, in PA's own terminal (the agent sandbox cannot write `.git/config`). |
 | `check` | Tools under mise, `.harness/` against its checksums, the git hooks, the core checks below, then the repository's own offline `check`. Before every commit. |
 | `ci` | The same, then the core command index, operator documentation and every check of `harness.toml`'s `[checks]`, in order. Before every push; CI runs it too. |

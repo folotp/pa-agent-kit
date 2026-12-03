@@ -72,6 +72,41 @@ class FixtureRepo:
 
 
 class DispatcherTest(unittest.TestCase):
+    def test_worktree_and_setup_preflight(self):
+        fixture = FixtureRepo(self, 'profile = "plugin"\ntools = ["python3"]\n')
+        destination = fixture.dir / "destination"
+        result = run_dev(fixture.dir, "preflight", "worktree", str(destination), "feat/new", env=fixture.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(destination.exists())
+        self.assertFalse((fixture.dir / ".git/worktrees").exists())
+        destination.touch()
+        blocked = run_dev(fixture.dir, "preflight", "worktree", str(destination), "feat/new", env=fixture.env)
+        self.assertIn("destination already exists", blocked.stderr)
+        (fixture.dir / ".git/config.lock").touch()
+        self.assertEqual(run_dev(fixture.dir, "preflight", "setup", env=fixture.env).returncode, 0)
+        result = run_dev(fixture.dir, "setup", env=clean_env(hooks=None))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("existing Git config lock", result.stderr)
+
+    def test_declared_endpoint_blocks_only_online_checks(self):
+        fixture = FixtureRepo(self, 'profile = "plugin"\ntools = ["python3"]\ncheck = "echo offline-ok"\n'
+                              '[checks]\nprovider = "echo unexpected"\nlater = "echo later"\n'
+                              '[check_endpoints]\nprovider = "https://registry.example.invalid/discovery"\n')
+        binary = fixture.dir / "bin"
+        binary.mkdir()
+        curl = binary / "curl"
+        curl.write_text("#!/bin/sh\nexit 6\n")
+        curl.chmod(0o755)
+        env = dict(fixture.env, PATH=str(binary) + ":" + fixture.env["PATH"])
+        offline = run_dev(fixture.dir, "check", env=env)
+        self.assertEqual(offline.returncode, 0, offline.stderr)
+        full = run_dev(fixture.dir, "ci", env=env)
+        self.assertNotEqual(full.returncode, 0)
+        self.assertIn("offline-ok", full.stdout)
+        self.assertIn("provider needs https://registry.example.invalid/discovery", full.stdout)
+        self.assertIn("pending: provider,later", full.stdout)
+        self.assertNotIn("== later", full.stdout)
+
     def test_check_under_minimal_path_uses_mise_tools(self):
         """The fail-closed path of report 2.4: a hook's PATH still reaches the pinned tools."""
         result = run_dev(ROOT, "check")

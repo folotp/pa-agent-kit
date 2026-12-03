@@ -12,6 +12,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -98,19 +99,22 @@ class SyncTest(unittest.TestCase):
         self.assertFalse(workflow.with_suffix(".yml").exists())
 
     def test_bot_sync_reports_the_workflow_without_adding_it(self):
+        dev = self.workshop / "harness/templates/dev"
+        dev.write_text('#!/bin/sh\ntest -z "${GH_TOKEN:-}" && test -z "${GITHUB_TOKEN:-}"\n')
+        git(self.workshop, "commit", "-qam", "fixture consumer gate")
         remote = self.tmp / "origin.git"
         git(self.tmp, "init", "-q", "--bare", str(remote))
         git(self.consumer, "remote", "add", "origin", str(remote))
         stub = self.tmp / "gh"
         stub.write_text("#!/bin/sh\n[ \"$1 $2\" = 'pr create' ]\n")
         stub.chmod(0o755)
-        result = self.sync("--pr", env={**GIT_ENV, "PATH": str(self.tmp) + os.pathsep + os.environ["PATH"]})
+        result = self.sync("--pr", rev="HEAD", env={**GIT_ENV, "PATH": str(self.tmp) + os.pathsep + os.environ["PATH"]})
         self.assertEqual(result.returncode, 0, result.stderr)
         workflow = self.consumer / ".github/workflows/mise-bump.yml"
         self.assertFalse(workflow.exists())
         self.assertIn("`" + ".github/workflows/mise-bump.yml" + "` is absent", result.stdout)
         self.assertEqual(git(self.consumer, "rev-parse", "HEAD"),
-                         git(remote, "rev-parse", "refs/heads/harness-sync/harness-v0.1"))
+                         git(remote, "rev-parse", "refs/heads/harness-sync/HEAD"))
 
     def test_revision_without_starters_syncs_into_a_fresh_consumer(self):
         templates = ("AGENTS.md", "dependabot.yml", "ci.yml")
@@ -332,11 +336,9 @@ class SyncTest(unittest.TestCase):
             older = json.loads(self.binding(".claude/settings.json"))
             older["hooks"]["PreToolUse"][0]["matcher"] = "^(Bash|Edit)$"
             result = self.keep_binding(".claude/settings.json", json.dumps(older, indent=2) + "\n")
-            self.assertEqual(result.returncode, 0, result.stderr)
-            merged = json.loads((self.consumer / ".claude/settings.json").read_text())
-            self.assertEqual(merged["hooks"]["PreToolUse"][0], older["hooks"]["PreToolUse"][0], "not removed")
-            self.assertIn("it already held an older core guard entry", result.stdout)
-            self.assertEqual(self.check_bindings().stdout, "")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("ambiguous core guard ownership at hooks.PreToolUse[0]", result.stderr)
+            self.assertEqual(git(self.consumer, "branch", "--show-current").strip(), "main")
 
         with self.subTest("already present"):
             self.setUp()
@@ -363,10 +365,39 @@ class SyncTest(unittest.TestCase):
             self.setUp()
             text = '{"harness-guard": {"enabled": false}}\n'
             result = self.keep_binding(".agents/hooks.json", text)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("ambiguous core guard ownership at harness-guard", result.stderr)
             self.assertEqual((self.consumer / ".agents/hooks.json").read_text(), text)
-            entries = json.dumps(json.loads(self.binding(".agents/hooks.json")))
-            self.assertIn(f"Add to its top-level object these keys: `{entries}`", result.stdout)
+
+    def test_duplicate_canonical_groups_refused_before_mutation(self):
+        dest = ".claude/settings.json"
+        current = json.loads(self.binding(dest))
+        groups = current["hooks"]["PreToolUse"]
+        groups.append(groups[0])
+        result = self.keep_binding(dest, json.dumps(current))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("hooks.PreToolUse[0], hooks.PreToolUse[1]", result.stderr)
+        self.assertEqual(git(self.consumer, "status", "--porcelain"), "")
+        self.assertEqual(git(self.consumer, "branch", "--list", "harness-sync/*"), "")
+
+    def test_migrates_v14_claude_guard_in_place(self):
+        dest = ".claude/settings.json"
+        baseline = json.loads(self.binding(dest))
+        tools = "Bash Edit Write MultiEdit NotebookEdit Read Grep Glob".split()
+        baseline["hooks"]["PreToolUse"][0]["matcher"] = "|".join(tools)
+        stored = self.consumer / ".harness/bindings" / dest
+        stored.parent.mkdir(parents=True)
+        stored.write_text(json.dumps(baseline))
+        own = {"matcher": "Bash", "hooks": [{"type": "command", "command": "own-pre"}]}
+        baseline["hooks"]["PreToolUse"].insert(0, own)
+        result = self.keep_binding(dest, json.dumps(baseline))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        groups = json.loads((self.consumer / dest).read_text())["hooks"]["PreToolUse"]
+        self.assertEqual(groups, [own, *json.loads(self.binding(dest))["hooks"]["PreToolUse"]])
+        pattern = re.compile(groups[1]["matcher"])
+        for tool in tools + ["mcp__context_mode__ctx_" + name for name in ("execute", "batch", "index")]:
+            self.assertIsNotNone(pattern.fullmatch(tool), tool)
+        self.assertIsNone(pattern.fullmatch("mcp__context_mode__ctx_search"))
 
     def test_installs_verifies_and_retires_only_core_skill_links(self):
         agents = self.consumer / ".agents/skills"
