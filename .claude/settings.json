@@ -24,5 +24,15 @@
         ]
       }
     ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(./harness/github-read claude *)"
+    ]
+  },
+  "sandbox": {
+    "excludedCommands": [
+      "./harness/github-read"
+    ]
   }
 }

@@ -201,3 +201,103 @@ App keys do not expire. Rotate one by generating a new key on the App page,
 storing it with the same command (`-U` updates the item), then deleting the old
 key on GitHub. The owner token is renewed the same way: the prompting command
 of 'Owner token' with `-U` replaces the value.
+
+## Standing GitHub research
+
+Run the fixed reader from the checkout root with your own bot and a JSON request.
+
+```sh
+./harness/github-read codex '{"operation":"repository","repo":"vercel/next.js"}'
+```
+
+Use `./.harness/github-read` in a synced consumer. The command mints a read-only token
+using the existing App key, verifies its single-repository scope, passes it over a pipe
+to a fixed reader and revokes it at exit. It takes no executable, URL or GraphQL document
+from the caller. Public REST starts anonymously. Authenticated public GraphQL and private
+reads use the current checkout's App grant. Private reads are therefore limited to the
+repository in that grant, and GitHub also applies the grant's permission levels. A bot key
+must already have noninteractive Keychain access. No additional credential is needed.
+Other clients can set HARNESS_GITHUB_READER_APP to their bot name before starting a session
+so publisher preflight and reconciliation use that same read-only identity.
+
+In a trusted Codex checkout, the repository exec policy allows only the named reader
+and bot prefix. In Claude Code, the corresponding Bash permission and command-specific
+sandbox exclusion apply. In Antigravity, grant only the fixed reader command and its
+unsandboxed counterpart through the project's /permissions. Keep the general wrapper
+and any other shell command under their existing policies. Trust applies to the tracked
+code in the checkout. See [Antigravity permissions](https://antigravity.google/docs/permissions/).
+
+Pass the reader's next value back as page for REST or cursor for GraphQL. An empty next
+means the read finished. GitHub can cap search results and omit inaccessible objects.
+For duplicates, narrow searches by state, author or dates. The client never follows response
+links as URLs. Repository-file operations use the default branch. The signed-out GitHub
+chooser may redirect to login. Resolve its configuration, templates and community defaults
+using repository reads in that case.
+
+## Attended upstream publishing
+
+Create a separate short-lived classic token at <https://github.com/settings/tokens> with only
+public_repo. Create a login Keychain password named github-upstream-token with the posting
+GitHub login as its account. Require confirmation and the password on every access and keep
+the allowed-app list empty, as for the owner item. Enter the token in Keychain Access.
+Keep the owner token in its own item. Before the first genuine filing, run the relative
+core wrapper's upstream-identity operation with the expected login twice from an attended
+local terminal. Each invocation must independently prompt and return only the expected login
+and scope. Choose Allow once, never Always Allow. Also deny one diagnostic lookup and verify
+it prints no identity and performs no submission. Repeat the identity verification after renewal.
+An HTTP 401 during publication calls for renewal and verification.
+
+### Draft and approval
+
+Use /dev-file-upstream for intake and review. Create a temporary directory with mktemp -d
+and a private regular file within it. JSON is strict UTF-8 with unique keys. SHA-256 is computed
+over the complete file bytes, including formatting and the final newline, if present. The
+file is opened once per invocation. Publication uses only values decoded from that snapshot.
+The preview shows the digest and exact title and body represented by those values.
+
+All drafts contain action, repo (canonical OWNER/NAME), repo_id (GitHub node ID), author
+(the verified posting login), body, and tracking (an object with repo, number and id).
+Add only the applicable operation fields.
+
+| action | Additional fields |
+| --- | --- |
+| issue | title |
+| issue-comment | number and target_id |
+| discussion | title, category_id and category_slug |
+| discussion-comment | number and target_id |
+| discussion-reply | number, target_id, parent_id and parent_url |
+
+For a creation through a native form, add native_form with template (filename) and reason
+(the metadata limitation). Preview returns the appropriate native URL and the publisher
+refuses the API submission. GitHub can silently drop a type supplied by a caller without
+push access. Check the resulting type using the reader before reporting it as applied.
+The documented GraphQL category schema identifies Q&A categories. For a category where
+creation eligibility cannot be established through the API, use the native creation form.
+Replies to an unlocked discussion use the discussion and comment IDs and do not require
+permission to start a topic in its category.
+
+### Recovery
+
+The publisher reports refusal before sending, a definitive GitHub rejection, confirmed
+publication with a permalink, or status 3 if a post may exist. A transport failure, server
+error, GraphQL errors in an HTTP 200, or an unusable response are uncertain. There are
+no HTTP redirects or automatic retries. Codex still uses exact-command escalation for
+attended publication. The separate Keychain read occurs only after privacy and destination
+checks and PA's review. The launcher sends the token only to the fixed GitHub API host.
+
+The user's local state directory holds a private digest reservation and the starting time
+before sending. Preserve the draft and reservation after any uncertainty. Run upstream-reconcile
+with the same draft and digest. It paginates the reviewed target and matches author, time,
+content and parent. One unambiguous match restores the permalink. A missing or ambiguous
+match needs PA's intervention. Keep the reservation and investigate through reads.
+A rejected digest also stays reserved. Resolve the rejection and obtain fresh review for a
+new submission. No command clears reservations or resends them.
+
+After confirmation, the local bot checks the tracker for the public link before posting
+its backlink. Run only the backlink operation after a local failure. After a definitive
+local rejection, it may post again after checking the tracker. After an uncertain local
+failure, it reads for the link and leaves an absent match for PA to resolve. If the process was
+terminated and left a backlink.lock directory inside the matching digest directory,
+PA verifies that no process still holds that lock and checks the tracking issue comments
+before removing the empty lock directory. The next backlink attempt still checks the
+comments before sending. No public write occurs during backlink recovery.

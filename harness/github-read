@@ -1,0 +1,38 @@
+#!/usr/bin/python3 -IB
+"""Fixed-operation GitHub read command, with an internal App-token pipe mode."""
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from github_http import Refusal
+from github_read import OPERATIONS, LocalReader, Reader, accepted_keys
+
+
+def main(args):
+    if len(args) != 2:
+        raise Refusal('Usage: github-read BOT JSON-REQUEST')
+    actor, raw = args
+    request = json.loads(raw)
+    if not isinstance(request, dict) or not {"operation", "repo"} <= request.keys():
+        raise Refusal("Supply a JSON object with operation and repo.")
+    operation, repo = request.pop("operation"), request.pop("repo")
+    if not isinstance(operation, str) or operation not in OPERATIONS or request.keys() - accepted_keys(operation):
+        raise Refusal("Unknown read operation or unexpected argument.")
+    if actor == "--token-pipe":
+        token = sys.stdin.readline(4096).strip()
+        if not token:
+            raise Refusal("The read-only App token is unavailable.")
+        reader = Reader(credential=lambda _owner: token)
+    else:
+        reader = LocalReader(Path(__file__).resolve().parent, actor)
+    print(json.dumps(reader.read(operation, repo, **request), ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (Refusal, KeyError, TypeError, ValueError) as exc:
+        print(str(exc) if isinstance(exc, Refusal) else "Invalid arguments or unexpected GitHub response.", file=sys.stderr)
+        sys.exit(1)

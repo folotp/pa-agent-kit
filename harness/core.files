@@ -11,6 +11,9 @@ check-dependabot
 check-bindings
 gh-token.sh
 gh-token.md
+github-read
+github-upstream
+reader-bindings/
 git-prune-merged.sh
 git-prune-abandoned.sh
 commands

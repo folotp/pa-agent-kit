@@ -1,0 +1,5 @@
+interface:
+  display_name: "PA Dev · File upstream"
+  short_description: "Research and review one GitHub contribution"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,76 @@
+#!/usr/bin/env -S python3 -I -B
+"""Terminal entry point for a strictly reviewed upstream contribution."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from github_http import GitHub, Refusal, Uncertain
+from github_upstream import (LOGIN, Receipt, authenticated, backlink, preview, publish,
+                             reconcile, snapshot, upstream_token)
+
+from github_read import LocalReader
+
+
+def main():
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    commands = parser.add_subparsers(dest="operation", required=True)
+    for action in ("preview", "publish", "reconcile", "status", "backlink", "identity"):
+        command = commands.add_parser(action, allow_abbrev=False)
+        if action == "identity":
+            command.add_argument("login")
+        else:
+            command.add_argument("draft")
+        if action in {"publish", "reconcile", "status", "backlink"}:
+            command.add_argument("digest")
+        if action == "backlink":
+            command.add_argument("repo")
+    args = parser.parse_args()
+    api = GitHub()
+    reader = LocalReader(Path(__file__).resolve().parent,
+                         os.environ.get("HARNESS_BOT") or os.environ.get("HARNESS_GITHUB_READER_APP", "codex"))
+    try:
+        if args.operation == "identity":
+            if not LOGIN.fullmatch(args.login):
+                raise Refusal("Use the expected GitHub login.")
+            authenticated(api, args.login, upstream_token)
+            result = {"login": args.login, "scope": "public_repo"}
+        else:
+            draft, digest = snapshot(args.draft, getattr(args, "digest", None))
+            scope = os.environ.get("HARNESS_BOT_REPO" if args.operation == "backlink" else "HARNESS_TRACKING_REPO")
+            if scope != draft["tracking"]["repo"]:
+                raise Refusal("Use the tracked wrapper from the approved tracking repository.")
+            if args.operation == "preview":
+                result = preview(reader, draft, digest)
+            else:
+                receipt = Receipt(Path.home() / ".local/state/pa-harness-upstream", digest)
+                if args.operation == "publish":
+                    result = {"url": publish(reader, api, draft, digest, receipt)}
+                elif args.operation == "reconcile":
+                    result = {"url": reconcile(reader, draft, receipt)}
+                elif args.operation == "status":
+                    result = {name: receipt.read(name) for name in ("attempt", "published", "rejected")}
+                else:
+                    if scope != args.repo:
+                        raise Refusal("The backlink repository differs from the bot grant.")
+                    if receipt.read("published") is None:
+                        reconcile(reader, draft, receipt)
+                    result = {"url": backlink(reader, api, draft, receipt, os.environ.get("GH_TOKEN"), scope)}
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0
+    except Uncertain as exc:
+        print(f"github-upstream: outcome uncertain. {exc}", file=sys.stderr)
+        return 3
+    except Refusal as exc:
+        print(f"github-upstream: {exc}", file=sys.stderr)
+        return 1
+    except (OSError, AttributeError, KeyError, TypeError, ValueError):
+        print("github-upstream: local state or the GitHub response could not be read. Check the receipt before further submission.", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

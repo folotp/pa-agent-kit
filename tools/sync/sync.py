@@ -141,8 +141,8 @@ def root_files(files):
     """Return {root file of the consumer: the core file it is a copy of}."""
     roots = {"dev": "templates/dev", "CLAUDE.md": "templates/CLAUDE.md"}
     for name in files:
-        if name.startswith("bindings/"):
-            roots[name[len("bindings/"):]] = name
+        if name.startswith(("bindings/", "reader-bindings/")):
+            roots[name.split("/", 1)[1]] = name
     return roots
 
 
@@ -153,6 +153,8 @@ def unwired(dest):
         return "the core dispatcher (./dev check, gate, release verbs, git hooks of ./dev setup)"
     if dest in clients:
         return f"the core guard hook for {clients[dest]}"
+    if dest == ".codex/rules/github-read.rules":
+        return "the fixed GitHub read command rule"
     if dest == "CLAUDE.md":
         return "the CLAUDE.md stub that imports AGENTS.md"
     return "the core's copy of this file"
@@ -616,12 +618,43 @@ def install(target, rev, commit, files, kept=(), changes=None, seed_mise=False, 
     if kept_bindings and "check-bindings" in files:
         report.extend(merge_core_bindings(target, files, kept_bindings))
 
+    report.extend(install_kept_reader_entries(target, files, kept))
     if "templates/ci.yml" in files and not runs_dev_ci(target):
         report.append(
             "- No workflow under `.github/workflows/` runs `./dev ci`: copy `.harness/templates/ci.yml` to "
             "`.github/workflows/ci.yml`; PA pushes that commit with the owner token (`/dev-run-with-owner-token`: "
             "a bot cannot push a workflow file), then makes `Core checks` a required check")
     return report
+
+
+def install_kept_reader_entries(target, files, kept):
+    """Add the narrow Claude permission to a retained, working guard binding."""
+    dest = ".claude/settings.json"
+    path = target / dest
+    source = f"bindings/{dest}"
+    if dest not in kept or source not in files or not path.is_file():
+        return []
+    findings, other = binding_findings(target, [dest])
+    if findings or other:
+        return []
+    original = path.read_text(encoding="utf-8")
+    current = json.loads(original)
+    expected = json.loads(files[source][1])
+    changed = False
+    for group, key in (("permissions", "allow"), ("sandbox", "excludedCommands")):
+        if key not in expected.get(group, {}):
+            continue
+        settings = current.setdefault(group, {})
+        values = settings.setdefault(key, []) if isinstance(settings, dict) else None
+        if isinstance(values, list):
+            missing = [entry for entry in expected[group][key] if entry not in values]
+            values.extend(missing)
+            changed = changed or bool(missing)
+    if not changed:
+        return []
+    path.write_text(json_like(current, original), encoding="utf-8")
+    return [f"- `{dest}`: added the fixed GitHub reader permission; existing settings retained"]
+
 
 
 def runs_dev_ci(target):

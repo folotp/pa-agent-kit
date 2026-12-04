@@ -80,6 +80,24 @@ class SyncTest(unittest.TestCase):
         self.assertTrue(any(line.endswith(" githooks/pre-push") and line.startswith("755 ") for line in lines))
         self.assertIn("commit ", (self.consumer / ".harness" / "VERSION").read_text())
 
+    def test_upstream_reader_bindings_skill_and_dispatcher_are_installed_together(self):
+        result = self.sync()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        binding = ".codex/rules/github-read.rules"
+        self.assertEqual((self.consumer / binding).read_bytes(),
+                         (ROOT / "harness/reader-bindings" / binding).read_bytes())
+        claude_settings = json.loads((self.consumer / ".claude/settings.json").read_text())
+        self.assertIn("Bash(./.harness/github-read claude *)", claude_settings["permissions"]["allow"])
+        skill = self.consumer / ".agents/skills/dev-file-upstream/SKILL.md"
+        self.assertTrue(skill.is_file())
+        config = subprocess.run([str(self.consumer / ".harness/commands"), "list"],
+                                cwd=self.consumer, capture_output=True, text=True)
+        self.assertEqual(config.returncode, 0, config.stderr)
+        self.assertIn("/dev-file-upstream", config.stdout)
+        self.assertTrue(os.access(self.consumer / ".harness/github-read", os.X_OK))
+        self.assertTrue(os.access(self.consumer / ".harness/github-upstream", os.X_OK))
+        self.assertIn("github-read", (self.consumer / "AGENTS.md").read_text())
+
     def test_first_local_sync_seeds_the_mise_workflow_from_the_selected_core(self):
         result = self.sync()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -312,9 +330,11 @@ class SyncTest(unittest.TestCase):
         text = (self.consumer / ".claude/settings.json").read_text()
         merged = json.loads(text)
         core = json.loads(self.binding(".claude/settings.json"))["hooks"]["PreToolUse"]
-        self.assertEqual(list(merged), ["permissions", "hooks", "model"])
+        self.assertEqual(list(merged), ["permissions", "hooks", "model", "sandbox"])
         self.assertEqual(merged["hooks"]["PreToolUse"], own["hooks"]["PreToolUse"] + core)
-        self.assertEqual({k: v for k, v in merged.items() if k != "hooks"}, {k: v for k, v in own.items() if k != "hooks"})
+        self.assertEqual(merged["permissions"]["allow"],
+                         own["permissions"]["allow"] + ["Bash(./.harness/github-read claude *)"])
+        self.assertEqual(merged["model"], own["model"])
         self.assertEqual(merged["hooks"]["PostToolUse"], own["hooks"]["PostToolUse"])
         self.assertIn('\n    "permissions"', text, "the file's indentation is kept")
         self.assertIn("`.claude/settings.json`: the core guard entry of `.harness/bindings/.claude/settings.json` "

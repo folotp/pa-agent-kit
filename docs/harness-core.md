@@ -585,3 +585,17 @@ The consumer launcher prepares a named worktree, runs its offline checks before 
 For the first upgrade from a launcher that deletes its temporary worktree on failure, create a named consumer worktree from origin/main and use the workshop form of /dev-harness-sync against that checkout. The same workshop route supports historical tags whose own installers predate consumer CI verification. The consumer launcher detects those installers before worktree creation. For a committed candidate, rerun the workshop sync command with `--resume <candidate-HEAD>`. Confirm the branch and clean status before resuming.
 
 When consumer preflight stops before branch creation, the launcher keeps the detached checkout. If mise reports an untrusted config, review the named file and use the printed file-specific trust command in Terminal. Retry the printed sync command to reuse the clean checkout at the same origin/main commit. A changed checkout or base requires inspection.
+
+## GitHub research and upstream contributions
+
+The core ships a fixed GitHub read command, an attended upstream publisher, and
+/dev-file-upstream. A standing command permission applies only to the reader and the
+client's bot. The caller selects a validated repository, operation, page or GraphQL
+cursor. The reader uses GitHub's fixed API host and reviewed queries. It reuses the
+existing repository-scoped App key and obtains a read-only token without exposing it
+to caller-supplied commands. Trust applies to the reviewed local worktree.
+
+Sync installs the Codex rule as a root template and adds the narrow Claude entries to
+retained settings with a working guard. The App wrapper preserves the single-repository
+grant. The personal publishing item is distinct from the owner item and App key.
+See [the core token guide](../harness/gh-token.md) for setup and recovery.
