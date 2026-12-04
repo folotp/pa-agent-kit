@@ -16,7 +16,7 @@ Wraps the core verb `./dev update-local-repo`, run as the bot so that the fetch 
 <core>/gh-token.sh <bot> -- ./dev update-local-repo
 ```
 
-It works on the main checkout (the first entry of `git worktree list`) wherever it is run from. `./dev setup` inside it may need to write `.git/config` (the git hooks); the agent sandbox refuses that write, and the verb then names PA's own terminal: relay it.
+It works on the main checkout (the first entry of `git worktree list`) wherever it is run from. `./dev setup` inside it installs only what is missing: with every tool and hook in place it writes nothing outside the checkout and passes in the agent sandbox. When it must install a tool (mise's install and shim directories) or set the git hooks (`.git/config`), the sandbox refuses the write, and the verb ends with the whole command to run in PA's own terminal: relay it as it is. Do not offer `./dev setup` instead; the next run would run setup in the sandbox again.
 
 ## Relay
 

@@ -296,5 +296,45 @@ class BindingCheckTest(unittest.TestCase):
         self.assertEqual([line.split(" ", 1)[0] for line in lines], list(self.FILES))
 
 
+class ShellCheckTest(unittest.TestCase):
+    """harness/check-shell (issue #158): no here-document or here-string in the core's shell scripts,
+    which bash 3.2 writes to a temp file the agent sandbox refuses in a linked worktree."""
+
+    def core(self, files):
+        """A scratch core: the check itself and the given {relative path: text} files."""
+        core = Path(tempfile.mkdtemp(prefix="check-shell.")) / "harness"
+        self.addCleanup(shutil.rmtree, core.parent, True)
+        (core / "lib").mkdir(parents=True)
+        shutil.copy2(HARNESS / "check-shell", core / "check-shell")
+        for name, text in files.items():
+            (core / name).write_text(text)
+        result = subprocess.run([str(core / "check-shell")], capture_output=True, text=True, timeout=30)
+        return result.returncode, result.stdout.splitlines()
+
+    def test_the_core_is_clean(self):
+        self.assertEqual(run_check("check-shell", ROOT), (0, []))
+
+    def test_each_redirection_form_is_refused_with_its_line(self):
+        code, lines = self.core({
+            "dev": '#!/bin/bash -p\nwhile read -r l; do :; done <<EOF\n$x\nEOF\n',
+            "gate": "#!/usr/bin/env bash\nread -r -a words <<<\"$list\"\ncat <<-'END'\nEND\n",
+            "hook": '#!/bin/sh\ncat << "EOF"\nEOF\n',
+            "lib/helper.sh": "# shellcheck shell=bash\ngrep -q x <<< \"$y\"\n",
+        })
+        self.assertEqual(code, 1)
+        self.assertEqual([line.split(": ", 1)[0] for line in lines],
+                         ["harness/dev:2", "harness/gate:2", "harness/gate:3", "harness/hook:2", "harness/lib/helper.sh:2"])
+        self.assertIn("< <(printf", lines[0])
+
+    def test_patterns_comments_arithmetic_and_other_languages_pass(self):
+        code, lines = self.core({
+            # The guard matches `<<` in commands it inspects: quoted patterns, not redirections.
+            "guard": '#!/usr/bin/env bash\n# a comment may say <<EOF\n[[ "$cmd" == *"<<"* ]]\np="cat[[:blank:]]+<<${gap}"\necho $((1 << 2))\n',
+            "tool.py": '#!/usr/bin/python3\nprint("""<<EOF""")\n',
+            "notes.md": "cat <<EOF\n",
+        })
+        self.assertEqual((code, lines), (0, []))
+
+
 if __name__ == "__main__":
     unittest.main()

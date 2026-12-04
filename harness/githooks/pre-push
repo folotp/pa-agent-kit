@@ -11,16 +11,17 @@ if [ "${HARNESS_SYNC_PUSH:-}" = 1 ]; then
   unset GH_TOKEN GITHUB_TOKEN DEV_UNDER_MISE
 fi
 refs="$(cat)"
-while read -r _ _ remote_ref _; do
+# A pipe, not a here-document: /bin/sh (bash 3.2) writes those to a temp file outside TMPDIR,
+# which the agent sandbox refuses. The loop runs in a subshell, so its `exit 1` is the pipeline's
+# status and the `|| exit 1` makes it the hook's.
+printf '%s\n' "$refs" | while read -r _ _ remote_ref _; do
   case "$remote_ref" in
     refs/heads/main | refs/heads/master)
       echo "pre-push: refused: push to ${remote_ref#refs/heads/}; push a branch and open a PR instead." >&2
       exit 1
       ;;
   esac
-done <<EOF
-$refs
-EOF
+done || exit 1
 root="$(git rev-parse --show-toplevel)" || exit 1
 "$root/dev" check || exit 1
 own="$root/.githooks/pre-push"

@@ -138,14 +138,14 @@ rebased_pr_matches() (
           # A rebase may keep the same change on top of edits elsewhere in a file.
           # Matching paths alone is insufficient and a patch may apply at another
           # occurrence of the same context. Require both exact resulting trees.
-          [ "$(cut -f 2- <<<"$local_change")" = "$(cut -f 2- <<<"$pr_change")" ] || return 1
+          [ "$(cut -f 2- < <(printf '%s\n' "$local_change"))" = "$(cut -f 2- < <(printf '%s\n' "$pr_change"))" ] || return 1
           changes_replay "$local_parent" "$local_commit" "$pr_parent" "$pr_commit" || return 1
         fi
       fi
       local_parent=$local_commit
     fi
     pr_parent=$pr_commit
-  done <<<"$commits" 3<<<"$local_commits"
+  done < <(printf '%s\n' "$commits") 3< <(printf '%s\n' "$local_commits")
   [ "$local_parent" = "$local_tip" ] && [ "$pr_parent" = "$head" ]
 )
 
@@ -183,7 +183,7 @@ if [ "$all" = 1 ]; then
     [ -n "$b" ] || continue
     case " $protected " in *" $b "*) continue ;; esac
     branches+=("$b")
-  done <<<"$names"
+  done < <(printf '%s\n' "$names")
 fi
 
 # Reuse the repository-wide list for all branches in this run. The REST endpoint
@@ -205,13 +205,13 @@ match_pr() {
       printf 'PR #%s merged at %s%s\n' "$number" "${candidate_tip:0:7}" "$label"
       return 0
     fi
-  done <<<"$candidates"
+  done < <(printf '%s\n' "$candidates")
   while read -r number oid; do
     if rebased_pr_matches "$number" "$oid" "$candidate_tip" 2>/dev/null; then
       printf 'PR #%s merged%s; equivalent commit changes through local tip %s\n' "$number" "$label" "${candidate_tip:0:7}"
       return 0
     fi
-  done <<<"$candidates"
+  done < <(printf '%s\n' "$candidates")
   return 1
 }
 
@@ -248,7 +248,7 @@ for b in ${branches[@]+"${branches[@]}"}; do
     if ! load_merged_heads; then
       refuse "$b" "could not list merged pull requests from other branches"; status=1; kept+=("$b"); continue
     fi
-    other_heads=$(awk -v branch="$b" '$3 != branch { print $1, $2 }' <<<"$all_heads")
+    other_heads=$(awk -v branch="$b" '$3 != branch { print $1, $2 }' < <(printf '%s\n' "$all_heads"))
     if ! match=$(match_pr "$other_heads" "$tip" " from another branch"); then
       if [ -z "$heads" ]; then
         if [ "$all" = 1 ]; then open=$((open + 1)); continue; fi
@@ -272,7 +272,7 @@ for b in ${branches[@]+"${branches[@]}"}; do
       flags=$(git -C "$wt" ls-files -v) || {
         refuse "$b" "cannot read worktree index"; status=1; kept+=("$b"); continue
       }
-      if grep -Eq '^([a-z]|S) ' <<<"$flags"; then
+      if grep -Eq '^([a-z]|S) ' < <(printf '%s\n' "$flags"); then
         refuse "$b" "index hides local changes"; status=1; kept+=("$b"); continue
       fi
       changes=$(worktree_status "$wt") || {
@@ -318,7 +318,7 @@ for b in ${branches[@]+"${branches[@]}"}; do
   fi
   # Compare and delete in one ref transaction. A concurrent commit must survive.
   remaining=$(git worktree list --porcelain) || stop "cannot verify remaining worktrees"
-  if grep -Fxq "branch refs/heads/$b" <<<"$remaining"; then
+  if grep -Fxq "branch refs/heads/$b" < <(printf '%s\n' "$remaining"); then
     refuse "$b" "branch is checked out"; status=1; kept+=("$b"); continue
   fi
   git update-ref -d "refs/heads/$b" "$tip" || {

@@ -93,7 +93,7 @@ if [ "${1:-}" = dependabot ]; then
   status=0
   if queue=$(gh pr list --app dependabot --state open --base main --limit 100 \
       --json number,title,url,headRefOid,createdAt,isDraft,mergeable,mergeStateStatus,reviewDecision); then
-    /usr/bin/python3 -IB "$here_dir/lib/dependabot_prs.py" <<<"$queue" || status=$?
+    /usr/bin/python3 -IB "$here_dir/lib/dependabot_prs.py" < <(printf '%s\n' "$queue") || status=$?
   else
     status=1
   fi
@@ -137,9 +137,7 @@ add_skill() { # add_skill GROUP SKILL_DIR ORIGIN
   local file="$2/SKILL.md" fm name desc audience group="$1"
   [ -f "$file" ] || return 0
   fm=$(frontmatter "$file")
-  IFS="$TAB" read -r name desc audience <<EOF
-$fm
-EOF
+  IFS="$TAB" read -r name desc audience < <(printf '%s\n' "$fm")
   [ "$name" != - ] || name=""
   [ "$desc" != - ] || desc=""
   if [ "$group" = core ] && [ "$audience" = agents ]; then group=agents; fi
@@ -166,9 +164,7 @@ done
 for f in .claude/commands/*.md; do
   [ -f "$f" ] || continue
   fm=$(frontmatter "$f")
-  IFS="$TAB" read -r _ desc _ <<EOF
-$fm
-EOF
+  IFS="$TAB" read -r _ desc _ < <(printf '%s\n' "$fm")
   [ "$desc" != - ] || desc=""
   name=$(basename "$f" .md)
   case "$name" in dev-*) group=repo ;; *) group=workflow ;; esac
@@ -229,7 +225,7 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
       *) command=$(terminal_step "$top" "git -C $worktree status --short") ;;
     esac
     wait_item "worktree outside the repository's Worktrees directory: ${item#refs/heads/} at $worktree" "$command"
-  done <<<"$rows"
+  done < <(printf '%s\n' "$rows")
   [ "$1" = 1 ] || return 0
 
   if [ -z "${GH_TOKEN:-}" ]; then
@@ -252,7 +248,7 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
     else
       wait_item "PR #$num \"$title\" is ready: review and merge it on GitHub" "$url"
     fi
-  done <<<"$rows"
+  done < <(printf '%s\n' "$rows")
 
   if [ -x "$here_dir/git-prune-merged.sh" ]; then
     merged=$("$here_dir/git-prune-merged.sh" --all --dry-run 2>/dev/null | sed -n 's/^git-prune-merged: would prune \([^ ]*\) .*/\1/p' | tr '\n' ' ' | sed 's/ $//') || unread merged-branches
@@ -265,7 +261,7 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
     [ -n "$item" ] || continue
     case " $merged " in *" $item "*) continue ;; esac
     wait_item "local branch $item has no current upstream and no open PR" "/dev-delete-abandoned-branches $item"
-  done <<<"$rows"
+  done < <(printf '%s\n' "$rows")
 
   rows=$(gh release list --repo "$slug" --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName' 2>/dev/null) || unread draft-releases
   while IFS= read -r tag; do
@@ -275,7 +271,7 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
     else
       wait_item "draft release $tag waits to be published" "/dev-run-with-owner-token"
     fi
-  done <<<"$rows"
+  done < <(printf '%s\n' "$rows")
 
   if [ "$core_rel" = .harness ]; then
     if [ ! -r .harness/VERSION ]; then unread installed-core; return; fi

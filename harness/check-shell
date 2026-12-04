@@ -1,0 +1,57 @@
+#!/usr/bin/python3 -IB
+"""check-shell: the core's shell scripts use no here-document or here-string (issue #158).
+
+Usage: check-shell   (`./dev check` and `./dev ci` run it; it reads only the core next to this file)
+
+Why: the core's scripts run on macOS /bin/bash 3.2 (and /bin/sh, the same bash). For `<<` and
+`<<<` that bash writes the text to a temp file in /tmp, /var/tmp or /usr/tmp, then in the current
+directory; it ignores TMPDIR. The agent sandbox refuses all of those in a linked worktree, so one
+heredoc stops `./dev` before any check. Process substitution, `< <(printf '%s\\n' "$x")`, uses a
+pipe and works there; in a /bin/sh script, pipe into the loop instead (`printf … | while …`).
+
+A shell script is a file of the core whose first line is a `sh` or `bash` shebang or a
+`# shellcheck shell=` directive, or whose name ends in `.sh`. In it, a comment line is skipped and
+`<<` counts as a redirection when it is not preceded by `<` or a quote and is followed by `<` or by
+a delimiter word (optionally `-`, blanks and a quote first): so `"<<"` in a pattern and `x << 2` in
+arithmetic pass. Output: one line per finding, `<core>/<path>:<line>: …`, then exit 1; nothing and
+exit 0 when the core is clean.
+"""
+import re
+import sys
+from pathlib import Path
+
+SHEBANG = re.compile(r"^#!.*\b(?:ba)?sh\b|^#\s*shellcheck\s+shell=(?:ba)?sh\b")
+REDIRECTION = re.compile(r"""(?<![<"'])<<(?:<|-?[ \t]*(["']?)[A-Za-z_][A-Za-z0-9_]*\1)""")
+
+
+def is_shell_script(path, first_line):
+    return path.suffix == ".sh" or bool(SHEBANG.match(first_line))
+
+
+def findings(core):
+    """Yield (relative path, line number) for each here-document or here-string in the core."""
+    for path in sorted(p for p in core.rglob("*") if p.is_file() and not p.is_symlink()):
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except (UnicodeDecodeError, OSError):
+            continue
+        if not lines or not is_shell_script(path, lines[0]):
+            continue
+        for number, line in enumerate(lines, 1):
+            if line.lstrip().startswith("#"):
+                continue
+            if REDIRECTION.search(line):
+                yield path.relative_to(core), number
+
+
+def main():
+    core = Path(__file__).resolve().parent
+    bad = list(findings(core))
+    for relative, number in bad:
+        print(f"{core.name}/{relative}:{number}: here-document or here-string: bash 3.2 writes it to a temp file "
+              "the agent sandbox refuses; feed the command with < <(printf '%s\\n' \"$var\") (in /bin/sh, a pipe)")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -56,7 +56,7 @@ class FixtureRepo:
         (self.dir / "harness").mkdir()
         shutil.copytree(ROOT / "harness" / "lib", self.dir / "harness" / "lib")
         shutil.copy2(ROOT / "dev", self.dir / "dev")
-        for name in ("dev", "conf.awk", "gate", "check-pins", "check-dependabot", "check-bindings", "skill-links", "commands", "git-prune-abandoned.sh"):
+        for name in ("dev", "conf.awk", "gate", "check-pins", "check-dependabot", "check-bindings", "check-shell", "skill-links", "commands", "git-prune-abandoned.sh"):
             shutil.copy2(ROOT / "harness" / name, self.dir / "harness" / name)
         shutil.copytree(ROOT / "harness" / "githooks", self.dir / "harness" / "githooks")
         # The guard bindings, so that the binding check (24g F5) passes as in the workshop.
@@ -637,6 +637,110 @@ class UpdateLocalRepoTest(unittest.TestCase):
         result = self.update()
         self.assertIn("is not on main", result.stderr)
         self.assertEqual(self.git(self.clone, "rev-parse", "main").stdout, before)
+
+    def mise_stub(self):
+        """A mise whose `install` always fails, as in the agent sandbox, which refuses the shim
+        rebuild that `mise install` does even when nothing is missing (issue #164). Its dry run
+        answers DEV_TEST_DRY_RUN_RC (0: nothing to install); every other command is the real mise.
+        Returns the environment additions and the file that records each install."""
+        real = next((c for c in (shutil.which("mise"), *MISE_LOCATIONS, str(Path.home() / ".local/bin/mise"))
+                     if c and os.access(c, os.X_OK)), None)
+        if real is None:
+            self.skipTest("mise not found")
+        bin_dir = self.dir / "mise-stub"
+        bin_dir.mkdir()
+        log = self.dir / "mise-install.log"
+        stub = bin_dir / "mise"
+        stub.write_text(f'''#!/bin/sh
+case " $* " in
+  *" install "*)
+    case " $* " in *" --dry-run-code "*) exit "${{DEV_TEST_DRY_RUN_RC:-0}}" ;; esac
+    echo "install $*" >> "{log}"
+    echo "mise ERROR failed to rebuild user shims" >&2
+    exit 1 ;;
+esac
+exec "{real}" "$@"
+''')
+        stub.chmod(0o755)
+        return {"PATH": f"{bin_dir}:{self.env['PATH']}"}, log
+
+    def test_setup_with_every_tool_installed_installs_nothing_and_update_reaches_the_prune(self):
+        params, log = self.mise_stub()
+        setup = run_dev(self.clone, "setup", env={**self.env, **params})
+        self.assertEqual(setup.returncode, 0, setup.stderr)
+        self.assertIn("setup: every locked tool is installed", setup.stdout)
+        result = self.update(GH_TOKEN="x", **params)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("update-local-repo: ./dev setup passed", result.stdout)
+        self.assertIn("prune-stub --all", result.stdout)
+        self.assertFalse(log.exists(), "mise install ran although nothing was missing")
+
+    def test_a_failed_install_names_pas_terminal_and_the_exact_command(self):
+        params, log = self.mise_stub()
+        params["DEV_TEST_DRY_RUN_RC"] = "1"
+        setup = run_dev(self.clone, "setup", env={**self.env, **params})
+        self.assertNotEqual(setup.returncode, 0)
+        lines = setup.stderr.splitlines()
+        self.assertEqual(lines[-3], "done: locked tool installation failed")
+        self.assertTrue(lines[-2].startswith("left for PA: run setup in your own terminal"), lines[-2])
+        self.assertTrue(lines[-1].startswith('next: cd "') and lines[-1].endswith('" && ./dev setup'), lines[-1])
+        # Run as the verb, setup's own `./dev setup` ending gives way to the whole verb in PA's terminal.
+        result = self.update(HARNESS_BOT="claude", **params)
+        self.assertNotEqual(result.returncode, 0)
+        lines = result.stderr.splitlines()
+        self.assertIn("mise ERROR failed to rebuild user shims", result.stderr)
+        self.assertTrue(lines[-3].endswith("setup failed: locked tool installation failed; cleanup pending"), lines[-3])
+        self.assertTrue(lines[-2].startswith("left for PA: run the update in your own terminal"), lines[-2])
+        self.assertTrue(lines[-1].startswith('next: cd "'), lines[-1])
+        self.assertTrue(lines[-1].endswith('" && harness/gh-token.sh claude -- ./dev update-local-repo'), lines[-1])
+        self.assertEqual([line for line in lines if line.startswith("next: ")], [lines[-1]])
+        self.assertTrue(log.exists())
+
+
+@unittest.skipUnless(sys.platform == "darwin", "the temp file of a here-document is macOS /bin/bash 3.2's")
+class ReadOnlyTempTest(unittest.TestCase):
+    """Issue #158: `./dev` runs where neither /tmp, /var/tmp nor the checkout can be written, as in
+    the agent sandbox in a linked worktree. bash 3.2 puts a here-document's temp file there (never in
+    TMPDIR), so a heredoc on a parsing path stopped `./dev` before any check."""
+
+    def command_prefix(self):
+        """How to run a command with /tmp and /var/tmp read-only: directly when this suite already
+        runs in such a sandbox, else under sandbox-exec; skips when neither is available."""
+        probe = Path("/tmp") / f"dev-test-probe.{os.getpid()}"
+        try:
+            probe.touch()
+            probe.unlink()
+        except OSError:
+            return []
+        profile = '(version 1)(allow default)(deny file-write* (subpath "/private/tmp") (subpath "/private/var/tmp"))'
+        sandbox = ["/usr/bin/sandbox-exec", "-p", profile]
+        try:
+            usable = subprocess.run([*sandbox, "/usr/bin/true"], capture_output=True, timeout=30).returncode == 0
+        except OSError:
+            usable = False
+        if not usable:
+            self.skipTest("cannot make /tmp read-only for a child process here")
+        return sandbox
+
+    def test_parsing_paths_run_without_a_writable_temp_directory(self):
+        fixture = FixtureRepo(self, 'profile = "plugin"\ntools = ["python3"]\ncheck = "echo offline-ok"\n'
+                              '[checks]\nlater = "echo later-ok"\n[verbs]\nhello = "echo hello-ok"\n')
+        # A skill, so that the command index reads skill front matter (another parsing path).
+        skill = fixture.dir / ".agents" / "skills" / "fixture-workflow"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\nname: fixture-workflow\ndescription: Runs the fixture workflow.\n---\n\nBody.\n")
+        prefix = self.command_prefix()
+        # The last place bash 3.2 tries is the current directory, which ./dev sets to the checkout.
+        fixture.dir.chmod(0o555)
+        self.addCleanup(fixture.dir.chmod, 0o755)
+        for args, expected in ((["check"], "./dev check passed"), (["ci"], "later-ok"),
+                               (["hello"], "hello-ok"), (["commands"], "Runs the fixture workflow.")):
+            with self.subTest(args=args):
+                result = subprocess.run([*prefix, str(fixture.dir / "dev"), *args], cwd=fixture.dir,
+                                        env=fixture.env, capture_output=True, text=True, timeout=120)
+                self.assertNotIn("here document", result.stderr)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(expected, result.stdout)
 
 
 if __name__ == "__main__":

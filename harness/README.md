@@ -13,7 +13,7 @@ A repository can name its kept root files in a top-level `harness.toml` array su
 | Verb | What it does |
 |---|---|
 | `preflight` | Check `worktree DEST BRANCH`, `setup`, `check` or `ci` in the current execution context. A consumer can declare public HTTPS discovery URLs by check name in the optional `[check_endpoints]` table. |
-| `setup` | Installs the pinned tools of `mise.toml` and the core's git hooks. Once per clone, in PA's own terminal (the agent sandbox cannot write `.git/config`). |
+| `setup` | Installs the pinned tools of `mise.toml` and the core's git hooks, each only when missing or different. Once per clone, in PA's own terminal (the agent sandbox can write neither mise's directories nor `.git/config`); with nothing to install it also passes in the sandbox. |
 | `check` | Tools under mise, `.harness/` against its checksums, the git hooks, the core checks below, then the repository's own offline `check`. Before every commit. |
 | `ci` | The same, then the core command index, operator documentation and every check of `harness.toml`'s `[checks]`, in order. Before every push; CI runs it too. |
 | `update-local-repo` | Brings the main checkout's `main` up to GitHub's (fetch, fast-forward only), runs `setup`, prunes merged branches (with a bot token), and says when the agent must restart. Refuses, changing nothing, on uncommitted files or local commits GitHub lacks. `/dev-update-local-repo` runs it as your bot. |
@@ -29,6 +29,7 @@ A repository can name its kept root files in a top-level `harness.toml` array su
 - **Dependabot** (`check-dependabot`): with workflows, `.github/dependabot.yml` has a `github-actions` entry with `cooldown: default-days:` of 7 or more, and lists every local action that calls a remote one under `directories` (for example `"/"` and `"/.github/actions/*"`). Schedule, groups and prefix are the repository's.
 - **Skill links** (`skill-links`) verifies discovery links against the synced skill directories and reports missing, conflicting or retired links.
 - **Guard bindings** (`check-bindings`): `.claude/settings.json`, `.codex/hooks.json` and `.agents/hooks.json` each call `.harness/guard`. A repository with its own file merges the `PreToolUse` entry of `.harness/bindings/<file>` into it, including the template's failure handling.
+- **Shell scripts** (`check-shell`): no shell script of the core uses a here-document (`<<`) or a here-string (`<<<`). macOS bash 3.2 writes those to a temp file in `/tmp` or the current directory and ignores `TMPDIR`, so the agent sandbox refuses them in a linked worktree and `./dev` stops before any check. Feed the command with `< <(printf '%s\n' "$var")` instead, or a pipe in a `/bin/sh` script.
 
 ## Operator documentation
 

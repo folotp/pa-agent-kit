@@ -90,9 +90,7 @@ load_conf() {
       gate) printf -v "conf_$k" '%s' "$v" ;;
       conf) [ "$k" != tools ] || conf_tools="$v" ;;
     esac
-  done <<EOF
-$parsed
-EOF
+  done < <(printf '%s\n' "$parsed")
   [ -n "$conf_repo$conf_merger$conf_verb$conf_release" ] || die "harness.toml has no [gate] table: this repository releases nothing"
   [[ "$conf_repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "harness.toml [gate]: bad repo '$conf_repo'"
   [[ "$conf_merger" =~ ^[A-Za-z0-9-]+$ ]] || die "harness.toml [gate]: bad merger '$conf_merger'"
@@ -202,9 +200,7 @@ assert_no_mise_env() {
     [ -n "$p" ] || continue
     printf '%s\n' "$bins" | grep -Fqx -- "$p" ||
       refuse "the mise configuration adds $p to PATH (an [env] _.path entry; mise config ls names the files)"
-  done <<EOF
-$paths
-EOF
+  done < <(printf '%s\n' "$paths")
 }
 
 # --- The checks ---------------------------------------------------------------------------------
@@ -504,9 +500,7 @@ read_old_settings() {
     case "$kind $k" in
       "gate "*) printf -v "old_$k" '%s' "$v" && old_settings=ok ;;
     esac
-  done <<EOF
-$parsed
-EOF
+  done < <(printf '%s\n' "$parsed")
 }
 
 # 6. What decides the gate and the release, since the last release, confirmed by PA: the diff of
@@ -523,7 +517,7 @@ gate_guarded_diff() {
   list="$fixed_guarded $(basename "$here") $conf_release $conf_guarded"
   [ "$old_settings" != ok ] || list="$list $old_release $old_guarded"
   # Split on blanks into words (empty ones dropped); read does not expand globs.
-  read -r -a paths <<<"$list"
+  read -r -a paths < <(printf '%s\n' "$list")
   for k in $gate_keys; do
     cur="conf_$k" old="old_$k"
     [ "$old_settings" != ok ] || [ "${!cur}" = "${!old}" ] || changed="$changed  $k: '${!old}' -> '${!cur}'"$'\n'
