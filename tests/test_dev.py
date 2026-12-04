@@ -592,6 +592,22 @@ class UpdateLocalRepoTest(unittest.TestCase):
         self.assertFalse(wt.exists())
         self.assertNotEqual(self.git(self.clone, "rev-parse", "--verify", "feature", check=False).returncode, 0)
 
+    def test_a_blocked_worktree_removal_ends_with_the_terminal_command(self):
+        """The agent sandbox refuses `git worktree remove`: the verb relays the prune script's
+        command for PA's terminal instead of /dev-delete-merged-branches, which would fail the same way."""
+        wt, params = self.update_prune_fixture()
+        shim = Path(params["PATH"].split(":")[0]) / "git"
+        shim.write_text(shim.read_text().replace(
+            "exec /usr/bin/git", 'case " $* " in *" worktree remove "*) exit 1 ;; esac\nexec /usr/bin/git'))
+        result = self.update(HARNESS_BOT="claude", **params)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(wt.is_dir())
+        lines = result.stdout.splitlines()
+        self.assertIn("cleanup incomplete", lines[-3])
+        self.assertTrue(lines[-2].startswith("left for PA: run the cleanup in your own terminal"), lines[-2])
+        self.assertTrue(lines[-1].startswith('next: cd "'), lines[-1])
+        self.assertTrue(lines[-1].endswith(" && harness/gh-token.sh claude -- harness/git-prune-merged.sh feature"), lines[-1])
+
     def test_fast_forward_setup_and_idempotence(self):
         self.upstream_commit()
         stale = "refs/remotes/origin/deleted-on-github"
