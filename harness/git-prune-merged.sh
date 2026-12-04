@@ -320,10 +320,18 @@ for b in ${branches[@]+"${branches[@]}"}; do
       refuse "$b" "git worktree remove failed for $wt"; status=1; kept+=("$b"); blocked+=("$b"); continue
     }
   elif [ -n "$wt" ]; then
-    git worktree prune # the directory is already gone; drop its stale record
+    # The directory is already gone; drop its stale record. Git reports nothing when it cannot
+    # (the agent sandbox keeps .git/worktrees read-only), so the record is checked below.
+    git worktree prune || true
   fi
   # Compare and delete in one ref transaction. A concurrent commit must survive.
   remaining=$(git worktree list --porcelain) || stop "cannot verify remaining worktrees"
+  if [ -n "$wt" ] && [ ! -d "$wt" ] && grep -Fxq "worktree $wt" < <(printf '%s\n' "$remaining"); then
+    # A half-removed worktree, for example after `git worktree remove` deleted the directory in the
+    # sandbox and then failed on the record: PA's terminal can drop the record and the branch.
+    refuse "$b" "the record of removed worktree $wt could not be dropped"
+    status=1; kept+=("$b"); blocked+=("$b"); continue
+  fi
   if grep -Fxq "branch refs/heads/$b" < <(printf '%s\n' "$remaining"); then
     refuse "$b" "branch is checked out"; status=1; kept+=("$b"); continue
   fi
