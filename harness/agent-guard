@@ -50,6 +50,18 @@ BARE_GREP_PATTERN = re.compile(
     r"[ \t]+(?P<pattern>[A-Za-z0-9_][A-Za-z0-9_.-]*)"
     r"(?:[ \t]+[A-Za-z0-9_./][A-Za-z0-9_./+-]*)+[ \t]*\n?"
 )
+# The literal rg forms below have no shell expansion and account for the entire command.
+RG_COMMAND = re.compile(r"[ \t]*rg(?=[ \t])")
+RG_WORD = re.compile(
+    r"""[ \t]+(?P<attached>--(?:i?glob)=|-g)?"""
+    r"""(?P<word>[A-Za-z0-9_./+,:@%-][A-Za-z0-9_./=+,:@%-]*|'[^'\r\n\x00]*'|"[^"$\x60\\\r\n\x00]*")(?=[ \t]|\Z)"""
+)
+RG_GLOB_FLAGS = {"-g", "--glob", "--iglob"}
+RG_SWITCHES = {
+    "--case-sensitive", "--fixed-strings", "--ignore-case", "--line-number",
+    "--no-config", "--smart-case", "--word-regexp",
+}
+RG_SHORT_SWITCHES = re.compile(r"-[FinSsw]+")
 # Also inspect literal words supplied by shell parameter operators such as ${name:-path}.
 PARAMETER_WORD = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?[=+?-]([^{}]*)\}")
 # Commands that name a path without opening it, unless they redirect or take a pattern file.
@@ -87,6 +99,58 @@ def checkouts():
     except (OSError, subprocess.SubprocessError):
         pass
     return list(dict.fromkeys(roots + [os.path.realpath(r) for r in roots]))
+
+
+def literal_rg_words(command):
+    """Return source matches for a standalone literal rg call, or no matches if unsure."""
+    line = command.removesuffix("\n")
+    executable = RG_COMMAND.match(line)
+    if not executable:
+        return []
+    words = []
+    end = executable.end()
+    while word := RG_WORD.match(line, end):
+        words.append(word)
+        end = word.end()
+    return words if not line[end:].strip(" \t") else []
+
+
+def literal_word(word):
+    return word[1:-1] if word.startswith(("'", '"')) else word
+
+
+def rg_search(command, require_no_config):
+    """Classify the supported rg options and positional paths, with spans of exclusion values."""
+    positionals, includes, exclusions = [], [], []
+    options, no_config = True, False
+    words = iter(literal_rg_words(command))
+    for word in words:
+        attached = word["attached"] or ""
+        value = literal_word(word["word"])
+        argument = attached + value
+        if not options or not argument.startswith("-"):
+            positionals.append(argument)
+        elif argument == "--":
+            options = False
+        elif attached or argument in RG_GLOB_FLAGS:
+            if not attached:
+                word = next(words, None)
+                if word is None or word["attached"]:
+                    return None
+                value = literal_word(word["word"])
+            if not value or value == "!" or value.startswith("-"):
+                return None
+            if value.startswith("!"):
+                exclusions.append(word.span("word"))
+            else:
+                includes.append(value)
+        elif argument in RG_SWITCHES or RG_SHORT_SWITCHES.fullmatch(argument):
+            no_config |= argument == "--no-config"
+        else:
+            return None
+    if exclusions and len(positionals) >= 2 and (no_config or not require_no_config):
+        return positionals[1:], includes, exclusions
+    return None
 
 
 class Paths:
@@ -181,9 +245,32 @@ class Paths:
         if any(s in low for s in self.search):
             self.refuse(f"the search pattern '{text}'")
 
-    def check_shell(self, command, cwd):
+    def mask_rg_exclusions(self, command, cwd, require_no_config):
+        search = rg_search(command, require_no_config or bool(os.environ.get("RIPGREP_CONFIG_PATH")))
+        if search is None:
+            return command
+        targets, includes, exclusions = search
+        # Explicit files can be searched even when a glob excludes them. Establish the scope
+        # from the operands themselves, using file metadata and the usual path policy.
+        for path in targets:
+            self.check(path, cwd, shell=True)
+        if not all(path != "-" and os.path.isfile(os.path.join(cwd or ROOT, path)) for path in targets):
+            return command
+        for glob in includes:
+            self.check_glob(glob, cwd)
+        parts = []
+        previous = 0
+        for start, end in exclusions:
+            parts.extend((command[previous:start], " "))
+            previous = end
+        parts.append(command[previous:])
+        return "".join(parts)
+
+    def check_shell(self, command, cwd, rg_shell=True, require_no_config=False):
         if len(command) > 200000:
             raise Deny("the command is too long to judge: put its payload in a file")
+        if rg_shell:
+            command = self.mask_rg_exclusions(command, cwd, require_no_config)
         # Classify the pattern before flattening loses the original quoting and delimiters.
         # Check it separately so the exemption never reaches another occurrence of that word.
         search = BARE_GREP_PATTERN.fullmatch(command)
@@ -318,9 +405,12 @@ def strings(value):
             yield from strings(item)
 
 
-def judge_paths(paths, tool, args, cwd):
+def judge_paths(paths, tool, args, cwd, original_tool, original_args):
     if tool == "Bash":
-        paths.check_shell(args["command"], cwd)
+        context = CONTEXT_MODE_TOOL.fullmatch(original_tool)
+        # ctx_execute also runs non-shell languages. The MCP process can have its own rg config.
+        rg_shell = not context or context[1] != "execute" or original_args.get("language") == "shell"
+        paths.check_shell(args["command"], cwd, rg_shell, require_no_config=bool(context))
         return
     if tool.startswith("mcp__"):
         return
@@ -406,8 +496,9 @@ def main():
     if mode not in ATTENDED:
         mode = "bypassPermissions"
     paths = Paths(sys.argv[2].split(), protected)
+    original_tool, original_args = found[0]
     for tool, args in found:
-        judge_paths(paths, tool, args, cwd)
+        judge_paths(paths, tool, args, cwd, original_tool, original_args)
         if AGENT != "claude":
             run_scripts(conf, tool, args, cwd, mode)
 
