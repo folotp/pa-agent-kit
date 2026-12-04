@@ -11,7 +11,7 @@ protected_branch_names() {
   local conf extra
   if [ -f "$2/harness.toml" ]; then
     conf=$(awk -f "$1/conf.awk" "$2/harness.toml") || return 1
-    extra=$(awk -F'\t' '$1 == "conf" && $2 == "protected_branches" { print $3 }' <<<"$conf")
+    extra=$(awk -F'\t' '$1 == "conf" && $2 == "protected_branches" { print $3 }' < <(printf '%s\n' "$conf"))
   fi
   printf 'main master%s\n' "${extra:+ $extra}"
 }

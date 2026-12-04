@@ -82,7 +82,7 @@ if [ "$mode" = --list ]; then
     else
       incomplete=1
     fi
-  done <<<"$rows"
+  done < <(printf '%s\n' "$rows")
   exit "$incomplete"
 fi
 
@@ -102,7 +102,7 @@ fi
 refresh_origin || keep "could not refresh origin's branch-tracking refs"
 row=$(LC_ALL=C git for-each-ref --format='%(refname) %(upstream) %(upstream:track)' "$ref") ||
   keep "cannot read upstream"
-read -r found upstream tracking <<<"$row"
+read -r found upstream tracking < <(printf '%s\n' "$row")
 [ "$found" = "$ref" ] || keep "local branch changed"
 has_upstream "$upstream" "$tracking" && keep "upstream is still present"
 pr=$(open_pr "$branch") || keep "could not verify open pull requests"
@@ -149,7 +149,7 @@ if [ -n "$wt" ]; then
   [ ! -e "$wt_git/locked" ] || keep "worktree is locked"
   [ "$(git -C "$wt" symbolic-ref -q HEAD)" = "$ref" ] || keep "worktree branch changed"
   flags=$(git -C "$wt" ls-files -v) || keep "cannot read worktree index"
-  if grep -Eq '^([a-z]|S) ' <<<"$flags"; then keep "index hides local changes"; fi
+  if grep -Eq '^([a-z]|S) ' < <(printf '%s\n' "$flags"); then keep "index hides local changes"; fi
   changes=$(worktree_status) || keep "cannot read worktree status"
   [ -z "$changes" ] || keep "worktree has changes or local files, including ignored files"
 fi

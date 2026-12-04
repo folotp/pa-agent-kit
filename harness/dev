@@ -7,7 +7,10 @@
 #
 # Layout: this file is <root>/harness/dev (or <root>/.harness/dev in a repository that syncs the
 # core); <root>/harness.toml names the profile, the tools to verify and the checks of `ci`.
-# Runs on macOS /bin/bash 3.2: no associative arrays, no mapfile.
+# Runs on macOS /bin/bash 3.2: no associative arrays, no mapfile, and no here-documents or
+# here-strings (bash 3.2 writes those to a temp file outside TMPDIR, which the agent sandbox refuses
+# in a linked worktree). Feed a loop with `< <(printf '%s\n' "$x")` instead; `./dev check` refuses
+# `<<` in core shell scripts (check-shell).
 set -euo pipefail
 
 case "${1:-}" in
@@ -101,7 +104,7 @@ if [ "${1:-}" = preflight ]; then
       [ "$#" = 2 ] || exit 2
       "$mise_bin" exec --locked -- true || { echo "blocked: locked mise configuration" >&2; exit 1; }
       if [ "$2" = ci ]; then
-        probe_endpoints <<< "$parsed"
+        probe_endpoints < <(printf '%s\n' "$parsed")
       fi ;;
     *) echo "usage: ./dev preflight worktree DEST BRANCH | setup | check | ci" >&2; exit 2 ;;
   esac
@@ -109,16 +112,24 @@ if [ "${1:-}" = preflight ]; then
 fi
 
 # `setup` is the only verb that installs anything (auto_install is off in mise.toml): the locked
-# tools, and the git hooks (core.hooksPath, written only when it differs: the agent sandbox cannot
-# write .git/config, so PA runs setup in a terminal).
+# tools, and the git hooks (core.hooksPath). Each is written only when it is missing or differs,
+# because the agent sandbox can write neither mise's directories nor .git/config: a setup with
+# nothing to do passes there, and one with work to do names PA's own terminal.
 if [ "${1:-}" = "setup" ]; then
   [ "$#" -eq 1 ] || die "usage: ./dev setup" "./dev setup"
   preflight_setup "$hooks_path" || die "setup configuration blocked" "$setup_step" "setup pending"
   "$mise_bin" config ls >/dev/null || die "mise configuration unreadable; install pending" "$setup_step"
-  "$mise_bin" install --locked || {
-    ending "locked tool installation failed" "verify installed tools; hook setup and offline check pending" "$setup_step" >&2
-    exit 1
-  }
+  # `mise install` rebuilds the user shims (~/.local/share/mise/shims) even when every tool is
+  # present, so it runs only when the dry run finds work. A dry run that fails for another reason
+  # (an older mise without --dry-run-code, say) also leads to the install, which reports the error.
+  if "$mise_bin" install --locked --dry-run-code >/dev/null 2>&1; then
+    echo "setup: every locked tool is installed"
+  else
+    "$mise_bin" install --locked || {
+      ending "locked tool installation failed" "run setup in your own terminal (the agent sandbox cannot write mise's install and shim directories); hook setup and offline check pending" "$setup_step" >&2
+      exit 1
+    }
+  fi
   if [ "$(git config --get core.hooksPath || true)" != "$hooks_path" ]; then
     git config core.hooksPath "$hooks_path" ||
       die "cannot set core.hooksPath to $hooks_path (the agent sandbox cannot write .git/config)" "$setup_step" "run setup in your own terminal"
@@ -177,8 +188,18 @@ update_local_repo() {
   fi
   echo "update-local-repo: $changed"
   setup_out="$("$main_wt/$(basename "$(dirname "$self")")/dev" setup 2>&1)" || {
-    printf '%s\n' "$setup_out" >&2
-    ending "$changed; setup failed; cleanup pending" "$left" "fix the setup error above, then /dev-update-local-repo" >&2
+    # Setup's own ending would name `./dev setup`, but this verb runs setup again on its next run:
+    # keep setup's output and what it did, and end with the whole verb in PA's terminal, where the
+    # writes the agent sandbox refuses (mise's directories, .git/config) are allowed.
+    local setup_done bot="<bot>" verb_step
+    printf '%s\n' "$setup_out" | grep -v -e '^done: ' -e '^left for PA: ' -e '^next: ' >&2 || true
+    setup_done="$(printf '%s\n' "$setup_out" | sed -n 's/^done: //p' | tail -1)"
+    case "${HARNESS_BOT:-}" in claude | codex | antigravity) bot=$HARNESS_BOT ;; esac
+    verb_step=$(terminal_step "$main_wt" "$incoming_core/gh-token.sh $bot -- ./dev update-local-repo")
+    if [ "$left" = nothing ]; then left=""; else left="$left; "; fi
+    ending "$changed; setup failed${setup_done:+: $setup_done}; cleanup pending" \
+      "${left}run the update in your own terminal (the agent sandbox cannot write mise's directories or .git/config; any other error is in the output above)" \
+      "$verb_step" >&2
     exit 1
   }
   echo "update-local-repo: ./dev setup passed"
@@ -236,9 +257,7 @@ while IFS="$(printf '\t')" read -r kind a b; do
     verb) verbs="$verbs$a	$b
 " ;;
   esac
-done <<EOF
-$parsed
-EOF
+done < <(printf '%s\n' "$parsed")
 [ -n "$profile" ] || die "harness.toml: profile is missing"
 [ -n "$tools" ] || die "harness.toml: tools is empty"
 
@@ -253,9 +272,7 @@ verify_tools() {
     while IFS= read -r d; do
       [ -n "$d" ] || continue
       case "$p" in "$d"/*) found=1 ;; esac
-    done <<EOF
-$dirs
-EOF
+    done < <(printf '%s\n' "$dirs")
     [ -n "$found" ] || die "$t resolved outside mise: $p" "$setup_step" "run setup in your own terminal"
   done
 }
@@ -331,6 +348,7 @@ core_checks() {
   fi
   "$here/skill-links" || failed="$failed skill-links"
   "$here/check-bindings" || failed="$failed bindings"
+  "$here/check-shell" || failed="$failed shell"
   [ -z "$failed" ] || die "core checks failed:$failed (each line above names the file and the fix)" "fix each line above, then ./dev check (.harness/README.md, 'Core checks')"
   printf '%-12s %s\n' core-checks ok
 }
@@ -377,9 +395,7 @@ case "$cmd" in
       fi
       echo "== $name"
       run_check "$command_line" || { ending "check failed: $name" "rerun: $pending" "cd $(printf '%q' "$root") && ./dev ci" >&2; exit 1; }
-    done <<EOF
-$checks
-EOF
+    done < <(printf '%s\n' "$checks")
     echo "ci: OK"
     ending "./dev ci passed" "nothing" "push the branch as your bot: $(basename "$(dirname "$self")")/gh-token.sh <bot> -- git push origin HEAD:refs/heads/<branch>"
     ;;
@@ -399,9 +415,7 @@ EOF
         # Arguments reach the command as positional parameters, never spliced into its text.
         exec bash -c "$command_line \"\$@\"" "dev $cmd" "$@"
       fi
-    done <<EOF
-$verbs
-EOF
+    done < <(printf '%s\n' "$verbs")
     die "usage: ./dev setup | check | ci | commands [args…] | update-local-repo | gate [<sha>] | apply|deploy [args…] | x <command…> | <verb of harness.toml> [args…]" "/dev-help (every command, with what it does)"
     ;;
 esac

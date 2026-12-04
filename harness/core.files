@@ -9,6 +9,7 @@ agent-guard
 check-pins
 check-dependabot
 check-bindings
+check-shell
 gh-token.sh
 gh-token.md
 github-read

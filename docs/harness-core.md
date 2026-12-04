@@ -13,6 +13,7 @@ The workshop ships the shared dispatcher, checks, release gate, guard, Git hooks
 | `harness/check-pins` | Check workflow and composite-action references. |
 | `harness/check-dependabot` | Check the Actions cooldown and directory coverage for local actions. |
 | `harness/check-bindings` | Verify each client's guard command, matcher and failure handling. |
+| `harness/check-shell` | Refuse here-documents and here-strings in the core's shell scripts, which the agent sandbox breaks on bash 3.2. |
 | `harness/git-prune-merged.sh` | Remove local branches and clean worktrees after verifying their commits against a merged PR. |
 | `harness/git-prune-abandoned.sh` | Report misplaced worktrees and preview local branch cleanup for PA's decision on each exact tip. |
 | `harness/commands` | Index commands, check their metadata and list pending actions for PA. |
@@ -76,10 +77,10 @@ Session 25 closed the stale pa-toolkit path references in PR #99.
 
 | Verb | Effect |
 |---|---|
-| `setup` | Installs the locked mise tools (`mise install --locked`) and the core git hooks (`core.hooksPath`, 'Git hooks'). The only verb that installs anything. Runs in PA's terminal: the agent sandbox cannot write `.git/config`. |
+| `setup` | Installs the locked mise tools (`mise install --locked`) and the core git hooks (`core.hooksPath`, 'Git hooks'). The only verb that installs anything. Each is written only when missing or different: `mise install` runs only when `mise install --locked --dry-run-code` finds work, because it rebuilds the user shims even when nothing is missing. A setup with nothing to do therefore passes in the agent sandbox; one with work to do runs in PA's terminal, because the sandbox can write neither mise's directories nor `.git/config`. |
 | `check` | Verifies that every tool named in `harness.toml` resolves under mise, that a synced core matches its `CHECKSUMS`, and that the active git hooks are the core's; prints each tool's resolved version (`mise which --version`) and path, then runs the repository's own offline `check` command if `harness.toml` names one. |
 | `ci` | The same tool and core verification and offline `check` command, then the command index, operator documentation and every check listed in `harness.toml`, in order. Stops at the first failure. Every check command runs as `bash -o pipefail -c`, so a failure early in a pipeline counts. |
-| `update-local-repo` | Fetch and fast-forward a clean main checkout, run setup, and prune verified merged branches when a bot token is available. Reports when changed agent files need a session restart. |
+| `update-local-repo` | Fetch and fast-forward a clean main checkout, run setup, and prune verified merged branches when a bot token is available. Reports when changed agent files need a session restart. When setup fails, it ends with the whole verb in PA's terminal (`cd <main checkout> && <core>/gh-token.sh <bot> -- ./dev update-local-repo`), not `./dev setup`, since its next run would run setup again in the sandbox. |
 | `gate [<sha>]` | The read-only checks of the release gate ('Gate wrapper'). `gate --baseline <sha>`: PA's recovery of the release record ('Baseline'). |
 | `apply`, `deploy` | The release, in a repository with a `[gate]` table; handed to `harness/gate` before any re-run. |
 | `x <command…>` | Runs any command under the pinned tools. |
@@ -551,6 +552,7 @@ In the consumer, on a new branch `harness-sync/<rev>` and in one commit:
 | `harness/check-pins` | Check workflow and composite-action references. |
 | `harness/check-dependabot` | Check the Actions cooldown and directory coverage for local actions. |
 | `harness/check-bindings` | Verify that each client's hook invokes the guard. |
+| `harness/check-shell` | Refuse here-documents and here-strings in the core's shell scripts. |
 | `harness/git-prune-merged.sh` | Remove local branches and clean worktrees after verifying their commits against a merged PR. |
 | `harness/git-prune-abandoned.sh` | Report misplaced worktrees and preview local branch cleanup for PA's decision on each exact tip. |
 | `harness/commands` | Index commands, check their metadata and list pending actions for PA. |

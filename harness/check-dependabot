@@ -171,7 +171,7 @@ if [ -d .github/actions ]; then
       fi
     done
     [ -n "$ok" ] || add "$action uses a remote action, but no github-actions entry of $config covers /$dir: list it under that entry's 'directories' (for example \"/\" and \"/.github/actions/*\")"
-  done <<<"$actions"
+  done < <(printf '%s\n' "$actions")
 fi
 
 [ -z "$findings" ] && exit 0
