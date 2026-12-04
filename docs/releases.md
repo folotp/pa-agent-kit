@@ -2,7 +2,7 @@
 
 ## Find releases by component
 
-The [component index](../README.md#browse-by-component) links to GitHub release searches. A plugin's tags begin with its manifest name and `/v`. Harness tags begin with `harness-v`. For the complete published history of one family, filter the paginated release list by exact prefix. This example lists Organon. Substitute the corresponding prefix for another component.
+The [component release index](component-releases.md) links directly to published GitHub releases by tag family. A plugin's tags begin with its manifest name and `/v`. Harness tags begin with `harness-v`. To check the current published history directly, filter the paginated release list by exact prefix. This example lists Organon. Substitute the corresponding prefix for another component.
 
 ```bash
 gh api --method GET 'repos/folotp/pa-agent-kit/releases?per_page=100' --paginate \
@@ -10,6 +10,23 @@ gh api --method GET 'repos/folotp/pa-agent-kit/releases?per_page=100' --paginate
 ```
 
 Agents use the repository's read-only GitHub token wrapper for this command. Marketplace announcements are dated entries in the [marketplace changelog](marketplace-changelog.md).
+
+## Refresh the component release index
+
+After publishing a plugin or harness release, regenerate the index in a feature worktree and review the Markdown diff. The renderer reads the marketplace manifest and groups the published releases by tag family.
+
+```bash
+(
+  set -o pipefail
+  index_tmp=$(mktemp)
+  trap 'if [ -e "$index_tmp" ]; then rm -- "$index_tmp"; fi' EXIT
+  gh api --method GET 'repos/folotp/pa-agent-kit/releases?per_page=100' --paginate --slurp |
+    python3 -B tools/workshop/render_release_index.py > "$index_tmp" &&
+    mv "$index_tmp" docs/component-releases.md
+)
+```
+
+Agents use the repository's read-only GitHub token wrapper for the `gh api` command. Include the refreshed index in a normal PR.
 
 ## How a release happens
 
