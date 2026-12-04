@@ -239,8 +239,36 @@ verified against the GitHub host. A SOCKS or `https://` proxy is refused rather 
 "GitHub could not be reached" means a network, DNS or proxy failure, not an access refusal.
 The message never includes the proxy address.
 
-Pass the reader's next value back as page for REST or cursor for GraphQL. An empty next
-means the read finished. GitHub can cap search results and omit inaccessible objects.
+On success, the reader prints one JSON object with two top-level keys, `items` and
+`next`. The operation determines the shape of `items`.
+
+- Single-object reads such as `issue`, `pull`, `repository` and `discussion` put
+  the object directly in `items`. For an issue title, read `.items.title`.
+- List reads such as `issues` and `issue-comments`, and the `search-discussions`
+  operation, put an array in `items`. For the first issue title on a page, read
+  `.items[0].title`.
+- `search-issues` preserves GitHub's REST search object in `items`. Its matches
+  are in `.items.items`.
+- `pull-diff` puts the diff text in `items`. The `file` operation returns an
+  object for a file and an array for a directory.
+
+An abbreviated `issue` response looks like this.
+
+```json
+{"items":{"number":42,"title":"Document reader output"},"next":null}
+```
+
+An abbreviated first page from `issues` looks like this.
+
+```json
+{"items":[{"number":42,"title":"Document reader output"}],"next":2}
+```
+
+When `next` has a value, repeat the request with that value as `page` for REST
+(an integer) or `cursor` for GraphQL (a string). A `null` value means there is no
+next page, including for operations that do not paginate.
+
+GitHub can cap search results and omit inaccessible objects.
 For duplicates, narrow searches by state, author or dates. The client never follows response
 links as URLs. Repository-file operations use the default branch. The signed-out GitHub
 chooser may redirect to login. Resolve its configuration, templates and community defaults
