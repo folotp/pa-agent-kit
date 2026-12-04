@@ -80,6 +80,36 @@ class SyncTest(unittest.TestCase):
         self.assertTrue(any(line.endswith(" githooks/pre-push") and line.startswith("755 ") for line in lines))
         self.assertIn("commit ", (self.consumer / ".harness" / "VERSION").read_text())
 
+    def test_upstream_reader_bindings_skill_and_dispatcher_are_installed_together(self):
+        result = self.sync()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for binding in (".codex/config.toml", ".mcp.json", ".agents/mcp_config.json"):
+            self.assertEqual((self.consumer / binding).read_bytes(),
+                             (ROOT / "harness/reader-bindings" / binding).read_bytes())
+        claude_settings = json.loads((self.consumer / ".claude/settings.json").read_text())
+        self.assertIn("mcp__harness_github__read", claude_settings["permissions"]["allow"])
+        skill = self.consumer / ".agents/skills/dev-file-upstream/SKILL.md"
+        self.assertTrue(skill.is_file())
+        config = subprocess.run([str(self.consumer / ".harness/commands"), "list"],
+                                cwd=self.consumer, capture_output=True, text=True)
+        self.assertEqual(config.returncode, 0, config.stderr)
+        self.assertIn("/dev-file-upstream", config.stdout)
+        self.assertTrue(os.access(self.consumer / ".harness/github-read", os.X_OK))
+        self.assertTrue(os.access(self.consumer / ".harness/github-upstream", os.X_OK))
+        self.assertIn("harness_github", (self.consumer / "AGENTS.md").read_text())
+
+    def test_retained_reader_json_keeps_other_servers(self):
+        path = self.consumer / ".mcp.json"
+        personal = {"command": "existing"}
+        path.write_text(json.dumps({"mcpServers": {"personal": personal}}))
+        git(self.consumer, "add", ".mcp.json")
+        git(self.consumer, "commit", "-qm", "custom project MCP server")
+        result = self.sync("--keep-root", ".mcp.json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        servers = json.loads(path.read_text())["mcpServers"]
+        self.assertEqual(servers["personal"], personal)
+        self.assertEqual(servers["harness_github"]["args"], ["-IB", "./.harness/github-read"])
+
     def test_first_local_sync_seeds_the_mise_workflow_from_the_selected_core(self):
         result = self.sync()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -314,7 +344,9 @@ class SyncTest(unittest.TestCase):
         core = json.loads(self.binding(".claude/settings.json"))["hooks"]["PreToolUse"]
         self.assertEqual(list(merged), ["permissions", "hooks", "model"])
         self.assertEqual(merged["hooks"]["PreToolUse"], own["hooks"]["PreToolUse"] + core)
-        self.assertEqual({k: v for k, v in merged.items() if k != "hooks"}, {k: v for k, v in own.items() if k != "hooks"})
+        self.assertEqual(merged["permissions"]["allow"],
+                         own["permissions"]["allow"] + ["mcp__harness_github__read"])
+        self.assertEqual(merged["model"], own["model"])
         self.assertEqual(merged["hooks"]["PostToolUse"], own["hooks"]["PostToolUse"])
         self.assertIn('\n    "permissions"', text, "the file's indentation is kept")
         self.assertIn("`.claude/settings.json`: the core guard entry of `.harness/bindings/.claude/settings.json` "

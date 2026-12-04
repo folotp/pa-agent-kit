@@ -585,3 +585,25 @@ The consumer launcher prepares a named worktree, runs its offline checks before 
 For the first upgrade from a launcher that deletes its temporary worktree on failure, create a named consumer worktree from origin/main and use the workshop form of /dev-harness-sync against that checkout. The same workshop route supports historical tags whose own installers predate consumer CI verification. The consumer launcher detects those installers before worktree creation. For a committed candidate, rerun the workshop sync command with `--resume <candidate-HEAD>`. Confirm the branch and clean status before resuming.
 
 When consumer preflight stops before branch creation, the launcher keeps the detached checkout. If mise reports an untrusted config, review the named file and use the printed file-specific trust command in Terminal. Retry the printed sync command to reuse the clean checkout at the same origin/main commit. A changed checkout or base requires inspection.
+
+## GitHub research and upstream contributions
+
+The core ships the standing harness_github MCP reader, an attended upstream publisher,
+and /dev-file-upstream. The reader exposes one allowlisted read operation at the client
+boundary. Server arguments can select a repository, fixed endpoint, page or GraphQL cursor.
+They cannot select a command, URL, header or GraphQL document. Client bindings launch
+system Python in isolated mode. Claude Code permits the named tool, Codex sets its
+approval to approve, and Antigravity uses the exact project Allow rule
+`mcp(harness_github/read)` described in the token guide. Trust applies to
+the reviewed local worktree and client setup. It applies neither to other MCP servers
+nor to shell commands.
+
+Sync installs the reader binding files as root templates, with the previous-template and
+keep-root rules described above. These are separate from the guard bindings. For a
+custom root config, sync adds a missing reader entry to retained JSON bindings and
+preserves existing settings. Review any existing entry and merge the reader table into
+a retained Codex TOML file before verifying discovery.
+The existing App wrapper continues to scope bot tokens to one repository. The personal
+publishing item is distinct from the owner item and the standing reader. Its only
+supported paths are GitHub identity diagnosis and a digest-bound public submission.
+See [the core token guide](../harness/gh-token.md) for setup, recovery and the schema.

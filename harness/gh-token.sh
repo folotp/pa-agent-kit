@@ -50,6 +50,11 @@ usage() {
   gh-token.sh <app> [--repo OWNER/NAME] [--read-only] --info     print expiry and scope, no token
   gh-token.sh <app> [--repo OWNER/NAME] [--read-only] --print    print a token on stdout (never revoked here)
   gh-token.sh owner -- CMD...                      run CMD with PA'\''s token (prompts)
+  gh-token.sh upstream-preview DRAFT
+  gh-token.sh upstream-publish DRAFT SHA256        submit exactly one reviewed contribution (prompts)
+  gh-token.sh upstream-status DRAFT SHA256         read the local reservation without network access
+  gh-token.sh upstream-reconcile DRAFT SHA256      reconcile through the dedicated reader
+  gh-token.sh upstream-identity LOGIN              verify the upstream identity and scope (prompts)
 
 <app> is one of: claude, codex, antigravity.
 --repo defaults to the origin remote of the current directory.
@@ -203,7 +208,22 @@ main() {
   [[ $# -ge 1 ]] || usage
   local app=$1; shift
   local repo="" mode="" read_only=""
-  case $app in -h|--help) usage ;; esac
+  case $app in
+    -h|--help) usage ;;
+    upstream-preview | upstream-publish | upstream-reconcile | upstream-status | upstream-identity)
+      local core_dir
+      core_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+      if [[ ${CLAUDE_CODE_REMOTE:-} == true && ( $app == upstream-publish || $app == upstream-identity ) ]]; then
+        die "upstream publishing credentials require an attended local session; use /dev-file-upstream"
+      fi
+      if [[ $app != upstream-identity ]]; then
+        HARNESS_TRACKING_REPO=$(resolve_repo "")
+        export HARNESS_TRACKING_REPO
+      fi
+      # Exec preserves the publisher's outcome code, including uncertain (3), without bot retry text.
+      exec /usr/bin/python3 -IB "$core_dir/github-upstream" "${app#upstream-}" "$@"
+      ;;
+  esac
 
   # Renamed in session 24h (24g C6), with no alias: one line names the new mode.
   if [[ $app == pa ]]; then
@@ -290,7 +310,8 @@ main() {
   slug=$(api GET /app Bearer "$jwt" | jq -er '.slug | strings | select(test("^[a-zA-Z0-9-]+$"))') || die "missing App identity"
   unset jwt
   bot_id=$(api GET "/users/${slug}%5Bbot%5D" token "$token" | jq -er '.id | numbers | select(. > 0 and floor == .)') || die "missing bot identity"
-  export HARNESS_BOT="$app"  # Used only to render the next terminal command.
+  export HARNESS_BOT="$app"  # Used to render the next terminal command.
+  export HARNESS_BOT_REPO="$repo"  # Binds the fixed upstream backlink to the actual bot scope.
   export GIT_AUTHOR_NAME="${slug}[bot]" GIT_COMMITTER_NAME="${slug}[bot]"
   export GIT_AUTHOR_EMAIL="${bot_id}+${slug}[bot]@users.noreply.github.com"
   export GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL

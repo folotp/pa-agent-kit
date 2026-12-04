@@ -141,8 +141,8 @@ def root_files(files):
     """Return {root file of the consumer: the core file it is a copy of}."""
     roots = {"dev": "templates/dev", "CLAUDE.md": "templates/CLAUDE.md"}
     for name in files:
-        if name.startswith("bindings/"):
-            roots[name[len("bindings/"):]] = name
+        if name.startswith(("bindings/", "reader-bindings/")):
+            roots[name.split("/", 1)[1]] = name
     return roots
 
 
@@ -153,6 +153,8 @@ def unwired(dest):
         return "the core dispatcher (./dev check, gate, release verbs, git hooks of ./dev setup)"
     if dest in clients:
         return f"the core guard hook for {clients[dest]}"
+    if dest in {".codex/config.toml", ".mcp.json", ".agents/mcp_config.json"}:
+        return "the harness_github read-only MCP server and its tool permission"
     if dest == "CLAUDE.md":
         return "the CLAUDE.md stub that imports AGENTS.md"
     return "the core's copy of this file"
@@ -616,11 +618,56 @@ def install(target, rev, commit, files, kept=(), changes=None, seed_mise=False, 
     if kept_bindings and "check-bindings" in files:
         report.extend(merge_core_bindings(target, files, kept_bindings))
 
+    report.extend(install_kept_reader_entries(target, files, kept))
     if "templates/ci.yml" in files and not runs_dev_ci(target):
         report.append(
             "- No workflow under `.github/workflows/` runs `./dev ci`: copy `.harness/templates/ci.yml` to "
             "`.github/workflows/ci.yml`; PA pushes that commit with the owner token (`/dev-run-with-owner-token`: "
             "a bot cannot push a workflow file), then makes `Core checks` a required check")
+    return report
+
+
+def install_kept_reader_entries(target, files, kept):
+    """Add a missing narrow Claude allow rule and MCP entries without replacing user entries."""
+    report = []
+    templates = {
+        ".claude/settings.json": ("bindings/.claude/settings.json", "permissions"),
+        ".mcp.json": ("reader-bindings/.mcp.json", "mcpServers"),
+        ".agents/mcp_config.json": ("reader-bindings/.agents/mcp_config.json", "mcpServers"),
+    }
+    for dest in sorted(kept & templates.keys()):
+        source, group = templates[dest]
+        path = target / dest
+        if source not in files or not path.is_file():
+            continue
+        try:
+            original = path.read_text(encoding="utf-8")
+            actual = json.loads(original)
+            expected = json.loads(files[source][1]).get(group, {})
+        except (ValueError, UnicodeError):
+            continue  # The retained configuration is already reported for review.
+        if not isinstance(actual, dict):
+            continue
+        current = actual.setdefault(group, {})
+        if not isinstance(current, dict):
+            continue
+        if group == "permissions":
+            missing_guard, errors = binding_findings(target, [dest])
+            if missing_guard or errors:
+                continue
+            allow = current.setdefault("allow", [])
+            if not isinstance(allow, list):
+                continue
+            missing = [rule for rule in expected.get("allow", []) if rule not in allow]
+            if not missing:
+                continue
+            allow.extend(missing)
+        elif "harness_github" not in current and "harness_github" in expected:
+            current["harness_github"] = expected["harness_github"]
+        else:
+            continue
+        path.write_text(json_like(actual, original), encoding="utf-8")
+        report.append(f"- `{dest}`: added the narrow harness_github reader entry; existing settings retained")
     return report
 
 

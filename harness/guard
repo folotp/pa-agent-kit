@@ -179,7 +179,7 @@ def quoted:
          end
      end;
      .emit[])] | implode;
-((flat, quoted) | split("\n")[] | select(test("git|gh|dev|gate|PullRequest"))), ([2] | implode)'
+((flat, quoted) | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|upstream"))), ([2] | implode)'
 
 # Where can a prompt be answered? Claude Code documents CLAUDE_CODE_REMOTE=true in cloud
 # sessions. Session 12 measured that an `ask` rule did not prompt in bypass mode; dontAsk refuses
@@ -203,6 +203,11 @@ end="([[:space:];&|)]|$)"
 release_re="${sep}dev[[:space:]]+(apply|deploy)${end}"
 gate_re="${sep}gate[[:space:]]+(release|--stage2)${end}"
 baseline_re="${sep}gate[[:space:]]+(check[[:space:]]+)?--baseline${end}"
+personal_keychain_re="${sep}security[[:space:]].*(github-owner-token|github-upstream-token)"
+publisher_re="(github-upstream[[:space:]]+(publish|identity)|gh-token[.]sh[[:space:]]+upstream-(publish|identity))${end}"
+valid_publish_re='^(\./)?(harness|\.harness)/gh-token[.]sh upstream-publish /(private/)?(tmp/|var/folders/)[a-zA-Z0-9_./-]+ [a-f0-9]{64}$'
+valid_identity_re='^(\./)?(harness|\.harness)/gh-token[.]sh upstream-identity [a-zA-Z0-9][a-zA-Z0-9-]{0,38}$'
+
 # The GraphQL mutations that merge a PR, mark it ready or set it to merge itself (gh api graphql,
 # curl, …).
 mutation_re="(mergePullRequest|markPullRequestReadyForReview|enablePullRequestAutoMerge)"
@@ -325,6 +330,17 @@ while IFS= read -r part; do
   if [ "$part" = $'\002' ]; then
     complete=1
     continue
+  fi
+  if [[ "$part" =~ $personal_keychain_re ]]; then
+    deny "personal Keychain items are read only by the approved wrappers. Use /dev-file-upstream or /dev-run-with-owner-token"
+  fi
+  if [[ "$part" =~ $publisher_re ]]; then
+    if [[ -n "$unattended" || "$tool" == mcp__* ]]; then
+      deny "the upstream credential requires an attended local shell. Use /dev-file-upstream"
+    fi
+    if [[ ! "$cmd" =~ $valid_publish_re && ! "$cmd" =~ $valid_identity_re ]]; then
+      deny "use exactly one fixed upstream wrapper command from /dev-file-upstream"
+    fi
   fi
   if [ -n "$unattended" ] && [[ "$part" =~ $baseline_re ]]; then
     deny "baseline recovery is not available in $unattended: tell PA which release record needs recovery; PA follows the Baseline procedure in the harness documentation"

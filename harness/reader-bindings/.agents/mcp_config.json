@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "harness_github": {
+      "command": "/usr/bin/python3",
+      "args": [
+        "-IB",
+        "./.harness/github-read"
+      ]
+    }
+  }
+}

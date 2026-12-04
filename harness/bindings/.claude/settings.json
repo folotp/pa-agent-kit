@@ -13,5 +13,10 @@
         ]
       }
     ]
+  },
+  "permissions": {
+    "allow": [
+      "mcp__harness_github__read"
+    ]
   }
 }
