@@ -26,4 +26,4 @@ Add `--dry-run` to see what would go without deleting anything. Without a branch
 
 Show PA the script's output, then its last three lines (`done:`, `left for PA:`, `next:`) verbatim: they say what happened, what is left for PA and the one next step. Do not paraphrase them or add a next step of your own.
 
-A `KEEP` line is a refusal with its reason (commits after the merge, uncommitted files, no merged PR). It is final: do not delete that branch another way; tell PA what the line says.
+A `KEEP` line is a refusal with its reason (commits after the merge, uncommitted files, no merged PR). It is final: do not delete that branch another way; tell PA what the line says. When a verified branch is kept only because its removal failed (`git worktree remove` or the ref delete; in the agent sandbox, `.git/worktrees` is read-only), the `next:` line is the exact command for PA's own terminal, naming those branches: relay it as it is.

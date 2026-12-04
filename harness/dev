@@ -208,11 +208,19 @@ update_local_repo() {
     prune_out="$("$(dirname "$self")/git-prune-merged.sh" --all 2>&1)" || prune_rc=$?
     printf '%s\n' "$prune_out" | grep -v -e '^done: ' -e '^left for PA: ' -e '^next: ' || true
     prune_done="$(printf '%s\n' "$prune_out" | sed -n 's/^done: //p')"
+    # When a verified removal itself failed (the agent sandbox cannot write .git/worktrees), the
+    # prune script's ending is a command for PA's terminal: keep its `left for PA:` and `next:`.
+    local prune_left prune_next prune_step="/dev-delete-merged-branches --all" keep_note="decide each KEEP line above"
+    prune_left="$(printf '%s\n' "$prune_out" | sed -n 's/^left for PA: //p' | tail -1)"
+    prune_next="$(printf '%s\n' "$prune_out" | sed -n 's/^next: //p' | tail -1)"
+    case "$prune_next" in
+      "cd "*) prune_step=$prune_next; keep_note=$prune_left ;;
+    esac
     case "$prune_out" in
-      *"KEEP "*) if [ "$left" = nothing ]; then left="decide each KEEP line above"; else left="$left; decide each KEEP line above"; fi ;;
+      *"KEEP "*) if [ "$left" = nothing ]; then left="$keep_note"; else left="$left; $keep_note"; fi ;;
     esac
     if [ "$prune_rc" -ne 0 ]; then
-      ending "$changed; setup passed; cleanup incomplete: ${prune_done:-see output above}" "$left" "/dev-delete-merged-branches --all"
+      ending "$changed; setup passed; cleanup incomplete: ${prune_done:-see output above}" "$left" "$prune_step"
       exit "$prune_rc"
     fi
     ending "$changed; setup passed; branches: ${prune_done:-not checked}" "$left" "/dev-status"

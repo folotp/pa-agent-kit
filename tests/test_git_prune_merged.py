@@ -392,6 +392,27 @@ exec "$REAL_GIT" "$@"
         self.assertTrue(self.wt("feature").is_dir())
         self.assertTrue(self.has_branch("feature"))
 
+    def test_failed_removal_ends_with_the_exact_terminal_command(self):
+        """In the agent sandbox `git worktree remove` fails on .git/worktrees: the ending gives the
+        command for PA's terminal, naming only the blocked branches, as the agent's bot."""
+        self.merged("fix/l", 112, self.new_branch("fix/l", worktree=True))
+        self.new_branch("fix/open")  # no merged PR: an ordinary KEEP, left to PA's decision
+        stub = self.work / "bin/git"
+        stub.write_text('#!/bin/sh\ncase " $* " in *" worktree remove "*) echo "error: Operation not permitted" >&2; exit 1 ;; esac\n'
+                        'exec /usr/bin/git "$@"\n')
+        stub.chmod(0o755)
+        self.assertEqual(self.prune("fix/l", "fix/open", HARNESS_BOT="claude"), 1)
+        self.assertTrue(self.has_branch("fix/l"))
+        self.assertTrue(self.wt("fix/l").is_dir())
+        left, next_line = self.stdout_lines[-2:]
+        self.assertTrue(left.startswith("left for PA: run the cleanup in your own terminal"), left)
+        self.assertTrue(left.endswith("; decide each other KEEP line above"), left)
+        self.assertTrue(next_line.startswith('next: cd "') and '/repo" && ' in next_line, next_line)
+        self.assertTrue(next_line.endswith(" && harness/gh-token.sh claude -- harness/git-prune-merged.sh fix/l"), next_line)
+        # Without a known bot, the placeholder stays for PA to fill.
+        self.prune("fix/l")
+        self.assertIn("harness/gh-token.sh <bot> -- harness/git-prune-merged.sh fix/l", self.stdout_lines[-1])
+
     def test_tip_change_during_pr_lookup_preserves_worktree(self):
         self.merged("feature", 5, self.new_branch("feature", worktree=True))
         stub = self.work / "bin/gh"

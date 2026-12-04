@@ -219,6 +219,10 @@ here=$(pwd -P)
 status=0
 pruned=()
 kept=()
+# Verified branches whose removal itself failed: `git worktree remove` or the ref delete. In the
+# agent sandbox that is the sandbox refusing writes to .git/worktrees or the worktree directory;
+# the ending then gives the exact command for PA's own terminal, where those writes are allowed.
+blocked=()
 open=0
 
 for b in ${branches[@]+"${branches[@]}"}; do
@@ -312,7 +316,9 @@ for b in ${branches[@]+"${branches[@]}"}; do
       refuse "$b" "worktree artifacts are no longer verified"
       status=1; kept+=("$b"); continue
     fi
-    git worktree remove "$wt" || { refuse "$b" "git worktree remove failed for $wt"; status=1; kept+=("$b"); continue; }
+    git worktree remove "$wt" || {
+      refuse "$b" "git worktree remove failed for $wt"; status=1; kept+=("$b"); blocked+=("$b"); continue
+    }
   elif [ -n "$wt" ]; then
     git worktree prune # the directory is already gone; drop its stale record
   fi
@@ -322,7 +328,7 @@ for b in ${branches[@]+"${branches[@]}"}; do
     refuse "$b" "branch is checked out"; status=1; kept+=("$b"); continue
   fi
   git update-ref -d "refs/heads/$b" "$tip" || {
-    refuse "$b" "could not delete verified tip"; status=1; kept+=("$b"); continue
+    refuse "$b" "could not delete verified tip"; status=1; kept+=("$b"); blocked+=("$b"); continue
   }
   say "pruned $b ($match)${wt:+, worktree $wt removed}${artifacts:+ with $artifacts}"
   pruned+=("$b")
@@ -334,7 +340,14 @@ verb="pruned"; [ "$dry_run" = 0 ] || verb="would prune"
 if [ "${#pruned[@]}" -gt 0 ]; then done_line="$verb ${#pruned[@]}: $(join "${pruned[@]}")"; else done_line="nothing pruned"; fi
 [ "${#kept[@]}" -eq 0 ] || done_line="$done_line; kept ${#kept[@]}: $(join "${kept[@]}")"
 [ "$open" -eq 0 ] || done_line="$done_line; $open without a merged pull request, left alone"
-if [ "${#kept[@]}" -gt 0 ]; then
+if [ "${#blocked[@]}" -gt 0 ]; then
+  # The exact command for PA's terminal, from the main checkout, as the agent's bot when known.
+  bot="<bot>"
+  case "${HARNESS_BOT:-}" in claude | codex | antigravity) bot=$HARNESS_BOT ;; esac
+  left="run the cleanup in your own terminal (the removal failed; in the agent sandbox, .git/worktrees is read-only)"
+  [ "${#kept[@]}" -eq "${#blocked[@]}" ] || left="$left; decide each other KEEP line above"
+  next=$(terminal_step "$top" "$(dirname "$self_name")/gh-token.sh $bot -- $self_name ${blocked[*]}")
+elif [ "${#kept[@]}" -gt 0 ]; then
   left="decide each KEEP line above (commit or discard the work, or keep the branch)"
   next="fix what a KEEP line names, then /dev-delete-merged-branches <branch>"
 elif [ "$dry_run" = 1 ] && [ "${#pruned[@]}" -gt 0 ]; then
