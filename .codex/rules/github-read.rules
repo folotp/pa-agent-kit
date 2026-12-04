@@ -1,0 +1,2 @@
+# Only this entry point can use standing external execution for GitHub reads.
+prefix_rule(pattern=["./harness/github-read", "codex"], decision="allow")

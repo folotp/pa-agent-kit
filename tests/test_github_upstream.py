@@ -23,8 +23,8 @@ REPO = "project/source"
 TRACK = "workshop/tracker"
 URL = f"https://github.com/{REPO}"
 LOADER = importlib.machinery.SourceFileLoader("harness_mcp", str(ROOT / "harness/github-read"))
-MCP = importlib.util.module_from_spec(importlib.util.spec_from_loader(LOADER.name, LOADER))
-LOADER.exec_module(MCP)
+CLI = importlib.util.module_from_spec(importlib.util.spec_from_loader(LOADER.name, LOADER))
+LOADER.exec_module(CLI)
 
 
 class Response(io.BytesIO):
@@ -106,9 +106,9 @@ class ReaderTest(unittest.TestCase):
         for args in ({"operation": "mutation"}, {"operation": "file", "path": "../../../etc"},
                      {"operation": "repository", "command": "echo unexpected"},
                      {"operation": "search-issues", "text": "repo:other/repo"}):
-            reply = MCP.dispatch({"method": "tools/call", "params": {
-                "name": "read", "arguments": {"repo": REPO, **args}}}, reader)
-            self.assertTrue(reply["isError"])
+            with patch.object(CLI, "LocalReader", return_value=reader):
+                with self.assertRaises(Refusal):
+                    CLI.main(["codex", json.dumps({"repo": REPO, **args})])
         self.assertEqual(len(fixture.requests), 3)
 
     def test_discussion_comment_and_later_reply_page(self):

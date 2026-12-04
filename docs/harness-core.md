@@ -588,22 +588,14 @@ When consumer preflight stops before branch creation, the launcher keeps the det
 
 ## GitHub research and upstream contributions
 
-The core ships the standing harness_github MCP reader, an attended upstream publisher,
-and /dev-file-upstream. The reader exposes one allowlisted read operation at the client
-boundary. Server arguments can select a repository, fixed endpoint, page or GraphQL cursor.
-They cannot select a command, URL, header or GraphQL document. Client bindings launch
-system Python in isolated mode. Claude Code permits the named tool, Codex sets its
-approval to approve, and Antigravity uses the exact project Allow rule
-`mcp(harness_github/read)` described in the token guide. Trust applies to
-the reviewed local worktree and client setup. It applies neither to other MCP servers
-nor to shell commands.
+The core ships a fixed GitHub read command, an attended upstream publisher, and
+/dev-file-upstream. A standing command permission applies only to the reader and the
+client's bot. The caller selects a validated repository, operation, page or GraphQL
+cursor. The reader uses GitHub's fixed API host and reviewed queries. It reuses the
+existing repository-scoped App key and obtains a read-only token without exposing it
+to caller-supplied commands. Trust applies to the reviewed local worktree.
 
-Sync installs the reader binding files as root templates, with the previous-template and
-keep-root rules described above. These are separate from the guard bindings. For a
-custom root config, sync adds a missing reader entry to retained JSON bindings and
-preserves existing settings. Review any existing entry and merge the reader table into
-a retained Codex TOML file before verifying discovery.
-The existing App wrapper continues to scope bot tokens to one repository. The personal
-publishing item is distinct from the owner item and the standing reader. Its only
-supported paths are GitHub identity diagnosis and a digest-bound public submission.
-See [the core token guide](../harness/gh-token.md) for setup, recovery and the schema.
+Sync installs the Codex rule as a root template and adds the narrow Claude entries to
+retained settings with a working guard. The App wrapper preserves the single-repository
+grant. The personal publishing item is distinct from the owner item and App key.
+See [the core token guide](../harness/gh-token.md) for setup and recovery.

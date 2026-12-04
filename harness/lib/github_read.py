@@ -1,8 +1,9 @@
 """Allowlisted GitHub reads shared by the MCP tool, publisher preflight and reconciliation."""
+import json
 import re
+import subprocess
 from urllib.parse import quote
 
-from github_credentials import reader_token
 from github_http import GitHub, Refusal, RequestFailed, node_id, number, repo_name
 
 PAGE = "pageInfo { hasNextPage endCursor }"
@@ -133,7 +134,7 @@ def descend(data, path):
 
 
 class Reader:
-    def __init__(self, api=None, credential=reader_token):
+    def __init__(self, api=None, credential=lambda _owner: None):
         self.api = api or GitHub()
         self.credential = credential
 
@@ -151,7 +152,7 @@ class Reader:
     def graphql(self, query, variables, repo):
         token = self.credential(repo.partition("/")[0])
         if not token:
-            raise Refusal("GitHub GraphQL needs the dedicated noninteractive reader credential.")
+            raise Refusal("GitHub GraphQL needs the existing scoped read-only App token.")
         payload, _ = self.api.request("/graphql", token=token, data={"query": query, "variables": variables})
         if not isinstance(payload, dict) or payload.get("errors"):
             raise Refusal("GitHub refused the GraphQL read. Check the reader's access and rate limit.")
@@ -255,3 +256,24 @@ class Reader:
 
 
 OPERATIONS = tuple(sorted(REST.keys() | GRAPHQL.keys() | WEB_PAGES.keys() | {"search-issues"}))
+
+
+class LocalReader:
+    """Use the current checkout App's narrowed token without exporting it to a command."""
+
+    def __init__(self, core, actor):
+        if actor not in {"codex", "claude", "antigravity"}:
+            raise Refusal("Specify your own harness bot: codex, claude or antigravity.")
+        self.core, self.actor = core, actor
+
+    def read(self, operation, repo, **options):
+        repo_name(repo)
+        request = json.dumps(dict(operation=operation, repo=repo, **options))
+        try:
+            result = subprocess.run([str(self.core / "gh-token.sh"), self.actor, "--read-request", request],
+                                    capture_output=True, text=True, check=False, timeout=120)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise Refusal("The read-only App wrapper could not complete this read.") from exc
+        if result.returncode:
+            raise Refusal(result.stderr.strip() or "The read-only App wrapper refused this read.")
+        return json.loads(result.stdout)

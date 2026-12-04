@@ -48,6 +48,7 @@ usage() {
   printf '%s\n' 'Usage:
   gh-token.sh <app> [--repo OWNER/NAME] [--read-only] -- CMD...  run CMD as the bot, then revoke
   gh-token.sh <app> [--repo OWNER/NAME] [--read-only] --info     print expiry and scope, no token
+  gh-token.sh <app> --read-request JSON             fixed GitHub reader with a read-only App token
   gh-token.sh <app> [--repo OWNER/NAME] [--read-only] --print    print a token on stdout (never revoked here)
   gh-token.sh owner -- CMD...                      run CMD with PA'\''s token (prompts)
   gh-token.sh upstream-preview DRAFT
@@ -236,7 +237,14 @@ main() {
     run_as_owner "$@"
   fi
 
-  while [[ $# -gt 0 ]]; do
+  if [[ ${1:-} == --read-request ]]; then
+    [[ $# == 2 ]] || usage
+    mode="reader"
+    read_only=1
+    shift
+  fi
+
+  while [[ $mode != reader && $# -gt 0 ]]; do
     case $1 in
       --repo) repo=${2:?--repo needs OWNER/NAME}; shift 2 ;;
       --info) [[ -z $mode ]] || usage; mode="info"; shift ;;
@@ -305,6 +313,13 @@ main() {
     return 0
   fi
   unset token_json
+
+  if [[ $mode == reader ]]; then
+    local dir
+    dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+    printf '%s\n' "$token" | /usr/bin/python3 -IB "$dir/github-read" --token-pipe "$1"
+    return
+  fi
 
   # exec: commit as the bot, run the command, revoke the token afterwards.
   slug=$(api GET /app Bearer "$jwt" | jq -er '.slug | strings | select(test("^[a-zA-Z0-9-]+$"))') || die "missing App identity"

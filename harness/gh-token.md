@@ -204,34 +204,28 @@ of 'Owner token' with `-U` replaces the value.
 
 ## Standing GitHub research
 
-The project MCP server named harness_github provides one tool, read. Its project bindings
-limit the standing permission to that tool. Its stdio launch does not grant a standing shell or
-token-wrapper permission. Trust the reviewed local project and enable the named project MCP
-server once at setup. After that, a first read in a new repository uses the same permission.
-In a retained client configuration, merge the matching core reader binding and Claude Code's
-allow entry. In Antigravity, add only `mcp(harness_github/read)` to the project's Allow
-list in /permissions during setup. The CLI also accepts this rule in the permissions.allow
-list of its per-invocation --settings override for a disposable probe. See
-[Antigravity MCP permissions](https://antigravity.google/docs/mcp#permissions-and-access-control).
-Restart the client from the repository root. Work in a trusted checkout. The local
-server runs code from the checkout outside the shell sandbox. Moving it outside the checkout
-is a separate design.
+Run the fixed reader from the checkout root with your own bot and a JSON request.
 
-Public REST reads start anonymously. GraphQL and protected REST reads use a separate
-fine-grained reader token with read-only repository permissions for Contents, Issues,
-Pull requests, Discussions and Metadata. Select only the private repositories to which the
-reader already has access. Follow GitHub's organization approval and token policy where
-applicable. Use dedicated items with service github-harness-reader in the login Keychain.
-Use account default for the default token, and a lowercase repository owner for any
-additional token restricted to that owner's repositories. GitHub fine-grained tokens are
-bound to one resource owner. The reader tries the owner-specific item first.
-The items should allow access to the system Python executable used by the client binding.
-Store the token with Keychain Access and configure its access control there. The reader
-disables all Keychain UI before this lookup. If the item is missing, locked, or inaccessible,
-authenticated endpoints fail without prompting. A public REST read can still work.
-Consult GitHub's token settings at <https://github.com/settings/personal-access-tokens>.
-The App installation remains limited to one repository for bot work. Research never uses
-the personal upstream or owner credential.
+```sh
+./harness/github-read codex '{"operation":"repository","repo":"vercel/next.js"}'
+```
+
+Use `./.harness/github-read` in a synced consumer. The command mints a read-only token
+using the existing App key, verifies its single-repository scope, passes it over a pipe
+to a fixed reader and revokes it at exit. It takes no executable, URL or GraphQL document
+from the caller. Public REST starts anonymously. Authenticated public GraphQL and private
+reads use the current checkout's App grant. Private reads are therefore limited to the
+repository in that grant, and GitHub also applies the grant's permission levels. A bot key
+must already have noninteractive Keychain access. No additional credential is needed.
+Other clients can set HARNESS_GITHUB_READER_APP to their bot name before starting a session
+so publisher preflight and reconciliation use that same read-only identity.
+
+In a trusted Codex checkout, the repository exec policy allows only the named reader
+and bot prefix. In Claude Code, the corresponding Bash permission and command-specific
+sandbox exclusion apply. In Antigravity, grant only the fixed reader command and its
+unsandboxed counterpart through the project's /permissions. Keep the general wrapper
+and any other shell command under their existing policies. Trust applies to the tracked
+code in the checkout. See [Antigravity permissions](https://antigravity.google/docs/permissions/).
 
 Pass the reader's next value back as page for REST or cursor for GraphQL. An empty next
 means the read finished. GitHub can cap search results and omit inaccessible objects.

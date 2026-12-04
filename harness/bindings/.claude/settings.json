@@ -16,7 +16,12 @@
   },
   "permissions": {
     "allow": [
-      "mcp__harness_github__read"
+      "Bash(./.harness/github-read claude *)"
+    ]
+  },
+  "sandbox": {
+    "excludedCommands": [
+      "./.harness/github-read"
     ]
   }
 }

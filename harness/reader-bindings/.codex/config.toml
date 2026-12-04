@@ -1,7 +1,0 @@
-# Standing access is one project MCP tool, never a shell prefix rule.
-[mcp_servers.harness_github]
-command = "/usr/bin/python3"
-args = ["-IB", "./.harness/github-read"]
-enabled_tools = ["read"]
-default_tools_approval_mode = "approve"
-tool_timeout_sec = 90

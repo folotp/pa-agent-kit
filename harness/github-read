@@ -1,87 +1,38 @@
-#!/usr/bin/env -S python3 -I -B
-"""Minimal stdio MCP server with one structured, read-only GitHub tool."""
+#!/usr/bin/python3 -IB
+"""Fixed-operation GitHub read command, with an internal App-token pipe mode."""
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from github_http import Refusal
-from github_read import OPERATIONS, Reader
-
-TOOL = {
-    "name": "read",
-    "description": "Read GitHub. Pass next back as page (REST) or cursor (GraphQL). "
-                   "Read default-branch templates with file. Search terms support state and author qualifiers.",
-    "annotations": {"readOnlyHint": True, "openWorldHint": True},
-    "inputSchema": {
-        "type": "object",
-        "required": ["operation", "repo"],
-        "additionalProperties": False,
-        "properties": {
-            "operation": {"type": "string", "enum": list(OPERATIONS)},
-            "repo": {"type": "string", "description": "GitHub OWNER/NAME"},
-            "number": {"type": "integer", "description": "Issue, PR or discussion number"},
-            "review": {"type": "integer", "description": "PR review ID"},
-            "id": {"type": "string", "description": "Discussion comment node ID"},
-            "category": {"type": "string", "description": "Discussion category node ID"},
-            "text": {"type": "string", "description": "Repository search terms"},
-            "path": {"type": "string", "description": "Repository-relative file or directory"},
-            "page": {"type": "integer", "minimum": 1},
-            "cursor": {"type": "string"},
-        },
-    },
-}
+from github_read import OPERATIONS, LocalReader, Reader, accepted_keys
 
 
-def dispatch(message, reader):
-    method = message.get("method")
-    params = message.get("params", {})
-    if method == "initialize":
-        supported = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
-        version = params.get("protocolVersion")
-        return {"protocolVersion": version if version in supported else "2025-03-26",
-                "capabilities": {"tools": {}}, "serverInfo": {"name": "harness-github-reader", "version": "1.0"}}
-    if method == "ping":
-        return {}
-    if method == "tools/list":
-        return {"tools": [TOOL]}
-    if method == "tools/call":
-        try:
-            if params.get("name") != "read" or not isinstance(params.get("arguments"), dict):
-                raise Refusal("Use the fixed GitHub read tool.")
-            args = params["arguments"]
-            if args.keys() - TOOL["inputSchema"]["properties"].keys() or not all(key in args for key in ("operation", "repo")):
-                raise Refusal("Unknown or missing GitHub read arguments.")
-            data = reader.read(**args)
-            return {"content": [{"type": "text", "text": json.dumps(data, ensure_ascii=False)}]}
-        except (Refusal, KeyError, TypeError, ValueError) as exc:
-            reason = str(exc) if isinstance(exc, Refusal) else "Invalid arguments or unexpected GitHub read response."
-            return {"isError": True, "content": [{"type": "text", "text": reason}]}
-    return None
-
-
-def main():
-    if len(sys.argv) != 1:
-        return 2
-    reader = Reader()
-    while True:
-        line = sys.stdin.buffer.readline(65537)
-        if not line or len(line) > 65536:
-            return 0 if not line else 2
-        try:
-            message = json.loads(line)
-            if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or "id" not in message:
-                continue
-            result = dispatch(message, reader)
-            reply = {"jsonrpc": "2.0", "id": message["id"]}
-            if result is None:
-                reply["error"] = {"code": -32601, "message": "Unknown method"}
-            else:
-                reply["result"] = result
-            print(json.dumps(reply, ensure_ascii=True), flush=True)
-        except (ValueError, TypeError, AttributeError, RecursionError):
-            print('{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid request"}}', flush=True)
+def main(args):
+    if len(args) != 2:
+        raise Refusal('Usage: github-read BOT JSON-REQUEST')
+    actor, raw = args
+    request = json.loads(raw)
+    if not isinstance(request, dict) or not {"operation", "repo"} <= request.keys():
+        raise Refusal("Supply a JSON object with operation and repo.")
+    operation, repo = request.pop("operation"), request.pop("repo")
+    if not isinstance(operation, str) or operation not in OPERATIONS or request.keys() - accepted_keys(operation):
+        raise Refusal("Unknown read operation or unexpected argument.")
+    if actor == "--token-pipe":
+        token = sys.stdin.readline(4096).strip()
+        if not token:
+            raise Refusal("The read-only App token is unavailable.")
+        reader = Reader(credential=lambda _owner: token)
+    else:
+        reader = LocalReader(Path(__file__).resolve().parent, actor)
+    print(json.dumps(reader.read(operation, repo, **request), ensure_ascii=False))
+    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (Refusal, KeyError, TypeError, ValueError) as exc:
+        print(str(exc) if isinstance(exc, Refusal) else "Invalid arguments or unexpected GitHub response.", file=sys.stderr)
+        sys.exit(1)

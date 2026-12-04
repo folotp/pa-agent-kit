@@ -12,7 +12,7 @@ from github_http import GitHub, Refusal, Uncertain
 from github_upstream import (LOGIN, Receipt, authenticated, backlink, preview, publish,
                              reconcile, snapshot, upstream_token)
 
-from github_read import Reader
+from github_read import LocalReader
 
 
 def main():
@@ -30,7 +30,8 @@ def main():
             command.add_argument("repo")
     args = parser.parse_args()
     api = GitHub()
-    reader = Reader(api)
+    reader = LocalReader(Path(__file__).resolve().parent,
+                         os.environ.get("HARNESS_BOT") or os.environ.get("HARNESS_GITHUB_READER_APP", "codex"))
     try:
         if args.operation == "identity":
             if not LOGIN.fullmatch(args.login):

@@ -153,8 +153,8 @@ def unwired(dest):
         return "the core dispatcher (./dev check, gate, release verbs, git hooks of ./dev setup)"
     if dest in clients:
         return f"the core guard hook for {clients[dest]}"
-    if dest in {".codex/config.toml", ".mcp.json", ".agents/mcp_config.json"}:
-        return "the harness_github read-only MCP server and its tool permission"
+    if dest == ".codex/rules/github-read.rules":
+        return "the fixed GitHub read command rule"
     if dest == "CLAUDE.md":
         return "the CLAUDE.md stub that imports AGENTS.md"
     return "the core's copy of this file"
@@ -628,47 +628,33 @@ def install(target, rev, commit, files, kept=(), changes=None, seed_mise=False, 
 
 
 def install_kept_reader_entries(target, files, kept):
-    """Add a missing narrow Claude allow rule and MCP entries without replacing user entries."""
-    report = []
-    templates = {
-        ".claude/settings.json": ("bindings/.claude/settings.json", "permissions"),
-        ".mcp.json": ("reader-bindings/.mcp.json", "mcpServers"),
-        ".agents/mcp_config.json": ("reader-bindings/.agents/mcp_config.json", "mcpServers"),
-    }
-    for dest in sorted(kept & templates.keys()):
-        source, group = templates[dest]
-        path = target / dest
-        if source not in files or not path.is_file():
+    """Add the narrow Claude permission to a retained, working guard binding."""
+    dest = ".claude/settings.json"
+    path = target / dest
+    source = f"bindings/{dest}"
+    if dest not in kept or source not in files or not path.is_file():
+        return []
+    findings, other = binding_findings(target, [dest])
+    if findings or other:
+        return []
+    original = path.read_text(encoding="utf-8")
+    current = json.loads(original)
+    expected = json.loads(files[source][1])
+    changed = False
+    for group, key in (("permissions", "allow"), ("sandbox", "excludedCommands")):
+        if key not in expected.get(group, {}):
             continue
-        try:
-            original = path.read_text(encoding="utf-8")
-            actual = json.loads(original)
-            expected = json.loads(files[source][1]).get(group, {})
-        except (ValueError, UnicodeError):
-            continue  # The retained configuration is already reported for review.
-        if not isinstance(actual, dict):
-            continue
-        current = actual.setdefault(group, {})
-        if not isinstance(current, dict):
-            continue
-        if group == "permissions":
-            missing_guard, errors = binding_findings(target, [dest])
-            if missing_guard or errors:
-                continue
-            allow = current.setdefault("allow", [])
-            if not isinstance(allow, list):
-                continue
-            missing = [rule for rule in expected.get("allow", []) if rule not in allow]
-            if not missing:
-                continue
-            allow.extend(missing)
-        elif "harness_github" not in current and "harness_github" in expected:
-            current["harness_github"] = expected["harness_github"]
-        else:
-            continue
-        path.write_text(json_like(actual, original), encoding="utf-8")
-        report.append(f"- `{dest}`: added the narrow harness_github reader entry; existing settings retained")
-    return report
+        settings = current.setdefault(group, {})
+        values = settings.setdefault(key, []) if isinstance(settings, dict) else None
+        if isinstance(values, list):
+            missing = [entry for entry in expected[group][key] if entry not in values]
+            values.extend(missing)
+            changed = changed or bool(missing)
+    if not changed:
+        return []
+    path.write_text(json_like(current, original), encoding="utf-8")
+    return [f"- `{dest}`: added the fixed GitHub reader permission; existing settings retained"]
+
 
 
 def runs_dev_ci(target):
