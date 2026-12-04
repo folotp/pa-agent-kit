@@ -51,8 +51,10 @@ into `.git/config`, which the agent sandbox refuses. Commit inside the wrapper,
 so that the commit carries the bot identity.
 
 The wrapper mints a token for that one repository, sets the bot as git author
-and committer, points git and `gh` at the token (stored credentials are
-bypassed, `git@github.com:` remotes are rewritten to HTTPS, and every Git
+and committer, points git and `gh` at the token (no credential helper other
+than the bot's runs for any URL, so a stored credential such as osxkeychain is
+neither read nor written, a sandbox proxy's own credential included;
+`git@github.com:` remotes are rewritten to HTTPS, and every Git
 setting the caller passed in the environment, such as a sandbox's proxy
 credential helper, is discarded so that none runs with the token; only a proxy
 authentication keyword carries over as `GIT_HTTP_PROXY_AUTHMETHOD`), runs the command,
