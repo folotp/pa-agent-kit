@@ -430,6 +430,24 @@ exec "$REAL_GIT" "$@"
         self.assertIn("would prune fix/f", self.out)
         self.assertEqual(self.stdout_lines[-1], "next: /dev-delete-merged-branches fix/f (without --dry-run)")
 
+    def test_half_removed_worktree_ends_with_the_terminal_command(self):
+        """Issue #169: the directory is gone but the sandbox keeps its record in .git/worktrees, which
+        `git worktree prune` cannot drop (silently). The branch is kept as blocked, with PA's command."""
+        self.merged("fix/m", 113, self.new_branch("fix/m", worktree=True))
+        shutil.rmtree(self.wt("fix/m"))
+        stub = self.work / "bin/git"
+        stub.write_text('#!/bin/sh\ncase " $* " in *" worktree prune"*) exit 0 ;; esac\nexec /usr/bin/git "$@"\n')
+        stub.chmod(0o755)
+        self.assertEqual(self.prune("fix/m", HARNESS_BOT="claude"), 1)
+        self.assertTrue(self.has_branch("fix/m"))
+        self.assertIn("KEEP fix/m: the record of removed worktree", self.out)
+        self.assertTrue(self.stdout_lines[-2].startswith("left for PA: run the cleanup in your own terminal"))
+        self.assertTrue(self.stdout_lines[-1].endswith(" && harness/gh-token.sh claude -- harness/git-prune-merged.sh fix/m"),
+                        self.stdout_lines[-1])
+        stub.unlink()  # In PA's terminal the record can be dropped, and the same command prunes.
+        self.assertEqual(self.prune("fix/m"), 0, self.out)
+        self.assertFalse(self.has_branch("fix/m"))
+
     def test_g_one_good_one_bad(self):
         self.merged("fix/g1", 107, self.new_branch("fix/g1"))
         self.new_branch("fix/g2")
