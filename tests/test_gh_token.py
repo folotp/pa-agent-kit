@@ -47,6 +47,58 @@ class TokenRequestTest(unittest.TestCase):
         )
 
 
+@unittest.skipUnless(shutil.which("git", path=SYSTEM_PATH), "git not on the system PATH")
+class CredentialHelperTest(unittest.TestCase):
+    """Issue #160: under the wrapper, no credential helper but the bot's runs, for any URL.
+
+    `git credential fill` and `approve` resolve helpers exactly as git does for a proxy credential
+    (http://127.0.0.1:<port>, the sandbox's filtering proxy) and for github.com, so the test needs
+    no proxy and no network. System and global config each name a logging helper, standing in for
+    the Command Line Tools' `credential.helper osxkeychain`; it must never be called.
+    """
+
+    PROXY = "protocol=http\nhost=127.0.0.1:8080\n"
+    GITHUB = "protocol=https\nhost=github.com\n"
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.log = self.dir / "helper.log"
+        logger = self.dir / "logging-helper"
+        logger.write_text(f'#!/bin/sh\n{{ echo "$1"; cat; }} >>"{self.log}"\n')
+        logger.chmod(0o755)
+        for name in ("system", "global"):
+            (self.dir / name).write_text(
+                f"[credential]\n\thelper = {logger}\n"
+                f'[credential "http://127.0.0.1:8080"]\n\thelper = {logger}\n')
+
+    def credential(self, wrapped):
+        """Run fill and approve for the proxy and github.com; return the github.com fill output."""
+        # The script runs under gh-token.sh's `set -e`: a fill with no answer fails, which is expected.
+        setup = 'export_git_auth bot-token\n' if wrapped else ''
+        script = setup + f'''
+cred() {{ GIT_CONFIG_SYSTEM="{self.dir}/system" GIT_CONFIG_GLOBAL="{self.dir}/global" git credential "$@"; }}
+printf '{self.PROXY}username=proxy-user\\npassword=proxy-secret\\n\\n' | cred approve || true
+printf '{self.PROXY}\\n' | cred fill >/dev/null 2>&1 || true
+printf '{self.GITHUB}username=x\\npassword=y\\n\\n' | cred approve || true
+printf '{self.GITHUB}\\n' | cred fill 2>/dev/null || true
+'''
+        result = bash(script, GIT_TERMINAL_PROMPT="0",
+                      https_proxy="http://proxy-user:proxy-secret@127.0.0.1:8080",
+                      GIT_CONFIG_PARAMETERS="'credential.http://127.0.0.1:8080.helper'=''")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_the_fixture_helper_runs_without_the_wrapper(self):
+        self.credential(wrapped=False)
+        self.assertIn("store", self.log.read_text())
+
+    def test_no_helper_but_the_bots_runs_for_any_url(self):
+        out = self.credential(wrapped=True)
+        self.assertIn("password=bot-token", out)
+        self.assertFalse(self.log.exists(), self.log.read_text() if self.log.exists() else "")
+
+
 class ArgumentsTest(unittest.TestCase):
     def run_script(self, *args):
         return subprocess.run(

@@ -125,8 +125,12 @@ app_jwt() {
 }
 
 # Git and gh read the token from GH_TOKEN. The credential helper list is
-# reset first, so no stored credential (osxkeychain) is ever consulted, and
-# ssh remotes on github.com are rewritten to https for the same reason.
+# reset first for every URL (credential.helper empty, not only github.com's),
+# then only the bot helper is added, for https://github.com. So no other helper,
+# such as the system osxkeychain, ever runs: not to read a stored credential and
+# not to store one, including a sandbox proxy's credential for its own
+# http://127.0.0.1:<port> URL (issue #160). ssh remotes on github.com are
+# rewritten to https for the same reason.
 # Every Git setting the caller passed through the environment is discarded first (review C1):
 # GIT_CONFIG_PARAMETERS and every GIT_CONFIG_* variable, at any index and past the count, so that
 # no helper or setting the caller chose (a sandbox's proxy credential helper included) runs with
@@ -152,7 +156,7 @@ export_git_auth() {
   export GH_TOKEN=$1
   unset GITHUB_TOKEN
   export GIT_CONFIG_COUNT=3
-  export GIT_CONFIG_KEY_0="credential.https://github.com.helper" GIT_CONFIG_VALUE_0=""
+  export GIT_CONFIG_KEY_0="credential.helper" GIT_CONFIG_VALUE_0=""
   # shellcheck disable=SC2016  # expanded by git's shell at use, not here
   export GIT_CONFIG_KEY_1="credential.https://github.com.helper" \
          GIT_CONFIG_VALUE_1='!f() { test "$1" = get && printf "username=x-access-token\npassword=%s\n" "$GH_TOKEN"; }; f'
