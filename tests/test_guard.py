@@ -750,6 +750,70 @@ class AgentGuardTest(unittest.TestCase):
         self.call("codex", "Glob", {"pattern": "tts/*"}, denied=True)
         self.call("codex", "Bash", {"command": "grep -rn tts packages", "workdir": "tts"}, denied=True)
 
+    def test_ripgrep_exclusions_do_not_grant_access_to_search_targets(self):
+        self.config.write_text('secret_paths = ["**/fixture-withheld.txt"]\n')
+        (self.root / "fixtures").mkdir()
+        for file in ("public.txt", "public notes.txt", "fixture-withheld.txt", "fixtures/fixture-withheld.txt"):
+            (self.root / file).write_text("public fixture marker\n")
+        (self.root / "link.txt").symlink_to("fixture-withheld.txt")
+        (self.root / "=public.txt").write_text("public fixture marker\n")
+        glob = "'!**/fixture-withheld.txt'"
+        search = f"rg -n --glob {glob}"
+        allowed = (
+            "rg -n marker -- public.txt",
+            f"{search} marker -- public.txt",
+            f"""rg --glob={glob} -in marker -- "public notes.txt" public.txt""",
+            f"rg -g{glob} marker public.txt",
+            'rg --iglob="!**/fixture-withheld.txt" marker public.txt',
+            f"rg marker --glob {glob} public.txt",
+            f"rg --glob '*.txt' -g {glob} marker public.txt",
+        )
+        denied = (
+            f"{search} marker -- public.txt fixture-withheld.txt",
+            f"{search} marker link.txt",
+            f"{search} marker fixtures",
+            f"{search} marker",
+            f"{search} marker .",
+            f"{search} marker missing.txt",
+            f"{search} marker -",
+            f"{search} marker =public.txt",
+            f"{search} --glob '**/fixture-withheld.txt' marker public.txt",
+            f"{search} --glob '**/{{fixture-withheld.txt,public.txt}}' marker public.txt",
+            f"{search} {glob} -- public.txt",
+            f"rg marker -- --glob {glob} public.txt",
+            f"rg --glob \"!**/$part/fixture-withheld.txt\" marker public.txt",
+            f"rg --glob {glob[:-1]} marker public.txt",
+            f"rg --glob !**/fixture-withheld.txt marker public.txt",
+            f"{search} --type text marker public.txt",
+            f"{search} marker public.txt >out.txt",
+            f"{search} marker public.txt | wc -l",
+            f"cd . && {search} marker public.txt",
+            f"{search} marker public.txt; printf '%s' fixture-withheld.txt",
+        )
+        for agent, tool, key in (("claude", "Bash", "command"), ("codex", "Bash", "command"),
+                                 ("antigravity", "run_command", "CommandLine")):
+            for command in allowed:
+                self.call(agent, tool, {key: command})
+            for command in denied:
+                self.call(agent, tool, {key: command}, denied=True)
+            env = {"RIPGREP_CONFIG_PATH": "fixture-rg.conf"}
+            self.call(agent, tool, {key: f"{search} marker public.txt"}, denied=True, env=env)
+            self.call(agent, tool, {key: f"{search} --no-config marker public.txt"}, env=env)
+
+    def test_ripgrep_exclusions_in_context_mode_require_literal_shell_and_no_config(self):
+        self.config.write_text('secret_paths = ["**/fixture-withheld.txt"]\n')
+        (self.root / "public.txt").write_text("public fixture marker\n")
+        args = "--glob '!**/fixture-withheld.txt' marker public.txt"
+        command = f"rg --no-config {args}"
+        for agent in CONTEXT_MODE_AGENTS:
+            execute = CONTEXT_MODE[agent] + "ctx_execute"
+            batch = CONTEXT_MODE[agent] + "ctx_batch"
+            self.call(agent, execute, {"language": "shell", "code": command})
+            self.call(agent, execute, {"language": "shell", "code": f"rg {args}"}, denied=True)
+            self.call(agent, execute, {"language": "python", "code": command}, denied=True)
+            self.call(agent, batch, {"commands": [command]})
+            self.call(agent, batch, {"commands": [command, "git status"]}, denied=True)
+
     def test_shell_working_directory_is_used(self):
         self.config.write_text('secret_paths = ["subdir/private.txt"]\n')
         self.call("codex", "Bash", {"command": "cat private.txt", "workdir": "subdir"}, denied=True)
