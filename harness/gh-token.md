@@ -227,6 +227,16 @@ unsandboxed counterpart through the project's /permissions. Keep the general wra
 and any other shell command under their existing policies. Trust applies to the tracked
 code in the checkout. See [Antigravity permissions](https://antigravity.google/docs/permissions/).
 
+The reader also works inside an agent sandbox that refuses direct DNS and egress, as
+Claude Code's does, so it does not depend on that exclusion taking effect. The Python
+transport (`harness/lib/github_http.py`, shared with upstream publishing) tunnels through
+the `http://` CONNECT proxy named in `https_proxy` or `HTTPS_PROXY`, unless `no_proxy` or
+`NO_PROXY` exempts the GitHub host. A `user:password` in that proxy URL is sent only to the
+proxy as `Proxy-Authorization`. The GitHub credential stays inside the TLS session, which is
+verified against the GitHub host. A SOCKS or `https://` proxy is refused rather than bypassed.
+"GitHub could not be reached" means a network, DNS or proxy failure, not an access refusal.
+The message never includes the proxy address.
+
 Pass the reader's next value back as page for REST or cursor for GraphQL. An empty next
 means the read finished. GitHub can cap search results and omit inaccessible objects.
 For duplicates, narrow searches by state, author or dates. The client never follows response

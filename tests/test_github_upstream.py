@@ -15,7 +15,7 @@ from test_guard import antigravity, claude, run_guard
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness/lib"))
 from github_credentials import upstream_token
-from github_http import API, GitHub, Refusal, Uncertain
+from github_http import API, GitHub, Refusal, RequestFailed, Uncertain, connection as tls_connection, proxy_for
 from github_read import GRAPHQL, Reader
 from github_upstream import Receipt, backlink, preview, publish, reconcile, snapshot
 
@@ -47,6 +47,9 @@ class WebFixture:
         fixture = self
 
         class Connection:
+            def connect(self):
+                pass
+
             def request(self, method, path, body, headers):
                 fixture.requests.append((host, timeout, method, path, json.loads(body) if body else None, headers))
 
@@ -293,6 +296,46 @@ class PublisherTest(unittest.TestCase):
         posts = [r for r in self.fixture.requests if r[2] == "POST"]
         self.assertEqual([r[3] for r in posts], [f"/repos/{REPO}/issues", f"/repos/{TRACK}/issues/1/comments",
                                                 "/graphql", f"/repos/{TRACK}/issues/1/comments"])
+
+
+class TransportProxyTest(unittest.TestCase):
+    """Sandboxed agents reach GitHub only through https_proxy (regression from #155)."""
+
+    def test_direct_without_proxy_or_when_exempted(self):
+        self.assertIsNone(proxy_for(API, {}))
+        for exempt in ("*", "api.github.com", "github.com", ".github.com", "example.org, github.com"):
+            with self.subTest(no_proxy=exempt):
+                self.assertIsNone(proxy_for(API, {"https_proxy": "http://proxy.test:3128", "NO_PROXY": exempt}))
+        self.assertIsNotNone(proxy_for(API, {"https_proxy": "http://proxy.test:3128", "no_proxy": "hub.com"}))
+
+    def test_proxy_credentials_go_only_to_the_tunnel(self):
+        host, port, headers = proxy_for(API, {"HTTPS_PROXY": "http://us%40er:p%3Ass@proxy.test:3128"})
+        self.assertEqual((host, port), ("proxy.test", 3128))
+        self.assertEqual(headers, {"Proxy-Authorization": "Basic dXNAZXI6cDpzcw=="})
+        self.assertEqual(proxy_for(API, {"https_proxy": "proxy.test"}), ("proxy.test", 1080, {}))
+        with patch.dict("os.environ", {"https_proxy": "http://u:p@proxy.test:3128"}, clear=True):
+            stream = tls_connection(API, 15)
+        self.assertEqual((stream.host, stream.port), ("proxy.test", 3128))
+        self.assertEqual((stream._tunnel_host, stream._tunnel_port), (API, 443))
+        self.assertEqual(stream._tunnel_headers["Proxy-Authorization"], "Basic dTpw")
+
+    def test_unsupported_proxy_is_refused_not_bypassed(self):
+        for raw in ("socks5://proxy.test:1080", "https://proxy.test:443", "http://proxy.test:notaport"):
+            with self.subTest(proxy=raw), self.assertRaises(Refusal):
+                proxy_for(API, {"https_proxy": raw})
+
+    def test_unreachable_github_is_named_without_the_address(self):
+        class Unreachable:
+            def connect(self):
+                raise OSError("proxy.test:3128 refused")
+
+            def close(self):
+                pass
+
+        with self.assertRaises(RequestFailed) as caught:
+            GitHub(lambda host, timeout: Unreachable()).request("/repos/" + REPO)
+        self.assertIn("could not be reached", str(caught.exception))
+        self.assertNotIn("proxy.test", str(caught.exception))
 
 
 class UpstreamGuardTest(unittest.TestCase):
