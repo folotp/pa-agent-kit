@@ -32,9 +32,13 @@ use_tmp_uv_dirs() {
     [[ -n "$default_cache" ]] || default_cache="${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/uv"
     mkdir -p "$default_cache" 2>/dev/null && [[ -w "$default_cache" ]] && return 0
     local base="${TMPDIR:-/tmp}"
-    base="${base%/}/organon-uv"
-    { mkdir -p "$base" 2>/dev/null && [[ -d "$base" && -w "$base" ]]; } || {
-        echo "scripts/dev: uv cache $default_cache is not writable and $base cannot be created; set UV_CACHE_DIR to a writable directory" >&2
+    # Per-user name and a private directory: another local user must not be able to
+    # pre-create a shared /tmp path whose cache or Python installs we would then use.
+    base="${base%/}/organon-uv-$(id -u)"
+    { (umask 077 && mkdir -p "$base") 2>/dev/null \
+        && [[ -d "$base" && ! -L "$base" && -O "$base" && -w "$base" ]] \
+        && [[ -z "$(find "$base" -maxdepth 0 -perm -022 2>/dev/null)" ]]; } || {
+        echo "scripts/dev: uv cache $default_cache is not writable and $base is not a private writable directory owned by you; set UV_CACHE_DIR to a writable directory" >&2
         exit 1
     }
     export UV_CACHE_DIR="$base/cache" UV_TOOL_DIR="${UV_TOOL_DIR:-$base/tools}"

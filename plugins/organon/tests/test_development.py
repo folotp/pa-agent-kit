@@ -248,8 +248,8 @@ class RepositoryTests(unittest.TestCase):
             'echo "cache=$UV_CACHE_DIR"; echo "tools=$UV_TOOL_DIR"\n',
             HOME=str(blocker), TMPDIR=str(tmp), XDG_CACHE_HOME='')
         self.assertEqual(status, 0, err)
-        self.assertIn(f'cache={tmp}/organon-uv/cache', out)
-        self.assertIn(f'tools={tmp}/organon-uv/tools', out)
+        self.assertIn(f'cache={tmp}/organon-uv-{os.getuid()}/cache', out)
+        self.assertIn(f'tools={tmp}/organon-uv-{os.getuid()}/tools', out)
         self.assertIn('using', err)
 
     def test_launcher_fails_clearly_when_tmpdir_fallback_is_unusable(self):
@@ -257,7 +257,7 @@ class RepositoryTests(unittest.TestCase):
         blocker.write_text('')
         tmp = self.root / 'tmp'
         tmp.mkdir()
-        (tmp / 'organon-uv').write_text('')  # a file where the fallback directory must go
+        (tmp / f'organon-uv-{os.getuid()}').write_text('')  # a file where the fallback directory must go
         status, _, err = self._run_launcher_with_fake_uv(
             'echo "uv must not run"\n', HOME=str(blocker), TMPDIR=str(tmp), XDG_CACHE_HOME='')
         self.assertEqual(status, 1)
@@ -273,7 +273,20 @@ class RepositoryTests(unittest.TestCase):
             'echo "cache=$UV_CACHE_DIR"\n', unset=('HOME', 'XDG_CACHE_HOME'),
             FAKE_UV_CACHE=str(blocker / '.cache/uv'), TMPDIR=str(tmp))
         self.assertEqual(status, 0, err)
-        self.assertIn(f'cache={tmp}/organon-uv/cache', out)
+        self.assertIn(f'cache={tmp}/organon-uv-{os.getuid()}/cache', out)
+
+    def test_launcher_refuses_a_shared_fallback_directory(self):
+        blocker = self.root / 'home-is-a-file'
+        blocker.write_text('')
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        shared = tmp / f'organon-uv-{os.getuid()}'
+        shared.mkdir()
+        shared.chmod(0o777)  # writable by others: not private
+        status, _, err = self._run_launcher_with_fake_uv(
+            'echo "uv must not run"\n', HOME=str(blocker), TMPDIR=str(tmp), XDG_CACHE_HOME='')
+        self.assertEqual(status, 1)
+        self.assertIn('private writable directory owned by you', err)
 
     def test_launcher_doctor_applies_uv_fallback(self):
         blocker = self.root / 'home-is-a-file'
@@ -286,7 +299,7 @@ class RepositoryTests(unittest.TestCase):
         status, out, err = self._run_launcher_with_fake_uv(
             'exit 1\n', command='doctor', HOME=str(blocker), TMPDIR=str(tmp), XDG_CACHE_HOME='')
         self.assertEqual(status, 0, err)
-        self.assertIn(f'cache={tmp}/organon-uv/cache', out)
+        self.assertIn(f'cache={tmp}/organon-uv-{os.getuid()}/cache', out)
 
     def test_launcher_explicit_cache_works_without_home(self):
         status, out, err = self._run_launcher_with_fake_uv(
