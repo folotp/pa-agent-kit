@@ -6,7 +6,9 @@
 # Usage:     run `bash scripts/cloud-env-setup.sh` once the repository is checked
 #            out. A pasted setup script can run the mise bootstrap before checkout:
 #            the repository step is then deferred until `./dev` and `mise.toml` exist.
-# Network:   downloads use GitHub releases (mise, then the tools in mise.lock).
+# Network:   downloads use GitHub releases (mise, then the tools in mise.lock). The Organon
+#            gate environment also needs PyPI, GitHub (a git dependency) and the tokenizer
+#            data host, so the environment's network access must allow them during setup.
 #
 # Repository tools come from mise.lock via ./dev. Keep MISE_VERSION and MISE_SHA256
 # below in sync with .github/workflows/validate.yml, specs-bump.yml and mise-bump.yml
@@ -75,6 +77,13 @@ run_dev() {
   PATH="$HOME/.local/bin:$PATH" ./dev "$@"
 }
 
+prepare_organon_gates() {
+  # Cloud sessions run the Organon spec and token gates offline: the network works here, in
+  # setup, and not necessarily later. Build the locked environment and tokenizer data now.
+  # `./dev x` puts the mise-pinned uv on PATH; scripts/dev prepare is the plugin's contract.
+  [ -x plugins/organon/scripts/dev ] || return 0
+  run_dev x plugins/organon/scripts/dev prepare
+}
 step "mise ${MISE_VERSION}" install_mise
 if [ ! -x ./dev ] || [ ! -f mise.toml ]; then
   printf '\nRepository setup deferred until checkout.\n'
@@ -84,6 +93,9 @@ else
   fi
   if [ -z "${failures[*]:-}" ]; then
     step "locked repository tools" run_dev setup
+    if [ -z "${failures[*]:-}" ]; then
+      step "Organon gate environment" prepare_organon_gates
+    fi
   else
     printf 'Repository setup skipped after a bootstrap failure.\n'
   fi

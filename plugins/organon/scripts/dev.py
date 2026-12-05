@@ -119,12 +119,14 @@ def protected(base):
     # Include paths protected by the base revision so removing an entry is not a bypass.
     old_paths = set(config["paths"])
     try:
-        old_config = subprocess.run(["git", "show", f"{base}:config/protected-references.json"], cwd=ROOT, text=True, capture_output=True, check=True).stdout
+        old_config = subprocess.run(["git", "show", f"{base}:./config/protected-references.json"], cwd=ROOT, text=True, capture_output=True, check=True).stdout
         old_paths.update(json.loads(old_config)["paths"])
     except subprocess.CalledProcessError:
         pass  # Initial migration from the old hardcoded inventory.
-    changed = set(git("diff", "--name-only", base, "--").splitlines())
-    old_pin = git("show", f"{base}:kepano-version.txt")
+    # `:./` and `--relative` keep paths relative to ROOT, so the plugin may sit in a subdirectory
+    # of the repository (the marketplace monorepo) as well as at the root of its own.
+    changed = set(git("diff", "--name-only", "--relative", base, "--").splitlines())
+    old_pin = git("show", f"{base}:./kepano-version.txt")
     for name in sorted(old_paths & changed):
         if old_pin != pin:
             continue
@@ -403,6 +405,10 @@ def doctor():
     failures = []
     for name, rule in policy.items():
         found = shutil.which(name)
+        if not found and name == 'uv' and os.environ.get('ORGANON_PREPARED_PYTHON'):
+            # A prepared environment runs the gates without uv (a cloud session has no uv on PATH).
+            print('uv: not needed (prepared environment)')
+            continue
         if not found:
             print(f'{name}: MISSING')
             failures.append(f'Install {name} >= {rule["minimum"]}')
@@ -417,9 +423,14 @@ def doctor():
             failures.append(str(error))
     print(f'Launcher Python: {sys.version.split()[0]} ({sys.executable}); project Python is checked separately')
     try:
-        result = run('uv', 'run', '--locked', '--project', str(ROOT), 'python', '-c',
-                     'import sys; print(sys.version.split()[0]); sys.exit(sys.version_info < (3, 11))', capture=True)
-        print('Managed project Python: ' + result.strip())
+        probe = 'import sys; print(sys.version.split()[0]); sys.exit(sys.version_info < (3, 11))'
+        # The launcher exports the prepared interpreter when `scripts/dev prepare` matches the lock.
+        prepared = os.environ.get('ORGANON_PREPARED_PYTHON')
+        if prepared:
+            result = run(prepared, '-c', probe, capture=True)
+        else:
+            result = run('uv', 'run', '--locked', '--project', str(ROOT), 'python', '-c', probe, capture=True)
+        print('Managed project Python: ' + result.strip() + (' (prepared environment)' if prepared else ''))
     except (OSError, subprocess.CalledProcessError):
         failures.append('Managed Python unavailable: run uv sync --locked with approved network/cache access; see docs/development.md')
     require(not failures, '; '.join(failures))

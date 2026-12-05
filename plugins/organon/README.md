@@ -73,6 +73,15 @@ Net effect: when `organon-frontmatter` triggers (drafting an ADR / VLT-BUG / FIN
 
 Historical record: each entry cites paths and components as they were at that release, and many have since been retired.
 
+### v1.5.10 (Prepared gate environment)
+- `scripts/dev prepare` builds the locked environment and tokenizer data where the network works; the spec and token gates then run from it offline in the agent sandbox and in cloud sessions (#175).
+- `scripts/dev check` resolves its protected-reference paths relative to the plugin root, so it runs when the plugin sits in a subdirectory of a repository.
+### v1.5.9 (Spec gates in the sandbox)
+- The spec and token gates run in the agent sandbox with a private uv cache under `$TMPDIR`, and a gate that cannot reach the network ends `BLOCKED, not skipped` instead of passing (#45, #176).
+### v1.5.8 (Release docs)
+- The release documentation points at the workshop's release planning instead of the retired job (#120).
+### v1.5.7 (Marketplace metadata)
+- Publisher, documentation and source links, a Codex listing website and descriptive skill labels (#113).
 ### v1.5.6 (Shared development architecture and doc fixes)
 
 - Memory-audit report template: full repository path for `AUDIT_KEYWORDS` (#129).
