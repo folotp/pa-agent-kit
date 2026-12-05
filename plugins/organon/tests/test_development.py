@@ -237,7 +237,7 @@ class RepositoryTests(unittest.TestCase):
         launcher.parent.mkdir(exist_ok=True)
         shutil.copy2(self.original_root / 'scripts/dev', launcher)
         fake_bin = self.root / 'fake-bin'
-        fake_bin.mkdir()
+        fake_bin.mkdir(exist_ok=True)
         uv = fake_bin / 'uv'
         # `uv cache dir` reports the path uv would use; everything else runs the test body.
         uv.write_text('#!/bin/sh\n[ "$1" = cache ] && { echo "${FAKE_UV_CACHE:-$HOME/.cache/uv}"; exit 0; }\n' + uv_body)
@@ -394,6 +394,19 @@ class RepositoryTests(unittest.TestCase):
             'exit 1\n', command='doctor', ORGANON_DEV_ENV_DIR=str(base), UV_CACHE_DIR=str(self.root / 'cache'))
         self.assertEqual(status, 0, err)
         self.assertIn(f'prepared={env_dir}/venv/bin/python', out)
+    def test_launcher_doctor_with_a_prepared_environment_ignores_an_unusable_uv_cache(self):
+        base, env_dir = self._prepared_fixture()
+        blocker = self.root / 'home-is-a-file'
+        blocker.write_text('')
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        (tmp / f'organon-uv-{os.getuid()}').write_text('')  # the uv cache fallback cannot be created
+        (self.root / 'scripts').mkdir(exist_ok=True)
+        (self.root / 'scripts/dev.py').write_text('import os; print("prepared=" + os.environ.get("ORGANON_PREPARED_PYTHON", ""))\n')
+        status, out, err = self._run_launcher_with_fake_uv(
+            'exit 1\n', command='doctor', ORGANON_DEV_ENV_DIR=str(base), HOME=str(blocker), TMPDIR=str(tmp), XDG_CACHE_HOME='')
+        self.assertEqual(status, 0, err)
+        self.assertIn(f'prepared={env_dir}/venv/bin/python', out)
     def test_blocked_message_names_the_prepare_command(self):
         status, _, err = self._run_launcher_with_fake_uv(
             'echo "error: Failed to download x" >&2; exit 2\n', UV_CACHE_DIR=str(self.root / 'cache'))
@@ -417,33 +430,58 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual((env_dir / 'stamp').read_text().strip(), self._lock_digest())
         self.assertIn('sync --locked', record.read_text())
         self.assertIn('environment ready', out)
+    def _prepare_with_fake_uv(self, base, **env):
+        return self._run_launcher_with_fake_uv(
+            'mkdir -p "$UV_PROJECT_ENVIRONMENT/bin"; printf "#!/bin/sh\\nexit 0\\n" > "$UV_PROJECT_ENVIRONMENT/bin/python"\n'
+            'chmod +x "$UV_PROJECT_ENVIRONMENT/bin/python"\n',
+            command='prepare', ORGANON_DEV_ENV_DIR=str(base), UV_CACHE_DIR=str(self.root / 'cache'), **env)
+    def _dead_pid(self):
+        process = subprocess.Popen(['true'])
+        process.wait()
+        return process.pid
     def test_prepare_refuses_while_another_prepare_holds_the_lock(self):
         base, env_dir = self._prepared_fixture()
         lock = env_dir / '.prepare-lock'
-        lock.mkdir()
         holder = subprocess.Popen(['sleep', '30'])
         self.addCleanup(holder.kill)
-        (lock / 'pid').write_text(str(holder.pid))
+        lock.symlink_to(str(holder.pid))
         status, _, err = self._run_launcher_with_fake_uv(
             'echo "uv must not run"; exit 9\n', command='prepare', ORGANON_DEV_ENV_DIR=str(base),
             UV_CACHE_DIR=str(self.root / 'cache'))
         self.assertEqual(status, 1)
         self.assertIn('another prepare', err)
-        self.assertTrue(lock.exists())  # the running prepare's lock is not ours to remove
+        self.assertEqual(os.readlink(lock), str(holder.pid))  # the running prepare's lock is not ours to remove
     def test_prepare_takes_over_a_stale_lock_and_releases_its_own(self):
         base, env_dir = self._prepared_fixture(stamp='')
         lock = env_dir / '.prepare-lock'
-        lock.mkdir()
-        dead = subprocess.Popen(['true'])
-        dead.wait()
-        (lock / 'pid').write_text(str(dead.pid))
-        status, out, err = self._run_launcher_with_fake_uv(
-            'mkdir -p "$UV_PROJECT_ENVIRONMENT/bin"; printf "#!/bin/sh\\nexit 0\\n" > "$UV_PROJECT_ENVIRONMENT/bin/python"\n'
-            'chmod +x "$UV_PROJECT_ENVIRONMENT/bin/python"\n',
-            command='prepare', ORGANON_DEV_ENV_DIR=str(base), UV_CACHE_DIR=str(self.root / 'cache'))
+        lock.symlink_to(str(self._dead_pid()))
+        status, out, err = self._prepare_with_fake_uv(base)
         self.assertEqual(status, 0, err)
         self.assertIn('environment ready', out)
-        self.assertFalse(lock.exists())
+        self.assertFalse(os.path.lexists(lock))
+        self.assertFalse(os.path.lexists(env_dir / '.prepare-lock.takeover'))
+    def test_prepare_does_not_take_over_a_lock_while_another_recovery_runs(self):
+        base, env_dir = self._prepared_fixture(stamp='')
+        holder = subprocess.Popen(['sleep', '30'])
+        self.addCleanup(holder.kill)
+        (env_dir / '.prepare-lock').symlink_to(str(self._dead_pid()))
+        (env_dir / '.prepare-lock.takeover').symlink_to(str(holder.pid))
+        status, _, err = self._run_launcher_with_fake_uv(
+            'echo "uv must not run"; exit 9\n', command='prepare', ORGANON_DEV_ENV_DIR=str(base),
+            UV_CACHE_DIR=str(self.root / 'cache'))
+        self.assertEqual(status, 1)
+        self.assertIn('recovering a stale lock', err)
+        self.assertEqual(os.readlink(env_dir / '.prepare-lock.takeover'), str(holder.pid))
+    def test_prepare_clears_a_dead_recoverys_takeover_lock_and_asks_for_a_rerun(self):
+        base, env_dir = self._prepared_fixture(stamp='')
+        (env_dir / '.prepare-lock').symlink_to(str(self._dead_pid()))
+        (env_dir / '.prepare-lock.takeover').symlink_to(str(self._dead_pid()))
+        status, _, err = self._prepare_with_fake_uv(base)
+        self.assertEqual(status, 1)
+        self.assertIn('re-run', err)
+        self.assertFalse(os.path.lexists(env_dir / '.prepare-lock.takeover'))
+        status, out, err = self._prepare_with_fake_uv(base)  # the second run recovers the stale lock
+        self.assertEqual(status, 0, err)
     def test_doctor_does_not_require_uv_when_an_environment_is_prepared(self):
         self.write('config/toolchain.json', json.dumps({'uv': {'minimum': '0.13.7', 'flag': '--version'}}))
         with patch.object(dev.shutil, 'which', return_value=None), patch.object(dev, 'run', return_value='3.13.18'), \

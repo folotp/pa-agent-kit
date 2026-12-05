@@ -10,8 +10,9 @@ lockfile = true
 
 [tools]
 # Every tool that ./dev ci calls is pinned here, so the Mac, CI and cloud sessions run the same versions.
-# uv is for the Organon gates (plugins/organon/scripts/dev prepare), not for ./dev ci. It is held to the
-# newest release at least 7 days old, like the mise-bump job; plugins/organon/config/toolchain.json sets the minimum.
+# uv and shfmt are for the Organon gates (`./dev x plugins/organon/scripts/dev <gate>`), not for ./dev ci. They are
+# held to the newest release at least 7 days old, like the mise-bump job; plugins/organon/config/toolchain.json
+# sets the minimums.
 python = "3.13.18"
 shellcheck = "0.11.0"
 actionlint = "1.7.12"
@@ -19,3 +20,4 @@ actionlint = "1.7.12"
 jq = "1.8.2"
 ruby = "4.0.10"
 uv = "0.13.10"
+shfmt = "3.14.1"

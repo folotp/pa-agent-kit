@@ -80,6 +80,50 @@ use_prepared_env() {
     export VIRTUAL_ENV="$prepared_dir/venv" TIKTOKEN_CACHE_DIR="$prepared_dir/tiktoken"
     export PATH="$prepared_dir/venv/bin:$PATH" ORGANON_PREPARED_PYTHON="$prepared_dir/venv/bin/python"
 }
+# The lock is a symlink whose target is the owner's pid: ln -s creates it and records the
+# owner in one atomic step, so no one can see a lock without an owner. A lock whose owner
+# has died is taken over under a second lock of the same kind, so two recoveries cannot
+# both succeed. Lock files cannot be released by anyone but their owner.
+lock_owner() {
+    readlink "$1" 2>/dev/null || true
+}
+lock_is_live() {
+    local owner
+    owner="$(lock_owner "$1")"
+    [[ -n "$owner" ]] && kill -0 "$owner" 2>/dev/null
+}
+release_lock() {
+    [[ "$(lock_owner "$1")" == "$$" ]] && rm -f "$1"
+    return 0
+}
+prepare_lock() {
+    local lock="$1" takeover="$1.takeover" owner
+    if ! ln -s "$$" "$lock" 2>/dev/null; then
+        if lock_is_live "$lock"; then
+            echo "scripts/dev prepare: another prepare (pid $(lock_owner "$lock")) is running for this lock; wait for it, then re-run" >&2
+            return 1
+        fi
+        owner="$(lock_owner "$lock")"
+        if ! ln -s "$$" "$takeover" 2>/dev/null; then
+            lock_is_live "$takeover" || rm -f "$takeover" # a recovery that died leaves nothing behind
+            echo "scripts/dev prepare: another prepare is recovering a stale lock; re-run in a moment" >&2
+            return 1
+        fi
+        # Under the takeover lock: recover only the lock whose owner we saw dead.
+        if [[ "$(lock_owner "$lock")" == "$owner" ]]; then
+            rm -f "$lock"
+        fi
+        if ! ln -s "$$" "$lock" 2>/dev/null; then
+            rm -f "$takeover"
+            echo "scripts/dev prepare: another prepare took the lock first; re-run" >&2
+            return 1
+        fi
+        rm -f "$takeover"
+    fi
+    # Expanded now: $lock is local and gone when the trap runs at exit.
+    # shellcheck disable=SC2064
+    trap "release_lock '$lock'" EXIT
+}
 prepare_environment() {
     local digest
     digest="$(lock_digest)"
@@ -97,24 +141,7 @@ prepare_environment() {
         return 1
     }
     # Two worktrees on the same lock share this directory: only one may modify it at a time.
-    # mkdir is atomic; a lock whose owner is gone (a killed prepare) is taken over.
-    local lock="$prepared_dir/.prepare-lock" owner
-    if ! mkdir "$lock" 2>/dev/null; then
-        owner="$(cat "$lock/pid" 2>/dev/null || true)"
-        if [[ -n "$owner" ]] && kill -0 "$owner" 2>/dev/null; then
-            echo "scripts/dev prepare: another prepare (pid $owner) is running for this lock; wait for it, then re-run" >&2
-            return 1
-        fi
-        rm -rf "$lock"
-        mkdir "$lock" 2>/dev/null || {
-            echo "scripts/dev prepare: could not take $lock" >&2
-            return 1
-        }
-    fi
-    echo "$$" >"$lock/pid"
-    # Expanded now: $lock is local and gone when the trap runs at exit.
-    # shellcheck disable=SC2064
-    trap "rm -rf '$lock'" EXIT
+    prepare_lock "$prepared_dir/.prepare-lock" || return 1
     rm -f "$prepared_dir/stamp"
     # A half-built environment must never pass for a ready one: the stamp comes last.
     UV_PROJECT_ENVIRONMENT="$prepared_dir/venv" uv sync --locked --project "$root" || {
@@ -145,8 +172,13 @@ case "${1:-help}" in
         # doctor itself runs `uv run`, so it needs the sandbox fallback too; a
         # prepared environment lets it check the managed Python without uv.
         if [[ "$1" == doctor ]]; then
-            use_tmp_uv_dirs
-            prepared_ready && export ORGANON_PREPARED_PYTHON="$prepared_dir/venv/bin/python"
+            # A prepared environment needs neither uv nor its cache: look for it first, so an
+            # unusable cache directory cannot block the diagnostic.
+            if prepared_ready; then
+                export ORGANON_PREPARED_PYTHON="$prepared_dir/venv/bin/python"
+            else
+                use_tmp_uv_dirs
+            fi
         fi
         exec python3 "$root/scripts/dev.py" "$@"
         ;;
