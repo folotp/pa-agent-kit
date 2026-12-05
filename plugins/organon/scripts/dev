@@ -35,32 +35,114 @@ use_tmp_uv_dirs() {
     # Per-user name and a private directory: another local user must not be able to
     # pre-create a shared /tmp path whose cache or Python installs we would then use.
     base="${base%/}/organon-uv-$(id -u)"
-    { (umask 077 && mkdir -p "$base") 2>/dev/null \
-        && [[ -d "$base" && ! -L "$base" && -O "$base" && -w "$base" ]] \
-        && [[ -z "$(find "$base" -maxdepth 0 -perm -022 2>/dev/null)" ]]; } || {
-        echo "scripts/dev: uv cache $default_cache is not writable and $base is not a private writable directory owned by you; set UV_CACHE_DIR to a writable directory" >&2
-        exit 1
-    }
+    { (umask 077 && mkdir -p "$base") 2>/dev/null &&
+        [[ -d "$base" && ! -L "$base" && -O "$base" && -w "$base" ]] &&
+        [[ -z "$(find "$base" -maxdepth 0 -perm -022 2>/dev/null)" ]]; } || {
+            echo "scripts/dev: uv cache $default_cache is not writable and $base is not a private writable directory owned by you; set UV_CACHE_DIR to a writable directory" >&2
+            exit 1
+        }
     export UV_CACHE_DIR="$base/cache" UV_TOOL_DIR="${UV_TOOL_DIR:-$base/tools}"
     export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-$base/python}"
     export XDG_DATA_HOME="${XDG_DATA_HOME:-$base/data}"
     echo "scripts/dev: uv cache $default_cache is not writable; using $base for this run" >&2
 }
+# Prepared gate environment.
+# The sandboxed agent session and the cloud session cannot always reach PyPI, GitHub
+# or the tokenizer host while a gate runs, but each has a moment where the network
+# works: the PA's own terminal, or the cloud environment's setup script. `prepare`
+# runs there. It builds the locked project environment and the tokenizer data in
+# a directory keyed by a digest of uv.lock and pyproject.toml, and writes the stamp
+# last. A gate run then uses that environment directly, offline and read-only. A
+# missing or stale environment is never used: the gate falls back to `uv run
+# --locked` and, when the network is blocked, ends BLOCKED, not skipped.
+prepared_base() {
+    printf '%s' "${ORGANON_DEV_ENV_DIR:-${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/organon-dev}"
+}
+lock_digest() {
+    local sum
+    if command -v sha256sum >/dev/null 2>&1; then
+        sum="$(cat "$root/uv.lock" "$root/pyproject.toml" 2>/dev/null | sha256sum)" || sum=""
+    else
+        sum="$(cat "$root/uv.lock" "$root/pyproject.toml" 2>/dev/null | shasum -a 256)" || sum=""
+    fi
+    printf '%s' "${sum:0:16}"
+}
+# True when the prepared environment matches the current lock; sets prepared_dir either way.
+prepared_ready() {
+    local digest
+    digest="$(lock_digest)"
+    prepared_dir="$(prepared_base)/$digest"
+    [[ -n "$digest" && -x "$prepared_dir/venv/bin/python" && -f "$prepared_dir/stamp" ]] &&
+        [[ "$(cat "$prepared_dir/stamp")" == "$digest" ]]
+}
+# Point the environment at the prepared directory; the caller then runs its command.
+use_prepared_env() {
+    export VIRTUAL_ENV="$prepared_dir/venv" TIKTOKEN_CACHE_DIR="$prepared_dir/tiktoken"
+    export PATH="$prepared_dir/venv/bin:$PATH" ORGANON_PREPARED_PYTHON="$prepared_dir/venv/bin/python"
+}
+prepare_environment() {
+    local digest
+    digest="$(lock_digest)"
+    if [[ -z "$digest" ]]; then
+        echo "scripts/dev prepare: uv.lock and pyproject.toml are unreadable in $root" >&2
+        return 1
+    fi
+    prepared_dir="$(prepared_base)/$digest"
+    if ! { (umask 077 && mkdir -p "$prepared_dir") 2>/dev/null && [[ -w "$prepared_dir" ]]; }; then
+        echo "scripts/dev prepare: cannot write $prepared_dir; run it in a terminal outside the agent sandbox, or set ORGANON_DEV_ENV_DIR to a writable directory" >&2
+        return 1
+    fi
+    command -v uv >/dev/null 2>&1 || {
+        echo "scripts/dev prepare: uv not found; ./dev setup installs the pinned uv (run this command as ./dev x plugins/organon/scripts/dev prepare)" >&2
+        return 1
+    }
+    rm -f "$prepared_dir/stamp"
+    # A half-built environment must never pass for a ready one: the stamp comes last.
+    UV_PROJECT_ENVIRONMENT="$prepared_dir/venv" uv sync --locked --project "$root" || {
+        echo "scripts/dev prepare: BLOCKED, not prepared: uv sync failed (network to PyPI and GitHub needed); the gates stay blocked until it succeeds" >&2
+        return 1
+    }
+    # The token gate downloads this tokenizer's data on first use; fetch it now so the
+    # gate itself needs no network. The name must match ENCODING in token-harness.py.
+    TIKTOKEN_CACHE_DIR="$prepared_dir/tiktoken" "$prepared_dir/venv/bin/python" -c \
+        'import tiktoken; tiktoken.get_encoding("cl100k_base")' || {
+            echo "scripts/dev prepare: BLOCKED, not prepared: the tokenizer data could not be downloaded" >&2
+            return 1
+        }
+    printf '%s\n' "$digest" >"$prepared_dir/stamp"
+    echo "scripts/dev prepare: environment ready in $prepared_dir"
+}
 case "${1:-help}" in
+    prepare)
+        [[ $# -eq 1 ]] || {
+            echo 'Usage: scripts/dev prepare' >&2
+            exit 2
+        }
+        prepare_environment
+        exit $?
+        ;;
     doctor | worktree | hook | install-hooks | check-staged)
-        # doctor itself runs `uv run`, so it needs the sandbox fallback too.
-        [[ "$1" == doctor ]] && use_tmp_uv_dirs
+        # doctor itself runs `uv run`, so it needs the sandbox fallback too; a
+        # prepared environment lets it check the managed Python without uv.
+        if [[ "$1" == doctor ]]; then
+            use_tmp_uv_dirs
+            prepared_ready && export ORGANON_PREPARED_PYTHON="$prepared_dir/venv/bin/python"
+        fi
         exec python3 "$root/scripts/dev.py" "$@"
         ;;
     *)
+        if prepared_ready; then
+            use_prepared_env
+            exec "$ORGANON_PREPARED_PYTHON" "$root/scripts/dev.py" "$@"
+        fi
         use_tmp_uv_dirs
         errlog="$(mktemp "${TMPDIR:-/tmp}/organon-dev-err.XXXXXX")"
         trap 'rm -f "$errlog"' EXIT
         status=0
-        uv run --locked --project "$root" python "$root/scripts/dev.py" "$@" 2> "$errlog" || status=$?
+        uv run --locked --project "$root" python "$root/scripts/dev.py" "$@" 2>"$errlog" || status=$?
         cat "$errlog" >&2
         if ((status != 0)) && grep -qE 'Failed to (fetch|download)|error sending request|dns error|tunnel error' "$errlog"; then
-            echo "scripts/dev: BLOCKED, not skipped: uv could not reach the network (PyPI, GitHub or the spec host). This gate has not run; allow those hosts or run it where the network is available, then re-run." >&2
+            echo "scripts/dev: BLOCKED, not skipped: uv could not reach the network (PyPI, GitHub or the tokenizer data host). This gate has not run. Run 'scripts/dev prepare' once in a terminal with network access (a cloud environment does this in its setup script), then re-run." >&2
         fi
         exit "$status"
         ;;

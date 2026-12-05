@@ -419,9 +419,14 @@ def doctor():
             failures.append(str(error))
     print(f'Launcher Python: {sys.version.split()[0]} ({sys.executable}); project Python is checked separately')
     try:
-        result = run('uv', 'run', '--locked', '--project', str(ROOT), 'python', '-c',
-                     'import sys; print(sys.version.split()[0]); sys.exit(sys.version_info < (3, 11))', capture=True)
-        print('Managed project Python: ' + result.strip())
+        probe = 'import sys; print(sys.version.split()[0]); sys.exit(sys.version_info < (3, 11))'
+        # The launcher exports the prepared interpreter when `scripts/dev prepare` matches the lock.
+        prepared = os.environ.get('ORGANON_PREPARED_PYTHON')
+        if prepared:
+            result = run(prepared, '-c', probe, capture=True)
+        else:
+            result = run('uv', 'run', '--locked', '--project', str(ROOT), 'python', '-c', probe, capture=True)
+        print('Managed project Python: ' + result.strip() + (' (prepared environment)' if prepared else ''))
     except (OSError, subprocess.CalledProcessError):
         failures.append('Managed Python unavailable: run uv sync --locked with approved network/cache access; see docs/development.md')
     require(not failures, '; '.join(failures))

@@ -244,6 +244,7 @@ class RepositoryTests(unittest.TestCase):
         uv.chmod(0o755)
         env = {k: v for k, v in os.environ.items() if not k.startswith('UV_')}
         env.update(PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], **env_overrides)
+        env.setdefault('ORGANON_DEV_ENV_DIR', str(self.root / 'no-prepared-env'))
         for name in unset:
             env.pop(name, None)
         result = subprocess.run([str(launcher), command], cwd=self.root, env=env, text=True,
@@ -340,6 +341,100 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertNotIn('BLOCKED', err)
 
+    def _lock_digest(self):
+        """Digest the launcher computes: first 16 hex digits of sha256(uv.lock + pyproject.toml)."""
+        data = (self.root / 'uv.lock').read_bytes() + (self.root / 'pyproject.toml').read_bytes()
+        return hashlib.sha256(data).hexdigest()[:16]
+    def _prepared_fixture(self, stamp=None, python_body='echo "prepared-python $*"\n'):
+        """Write a lock, then a prepared environment for it; stamp=None means the matching stamp."""
+        self.write('uv.lock', 'lock\n')
+        self.write('pyproject.toml', 'project\n')
+        base = self.root / 'prepared'
+        env_dir = base / self._lock_digest()
+        python = env_dir / 'venv/bin/python'
+        python.parent.mkdir(parents=True)
+        python.write_text('#!/bin/sh\n' + python_body)
+        python.chmod(0o755)
+        if stamp != '':
+            (env_dir / 'stamp').write_text((self._lock_digest() if stamp is None else stamp) + '\n')
+        return base, env_dir
+    def test_launcher_runs_gate_in_prepared_environment_without_uv(self):
+        base, env_dir = self._prepared_fixture(
+            python_body='echo "python=$0 args=$*"; echo "tik=$TIKTOKEN_CACHE_DIR"; echo "venv=$VIRTUAL_ENV"; echo "path=$PATH"\n')
+        status, out, err = self._run_launcher_with_fake_uv(
+            'echo "uv must not run"; exit 9\n', ORGANON_DEV_ENV_DIR=str(base))
+        self.assertEqual(status, 0, err)
+        self.assertIn(f'python={env_dir}/venv/bin/python args={self.root}/scripts/dev.py specs', out)
+        self.assertIn(f'tik={env_dir}/tiktoken', out)
+        self.assertIn(f'venv={env_dir}/venv', out)
+        self.assertIn(f'path={env_dir}/venv/bin:', out)
+    def test_launcher_ignores_prepared_environment_for_a_changed_lock(self):
+        base, _ = self._prepared_fixture()
+        self.write('uv.lock', 'a newer lock\n')
+        status, out, _ = self._run_launcher_with_fake_uv('echo "uv ran"\n', ORGANON_DEV_ENV_DIR=str(base),
+                                                         UV_CACHE_DIR=str(self.root / 'cache'))
+        self.assertEqual(status, 0)
+        self.assertIn('uv ran', out)
+    def _assert_prepared_environment_ignored(self, stamp):
+        base, _ = self._prepared_fixture(stamp=stamp)
+        status, out, _ = self._run_launcher_with_fake_uv('echo "uv ran"\n', ORGANON_DEV_ENV_DIR=str(base),
+                                                         UV_CACHE_DIR=str(self.root / 'cache'))
+        self.assertEqual(status, 0)
+        self.assertIn('uv ran', out)
+        self.assertNotIn('prepared-python', out)
+    def test_launcher_ignores_a_prepared_environment_with_no_stamp(self):
+        self._assert_prepared_environment_ignored('')  # an interrupted `prepare` writes no stamp
+    def test_launcher_ignores_a_prepared_environment_with_a_foreign_stamp(self):
+        self._assert_prepared_environment_ignored('someone-elses-digest')
+    def test_launcher_doctor_exports_the_prepared_interpreter(self):
+        base, env_dir = self._prepared_fixture()
+        (self.root / 'scripts').mkdir(exist_ok=True)
+        (self.root / 'scripts/dev.py').write_text('import os; print("prepared=" + os.environ.get("ORGANON_PREPARED_PYTHON", ""))\n')
+        status, out, err = self._run_launcher_with_fake_uv(
+            'exit 1\n', command='doctor', ORGANON_DEV_ENV_DIR=str(base), UV_CACHE_DIR=str(self.root / 'cache'))
+        self.assertEqual(status, 0, err)
+        self.assertIn(f'prepared={env_dir}/venv/bin/python', out)
+    def test_blocked_message_names_the_prepare_command(self):
+        status, _, err = self._run_launcher_with_fake_uv(
+            'echo "error: Failed to download x" >&2; exit 2\n', UV_CACHE_DIR=str(self.root / 'cache'))
+        self.assertEqual(status, 2)
+        # Printed literally: it must not be executed (a backtick in the message once ran it).
+        self.assertIn("Run 'scripts/dev prepare' once in a terminal", err)
+        self.assertNotIn('uv.lock and pyproject.toml are unreadable', err)
+    def test_prepare_builds_environment_then_stamps_it_last(self):
+        self.write('uv.lock', 'lock\n')
+        self.write('pyproject.toml', 'project\n')
+        base = self.root / 'prepared'
+        record = self.root / 'uv-args'
+        # The fake `uv sync` creates the venv; the fake python (tokenizer fetch) must see the stamp absent.
+        status, out, err = self._run_launcher_with_fake_uv(
+            f'echo "$@" > {record}; mkdir -p "$UV_PROJECT_ENVIRONMENT/bin"\n'
+            'printf \'#!/bin/sh\\ntest ! -e "$TIKTOKEN_CACHE_DIR/../stamp" || exit 7\\nexit 0\\n\' > "$UV_PROJECT_ENVIRONMENT/bin/python"\n'
+            'chmod +x "$UV_PROJECT_ENVIRONMENT/bin/python"\n',
+            command='prepare', ORGANON_DEV_ENV_DIR=str(base), UV_CACHE_DIR=str(self.root / 'cache'))
+        self.assertEqual(status, 0, err)
+        env_dir = base / self._lock_digest()
+        self.assertEqual((env_dir / 'stamp').read_text().strip(), self._lock_digest())
+        self.assertIn('sync --locked', record.read_text())
+        self.assertIn('environment ready', out)
+    def test_prepare_failure_leaves_no_stamp_and_reports_blocked(self):
+        base, env_dir = self._prepared_fixture()
+        status, _, err = self._run_launcher_with_fake_uv(
+            'echo "error: Failed to download x" >&2; exit 2\n',
+            command='prepare', ORGANON_DEV_ENV_DIR=str(base), UV_CACHE_DIR=str(self.root / 'cache'))
+        self.assertEqual(status, 1)
+        self.assertIn('BLOCKED, not prepared', err)
+        self.assertFalse((env_dir / 'stamp').exists())
+    def test_prepare_fails_clearly_when_the_directory_is_not_writable(self):
+        self.write('uv.lock', 'lock\n')
+        self.write('pyproject.toml', 'project\n')
+        blocker = self.root / 'a-file'
+        blocker.write_text('')
+        status, _, err = self._run_launcher_with_fake_uv(
+            'echo "uv must not run"; exit 9\n', command='prepare', ORGANON_DEV_ENV_DIR=str(blocker),
+            UV_CACHE_DIR=str(self.root / 'cache'))
+        self.assertEqual(status, 1)
+        self.assertIn('cannot write', err)
     def test_package_rejects_development_config(self):
         self.write('.codex/hooks.json', '{}')
         self.write('config/package-files.json', json.dumps(['.codex']))

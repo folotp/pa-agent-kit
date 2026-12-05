@@ -38,7 +38,7 @@ flowchart TD
 
 ## Execution and failure contracts
 
-The Bash launcher resolves its own worktree before dispatching. `doctor`, hook adapters, hook installation and staged export run with launcher Python 3.9+. Full checks use `uv run --locked` and managed Python 3.11+. `session` starts either client at that worktree root without granting trust, bypassing permissions or switching branches.
+The Bash launcher resolves its own worktree before dispatching. `doctor`, hook adapters, hook installation and staged export run with launcher Python 3.9+. Full checks run the environment prepared by `scripts/dev prepare` when its stamp matches the digest of `uv.lock` and `pyproject.toml` (offline, no uv), and otherwise `uv run --locked`, always on managed Python 3.11+. `session` starts either client at that worktree root without granting trust, bypassing permissions or switching branches.
 
 `check()` runs doctor, specifications, shell lint/format verification, Markdown links, README inventory, protected references, token comparisons, runtime selection and infrastructure tests in that order. A required failure stops the command; an unavailable dependency/cache is a failure with a remedy. CLI status is nonzero; no required gate is silently skipped. `format` and `baseline` are explicit write operations, separate from verification. The package-contract gate checks selection; only `package` or the release driver verifies a real archive.
 
@@ -83,7 +83,7 @@ Use one named branch and linked worktree per independently editing agent. Read t
 
 ## Maintenance, diagnostics and recovery
 
-1. Run `./scripts/dev doctor` and the failing command from the correct worktree. For uv permission/network failures, follow [setup](development.md); prepare approved/writable caches rather than skipping a gate or silently modifying global settings.
+1. Run `./scripts/dev doctor` and the failing command from the correct worktree. For uv permission/network failures, follow [setup](development.md): run `scripts/dev prepare` where the network works, rather than skipping a gate or silently modifying global settings.
 2. Identify the owning layer using the table above. A hook installation problem is not a runtime-skill problem; a source checkout is not the installed plugin cache. Keep required deterministic errors separate from the upstream-freshness advisory.
 3. Preserve unmanaged hooks. Reinstall toolkit/marketplace guards from a stable toolkit checkout after moving their source; their launchers retain its absolute path. Organon's launcher instead resolves the active worktree at execution time. Both respect Git's hook-path resolution.
 4. Reproduce Git/protection failures in disposable repositories. Never test destructive commands or scoped-token bypasses on actual pinned references. Do not switch another session's checkout.
