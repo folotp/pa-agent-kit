@@ -2,7 +2,9 @@
 
 - **Status:** Accepted; decisions 7 and 8 amended by
   [0002](0002-triage-proposals-as-native-issue-approvals.md) (proposals as
-  native issue approvals)
+  native issue approvals); decisions 4 and 5 amended by
+  [0003](0003-triage-issue-forms-linked-prs-and-event-triggers.md) (Actions
+  triggers, linked branches)
 - **Date:** 2026-12-04
 - **Deciders:** PA (repository owner)
 - **Consulted:** Codex, author of the first design; Claude, independent reviewer and author of the revised designs
