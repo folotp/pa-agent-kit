@@ -96,6 +96,25 @@ prepare_environment() {
         echo "scripts/dev prepare: uv not found; ./dev setup installs the pinned uv (run this command as ./dev x plugins/organon/scripts/dev prepare)" >&2
         return 1
     }
+    # Two worktrees on the same lock share this directory: only one may modify it at a time.
+    # mkdir is atomic; a lock whose owner is gone (a killed prepare) is taken over.
+    local lock="$prepared_dir/.prepare-lock" owner
+    if ! mkdir "$lock" 2>/dev/null; then
+        owner="$(cat "$lock/pid" 2>/dev/null || true)"
+        if [[ -n "$owner" ]] && kill -0 "$owner" 2>/dev/null; then
+            echo "scripts/dev prepare: another prepare (pid $owner) is running for this lock; wait for it, then re-run" >&2
+            return 1
+        fi
+        rm -rf "$lock"
+        mkdir "$lock" 2>/dev/null || {
+            echo "scripts/dev prepare: could not take $lock" >&2
+            return 1
+        }
+    fi
+    echo "$$" >"$lock/pid"
+    # Expanded now: $lock is local and gone when the trap runs at exit.
+    # shellcheck disable=SC2064
+    trap "rm -rf '$lock'" EXIT
     rm -f "$prepared_dir/stamp"
     # A half-built environment must never pass for a ready one: the stamp comes last.
     UV_PROJECT_ENVIRONMENT="$prepared_dir/venv" uv sync --locked --project "$root" || {
@@ -119,7 +138,8 @@ case "${1:-help}" in
             exit 2
         }
         prepare_environment
-        exit $?
+        status=$?
+        exit "$status"
         ;;
     doctor | worktree | hook | install-hooks | check-staged)
         # doctor itself runs `uv run`, so it needs the sandbox fallback too; a

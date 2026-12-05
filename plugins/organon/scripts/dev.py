@@ -405,6 +405,10 @@ def doctor():
     failures = []
     for name, rule in policy.items():
         found = shutil.which(name)
+        if not found and name == 'uv' and os.environ.get('ORGANON_PREPARED_PYTHON'):
+            # A prepared environment runs the gates without uv (a cloud session has no uv on PATH).
+            print('uv: not needed (prepared environment)')
+            continue
         if not found:
             print(f'{name}: MISSING')
             failures.append(f'Install {name} >= {rule["minimum"]}')
