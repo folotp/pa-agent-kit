@@ -13,7 +13,7 @@ The workshop ships the shared dispatcher, checks, release gate, guard, Git hooks
 | `harness/check-pins` | Check workflow and composite-action references. |
 | `harness/check-dependabot` | Check the Actions cooldown and directory coverage for local actions. |
 | `harness/check-bindings` | Verify each client's guard command, matcher and failure handling. |
-| `harness/check-shell` | Refuse here-documents and here-strings in the core's shell scripts, which the agent sandbox breaks on bash 3.2. |
+| `harness/check-shell` | Refuse here-documents, here-strings and template-less `mktemp` in the core's shell scripts, which the agent sandbox breaks on macOS. |
 | `harness/git-prune-merged.sh` | Remove local branches and clean worktrees after verifying their commits against a merged PR. |
 | `harness/git-prune-abandoned.sh` | Report misplaced worktrees and preview local branch cleanup for PA's decision on each exact tip. |
 | `harness/commands` | Index commands, check their metadata and list pending actions for PA. |

@@ -335,6 +335,19 @@ class ShellCheckTest(unittest.TestCase):
         })
         self.assertEqual((code, lines), (0, []))
 
+    def test_mktemp_without_a_template_is_refused(self):
+        """Issue #167: macOS mktemp without a template ignores TMPDIR and writes to /var/folders,
+        which the agent sandbox refuses; the gate's deadline helper did so."""
+        code, lines = self.core({
+            "gate": '#!/usr/bin/env bash\nd=$(mktemp -d) || exit 1\nf=$(mktemp)\nt=$(mktemp -d -t gate)\n',
+            "lib/ok.sh": ('# mktemp -d in a comment\nd=$(mktemp -d "${TMPDIR:-/tmp}/x.XXXXXX")\n'
+                          'f=$(mktemp "$dir/.probe.XXXXXX")\necho "mktemp-free name"\n'),
+        })
+        self.assertEqual(code, 1)
+        self.assertEqual([line.split(": ", 1)[0] for line in lines],
+                         ["harness/gate:2", "harness/gate:3", "harness/gate:4"])
+        self.assertIn('mktemp -d "${TMPDIR:-/tmp}/name.XXXXXX"', lines[0])
+
 
 if __name__ == "__main__":
     unittest.main()

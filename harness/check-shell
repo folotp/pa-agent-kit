@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -IB
-"""check-shell: the core's shell scripts use no here-document or here-string (issue #158).
+"""check-shell: the core's shell scripts use no here-document or here-string (issue #158) and no
+mktemp without a template (issue #167).
 
 Usage: check-shell   (`./dev check` and `./dev ci` run it; it reads only the core next to this file)
 
@@ -8,12 +9,16 @@ Why: the core's scripts run on macOS /bin/bash 3.2 (and /bin/sh, the same bash).
 directory; it ignores TMPDIR. The agent sandbox refuses all of those in a linked worktree, so one
 heredoc stops `./dev` before any check. Process substitution, `< <(printf '%s\\n' "$x")`, uses a
 pipe and works there; in a /bin/sh script, pipe into the loop instead (`printf … | while …`).
+macOS mktemp without a template argument (bare, `-d` or `-t prefix`) also ignores TMPDIR: it uses
+the per-user /var/folders directory, which the sandbox refuses. Give it a template under TMPDIR:
+`mktemp -d "${TMPDIR:-/tmp}/name.XXXXXX"`.
 
 A shell script is a file of the core whose first line is a `sh` or `bash` shebang or a
 `# shellcheck shell=` directive, or whose name ends in `.sh`. In it, a comment line is skipped and
 `<<` counts as a redirection when it is not preceded by `<` or a quote and is followed by `<` or by
 a delimiter word (optionally `-`, blanks and a quote first): so `"<<"` in a pattern and `x << 2` in
-arithmetic pass. Output: one line per finding, `<core>/<path>:<line>: …`, then exit 1; nothing and
+arithmetic pass. A line that runs `mktemp` must carry its template (`XXX`) on the same line.
+Output: one line per finding, `<core>/<path>:<line>: …`, then exit 1; nothing and
 exit 0 when the core is clean.
 """
 import re
@@ -22,6 +27,13 @@ from pathlib import Path
 
 SHEBANG = re.compile(r"^#!.*\b(?:ba)?sh\b|^#\s*shellcheck\s+shell=(?:ba)?sh\b")
 REDIRECTION = re.compile(r"""(?<![<"'])<<(?:<|-?[ \t]*(["']?)[A-Za-z_][A-Za-z0-9_]*\1)""")
+MKTEMP = re.compile(r"(?<![\w./-])mktemp(?![\w.-])")
+TEMPLATE = re.compile(r"XXX")
+
+HEREDOC = ("here-document or here-string: bash 3.2 writes it to a temp file the agent sandbox refuses; "
+           "feed the command with < <(printf '%s\\n' \"$var\") (in /bin/sh, a pipe)")
+BARE_MKTEMP = ("mktemp without a template ignores TMPDIR on macOS and writes where the agent sandbox "
+               "refuses; give it one: mktemp -d \"${TMPDIR:-/tmp}/name.XXXXXX\"")
 
 
 def is_shell_script(path, first_line):
@@ -29,7 +41,8 @@ def is_shell_script(path, first_line):
 
 
 def findings(core):
-    """Yield (relative path, line number) for each here-document or here-string in the core."""
+    """Yield (relative path, line number, message) for each here-document, here-string or
+    template-less mktemp in the core's shell scripts."""
     for path in sorted(p for p in core.rglob("*") if p.is_file() and not p.is_symlink()):
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
@@ -41,15 +54,16 @@ def findings(core):
             if line.lstrip().startswith("#"):
                 continue
             if REDIRECTION.search(line):
-                yield path.relative_to(core), number
+                yield path.relative_to(core), number, HEREDOC
+            if MKTEMP.search(line) and not TEMPLATE.search(line):
+                yield path.relative_to(core), number, BARE_MKTEMP
 
 
 def main():
     core = Path(__file__).resolve().parent
     bad = list(findings(core))
-    for relative, number in bad:
-        print(f"{core.name}/{relative}:{number}: here-document or here-string: bash 3.2 writes it to a temp file "
-              "the agent sandbox refuses; feed the command with < <(printf '%s\\n' \"$var\") (in /bin/sh, a pipe)")
+    for relative, number, message in bad:
+        print(f"{core.name}/{relative}:{number}: {message}")
     return 1 if bad else 0
 
 

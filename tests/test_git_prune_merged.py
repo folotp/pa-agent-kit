@@ -57,6 +57,8 @@ class PruneTest(unittest.TestCase):
         self.env = {
             "PATH": f"{bin_dir}:/usr/bin:/bin",
             "HOME": str(self.work),
+            # The script's scratch index goes under TMPDIR; the agent sandbox refuses /tmp itself.
+            "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
             "GH_FIXTURE": str(self.fixture), "GH_COMMITS": str(self.commits),
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_NOSYSTEM": "1",
