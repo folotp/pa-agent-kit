@@ -130,42 +130,63 @@ Decisions recorded with it:
      does not, the change is treated as a human input: reassessed, never
      reverted.
 3. **Event-driven reconciliation in Actions** (amends ADR 0001 decision 4).
-   The workflow keeps the plan and apply jobs, adds a reconcile job, and
-   always lists its activity types.
-   - **Reconcile path, deterministic, no model.** It runs the fixed command's
-     reconciliation, which derives the state from live data and applies only
-     transitions whose guards need no judgment: removing holds on close,
-     moving review on PR events, recording a merge, flagging inconsistencies
-     and staleness. Its triggers:
-     - `issues`: `closed`, `status_changed`, `typed`, `untyped`;
+   The workflow always lists its activity types. Every write to an issue
+   runs in that issue's concurrency group.
+   - **Per-issue runs.** A run for one issue starts with a deterministic
+     reconcile job: no model, state derived from live data, and only the
+     transitions whose guards need no judgment (holds removed on close,
+     review moved on PR events, a merge recorded, an untrusted author's issue
+     given `waiting:pa`, inconsistencies and staleness flagged). When the
+     derived state is then `needs-triage` and the author is trusted (ADR 0001
+     decision 6), the plan and apply jobs follow. A run does not depend on
+     what triggered it: it re-derives everything, so a later run covers an
+     earlier one. Triggers:
+     - `issues`: `opened`, `reopened`, `edited` (title or body changes only),
+       `closed`, `status_changed`, `typed`, `untyped`. `opened` and
+       `reopened` always reach the reconcile job, so a repository without
+       native statuses, where no `status_changed` fires, still routes an
+       untrusted author's issue to `waiting:pa`;
+     - `workflow_dispatch` with one issue number: PA's reruns, and the
+       fan-out below.
+   - **Concurrency.** Every per-issue run uses one group,
+     `issue-triage-<number>`, with no cancellation in progress. GitHub keeps
+     at most one pending run per group and replaces an older pending run with
+     a newer one; that is safe because every run re-derives the whole state.
+     Two Actions runs never write to the same issue at once.
+   - **Fan-out for events that are not about one issue.** These jobs only
+     read, then dispatch one per-issue run (`workflow_dispatch`) for each
+     affected issue, within the configured read limits. They write nothing to
+     issues themselves:
      - `pull_request`: `opened`, `reopened`, `ready_for_review`,
-       `converted_to_draft`, `closed`, for PRs from this repository only. It
-       never uses `pull_request_target` and never checks out the PR's code;
-       a fork PR's issues are reconciled by the sweep;
-     - `schedule`: a daily sweep, which also flags stale holds and claims
-       (PA's decision 7: flagged, never acted on), and lists holds whose
-       question has a newer reply as "answered, reconcile" without removing
-       them;
-     - `workflow_dispatch`: one issue number, for PA's reruns.
-   - **Plan path, model, trusted authors only** (ADR 0001 decision 6). It
-     runs when the derived state is `needs-triage`: on `issues` `opened`,
-     `reopened` and `edited` with a title or body change, or by dispatch. An
-     untrusted author's issue gets `waiting:pa` from the deterministic path,
-     as before.
+       `converted_to_draft`, `closed`, for PRs from this repository only,
+       dispatching a run for each issue the PR closes. It never uses
+       `pull_request_target` and never checks out the PR's code; a fork PR's
+       issues are reached by the sweep;
+     - `schedule`: a daily sweep. It dispatches runs for issues whose derived
+       state is inconsistent or whose blocker closed. It also flags stale
+       holds and claims (PA's decision 7: flagged, never acted on), and lists
+       holds whose question has a newer reply as "answered, reconcile"
+       without removing them.
+
+     A dispatch made with `GITHUB_TOKEN` starts a run (the documented
+     exception to the no-trigger rule), so the fan-out job needs
+     `actions: write` and nothing else.
    - **No comment trigger in v1** (PA's decision 9 stands). Replies by the
      reporter or by PA to a hold's question are reconciled on demand, as in
      design v3; the sweep lists them. An `issue_comment` trigger stays a
      future improvement, with its loop guard and its exposure to anyone who
      can comment on a public repository.
-   - **Loops and bounds.** The writer's `GITHUB_TOKEN` writes start no runs.
-     Writes by the agent Apps do, and are reconciled idempotently without a
-     model unless the issue is `needs-triage`. Concurrency stays one group per
-     issue with no cancellation in progress; PR events use one group per PR
-     and the sweep its own. Runs in different groups can touch the same
-     issue, which the writer's pre-write re-read and the summary's `rev`
-     check already handle.
-   - PR, comment and issue text reaches the writer only as data. The reconcile
-     job checks out the default branch only.
+   - **Loops.** The writer's `GITHUB_TOKEN` writes start no runs. Writes by
+     the agent Apps do, and are reconciled idempotently without a model
+     unless the issue is `needs-triage`.
+   - **Local writers are not serialized with Actions.** A local `claim`,
+     `release` or `request-review` can still overlap an Actions run on the
+     same issue, because issues have no conditional write (ADR 0001). This
+     risk is not new: one automatic writer per repository (ADR 0001 decision
+     8), the claim protocol and the writer's read-back bound it, and a
+     conflicting result is reported, never silently kept.
+   - PR and issue text reaches the writer only as data. Every job checks out
+     the default branch only.
 
 ### Out of scope until spike #187 reports: user-owned Projects
 
@@ -205,6 +226,7 @@ the disposable-repository checks of design v3 §14 and ADR 0002.
 | Can the agent Apps' tokens and `GITHUB_TOKEN` call `createLinkedBranch`? | Branch linked through the PR's closing keyword only |
 | Do `typed`, `untyped` and `status_changed` fire for writes by `GITHUB_TOKEN`, and for writes by the agent Apps? | The daily sweep reconciles what events miss |
 | Does `closedByPullRequestsReferences` return manually linked PRs and PRs by the agent Apps? | Also read the timeline's `connected` and `cross-referenced` events |
+| Does a `workflow_dispatch` sent with `GITHUB_TOKEN` start a run, and does a newer pending run in the same group replace an older one as documented? | The fan-out jobs use an agent App token for the dispatch |
 
 ### Positive consequences
 
@@ -219,7 +241,8 @@ the disposable-repository checks of design v3 §14 and ADR 0002.
 ### Negative consequences and accepted trade-offs
 
 - **More workflow runs.** Most are short and deterministic, but each still
-  starts a runner. The model runs only on the plan path.
+  starts a runner, and PR events and the sweep cost a fan-out run on top of
+  the per-issue runs. The model runs only on the plan path.
 - **Wider attack surface in Actions.** More events start runs. The reconcile
   path has no model, reads text as data, and writes only what its guards
   allow; fork PRs are skipped, and comments start nothing in v1.
