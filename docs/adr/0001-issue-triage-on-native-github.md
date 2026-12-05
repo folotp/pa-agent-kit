@@ -1,6 +1,8 @@
 # 0001 — Issue triage as a harness core policy built on native GitHub issue features
 
-- **Status:** Accepted
+- **Status:** Accepted; decisions 7 and 8 amended by
+  [0002](0002-triage-proposals-as-native-issue-approvals.md) (proposals as
+  native issue approvals)
 - **Date:** 2026-12-04
 - **Deciders:** PA (repository owner)
 - **Consulted:** Codex, author of the first design; Claude, independent reviewer and author of the revised designs

@@ -36,7 +36,11 @@ Proposed → Accepted → Superseded
 ## Append-only convention
 
 An accepted ADR is not rewritten. A changed decision is a new ADR that
-supersedes the old one, and the old one's status line links to it. Typos,
+supersedes the old one, and the old one's status line links to it. When the new
+ADR changes only some of the old one's decisions, it amends rather than
+supersedes it: the new ADR names the amended decisions under **Amends**, and
+the old one stays Accepted with a status line that names them and links to the
+new ADR. Typos,
 broken links and clarifications that do not change the decision may be fixed
 in place.
 
@@ -56,4 +60,5 @@ Execution work for a decision already recorded goes in an issue, not a new ADR.
 
 | ADR | Title | Status |
 |---|---|---|
-| [0001](0001-issue-triage-on-native-github.md) | Issue triage as a harness core policy built on native GitHub issue features | Accepted |
+| [0001](0001-issue-triage-on-native-github.md) | Issue triage as a harness core policy built on native GitHub issue features | Accepted; amended by 0002 |
+| [0002](0002-triage-proposals-as-native-issue-approvals.md) | Triage proposals as native issue approvals, and no gh-aw planner | Accepted |
