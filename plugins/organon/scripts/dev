@@ -19,9 +19,49 @@ if [[ "${1:-}" == session ]]; then
     esac
     exec "$client" "$@"
 fi
+# Sandboxed agents cannot write uv's default cache. When no uv cache is set and
+# the default is unwritable, fall back to directories under $TMPDIR and say so;
+# an explicit UV_CACHE_DIR always wins. Network failures are not masked: uv's own
+# error surfaces and the command fails.
+use_tmp_uv_dirs() {
+    [[ -n "${UV_CACHE_DIR:-}" ]] && return 0
+    # Ask uv for the path it will really use (it may come from the passwd entry
+    # when HOME is unset); guess from the environment only if uv cannot say.
+    local default_cache
+    default_cache="$(uv cache dir 2>/dev/null)" || default_cache=""
+    [[ -n "$default_cache" ]] || default_cache="${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/uv"
+    mkdir -p "$default_cache" 2>/dev/null && [[ -w "$default_cache" ]] && return 0
+    local base="${TMPDIR:-/tmp}"
+    # Per-user name and a private directory: another local user must not be able to
+    # pre-create a shared /tmp path whose cache or Python installs we would then use.
+    base="${base%/}/organon-uv-$(id -u)"
+    { (umask 077 && mkdir -p "$base") 2>/dev/null \
+        && [[ -d "$base" && ! -L "$base" && -O "$base" && -w "$base" ]] \
+        && [[ -z "$(find "$base" -maxdepth 0 -perm -022 2>/dev/null)" ]]; } || {
+        echo "scripts/dev: uv cache $default_cache is not writable and $base is not a private writable directory owned by you; set UV_CACHE_DIR to a writable directory" >&2
+        exit 1
+    }
+    export UV_CACHE_DIR="$base/cache" UV_TOOL_DIR="${UV_TOOL_DIR:-$base/tools}"
+    export UV_PYTHON_INSTALL_DIR="${UV_PYTHON_INSTALL_DIR:-$base/python}"
+    export XDG_DATA_HOME="${XDG_DATA_HOME:-$base/data}"
+    echo "scripts/dev: uv cache $default_cache is not writable; using $base for this run" >&2
+}
 case "${1:-help}" in
     doctor | worktree | hook | install-hooks | check-staged)
+        # doctor itself runs `uv run`, so it needs the sandbox fallback too.
+        [[ "$1" == doctor ]] && use_tmp_uv_dirs
         exec python3 "$root/scripts/dev.py" "$@"
         ;;
-    *) exec uv run --locked --project "$root" python "$root/scripts/dev.py" "$@" ;;
+    *)
+        use_tmp_uv_dirs
+        errlog="$(mktemp "${TMPDIR:-/tmp}/organon-dev-err.XXXXXX")"
+        trap 'rm -f "$errlog"' EXIT
+        status=0
+        uv run --locked --project "$root" python "$root/scripts/dev.py" "$@" 2> "$errlog" || status=$?
+        cat "$errlog" >&2
+        if ((status != 0)) && grep -qE 'Failed to (fetch|download)|error sending request|dns error|tunnel error' "$errlog"; then
+            echo "scripts/dev: BLOCKED, not skipped: uv could not reach the network (PyPI, GitHub or the spec host). This gate has not run; allow those hosts or run it where the network is available, then re-run." >&2
+        fi
+        exit "$status"
+        ;;
 esac

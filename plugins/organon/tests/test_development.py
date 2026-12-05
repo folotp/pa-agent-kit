@@ -217,6 +217,116 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(Path(lines[0]).resolve(), self.root.resolve())
         self.assertEqual(lines[1:], ['--example', 'argument with spaces'])
 
+    def _run_launcher_with_fake_uv(self, uv_body, command='specs', unset=(), **env_overrides):
+        """Run the copied launcher with a fake `uv`; return (status, stdout, stderr)."""
+        import shutil
+        launcher = self.root / 'scripts/dev'
+        launcher.parent.mkdir(exist_ok=True)
+        shutil.copy2(self.original_root / 'scripts/dev', launcher)
+        fake_bin = self.root / 'fake-bin'
+        fake_bin.mkdir()
+        uv = fake_bin / 'uv'
+        # `uv cache dir` reports the path uv would use; everything else runs the test body.
+        uv.write_text('#!/bin/sh\n[ "$1" = cache ] && { echo "${FAKE_UV_CACHE:-$HOME/.cache/uv}"; exit 0; }\n' + uv_body)
+        uv.chmod(0o755)
+        env = {k: v for k, v in os.environ.items() if not k.startswith('UV_')}
+        env.update(PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], **env_overrides)
+        for name in unset:
+            env.pop(name, None)
+        result = subprocess.run([str(launcher), command], cwd=self.root, env=env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        return result.returncode, result.stdout, result.stderr
+
+    def test_launcher_uses_tmpdir_uv_dirs_when_default_cache_unwritable(self):
+        # HOME is a regular file, so creating HOME/.cache/uv fails with ENOTDIR even
+        # for root, where a mode 0500 directory would still be writable.
+        blocker = self.root / 'home-is-a-file'
+        blocker.write_text('')
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        status, out, err = self._run_launcher_with_fake_uv(
+            'echo "cache=$UV_CACHE_DIR"; echo "tools=$UV_TOOL_DIR"\n',
+            HOME=str(blocker), TMPDIR=str(tmp), XDG_CACHE_HOME='')
+        self.assertEqual(status, 0, err)
+        self.assertIn(f'cache={tmp}/organon-uv-{os.getuid()}/cache', out)
+        self.assertIn(f'tools={tmp}/organon-uv-{os.getuid()}/tools', out)
+        self.assertIn('using', err)
+
+    def test_launcher_fails_clearly_when_tmpdir_fallback_is_unusable(self):
+        blocker = self.root / 'home-is-a-file'
+        blocker.write_text('')
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        (tmp / f'organon-uv-{os.getuid()}').write_text('')  # a file where the fallback directory must go
+        status, _, err = self._run_launcher_with_fake_uv(
+            'echo "uv must not run"\n', HOME=str(blocker), TMPDIR=str(tmp), XDG_CACHE_HOME='')
+        self.assertEqual(status, 1)
+        self.assertIn('set UV_CACHE_DIR to a writable directory', err)
+
+    def test_launcher_asks_uv_for_the_cache_path_when_home_is_unset(self):
+        blocker = self.root / 'passwd-home-is-a-file'
+        blocker.write_text('')
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        # With HOME unset the launcher must trust `uv cache dir`, not a guessed path.
+        status, out, err = self._run_launcher_with_fake_uv(
+            'echo "cache=$UV_CACHE_DIR"\n', unset=('HOME', 'XDG_CACHE_HOME'),
+            FAKE_UV_CACHE=str(blocker / '.cache/uv'), TMPDIR=str(tmp))
+        self.assertEqual(status, 0, err)
+        self.assertIn(f'cache={tmp}/organon-uv-{os.getuid()}/cache', out)
+
+    def test_launcher_refuses_a_shared_fallback_directory(self):
+        blocker = self.root / 'home-is-a-file'
+        blocker.write_text('')
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        shared = tmp / f'organon-uv-{os.getuid()}'
+        shared.mkdir()
+        shared.chmod(0o777)  # writable by others: not private
+        status, _, err = self._run_launcher_with_fake_uv(
+            'echo "uv must not run"\n', HOME=str(blocker), TMPDIR=str(tmp), XDG_CACHE_HOME='')
+        self.assertEqual(status, 1)
+        self.assertIn('private writable directory owned by you', err)
+
+    def test_launcher_doctor_applies_uv_fallback(self):
+        blocker = self.root / 'home-is-a-file'
+        blocker.write_text('')
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        # Stand in for dev.py: print the cache variable the doctor subprocess would see.
+        (self.root / 'scripts').mkdir(exist_ok=True)
+        (self.root / 'scripts/dev.py').write_text('import os; print("cache=" + os.environ.get("UV_CACHE_DIR", ""))\n')
+        status, out, err = self._run_launcher_with_fake_uv(
+            'exit 1\n', command='doctor', HOME=str(blocker), TMPDIR=str(tmp), XDG_CACHE_HOME='')
+        self.assertEqual(status, 0, err)
+        self.assertIn(f'cache={tmp}/organon-uv-{os.getuid()}/cache', out)
+
+    def test_launcher_explicit_cache_works_without_home(self):
+        status, out, err = self._run_launcher_with_fake_uv(
+            'echo "cache=$UV_CACHE_DIR"\n', UV_CACHE_DIR=str(self.root / 'c'), unset=('HOME',))
+        self.assertEqual(status, 0, err)
+        self.assertIn('cache=', out)
+
+    def test_launcher_keeps_explicit_uv_cache_dir(self):
+        explicit = self.root / 'explicit-cache'
+        status, out, _ = self._run_launcher_with_fake_uv('echo "cache=$UV_CACHE_DIR"\n', UV_CACHE_DIR=str(explicit))
+        self.assertEqual(status, 0)
+        self.assertIn(f'cache={explicit}', out)
+
+    def test_launcher_reports_network_failure_as_blocked_not_skipped(self):
+        status, _, err = self._run_launcher_with_fake_uv(
+            'echo "error: Failed to download x" >&2; echo "cause: tunnel error: unsuccessful" >&2; exit 2\n',
+            UV_CACHE_DIR=str(self.root / 'cache'))
+        self.assertEqual(status, 2)
+        self.assertIn('BLOCKED, not skipped', err)
+        self.assertIn('tunnel error', err)
+
+    def test_launcher_does_not_add_blocked_message_to_ordinary_failure(self):
+        status, _, err = self._run_launcher_with_fake_uv('echo "validation failed" >&2; exit 1\n',
+                                                         UV_CACHE_DIR=str(self.root / 'cache'))
+        self.assertEqual(status, 1)
+        self.assertNotIn('BLOCKED', err)
+
     def test_package_rejects_development_config(self):
         self.write('.codex/hooks.json', '{}')
         self.write('config/package-files.json', json.dumps(['.codex']))
