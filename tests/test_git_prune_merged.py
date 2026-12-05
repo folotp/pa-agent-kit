@@ -419,6 +419,99 @@ exec "$REAL_GIT" "$@"
         self.assertEqual((wt / ".DS_Store").read_text(), "user data\n")
         self.assertTrue(self.has_branch("feature"))
 
+    def bytecode_caches(self, wt):
+        """Leave ignored bytecode caches as a test run does; return their directories."""
+        (self.repo / ".git/info/exclude").write_text("__pycache__\n")
+        caches = [wt / "tests/__pycache__", wt / "pkg/sub/__pycache__"]
+        for cache in caches:
+            cache.mkdir(parents=True)
+            (cache / "module.cpython-312.pyc").write_bytes(b"\xcb\r\r\n")
+        return caches
+
+    def test_bytecode_caches_preview_and_cleanup(self):
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        wt = self.wt("feature")
+        caches = self.bytecode_caches(wt)
+        self.assertEqual(self.prune("--dry-run", "feature"), 0, self.out)
+        self.assertIn("would prune feature", self.out)
+        self.assertIn("__pycache__", self.out)
+        self.assertTrue(all(cache.is_dir() for cache in caches))
+        self.assertEqual(self.prune("feature"), 0, self.out)
+        self.assertFalse(wt.exists())
+        self.assertFalse(self.has_branch("feature"))
+
+    def test_bytecode_cache_beside_a_verified_artifact_is_pruned(self):
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        wt = self.wt("feature")
+        self.bytecode_caches(wt)
+        self.disposable_artifacts(wt)
+        (self.repo / ".git/info/exclude").write_text("__pycache__\n.DS_Store\n.venv/\n")
+        self.assertEqual(self.prune("feature"), 0, self.out)
+        self.assertFalse(wt.exists())
+
+    def test_bytecode_cache_with_anything_else_keeps_the_worktree(self):
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        wt = self.wt("feature")
+        cache = self.bytecode_caches(wt)[0]
+        elsewhere = self.work / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "draft.txt").write_text("elsewhere\n")
+        (cache / "notes.txt").write_text("work\n")
+        (cache / "nested").mkdir()
+        (cache / "nested/inner.pyc").write_bytes(b"work")
+        (cache / "linked.pyc").symlink_to(elsewhere / "draft.txt")
+        spoilers = {"a file that is not bytecode": cache / "notes.txt",
+                    "a nested directory": cache / "nested",
+                    "a linked bytecode file": cache / "linked.pyc"}
+        stash = self.work / "stash"
+        stash.mkdir()
+        for label, spoiler in spoilers.items():
+            # Keep only this spoiler in the cache so that each case stands alone.
+            others = [other for other in spoilers.values() if other != spoiler]
+            for other in others:
+                other.rename(stash / other.name)
+            with self.subTest(label):
+                for args in (("--dry-run", "feature"), ("--all",)):
+                    self.assertEqual(self.prune(*args), 1, self.out)
+                    self.assertIn("unverified ignored files", self.out)
+                    self.assertTrue(spoiler.exists() or spoiler.is_symlink())
+                    self.assertTrue(self.has_branch("feature"))
+            for other in others:
+                (stash / other.name).rename(other)
+        self.assertEqual((elsewhere / "draft.txt").read_text(), "elsewhere\n")
+
+    def test_namesake_and_linked_bytecode_cache_keeps_the_worktree(self):
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        wt = self.wt("feature")
+        (self.repo / ".git/info/exclude").write_text("__pycache__\n")
+        elsewhere = self.work / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "module.pyc").write_bytes(b"work")
+        (wt / "tests").mkdir()
+        (wt / "tests/__pycache__").symlink_to(elsewhere, target_is_directory=True)
+        self.assertEqual(self.prune("feature"), 1, self.out)
+        self.assertEqual((elsewhere / "module.pyc").read_bytes(), b"work")
+        (wt / "tests/__pycache__").unlink()
+        (wt / "tests/__pycache__").write_text("a file, not a directory\n")
+        self.assertEqual(self.prune("feature"), 1, self.out)
+        self.assertEqual((wt / "tests/__pycache__").read_text(), "a file, not a directory\n")
+        self.assertTrue(self.has_branch("feature"))
+
+    def test_tracked_bytecode_beside_an_ignored_one_keeps_the_worktree(self):
+        self.new_branch("feature", worktree=True)
+        wt = self.wt("feature")
+        cache = wt / "tests/__pycache__"
+        cache.mkdir(parents=True)
+        (cache / "kept.pyc").write_bytes(b"tracked")
+        self.git(wt, "add", "-f", "tests/__pycache__/kept.pyc")
+        self.git(wt, "commit", "-q", "-m", "track a bytecode file")
+        self.merged("feature", 5, self.git(self.repo, "rev-parse", "refs/heads/feature"))
+        (self.repo / ".git/info/exclude").write_text("__pycache__\n")
+        (cache / "new.pyc").write_bytes(b"ignored")
+        self.assertEqual(self.prune("feature"), 1, self.out)
+        self.assertEqual((cache / "kept.pyc").read_bytes(), b"tracked")
+        self.assertTrue(self.has_branch("feature"))
+
     def test_unreadable_status_preserves_branch_and_worktree(self):
         self.merged("feature", 5, self.new_branch("feature", worktree=True))
         stub = self.work / "bin/git"
