@@ -89,7 +89,14 @@ def generated_venv(env):
                 return False
         elif target.parts not in {(name,) for name in interpreter_names}:
             return False
-        if path.resolve(strict=True).parent != home.resolve(strict=True):
+        # The link must end at the interpreter that `home` names. Comparing resolved parent
+        # directories fails for a Homebrew framework build: its `home` is a link farm whose
+        # interpreter is itself a link into the framework, so the two parents never match.
+        resolved = path.resolve(strict=True)
+        try:
+            if not os.path.samefile(resolved, home / resolved.name):
+                return False
+        except OSError:
             return False
 
     files = wheel_inventory(site, env)
