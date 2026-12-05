@@ -45,7 +45,9 @@ The spike left these questions open, and they bound this decision:
   documentation excludes public repositories for Copilot-run automations.
   This repository, where the pilot runs, is public.
 - Closing an issue appeared to discard its pending suggestions.
-- `confidence` cannot be read back; `rationale` can.
+- GraphQL reads return a suggestion's `rationale` but not its `confidence`.
+  The REST endpoint that lists a repository's issue suggestions is documented
+  to return `confidence`; the spike did not test it.
 - The automation-level setting is "rolling out gradually".
 - Routing of suggestions written with `GITHUB_TOKEN` in Actions is unverified.
 
@@ -98,7 +100,8 @@ Decisions recorded with it:
    and comment proposals have no suggestion kind and stay text in the summary.
    The summary also lists every native suggestion the writer sent, with its
    rationale and confidence. A suggestion can disappear when the issue closes,
-   and `confidence` cannot be read back.
+   and GitHub's own record of it is not yet verified to survive that or to
+   keep `confidence` (GraphQL omits it; REST is documented to return it).
 3. **Direct writes carry their rationale too.** In apply mode, writes of
    holdable kinds include `rationale` and `confidence`. The repository's
    automation level, which PA sets in Settings › Planning, may still hold one.
@@ -125,8 +128,12 @@ Decisions recorded with it:
      (option 1).
    - When the writer finds that a `suggest: true` write was applied instead of
      held, it:
-     - restores the previous value of its own write;
-     - reports the write as failed;
+     - does not restore the previous value: issues have no conditional write,
+       so a human may have changed the field since, and a restore could
+       overwrite that decision;
+     - reports the write as failed and records the unintended change, with the
+       previous value, in the summary;
+     - adds `waiting:pa`, so that PA decides whether to keep or revert it;
      - refuses further suggestion writes in that repository until PA confirms
        again.
    - Public repositories, this one included, use comment-only proposals until
@@ -149,7 +156,8 @@ repository first. Each has a fallback that this decision already accommodates.
 | Check | Fallback |
 |---|---|
 | On a **public** user-owned repository: does Settings › Planning offer the automation level, and is a `suggest: true` write held, not applied? | Comment-only proposals in public repositories |
-| On a repository where approvals are unavailable: is a `suggest: true` write held, refused or applied? | Restore, report failure and stop suggesting (decision 6) |
+| On a repository where approvals are unavailable: is a `suggest: true` write held, refused or applied? | Report failure, hand the change to PA with `waiting:pa`, stop suggesting (decision 6) |
+| Does the REST list of a repository's issue suggestions return `confidence`, and does it keep suggestions after the issue closes? | The summary's record of sent suggestions (decision 2) |
 | Can the automation level, or the availability of approvals, be read through the API? | PA confirms it at provisioning; the configuration records it |
 | Does a close suggestion carry the duplicate target and show it in the panel? | Exact-duplicate closures in preview mode stay summary text |
 | Are accepting and declining recorded in the timeline, and with which actor? | The summary's record of sent suggestions (decision 4) |
