@@ -321,6 +321,41 @@ exec "$REAL_GIT" "$@"
         self.assertFalse(wt.exists())
         self.assertFalse(self.has_branch("feature"))
 
+    def test_link_farm_home_like_homebrew_is_a_verified_environment(self):
+        # Homebrew's `home` holds links into the framework, so the venv links resolve two levels
+        # away from `home`. Rebuild that layout from any interpreter, whatever runs the tests.
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        wt = self.wt("feature")
+        _, environment = self.disposable_artifacts(wt)
+        farm = self.work / "farm/bin"
+        farm.mkdir(parents=True)
+        for name in ("python", "python3", f"python{sys.version_info.major}.{sys.version_info.minor}"):
+            link = environment / "bin" / name
+            (farm / name).symlink_to(link.resolve(strict=True))
+            link.unlink()
+            link.symlink_to(farm / name)
+        config = environment / "pyvenv.cfg"
+        config.write_text("".join(
+            f"home = {farm}\n" if line.startswith("home = ") else line + "\n"
+            for line in config.read_text().splitlines()))
+        self.assertEqual(self.prune("--dry-run", "feature"), 0, self.out)
+        self.assertIn(".venv", self.out)
+        self.assertEqual(self.prune("feature"), 0, self.out)
+        self.assertFalse(wt.exists())
+
+    def test_link_outside_home_keeps_the_environment(self):
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        wt = self.wt("feature")
+        _, environment = self.disposable_artifacts(wt)
+        elsewhere = self.work / "elsewhere/bin"
+        elsewhere.mkdir(parents=True)
+        link = environment / "bin" / "python3"
+        (elsewhere / "python3").symlink_to(link.resolve(strict=True))
+        link.unlink()
+        link.symlink_to(elsewhere / "python3")
+        self.assertEqual(self.prune("feature"), 1, self.out)
+        self.assertTrue(environment.is_dir())
+
     def test_other_local_files_keep_all_merged_worktree_artifacts(self):
         self.merged("feature", 5, self.new_branch("feature", worktree=True))
         wt = self.wt("feature")
