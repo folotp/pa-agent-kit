@@ -6,8 +6,7 @@
 - **Consulted:** Claude, author of this record and of the design amendment on #166
 - **Amends:** [0001](0001-issue-triage-on-native-github.md), decisions 4
   (planner and writer: the Actions triggers) and 5 (claims: linked branches).
-  It also reverses PA's design decision 9 on #166 (no reporter-reply trigger in
-  v1).
+  PA's design decision 9 on #166 stands: no reporter-reply trigger in v1.
 
 ## Context and problem statement
 
@@ -46,8 +45,6 @@ What GitHub documents (2026-12-05):
   changes caused by creating, closing, reopening or assigning an issue, or by
   a linked PR. A workflow that lists no `types` runs for all of them.
   `sub_issues` and `issue_dependencies` are not Actions triggers.
-- `issue_comment` fires for comments on issues and on PRs;
-  `github.event.issue.pull_request` tells them apart.
 
 PA also asked to research user-owned GitHub Projects as a cross-repository
 view, and to add them only if they work with the agent GitHub Apps. The
@@ -59,8 +56,8 @@ documentation does not settle that (see "Out of scope"), so spike
 - **Native first** (PA's rule, ADR 0001).
 - **Evidence over assertion.** A transition that depends on a PR should read
   the link GitHub records, not an argument a client passes.
-- **A clear next actor, promptly.** A reply or a merge should move the issue
-  without waiting for PA to run triage.
+- **A clear next actor, promptly.** A merge or a status change should move
+  the issue without waiting for PA to run triage.
 - **Public repositories.** Anyone can open an issue or comment here. More
   triggers must not mean unbounded paid model runs, and PR or comment text
   must not reach the writer as instructions.
@@ -137,27 +134,29 @@ Decisions recorded with it:
    always lists its activity types.
    - **Reconcile path, deterministic, no model.** It runs the fixed command's
      reconciliation, which derives the state from live data and applies only
-     transitions whose guards need no judgment: removing a hold after the
-     reporter's reply, removing holds on close, moving review back on a closed
-     PR, recording a merge, flagging inconsistencies and staleness. Its
-     triggers:
+     transitions whose guards need no judgment: removing holds on close,
+     moving review on PR events, recording a merge, flagging inconsistencies
+     and staleness. Its triggers:
      - `issues`: `closed`, `status_changed`, `typed`, `untyped`;
-     - `issue_comment`: `created`, on issues only, when the issue has a hold
-       label and the author is not a configured machine identity;
      - `pull_request`: `opened`, `reopened`, `ready_for_review`,
        `converted_to_draft`, `closed`, for PRs from this repository only. It
        never uses `pull_request_target` and never checks out the PR's code;
        a fork PR's issues are reconciled by the sweep;
      - `schedule`: a daily sweep, which also flags stale holds and claims
-       (PA's decision 7: flagged, never acted on);
+       (PA's decision 7: flagged, never acted on), and lists holds whose
+       question has a newer reply as "answered, reconcile" without removing
+       them;
      - `workflow_dispatch`: one issue number, for PA's reruns.
    - **Plan path, model, trusted authors only** (ADR 0001 decision 6). It
      runs when the derived state is `needs-triage`: on `issues` `opened`,
-     `reopened` and `edited` with a title or body change, after a hold
-     removal, or by dispatch. An untrusted author's issue gets `waiting:pa`
-     from the deterministic path, as before.
-   - **A reply by PA on a `waiting:pa` issue** starts the plan path: whether
-     the reply answers the question is a judgment.
+     `reopened` and `edited` with a title or body change, or by dispatch. An
+     untrusted author's issue gets `waiting:pa` from the deterministic path,
+     as before.
+   - **No comment trigger in v1** (PA's decision 9 stands). Replies by the
+     reporter or by PA to a hold's question are reconciled on demand, as in
+     design v3; the sweep lists them. An `issue_comment` trigger stays a
+     future improvement, with its loop guard and its exposure to anyone who
+     can comment on a public repository.
    - **Loops and bounds.** The writer's `GITHUB_TOKEN` writes start no runs.
      Writes by the agent Apps do, and are reconciled idempotently without a
      model unless the issue is `needs-triage`. Concurrency stays one group per
@@ -212,19 +211,20 @@ the disposable-repository checks of design v3 §14 and ADR 0002.
 - Reporters supply the type and the evidence triage needs, in a fixed shape.
 - `implementation-review` and the exit to Done rest on links GitHub shows on
   the issue, and `request-review` can no longer point at an unrelated PR.
-- A reply, a merge or a human status change moves the issue within minutes,
-  and the daily sweep catches what events miss.
-- Two of v3's "future improvements" (reporter replies and human status
-  changes) ship in v1.
+- A merge or a human status change moves the issue within minutes, and the
+  daily sweep catches what events miss.
+- One of v3's "future improvements", human status changes, ships in v1.
+  Reporter replies stay a future improvement.
 
 ### Negative consequences and accepted trade-offs
 
 - **More workflow runs.** Most are short and deterministic, but each still
   starts a runner. The model runs only on the plan path.
-- **Wider attack surface in Actions.** `issue_comment` and `pull_request` are
-  triggers anyone can cause on a public repository. The reconcile path has no
-  model, reads text as data, and writes only what its guards allow; fork PRs
-  are skipped.
+- **Wider attack surface in Actions.** More events start runs. The reconcile
+  path has no model, reads text as data, and writes only what its guards
+  allow; fork PRs are skipped, and comments start nothing in v1.
+- **Replies still wait.** A reporter's or PA's answer to a hold is applied
+  only by an on-demand run, until the comment trigger ships.
 - **Forms are a public preview** and guide only. Triage keeps working on
   free-text issues.
 - **Starter forms drift per repository.** `adopt-check` reports drift from
@@ -237,7 +237,8 @@ the disposable-repository checks of design v3 §14 and ADR 0002.
 ### Option 1: keep design v3
 
 - Pro: smallest v1; fewer workflow runs.
-- Con: `request-review` trusts its argument; replies and merges wait for PA.
+- Con: `request-review` trusts its argument; merges and status changes wait
+  for PA.
 - Con: ignores native features built for this, against PA's rule.
 
 ### Option 2: adopt all three
