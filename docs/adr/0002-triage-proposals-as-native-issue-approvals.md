@@ -97,12 +97,14 @@ Decisions recorded with it:
    The writer sets `suggest` explicitly every time and never relies on the
    confidence level to hold a change.
 
-   Label suggestions are additions only, because GitHub's suggestion API can
-   add a label but not remove one. A label change that needs a removal, such
-   as replacing a priority or swapping an area, is proposed whole as summary
-   text for PA to apply. It is not split into a suggested addition and a
-   removal, which would either remove a label without approval or leave two
-   conflicting managed values.
+   A native suggestion is used only when one supported suggestion action
+   expresses the whole change: setting the type, adding a label, adding an
+   assignee, or closing. GitHub's suggestion actions can add labels and
+   assignees but cannot remove them. So a label or assignee change that needs a
+   removal is proposed whole as summary text for PA to apply. Examples are
+   replacing a priority, swapping an area, or replacing an assignee. It is not
+   split into a suggested addition and a removal. That would either remove a
+   value without approval or leave two conflicting values.
 2. **The summary stays the durable record.** Status, sub-issue, "blocked by"
    and comment proposals have no suggestion kind and stay text in the summary.
    The summary also lists every native suggestion the writer sent, with its
@@ -173,7 +175,7 @@ repository first. Each has a fallback that this decision already accommodates.
 | Can the automation level, or the availability of approvals, be read through the API? | PA confirms it at provisioning; the configuration records it |
 | Does a close suggestion carry the duplicate target and show it in the panel? | Exact-duplicate closures in preview mode stay summary text |
 | Are accepting and declining recorded in the timeline or the REST list of issue suggestions, and with which actor? | Every lapsed suggestion is unknown: none is treated as declined, so the no-retry rule never applies (decision 4) |
-| Can a label suggestion remove a label? | Removals stay summary text (decision 1) |
+| Can a suggestion remove a label or an assignee? | Removals and replacements stay summary text (decision 1) |
 | Does closing an issue discard its pending suggestions? | None needed: the summary keeps the record (decision 2) |
 | Is a suggestion written with `GITHUB_TOKEN` in Actions held like one written with an App token? | The Actions writer keeps comment-only proposals |
 
