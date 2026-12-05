@@ -29,7 +29,7 @@ use_tmp_uv_dirs() {
     mkdir -p "$default_cache" 2>/dev/null && [[ -w "$default_cache" ]] && return 0
     local base="${TMPDIR:-/tmp}"
     base="${base%/}/organon-uv"
-    mkdir -p "$base" || {
+    { mkdir -p "$base" 2>/dev/null && [[ -d "$base" && -w "$base" ]]; } || {
         echo "scripts/dev: uv cache $default_cache is not writable and $base cannot be created; set UV_CACHE_DIR to a writable directory" >&2
         exit 1
     }

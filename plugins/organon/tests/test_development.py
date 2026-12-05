@@ -251,6 +251,17 @@ class RepositoryTests(unittest.TestCase):
         self.assertIn(f'tools={tmp}/organon-uv/tools', out)
         self.assertIn('using', err)
 
+    def test_launcher_fails_clearly_when_tmpdir_fallback_is_unusable(self):
+        blocker = self.root / 'home-is-a-file'
+        blocker.write_text('')
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        (tmp / 'organon-uv').write_text('')  # a file where the fallback directory must go
+        status, _, err = self._run_launcher_with_fake_uv(
+            'echo "uv must not run"\n', HOME=str(blocker), TMPDIR=str(tmp), XDG_CACHE_HOME='')
+        self.assertEqual(status, 1)
+        self.assertIn('set UV_CACHE_DIR to a writable directory', err)
+
     def test_launcher_doctor_applies_uv_fallback(self):
         blocker = self.root / 'home-is-a-file'
         blocker.write_text('')
