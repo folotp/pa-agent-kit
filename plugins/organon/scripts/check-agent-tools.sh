@@ -9,7 +9,8 @@
 # Exit: 0 clean, 1 missing twin(s).
 set -euo pipefail
 
-root="$(git rev-parse --show-toplevel)"
+# Plugin root, not the git root: the plugin lives under plugins/ in the marketplace repo.
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 status=0
 
 for agent in "$root"/agents/*.md; do
