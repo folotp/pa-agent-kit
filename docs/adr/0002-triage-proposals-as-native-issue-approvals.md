@@ -96,6 +96,13 @@ Decisions recorded with it:
 
    The writer sets `suggest` explicitly every time and never relies on the
    confidence level to hold a change.
+
+   Label suggestions are additions only, because GitHub's suggestion API can
+   add a label but not remove one. A label change that needs a removal, such
+   as replacing a priority or swapping an area, is proposed whole as summary
+   text for PA to apply. It is not split into a suggested addition and a
+   removal, which would either remove a label without approval or leave two
+   conflicting managed values.
 2. **The summary stays the durable record.** Status, sub-issue, "blocked by"
    and comment proposals have no suggestion kind and stay text in the summary.
    The summary also lists every native suggestion the writer sent, with its
@@ -114,9 +121,14 @@ Decisions recorded with it:
    - A value that PA accepted from a suggestion counts as human-set for
      decision 7 of ADR 0001: triage never changes it automatically afterwards.
    - A declined suggestion is not proposed again for the same issue revision.
-   - Their source is the issue timeline when GitHub records them there.
-     Otherwise it is the summary's list of sent suggestions compared with the
-     live value and `Issue.pendingSuggestions`.
+   - Acceptance and decline are known only from a record of the suggestion's
+     final state: the issue timeline, or the REST list of issue suggestions,
+     whichever GitHub provides (see "Verify before relying on it").
+   - A suggestion that is no longer pending and has no such record is
+     **unknown**, not declined. Closing an issue can discard its suggestions,
+     so a missing suggestion and an unchanged value prove nothing. An unknown
+     suggestion may be proposed again, and the summary notes that the earlier
+     one lapsed. Only a recorded decline triggers the no-retry rule.
 5. **PA's queue includes pending suggestions.** `queue pa` lists the open
    issues that have pending suggestions, read through GraphQL
    `Issue.pendingSuggestions`, a new reader operation. The `has:suggestions`
@@ -160,7 +172,8 @@ repository first. Each has a fallback that this decision already accommodates.
 | Does the REST list of a repository's issue suggestions return `confidence`, and does it keep suggestions after the issue closes? | The summary's record of sent suggestions (decision 2) |
 | Can the automation level, or the availability of approvals, be read through the API? | PA confirms it at provisioning; the configuration records it |
 | Does a close suggestion carry the duplicate target and show it in the panel? | Exact-duplicate closures in preview mode stay summary text |
-| Are accepting and declining recorded in the timeline, and with which actor? | The summary's record of sent suggestions (decision 4) |
+| Are accepting and declining recorded in the timeline or the REST list of issue suggestions, and with which actor? | Every lapsed suggestion is unknown: none is treated as declined, so the no-retry rule never applies (decision 4) |
+| Can a label suggestion remove a label? | Removals stay summary text (decision 1) |
 | Does closing an issue discard its pending suggestions? | None needed: the summary keeps the record (decision 2) |
 | Is a suggestion written with `GITHUB_TOKEN` in Actions held like one written with an App token? | The Actions writer keeps comment-only proposals |
 
