@@ -217,7 +217,7 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(Path(lines[0]).resolve(), self.root.resolve())
         self.assertEqual(lines[1:], ['--example', 'argument with spaces'])
 
-    def _run_launcher_with_fake_uv(self, uv_body, **env_overrides):
+    def _run_launcher_with_fake_uv(self, uv_body, command='specs', unset=(), **env_overrides):
         """Run the copied launcher with a fake `uv`; return (status, stdout, stderr)."""
         import shutil
         launcher = self.root / 'scripts/dev'
@@ -230,26 +230,45 @@ class RepositoryTests(unittest.TestCase):
         uv.chmod(0o755)
         env = {k: v for k, v in os.environ.items() if not k.startswith('UV_')}
         env.update(PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], **env_overrides)
-        result = subprocess.run([str(launcher), 'specs'], cwd=self.root, env=env, text=True,
+        for name in unset:
+            env.pop(name, None)
+        result = subprocess.run([str(launcher), command], cwd=self.root, env=env, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         return result.returncode, result.stdout, result.stderr
 
     def test_launcher_uses_tmpdir_uv_dirs_when_default_cache_unwritable(self):
-        unwritable = self.root / 'readonly-home'
-        unwritable.mkdir()
-        unwritable.chmod(0o500)
+        # HOME is a regular file, so creating HOME/.cache/uv fails with ENOTDIR even
+        # for root, where a mode 0500 directory would still be writable.
+        blocker = self.root / 'home-is-a-file'
+        blocker.write_text('')
         tmp = self.root / 'tmp'
         tmp.mkdir()
-        try:
-            status, out, err = self._run_launcher_with_fake_uv(
-                'echo "cache=$UV_CACHE_DIR"; echo "tools=$UV_TOOL_DIR"\n',
-                HOME=str(unwritable), TMPDIR=str(tmp), XDG_CACHE_HOME='')
-        finally:
-            unwritable.chmod(0o700)
+        status, out, err = self._run_launcher_with_fake_uv(
+            'echo "cache=$UV_CACHE_DIR"; echo "tools=$UV_TOOL_DIR"\n',
+            HOME=str(blocker), TMPDIR=str(tmp), XDG_CACHE_HOME='')
         self.assertEqual(status, 0, err)
         self.assertIn(f'cache={tmp}/organon-uv/cache', out)
         self.assertIn(f'tools={tmp}/organon-uv/tools', out)
         self.assertIn('using', err)
+
+    def test_launcher_doctor_applies_uv_fallback(self):
+        blocker = self.root / 'home-is-a-file'
+        blocker.write_text('')
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        # Stand in for dev.py: print the cache variable the doctor subprocess would see.
+        (self.root / 'scripts').mkdir(exist_ok=True)
+        (self.root / 'scripts/dev.py').write_text('import os; print("cache=" + os.environ.get("UV_CACHE_DIR", ""))\n')
+        status, out, err = self._run_launcher_with_fake_uv(
+            'exit 1\n', command='doctor', HOME=str(blocker), TMPDIR=str(tmp), XDG_CACHE_HOME='')
+        self.assertEqual(status, 0, err)
+        self.assertIn(f'cache={tmp}/organon-uv/cache', out)
+
+    def test_launcher_explicit_cache_works_without_home(self):
+        status, out, err = self._run_launcher_with_fake_uv(
+            'echo "cache=$UV_CACHE_DIR"\n', UV_CACHE_DIR=str(self.root / 'c'), unset=('HOME',))
+        self.assertEqual(status, 0, err)
+        self.assertIn('cache=', out)
 
     def test_launcher_keeps_explicit_uv_cache_dir(self):
         explicit = self.root / 'explicit-cache'
