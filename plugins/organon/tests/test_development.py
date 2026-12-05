@@ -54,6 +54,19 @@ class RepositoryTests(unittest.TestCase):
         self.write('kepano-version.txt', 'kepano/obsidian-skills@' + 'b' * 40)
         dev.protected('HEAD')
 
+    def test_protected_works_when_the_plugin_is_a_subdirectory_of_the_repository(self):
+        plugin = self.root / 'plugins/organon'
+        for name, content in (('kepano-version.txt', 'kepano/obsidian-skills@' + 'a' * 40 + '\n'),
+                              ('config/protected-references.json', json.dumps({'paths': ['protected.md'], 'exceptions': []})),
+                              ('protected.md', 'original')):
+            self.write(f'plugins/organon/{name}', content)
+        self.commit()
+        dev.ROOT = plugin
+        self.write('plugins/organon/protected.md', 'changed')
+        with self.assertRaisesRegex(ValueError, 'Protected reference'):
+            dev.protected('HEAD')
+        self.write('plugins/organon/kepano-version.txt', 'kepano/obsidian-skills@' + 'b' * 40)
+        dev.protected('HEAD')
     def test_inventory_removal_does_not_bypass_protection(self):
         self.write('config/protected-references.json', json.dumps({'paths': [], 'exceptions': []}))
         self.write('protected.md', 'changed')

@@ -119,12 +119,14 @@ def protected(base):
     # Include paths protected by the base revision so removing an entry is not a bypass.
     old_paths = set(config["paths"])
     try:
-        old_config = subprocess.run(["git", "show", f"{base}:config/protected-references.json"], cwd=ROOT, text=True, capture_output=True, check=True).stdout
+        old_config = subprocess.run(["git", "show", f"{base}:./config/protected-references.json"], cwd=ROOT, text=True, capture_output=True, check=True).stdout
         old_paths.update(json.loads(old_config)["paths"])
     except subprocess.CalledProcessError:
         pass  # Initial migration from the old hardcoded inventory.
-    changed = set(git("diff", "--name-only", base, "--").splitlines())
-    old_pin = git("show", f"{base}:kepano-version.txt")
+    # `:./` and `--relative` keep paths relative to ROOT, so the plugin may sit in a subdirectory
+    # of the repository (the marketplace monorepo) as well as at the root of its own.
+    changed = set(git("diff", "--name-only", "--relative", base, "--").splitlines())
+    old_pin = git("show", f"{base}:./kepano-version.txt")
     for name in sorted(old_paths & changed):
         if old_pin != pin:
             continue
