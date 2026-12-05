@@ -141,6 +141,16 @@ def generated_venv(env):
     return True
 
 
+def bytecode_cache(path):
+    """Recognize a `__pycache__` directory that holds only regular `*.pyc` files.
+
+    Python regenerates these files, so the directory is disposable. A symlink, a nested
+    directory, a special file or any other name fails closed: it may be someone's work.
+    """
+    return directory(path) and all(
+        entry.suffix == ".pyc" and regular(entry) for entry in path.iterdir())
+
+
 def worktree_artifacts(root, status):
     candidates = set()
     for record in status.split(b"\0"):
@@ -151,21 +161,32 @@ def worktree_artifacts(root, status):
         relative = Path(os.fsdecode(record[3:].rstrip(b"/")))
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError("invalid Git path")
-        if ".venv" in relative.parts:
-            relative = Path(*relative.parts[:relative.parts.index(".venv") + 1])
-        elif relative.name != ".DS_Store":
-            raise ValueError("unrelated ignored files")
+        # A venv owns everything beneath it, including its own bytecode caches. Elsewhere, Git
+        # reports a wholly ignored cache as its directory, or each file when something in it is
+        # not ignored; either way the whole directory is verified below.
+        for marker in (".venv", "__pycache__"):
+            if marker in relative.parts:
+                relative = Path(*relative.parts[:relative.parts.index(marker) + 1])
+                break
+        else:
+            if relative.name != ".DS_Store":
+                raise ValueError("unrelated ignored files")
         candidates.add(relative)
 
     for relative in sorted(candidates):
         path = root / relative
         if path.resolve(strict=True) != path:
             raise ValueError("redirected artifact")
-        if relative.name == ".venv":
+        if relative.name in (".venv", "__pycache__"):
             tracked = subprocess.check_output(["git", "-C", str(root), "ls-files", "-z", "--",
                                                f":(literal){relative}"])
-            if tracked or not generated_venv(path):
-                raise ValueError("unverified virtual environment")
+            if tracked:
+                raise ValueError("tracked artifact")
+            if relative.name == ".venv":
+                if not generated_venv(path):
+                    raise ValueError("unverified virtual environment")
+            elif not bytecode_cache(path):
+                raise ValueError("unverified bytecode cache")
         elif not regular(path):
             raise ValueError("unverified Finder metadata")
         else:
