@@ -4,6 +4,7 @@
 - **Date:** YYYY-MM-DD
 - **Deciders:** (names or roles)
 - **Consulted:** (optional: who gave input without deciding)
+- **Amends:** (optional: the earlier ADR and the decisions this one changes)
 
 ## Context and problem statement
 
