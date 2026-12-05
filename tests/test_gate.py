@@ -5,7 +5,8 @@ Most tests source the gate in bash and call one check against a disposable git f
 tests cover the gate's decisions, not gh's `--jq` filters (unchanged from the two live gates).
 The settings, the clean re-run and the release command are tested through the real script.
 Processes start in a new session (no controlling terminal); the confirmation tests give them a
-pseudo-terminal. Nothing touches the repository or the network.
+pseudo-terminal, and skip where none can be opened (the agent sandbox; see require_pty).
+Nothing touches the repository or the network.
 """
 
 import os
@@ -71,6 +72,32 @@ def base_env(**extra):
     return env
 
 
+def pty_missing():
+    """Why no pseudo-terminal can be opened here, or None when one can. Probes the capability
+    itself: the Claude Code sandbox denies /dev/tty[p-w]* ("out of pty devices")."""
+    try:
+        master, slave = pty.openpty()
+    except OSError as exc:
+        return str(exc)
+    os.close(master)
+    os.close(slave)
+    return None
+
+
+PTY_MISSING = pty_missing()
+
+
+def require_pty(test):
+    """Skip TEST when no pseudo-terminal can be opened (the agent sandbox). In CI a missing
+    pseudo-terminal fails instead: the confirmation refusals these tests prove must run there."""
+    if PTY_MISSING is None:
+        return
+    if os.environ.get("CI"):
+        test.fail(f"no pseudo-terminal in CI ({PTY_MISSING}); the confirmation tests must run")
+    test.skipTest(f"no pseudo-terminal ({PTY_MISSING}): the agent sandbox denies them; "
+                  "./dev ci outside the sandbox and CI run this test")
+
+
 def git(cwd, *args):
     return subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(cwd), *args],
@@ -86,6 +113,7 @@ class GitFixture:
     """A bare origin with one commit on main, and a clean clone of it (`work`)."""
 
     def __init__(self, test):
+        self.test = test
         self.dir = Path(tempfile.mkdtemp(prefix="gate-test."))
         test.addCleanup(shutil.rmtree, self.dir, True)
         self.fix = self.dir / "gh"
@@ -130,7 +158,9 @@ class GitFixture:
         )
 
     def run_tty(self, script, answer):
-        """Runs the script on a pseudo-terminal, answers the first prompt; returns (rc, output)."""
+        """Runs the script on a pseudo-terminal, answers the first prompt; returns (rc, output).
+        Skips the calling test where no pseudo-terminal exists (require_pty)."""
+        require_pty(self.test)
         pid, fd = pty.fork()
         if pid == 0:
             os.chdir(self.work)
@@ -1056,7 +1086,8 @@ class EndToEndTest(unittest.TestCase):
     def readiness(self, *args, **extra):
         return subprocess.run([str(self.f.work / "dev"), "gate", *args], cwd=self.f.work,
                               env={"HOME": str(self.f.dir), "PATH": SYSTEM_PATH, "HARNESS_BOT": "codex",
-                                   **git_auth_env(), **extra}, capture_output=True, text=True, timeout=30)
+                                   "TMPDIR": os.environ.get("TMPDIR", "/tmp"), **git_auth_env(), **extra},
+                              capture_output=True, text=True, timeout=30)
 
     def test_the_wrapper_discards_a_sandbox_shaped_git_environment(self):
         # Review C1/C2: start from what the sandbox exports, then apply the real wrapper.

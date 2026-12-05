@@ -256,7 +256,9 @@ need_gh_token() {
 gate_deadline=60
 with_deadline() {
   local pid watcher expired rc=0
-  expired=$(mktemp -d) || return 1
+  # An explicit template under TMPDIR: macOS mktemp without one ignores TMPDIR and uses the
+  # per-user /var/folders directory, which the agent sandbox refuses (#167).
+  expired=$(mktemp -d "${TMPDIR:-/tmp}/gate.XXXXXX") || return 1
   set -m
   (set +m; "$@") &
   pid=$!
