@@ -25,7 +25,11 @@ fi
 # error surfaces and the command fails.
 use_tmp_uv_dirs() {
     [[ -n "${UV_CACHE_DIR:-}" ]] && return 0
-    local default_cache="${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/uv"
+    # Ask uv for the path it will really use (it may come from the passwd entry
+    # when HOME is unset); guess from the environment only if uv cannot say.
+    local default_cache
+    default_cache="$(uv cache dir 2>/dev/null)" || default_cache=""
+    [[ -n "$default_cache" ]] || default_cache="${XDG_CACHE_HOME:-${HOME:-/nonexistent}/.cache}/uv"
     mkdir -p "$default_cache" 2>/dev/null && [[ -w "$default_cache" ]] && return 0
     local base="${TMPDIR:-/tmp}"
     base="${base%/}/organon-uv"

@@ -226,7 +226,8 @@ class RepositoryTests(unittest.TestCase):
         fake_bin = self.root / 'fake-bin'
         fake_bin.mkdir()
         uv = fake_bin / 'uv'
-        uv.write_text('#!/bin/sh\n' + uv_body)
+        # `uv cache dir` reports the path uv would use; everything else runs the test body.
+        uv.write_text('#!/bin/sh\n[ "$1" = cache ] && { echo "${FAKE_UV_CACHE:-$HOME/.cache/uv}"; exit 0; }\n' + uv_body)
         uv.chmod(0o755)
         env = {k: v for k, v in os.environ.items() if not k.startswith('UV_')}
         env.update(PATH=str(fake_bin) + os.pathsep + os.environ['PATH'], **env_overrides)
@@ -261,6 +262,18 @@ class RepositoryTests(unittest.TestCase):
             'echo "uv must not run"\n', HOME=str(blocker), TMPDIR=str(tmp), XDG_CACHE_HOME='')
         self.assertEqual(status, 1)
         self.assertIn('set UV_CACHE_DIR to a writable directory', err)
+
+    def test_launcher_asks_uv_for_the_cache_path_when_home_is_unset(self):
+        blocker = self.root / 'passwd-home-is-a-file'
+        blocker.write_text('')
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        # With HOME unset the launcher must trust `uv cache dir`, not a guessed path.
+        status, out, err = self._run_launcher_with_fake_uv(
+            'echo "cache=$UV_CACHE_DIR"\n', unset=('HOME', 'XDG_CACHE_HOME'),
+            FAKE_UV_CACHE=str(blocker / '.cache/uv'), TMPDIR=str(tmp))
+        self.assertEqual(status, 0, err)
+        self.assertIn(f'cache={tmp}/organon-uv/cache', out)
 
     def test_launcher_doctor_applies_uv_fallback(self):
         blocker = self.root / 'home-is-a-file'
