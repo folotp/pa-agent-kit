@@ -152,12 +152,14 @@ class SettingsTest(unittest.TestCase):
     def tag_ruleset(self):
         return settings.rules_payload(settings.load_baseline()["api"]["tag_ruleset"]["value"])
 
-    def test_public_review_creates_both_rulesets_without_a_main_bypass(self):
+    def test_public_review_creates_both_rulesets_with_a_pull_request_only_main_bypass(self):
         api = self.public(FakeGitHub())
         review, _, _ = settings.inspect(api, REPO, settings.load_baseline())
         posted = {body["name"]: body for method, _, body in review.changes if method == "POST"}
         self.assertEqual(set(posted), {"main", "release-tags"})
-        self.assertEqual(posted["main"]["bypass_actors"], [])
+        self.assertEqual(posted["main"]["bypass_actors"], [
+            {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "pull_request"},
+        ])
         self.assertEqual(posted["main"]["conditions"]["ref_name"]["include"], ["refs/heads/main"])
         rules = {rule["type"]: rule.get("parameters") for rule in posted["main"]["rules"]}
         self.assertEqual(rules["required_status_checks"]["required_status_checks"], [{"context": "Core checks"}])
@@ -184,7 +186,9 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual([key for key, *_ in review.differences if "ruleset" in key], ["main ruleset"])
         method, resource, body = next(change for change in review.changes if "rulesets" in change[1])
         self.assertEqual((method, resource), ("PUT", f"{ROOT}/rulesets/1"))
-        self.assertEqual(body["bypass_actors"], [])
+        self.assertEqual(body["bypass_actors"], [
+            {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "pull_request"},
+        ])
         rules = {rule["type"]: rule.get("parameters") for rule in body["rules"]}
         self.assertTrue(rules["pull_request"]["required_review_thread_resolution"])
         self.assertTrue(rules["pull_request"]["require_extra_approval_for_unattributed_changes"])

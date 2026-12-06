@@ -75,7 +75,7 @@
             }
           }
         ],
-        "bypass_actors": []
+        "bypass_actors": [{"role": "repository_admin", "mode": "pull_request"}]
       },
       "sessions": ["25", "35", "issue-196"]
     },

@@ -129,7 +129,7 @@ jobs:
         working-directory: plugins/pa-toolkit
         run: python3 -B -m unittest discover -s tests -v
 
-  # The one required main-protection context (session 24, K4): branch protection names this
+  # The one required main-protection context (session 24, K4): the main ruleset names this
   # display name, so keep the two aligned. It runs after every other job, also when one failed,
   # and fails unless the core checks and the change filter succeeded and every other job
   # succeeded or was skipped (a plugin job is skipped when its plugin did not change, the version
