@@ -712,6 +712,31 @@ class UpdateLocalRepoTest(unittest.TestCase):
         self.assertEqual(lines[-3], "done: fetch complete; fast-forward failed")
         self.assertEqual(lines[-1], "next: /dev-update-local-repo")
 
+    def test_a_read_only_main_checkout_is_refused_before_the_fetch(self):
+        """Issue #195: a Claude Code session that has entered a linked worktree can write only
+        there, so the whole main checkout is read-only to it. The verb refuses before fetching,
+        names that reason rather than protected agent paths (#184), and ends with PA's terminal."""
+        if os.geteuid() == 0:
+            self.skipTest("root ignores the read-only directory that stands in for the sandbox")
+        self.upstream_commit()
+        before = self.git(self.clone, "rev-parse", "HEAD", "origin/main").stdout
+        self.clone.chmod(0o555)
+        self.addCleanup(self.clone.chmod, 0o755)
+        result = self.update(HARNESS_BOT="claude")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cannot write the main checkout", result.stderr)
+        self.assertNotIn("fast-forward refused", result.stderr)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD", "origin/main").stdout, before)
+        lines = result.stderr.splitlines()
+        self.assertEqual(lines[-3], "done: refused; nothing changed")
+        self.assertTrue(lines[-2].startswith("left for PA: run the update in your own terminal"), lines[-2])
+        self.assertTrue(lines[-1].endswith(" && harness/gh-token.sh claude -- ./dev update-local-repo"), lines[-1])
+        # Writable again (PA's terminal, or the session back in the main checkout): it updates.
+        self.clone.chmod(0o755)
+        again = self.update()
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("update-local-repo: main fast-forwarded", again.stdout)
+
     def test_refusals_change_nothing(self):
         self.upstream_commit()
         before = self.git(self.clone, "rev-parse", "HEAD").stdout
