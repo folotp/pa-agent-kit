@@ -90,7 +90,8 @@ class DispatcherTest(unittest.TestCase):
 
     def test_worktree_preflight_blocked_by_read_only_metadata_changes_nothing(self):
         """Issue #191: the agent sandbox keeps `.git/worktrees` read-only. The preflight refuses
-        before `git worktree add -b` could leave its branch behind, and points at the procedure."""
+        before `git worktree add -b` could leave its branch behind, and points at the procedure:
+        create outside the sandbox, then enter the worktree so its git writes run in the sandbox."""
         if os.geteuid() == 0:
             self.skipTest("root ignores the read-only directory that stands in for the sandbox")
         fixture = FixtureRepo(self, 'profile = "plugin"\ntools = ["python3"]\n')
@@ -102,6 +103,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn("worktree metadata requires writes", blocked.stderr)
         self.assertIn("Worktrees in the agent sandbox", blocked.stderr)
+        self.assertIn("EnterWorktree with its path", blocked.stderr)
         self.assertEqual(list(metadata.iterdir()), [])
 
     def test_worktree_preflight_names_the_attach_command_for_a_leftover_branch(self):

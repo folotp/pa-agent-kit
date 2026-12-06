@@ -4,6 +4,14 @@
 
 <!-- Notes that no other agent needs: Claude Code hooks, agents and commands. Nothing else goes here. -->
 
+### Worktrees in the sandbox
+
+After creating your worktree outside the sandbox, enter it with `EnterWorktree`
+and `path` set to its directory (never `name`, which creates it under the
+checkout's `.claude` directory). The sandbox then lets git write that worktree's
+metadata, so `add` and `commit` run sandboxed. See "Worktrees in the agent
+sandbox" in the core README.
+
 ### context-mode tools for subagents
 
 Choose a tier from the subagent's documented job. Record the tier and a one-line
