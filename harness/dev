@@ -137,11 +137,39 @@ if [ "${1:-}" = "setup" ]; then
   exec "$self" check
 fi
 
+# The whole `update-local-repo` verb as a command for PA's terminal, run as the bot named by
+# HARNESS_BOT (a placeholder when it is unset). MAIN_CHECKOUT and CORE_DIR are what the verb found.
+update_verb_step() {
+  local bot="<bot>"
+  case "${HARNESS_BOT:-}" in claude | codex | antigravity) bot=$HARNESS_BOT ;; esac
+  terminal_step "$1" "$2/gh-token.sh $bot -- ./dev update-local-repo"
+}
+
+# A write the agent sandbox refuses part-way through the fast-forward (a protected agent path such as
+# plugins/<name>/.claude/agents) makes `git merge --ff-only` exit non-zero with HEAD unchanged, yet
+# git has already written the paths it could: modified files at their incoming content and new files
+# untracked. The checkout was clean before the merge, so put FROM's version of every incoming path
+# back; the next run, which refuses a dirty checkout, then starts from the state this one found. A
+# path the sandbox protects was never changed, so its failed restore is harmless and ignored. Prints
+# nothing: the caller reads `git status` to see whether anything remains.
+restore_after_refused_fast_forward() {
+  local from=$1 path
+  while IFS= read -r -d '' path; do
+    if git cat-file -e "$from:$path" 2>/dev/null; then
+      git restore --source="$from" --worktree -- "$path" 2>/dev/null || true
+    elif [ -n "$(git ls-files --others --exclude-standard -- "$path")" ]; then
+      rm -f -- "$path"
+    fi
+  done < <(git diff -z --name-only --no-renames "$from" origin/main)
+}
+
 # `update-local-repo` (24i row I5d, the skill /dev-update-local-repo): bring the main checkout's
 # `main` up to GitHub's, then reinstall and prune. Steps: refuse, changing nothing, when the main
 # checkout (the first `git worktree list` entry) is not on main, has uncommitted or untracked
 # files, or its main has commits origin/main lacks after the fetch; fetch; fast-forward main
-# (`pull --ff-only`, from the fetched ref); `./dev setup` (tools, hooks, then check); prune merged
+# (`merge --ff-only`, from the fetched ref; when the agent sandbox refuses a path of it, put the
+# written paths back and end with the whole verb for PA's terminal, issue #184); `./dev setup`
+# (tools, hooks, then check); prune merged
 # branches with the prune script's --all when a bot token is in GH_TOKEN (the skill runs this verb
 # under `gh-token.sh <bot> --`); without one it says so and names /dev-delete-merged-branches.
 # A restart is asked for only when the pull changed agent files or plugins. Idempotent: a second
@@ -174,8 +202,24 @@ update_local_repo() {
     return 1
   fi
   preflight_setup "$hooks_path" || { ending "fetch complete; setup configuration blocked" "fast-forward, setup and cleanup pending" "/dev-update-local-repo"; return 1; }
-  git merge --ff-only --quiet origin/main || {
-    ending "fetch complete; fast-forward failed" "setup and cleanup pending" "/dev-update-local-repo" >&2
+  local merge_err refusal
+  merge_err="$(git merge --ff-only --quiet origin/main 2>&1)" || {
+    printf '%s\n' "$merge_err" >&2
+    refusal="$(printf '%s\n' "$merge_err" | grep -m1 -e 'Operation not permitted' -e 'Permission denied' || true)"
+    if [ -z "$refusal" ]; then
+      ending "fetch complete; fast-forward failed" "setup and cleanup pending" "/dev-update-local-repo" >&2
+      return 1
+    fi
+    restore_after_refused_fast_forward "$before"
+    local leftover note="main is back at ${before:0:7}" left_for_pa
+    leftover="$(git status --porcelain || true)"
+    left_for_pa="run the update in your own terminal (the agent sandbox keeps some agent paths read-only and the incoming commits change one; setup and cleanup are pending)"
+    if [ -n "$leftover" ]; then
+      note="main stays at ${before:0:7} with changes the restore could not undo"
+      left_for_pa="$left_for_pa; first check git -C $main_wt status, since the update refuses a dirty checkout"
+    fi
+    ending "fetch complete; fast-forward refused (${refusal#error: }); $note" "$left_for_pa" \
+      "$(update_verb_step "$main_wt" "$incoming_core")" >&2
     return 1
   }
   after="$(git rev-parse HEAD)"
@@ -191,11 +235,10 @@ update_local_repo() {
     # Setup's own ending would name `./dev setup`, but this verb runs setup again on its next run:
     # keep setup's output and what it did, and end with the whole verb in PA's terminal, where the
     # writes the agent sandbox refuses (mise's directories, .git/config) are allowed.
-    local setup_done bot="<bot>" verb_step
+    local setup_done verb_step
     printf '%s\n' "$setup_out" | grep -v -e '^done: ' -e '^left for PA: ' -e '^next: ' >&2 || true
     setup_done="$(printf '%s\n' "$setup_out" | sed -n 's/^done: //p' | tail -1)"
-    case "${HARNESS_BOT:-}" in claude | codex | antigravity) bot=$HARNESS_BOT ;; esac
-    verb_step=$(terminal_step "$main_wt" "$incoming_core/gh-token.sh $bot -- ./dev update-local-repo")
+    verb_step=$(update_verb_step "$main_wt" "$incoming_core")
     if [ "$left" = nothing ]; then left=""; else left="$left; "; fi
     ending "$changed; setup failed${setup_done:+: $setup_done}; cleanup pending" \
       "${left}run the update in your own terminal (the agent sandbox cannot write mise's directories or .git/config; any other error is in the output above)" \

@@ -16,12 +16,25 @@ A repository can name its kept root files in a top-level `harness.toml` array su
 | `setup` | Installs the pinned tools of `mise.toml` and the core's git hooks, each only when missing or different. Once per clone, in PA's own terminal (the agent sandbox can write neither mise's directories nor `.git/config`); with nothing to install it also passes in the sandbox. |
 | `check` | Tools under mise, `.harness/` against its checksums, the git hooks, the core checks below, then the repository's own offline `check`. Before every commit. |
 | `ci` | The same, then the core command index, operator documentation and every check of `harness.toml`'s `[checks]`, in order. Before every push; CI runs it too. |
-| `update-local-repo` | Brings the main checkout's `main` up to GitHub's (fetch, fast-forward only), runs `setup`, prunes merged branches (with a bot token), and says when the agent must restart. Refuses, changing nothing, on uncommitted files or local commits GitHub lacks. `/dev-update-local-repo` runs it as your bot. |
+| `update-local-repo` | Brings the main checkout's `main` up to GitHub's (fetch, fast-forward only), runs `setup`, prunes merged branches (with a bot token), and says when the agent must restart. Refuses, changing nothing, on uncommitted files or local commits GitHub lacks. When the agent sandbox refuses a path of the fast-forward, it restores the checkout and ends with the whole verb for PA's terminal (see below). `/dev-update-local-repo` runs it as your bot. |
 | `gate`, `apply` / `deploy` | The release gate, in a repository with a `[gate]` table (`/dev-check-release-readiness`). |
 | `commands dependabot` | Read-only queue of Dependabot PRs into `main`. Use `/dev-merge-dependabot-prs` with the bot wrapper. |
 | `commands [args…]` | Opens the local command index. Use `commands list --check` to validate its commands or `commands check-docs [paths…]` to validate operator handoffs. |
 | `x <command…>` | Any command under the pinned tools. |
 | `<verb>` | The repository's own verbs, from `harness.toml`'s `[verbs]`. |
+
+## Worktrees in the agent sandbox
+
+Probed 2026-12-06 (Claude Code on macOS, issues #184 and #191). The sandbox keeps `.git/worktrees` read-only: it refuses to create the directory, to add a sibling entry beside an existing one, and to write inside an existing entry (`index.lock`, `HEAD`). It does so whoever created the worktree and although the sandbox's write list names the path. The exact rule behind it is not established.
+
+What follows for an agent:
+
+- **Create.** `./dev preflight worktree DEST BRANCH` fails in the sandbox with `worktree metadata requires writes`, before anything changes. Create the worktree outside the sandbox, with the sandbox disabled for that one call. Run the preflight first: `git worktree add -b` creates the branch before it fails on the metadata, and leaves it behind at the base. If that happened, attach the branch with `git worktree add DEST BRANCH` (no `-b`); the preflight names this when it finds the branch.
+- **Work.** Every git write in a linked worktree (`add`, `mv`, `commit`) needs the sandbox disabled, one call at a time, because the worktree's `index.lock` lives under `.git/worktrees`. Reads, edits to files, and `./dev check` run in the sandbox.
+- **Remove.** `git worktree remove` is refused for the same reason. `./dev update-local-repo` and `git-prune-merged.sh` keep the worktree and branch and end with the whole command for PA's terminal; relay it.
+- **Update.** `./dev update-local-repo` runs in the main checkout, which the sandbox can write, with one exception: the sandbox also keeps some agent paths read-only (settings, skills, agent definitions). When the incoming commits change one, git stops part-way with `unable to unlink old '…': Operation not permitted`. The verb puts back the paths git had already written, leaves `main` at its old commit, and ends with the whole verb for PA's terminal.
+
+No core verb creates a worktree: the preflight already refuses before any change, and the creation itself must leave the sandbox either way.
 
 ## Core checks (`./dev check` and `./dev ci`)
 
