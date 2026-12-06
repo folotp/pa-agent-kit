@@ -30,7 +30,7 @@ preflight_worktree() {
     return 1
   fi
   if ! probe_directory "worktree metadata" "$common/worktrees"; then
-    echo "  The agent sandbox keeps git's worktree metadata read-only, whoever created the worktree. Create the worktree outside the sandbox; see 'Worktrees in the agent sandbox' in the core README." >&2
+    echo "  The agent sandbox keeps git's worktree metadata read-only, except for the worktree the session has entered. Create the worktree outside the sandbox, then enter it (Claude Code: EnterWorktree with its path); see 'Worktrees in the agent sandbox' in the core README." >&2
     return 1
   fi
   probe_directory "branch metadata" "$(dirname "$common/refs/heads/$branch")" &&
