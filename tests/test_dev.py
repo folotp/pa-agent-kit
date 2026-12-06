@@ -88,6 +88,32 @@ class DispatcherTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("existing Git config lock", result.stderr)
 
+    def test_worktree_preflight_blocked_by_read_only_metadata_changes_nothing(self):
+        """Issue #191: the agent sandbox keeps `.git/worktrees` read-only. The preflight refuses
+        before `git worktree add -b` could leave its branch behind, and points at the procedure."""
+        if os.geteuid() == 0:
+            self.skipTest("root ignores the read-only directory that stands in for the sandbox")
+        fixture = FixtureRepo(self, 'profile = "plugin"\ntools = ["python3"]\n')
+        metadata = fixture.dir / ".git/worktrees"
+        metadata.mkdir()
+        metadata.chmod(0o555)
+        self.addCleanup(metadata.chmod, 0o755)
+        blocked = run_dev(fixture.dir, "preflight", "worktree", str(fixture.dir / "destination"), "feat/new", env=fixture.env)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("worktree metadata requires writes", blocked.stderr)
+        self.assertIn("Worktrees in the agent sandbox", blocked.stderr)
+        self.assertEqual(list(metadata.iterdir()), [])
+
+    def test_worktree_preflight_names_the_attach_command_for_a_leftover_branch(self):
+        fixture = FixtureRepo(self, 'profile = "plugin"\ntools = ["python3"]\n')
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(fixture.dir)]
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "base"], check=True, env=fixture.env)
+        subprocess.run([*git, "branch", "feat/new"], check=True, env=fixture.env)
+        blocked = run_dev(fixture.dir, "preflight", "worktree", str(fixture.dir / "destination"), "feat/new", env=fixture.env)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn("branch already exists: feat/new", blocked.stderr)
+        self.assertIn("git worktree add DEST feat/new", blocked.stderr)
+
     def test_declared_endpoint_blocks_only_online_checks(self):
         fixture = FixtureRepo(self, 'profile = "plugin"\ntools = ["python3"]\ncheck = "echo offline-ok"\n'
                               '[checks]\nprovider = "echo unexpected"\nlater = "echo later"\n'
@@ -635,6 +661,54 @@ class UpdateLocalRepoTest(unittest.TestCase):
         self.assertTrue(lines[-3].endswith("setup passed; branches: pruned 1: feat/x"), lines[-3])
         self.assertTrue(lines[-2].startswith("left for PA: restart the agent session"))
         self.assertEqual(lines[-1], "next: /dev-status")
+
+    def test_a_refused_fast_forward_restores_main_and_ends_with_the_terminal_command(self):
+        """Issue #184: the agent sandbox refuses to replace a protected path part-way through the
+        fast-forward. git exits non-zero with HEAD unchanged but has already written the other
+        incoming paths, so the verb puts them back (a dirty main checkout would make PA's rerun
+        refuse) and ends with the whole verb for PA's terminal, not with itself."""
+        if os.geteuid() == 0:
+            self.skipTest("root ignores the read-only directory that stands in for the sandbox")
+        self.upstream_commit("b-modified.txt")
+        self.upstream_commit("a-locked/f.txt")
+        self.assertEqual(self.update().returncode, 0)
+        modified = (self.clone / "b-modified.txt").read_text()
+        for path in ("b-modified.txt", "a-locked/f.txt", "c-added.txt"):
+            self.upstream_commit(path)
+        locked = self.clone / "a-locked"
+        locked.chmod(0o555)
+        self.addCleanup(locked.chmod, 0o755)
+        before = self.git(self.clone, "rev-parse", "HEAD").stdout
+        result = self.update(HARNESS_BOT="claude")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.git(self.clone, "rev-parse", "HEAD").stdout, before)
+        self.assertEqual(self.git(self.clone, "status", "--porcelain").stdout, "")
+        self.assertEqual((self.clone / "b-modified.txt").read_text(), modified)
+        self.assertFalse((self.clone / "c-added.txt").exists())
+        lines = result.stderr.splitlines()
+        self.assertIn("fast-forward refused", lines[-3])
+        self.assertIn(f"main is back at {before[:7]}", lines[-3])
+        self.assertTrue(lines[-2].startswith("left for PA: run the update in your own terminal"), lines[-2])
+        self.assertTrue(lines[-1].startswith('next: cd "'), lines[-1])
+        self.assertTrue(lines[-1].endswith(" && harness/gh-token.sh claude -- ./dev update-local-repo"), lines[-1])
+        # PA's terminal can write the path: the same verb now fast-forwards.
+        locked.chmod(0o755)
+        again = self.update()
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("update-local-repo: main fast-forwarded", again.stdout)
+
+    def test_a_fast_forward_failing_for_another_reason_keeps_the_plain_ending(self):
+        self.upstream_commit()
+        shim_dir = self.dir / "bin"
+        shim_dir.mkdir()
+        shim = shim_dir / "git"
+        shim.write_text('#!/bin/sh\ncase " $* " in *" merge --ff-only "*) echo "fatal: not possible" >&2; exit 1 ;; esac\nexec /usr/bin/git "$@"\n')
+        shim.chmod(0o755)
+        result = self.update(PATH=f"{shim_dir}:{self.env['PATH']}")
+        self.assertNotEqual(result.returncode, 0)
+        lines = result.stderr.splitlines()
+        self.assertEqual(lines[-3], "done: fetch complete; fast-forward failed")
+        self.assertEqual(lines[-1], "next: /dev-update-local-repo")
 
     def test_refusals_change_nothing(self):
         self.upstream_commit()

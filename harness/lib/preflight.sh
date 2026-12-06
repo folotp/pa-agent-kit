@@ -26,10 +26,14 @@ preflight_worktree() {
   fi
   if git show-ref --verify --quiet "refs/heads/$branch"; then
     echo "blocked: branch already exists: $branch" >&2
+    echo "  A refused 'git worktree add -b' leaves its branch behind. If this one is that leftover at the base you meant, attach it with 'git worktree add DEST $branch' (no -b)." >&2
     return 1
   fi
-  probe_directory "worktree metadata" "$common/worktrees" &&
-    probe_directory "branch metadata" "$(dirname "$common/refs/heads/$branch")" &&
+  if ! probe_directory "worktree metadata" "$common/worktrees"; then
+    echo "  The agent sandbox keeps git's worktree metadata read-only, whoever created the worktree. Create the worktree outside the sandbox; see 'Worktrees in the agent sandbox' in the core README." >&2
+    return 1
+  fi
+  probe_directory "branch metadata" "$(dirname "$common/refs/heads/$branch")" &&
     probe_directory "worktree destination" "$(dirname "$destination")"
 }
 
