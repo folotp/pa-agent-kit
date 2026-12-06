@@ -930,7 +930,7 @@ class ReleaseFixture:
         git(self.work, "checkout", "-q", "-b", "main")
         (self.work / "harness").mkdir()
         shutil.copytree(ROOT / "harness" / "lib", self.work / "harness" / "lib")
-        for name in ("gate", "conf.awk", "dev", "gh-token.sh", "check-pins", "check-dependabot", "check-bindings", "check-shell", "skill-links"):
+        for name in ("gate", "conf.awk", "dev", "gh-token.sh", "check-pins.rb", "check-dependabot", "check-bindings", "check-shell", "skill-links"):
             shutil.copy2(ROOT / "harness" / name, self.work / "harness" / name)
         shutil.copytree(ROOT / "harness" / "githooks", self.work / "harness" / "githooks")
         # The guard bindings, as in the workshop, so that `./dev check`'s binding check (24g F5) passes.

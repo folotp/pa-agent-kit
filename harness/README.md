@@ -41,7 +41,7 @@ No core verb creates a worktree: the preflight already refuses before any change
 
 ## Core checks (`./dev check` and `./dev ci`)
 
-- **Pins** (`check-pins`): every `uses:` in `.github/workflows/` and `.github/actions/**/action.yml` names a full 40-character commit SHA, with the version in a comment (`@<sha> # v7.0.1`); a local `./` action and a digest-pinned `docker://` image pass.
+- **Pins** (`check-pins.rb`; the `.rb` extension lets CodeQL's Ruby extractor find it, issue #193): every `uses:` in `.github/workflows/` and `.github/actions/**/action.yml` names a full 40-character commit SHA, with the version in a comment (`@<sha> # v7.0.1`); a local `./` action and a digest-pinned `docker://` image pass.
 - **Dependabot** (`check-dependabot`): with workflows, `.github/dependabot.yml` has a `github-actions` entry with `cooldown: default-days:` of 7 or more, and lists every local action that calls a remote one under `directories` (for example `"/"` and `"/.github/actions/*"`). Schedule, groups and prefix are the repository's.
 - **Skill links** (`skill-links`) verifies discovery links against the synced skill directories and reports missing, conflicting or retired links.
 - **Guard bindings** (`check-bindings`): `.claude/settings.json`, `.codex/hooks.json` and `.agents/hooks.json` each call `.harness/guard`. A repository with its own file merges the `PreToolUse` entry of `.harness/bindings/<file>` into it, including the template's failure handling.

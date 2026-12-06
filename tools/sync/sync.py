@@ -664,7 +664,7 @@ def runs_dev_ci(target):
     if not workflows.is_dir():
         return False
     # Recognize a standalone command at jobs.*.steps[*].run. Uncertain cases keep the advisory.
-    probe = WORKSHOP / "harness" / "check-pins"
+    probe = WORKSHOP / "harness" / "check-pins.rb"
     return subprocess.run([str(probe), "--ci-step"], cwd=target, check=False).returncode == 0
 
 

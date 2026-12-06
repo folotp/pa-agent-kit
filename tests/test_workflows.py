@@ -333,13 +333,13 @@ class MiseBumpTemplateTest(unittest.TestCase):
             self.assertEqual(check_pins(root), (0, ""))
 
 
-CHECK_PINS = Path(__file__).resolve().parents[1] / "harness" / "check-pins"
+CHECK_PINS = Path(__file__).resolve().parents[1] / "harness" / "check-pins.rb"
 SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 REFUSAL = "is not pinned: use the full commit SHA with a # vX.Y.Z comment"
 
 
 def check_pins(root):
-    """Run the core pin check (harness/check-pins, 24g D1) from `root`; return (exit code, stdout)."""
+    """Run the core pin check (harness/check-pins.rb, 24g D1) from `root`; return (exit code, stdout)."""
     result = subprocess.run([str(CHECK_PINS)], cwd=root, capture_output=True, text=True, timeout=30)
     return result.returncode, result.stdout
 
@@ -385,13 +385,13 @@ class CiTemplateTest(unittest.TestCase):
 
 
 class PinnedActionsTest(unittest.TestCase):
-    """The core check harness/check-pins, the one implementation of the pin rule: every `uses:`
+    """The core check harness/check-pins.rb, the one implementation of the pin rule: every `uses:`
     names a full commit SHA, because a tag or branch can be moved to other code, and the
     repository setting 'Require actions to be pinned to a full-length commit SHA' fails such a
     job only at run time. `./dev check` runs it; Dependabot (`.github/dependabot.yml`) moves the pins."""
 
     def unpinned(self, text, path=".github/workflows/w.yml"):
-        """The values check-pins refuses in one file holding `text`, in a scratch repository."""
+        """The values check-pins.rb refuses in one file holding `text`, in a scratch repository."""
         with tempfile.TemporaryDirectory() as root:
             target = Path(root) / path
             target.parent.mkdir(parents=True)
