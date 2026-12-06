@@ -51,7 +51,7 @@ class AggregateRuleTest(unittest.TestCase):
     """Runs the aggregate's own jq rule, read from validate.yml, on the `needs` results
     GitHub would pass it: a failed or cancelled job must fail the required check.
 
-    GitHub skips a job whose dependency failed, and branch protection counts a skipped
+    GitHub skips a job whose dependency failed, and the main ruleset counts a skipped
     required check as passing. `if: always()` makes the aggregate run anyway; this rule is
     what then turns a red plugin check into a red `Marketplace validation`. Needs jq on
     the system PATH, as the runner and the guard tests do.

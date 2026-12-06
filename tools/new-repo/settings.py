@@ -132,133 +132,132 @@ def plan_unavailable(status, document, private):
     )
 
 
-def review_protection(api, review, root, fields, private, required_check):
-    branch = fields["branch"]
+def review_classic_protection(api, review, root, branch, private):
+    """Report classic branch protection left on a branch that a ruleset now protects.
+
+    The baseline protects branches with rulesets only. Classic protection is never
+    written or deleted here: removing it is PA's step once the ruleset is verified.
+    """
     endpoint = f"{root}/branches/{branch}/protection"
     status, current = api.request("GET", endpoint)
-    if plan_unavailable(status, current, private):
-        review.manual.append(f"Branch protection for {branch} requires a plan that supports private repositories.")
+    if status == 404 or plan_unavailable(status, current, private):
         return
-    if status in (404, 409):
-        branch_status, _ = expect(api, "GET", f"{root}/branches/{branch}", {200, 404, 409})
-        if branch_status != 200:
-            review.manual.append(f"Check branch protection after the owner creates {branch}.")
-            return
-        current = {}
-    elif status != 200:
+    if status != 200:
         raise SettingsError(f"GET {endpoint}: GitHub returned HTTP {status}.")
-
-    statuses = current.get("required_status_checks") or {}
-    checks = [required_check] if required_check else fields["required_status_checks"]["value"]
-    strict = fields.get("strict_status_checks", {}).get("value", statuses.get("strict"))
-    reviews = current.get("required_pull_request_reviews") or {}
-    policy = fields["required_pull_request_reviews"]["value"]
-
-    def enabled(name):
-        return (current.get(name) or {}).get("enabled", False)
-
-    changed = [
-        review.compare("branch.required_status_checks", sorted(checks), sorted(statuses.get("contexts", []))),
-        review.compare("branch.enforce_admins", fields["enforce_admins"]["value"], enabled("enforce_admins")),
-        review.compare("branch.pull_request_reviews", policy, {key: reviews.get(key) for key in policy}),
-        review.compare("branch.allow_force_pushes", fields["allow_force_pushes"]["value"], enabled("allow_force_pushes")),
-        review.compare("branch.allow_deletions", fields["allow_deletions"]["value"], enabled("allow_deletions")),
-    ]
-    if "strict_status_checks" in fields:
-        changed.append(review.compare("branch.strict_status_checks", strict, statuses.get("strict")))
-    if not any(changed):
-        return
-    if strict is None:
-        review.manual.append("Set branch protection in Settings → Branches. The baseline needs a decision on strict status checks before it can create this rule.")
-        return
-
-    # The older protection endpoint requires a complete request. Preserve the existing
-    # options outside the baseline so that correcting drift does not reset them.
-    protection = {
-        "required_status_checks": {"contexts": checks, "strict": strict},
-        "enforce_admins": fields["enforce_admins"]["value"],
-        "required_pull_request_reviews": {**policy},
-        "allow_force_pushes": fields["allow_force_pushes"]["value"],
-        "allow_deletions": fields["allow_deletions"]["value"],
-        "restrictions": None,
-    }
-    if "checks" in statuses:
-        apps = {check["context"]: check.get("app_id") for check in statuses["checks"]}
-        protection["required_status_checks"]["checks"] = [
-            {"context": context, **({"app_id": apps[context]} if apps.get(context) is not None else {})}
-            for context in checks
-        ]
-        del protection["required_status_checks"]["contexts"]
-    for option in ("require_last_push_approval", "dismissal_restrictions", "bypass_pull_request_allowances"):
-        if option in reviews:
-            value = reviews[option]
-            if isinstance(value, dict):
-                value = short_actors(value)
-            protection["required_pull_request_reviews"][option] = value
-    if current.get("restrictions"):
-        protection["restrictions"] = short_actors(current["restrictions"])
-    for option in (
-        "required_linear_history", "block_creations", "required_conversation_resolution",
-        "lock_branch", "allow_fork_syncing",
-    ):
-        if option in current:
-            protection[option] = enabled(option)
-    review.change("PUT", endpoint, protection)
+    review.manual.append(
+        f"Classic branch protection is still set on {branch}. Remove it in Settings → Branches "
+        "once the ruleset read-back matches."
+    )
 
 
-def short_actors(value):
-    return {
-        key: [actor[attribute] for actor in value[key]]
-        for key, attribute in (("users", "login"), ("teams", "slug"), ("apps", "slug"))
-        if key in value
-    }
-
-
-def rules_payload(baseline):
+def rules_payload(baseline, required_check=None):
     expected = deepcopy(baseline)
     expected["bypass_actors"] = [
         {"actor_type": "RepositoryRole", "actor_id": REPOSITORY_ROLES[rule["role"]], "bypass_mode": rule["mode"]}
         for rule in baseline["bypass_actors"]
     ]
+    if required_check:
+        for rule in expected["rules"]:
+            if rule["type"] == "required_status_checks":
+                rule["parameters"]["required_status_checks"] = [{"context": required_check}]
     return expected
 
 
-def comparable_rules(value):
-    """GitHub's list ordering is immaterial. Ignore server-assigned fields at the top level."""
+def comparable_rule(rule, keys):
+    """Keep the baseline's parameter keys; a required check compares by its context name.
+
+    GitHub adds defaulted parameters and the app that reports a check (`integration_id`).
+    Those are not baseline decisions, so they neither count as drift nor get reset.
+    """
+    parameters = {key: rule.get("parameters", {}).get(key) for key in keys}
+    if "required_status_checks" in parameters:
+        parameters["required_status_checks"] = sorted(
+            check["context"] for check in parameters["required_status_checks"] or []
+        )
+    if "allowed_merge_methods" in parameters and parameters["allowed_merge_methods"] is not None:
+        parameters["allowed_merge_methods"] = sorted(parameters["allowed_merge_methods"])
+    return {"type": rule["type"], **({"parameters": parameters} if keys else {})}
+
+
+def comparable_rules(expected, actual):
+    """Project a ruleset onto what the baseline decides.
+
+    The baseline's rules are a floor: each must be present with its parameters. A rule
+    the baseline does not name (PA may add one, such as code scanning) is kept. GitHub's
+    list ordering is immaterial, and server-assigned top-level fields are ignored.
+    """
+    by_type = {rule["type"]: rule for rule in actual["rules"]}
+    rules = []
+    for rule in expected["rules"]:
+        keys = list(rule.get("parameters", {}))
+        found = by_type.get(rule["type"])
+        rules.append(comparable_rule(found, keys) if found else {"type": rule["type"], "missing": True})
     return {
-        **value,
-        "conditions": {"ref_name": {key: sorted(items) for key, items in value["conditions"]["ref_name"].items()}},
-        "rules": sorted(value["rules"], key=lambda rule: rule["type"]),
-        "bypass_actors": sorted(value["bypass_actors"], key=lambda actor: json.dumps(actor, sort_keys=True)),
+        **{key: actual[key] for key in expected if key not in ("rules", "conditions", "bypass_actors")},
+        "conditions": {"ref_name": {key: sorted(items) for key, items in actual["conditions"]["ref_name"].items()}},
+        "rules": sorted(rules, key=lambda rule: rule["type"]),
+        "bypass_actors": sorted(actual["bypass_actors"], key=lambda actor: json.dumps(actor, sort_keys=True)),
     }
 
 
-def review_rules(api, review, root, spec, private):
+def merged_rules(expected, actual):
+    """Build the PUT body: baseline rules over the live ones, live extras preserved.
+
+    A PUT replaces the whole rules list, so a rule or parameter the baseline does not
+    name is copied from the live ruleset, and a required check keeps its reporting app.
+    """
+    payload = deepcopy(expected)
+    live = {rule["type"]: rule for rule in actual.get("rules", [])}
+    rules = []
+    for rule in payload["rules"]:
+        found = live.pop(rule["type"], None)
+        if found and "parameters" in rule:
+            parameters = {**found.get("parameters", {}), **rule["parameters"]}
+            if rule["type"] == "required_status_checks":
+                apps = {
+                    check["context"]: check["integration_id"]
+                    for check in found.get("parameters", {}).get("required_status_checks", [])
+                    if check.get("integration_id") is not None
+                }
+                parameters["required_status_checks"] = [
+                    {**check, **({"integration_id": apps[check["context"]]} if check["context"] in apps else {})}
+                    for check in rule["parameters"]["required_status_checks"]
+                ]
+            rule = {**rule, "parameters": parameters}
+        rules.append(rule)
+    payload["rules"] = rules + list(live.values())
+    return payload
+
+
+def review_rulesets(api, review, root, specs, private, required_check=None):
+    """Compare each named repository ruleset with the baseline; plan a POST or PUT."""
     endpoint = f"{root}/rulesets"
     status, listing = api.request("GET", f"{endpoint}?includes_parents=false&per_page=100")
     if plan_unavailable(status, listing, private):
-        review.manual.append("The release tag ruleset requires a plan that supports private repositories.")
+        for spec in specs:
+            review.manual.append(f"The {spec['name']} ruleset requires a plan that supports private repositories.")
         return
     if status != 200:
         raise SettingsError(f"GET {endpoint}: GitHub returned HTTP {status}.")
     if len(listing) == 100:
-        raise SettingsError("Too many repository rulesets to verify a unique release tag ruleset.")
-    expected = rules_payload(spec)
-    matches = [rule["id"] for rule in listing if rule.get("name") == expected["name"]]
-    if len(matches) > 1:
-        raise SettingsError("More than one repository ruleset has the recorded name.")
-    if not matches:
-        review.compare("release tag ruleset", comparable_rules(expected), None)
-        review.change("POST", endpoint, expected)
-        return
-    resource = f"{endpoint}/{matches[0]}"
-    _, rule = expect(api, "GET", resource, {200})
-    missing = expected.keys() - rule.keys()
-    if missing:
-        raise SettingsError(f"Release tag ruleset read-back is missing {', '.join(sorted(missing))}. Check owner access.")
-    actual = {key: rule[key] for key in expected}
-    if review.compare("release tag ruleset", comparable_rules(expected), comparable_rules(actual)):
-        review.change("PUT", resource, expected)
+        raise SettingsError("Too many repository rulesets to verify the recorded rulesets.")
+    for spec in specs:
+        expected = rules_payload(spec, required_check if spec["target"] == "branch" else None)
+        label = f"{expected['name']} ruleset"
+        matches = [rule["id"] for rule in listing if rule.get("name") == expected["name"]]
+        if len(matches) > 1:
+            raise SettingsError(f"More than one repository ruleset is named {expected['name']}.")
+        if not matches:
+            review.compare(label, comparable_rules(expected, expected), None)
+            review.change("POST", endpoint, expected)
+            continue
+        resource = f"{endpoint}/{matches[0]}"
+        _, rule = expect(api, "GET", resource, {200})
+        missing = expected.keys() - rule.keys()
+        if missing:
+            raise SettingsError(f"The {label} read-back is missing {', '.join(sorted(missing))}. Check owner access.")
+        if review.compare(label, comparable_rules(expected, expected), comparable_rules(expected, rule)):
+            review.change("PUT", resource, merged_rules(expected, rule))
 
 
 def review_codeowners(api, review, root, file_spec, owner, before_first_push):
@@ -319,11 +318,19 @@ def inspect(api, repo, baseline, planned_bump=False, required_check=None):
             actual = None
         if review.compare(setting, expected, actual):
             review.change("PUT", endpoint)
-    review_protection(api, review, root, api_fields["branch_protection"], private, required_check)
-    review_rules(api, review, root, api_fields["tag_ruleset"]["value"], private)
+    branch_ruleset = api_fields["branch_ruleset"]["value"]
+    for branch in branch_ruleset_branches(branch_ruleset):
+        review_classic_protection(api, review, root, branch, private)
+    specs = [branch_ruleset, api_fields["tag_ruleset"]["value"]]
+    review_rulesets(api, review, root, specs, private, required_check)
     review_codeowners(api, review, root, baseline["files"][".github/CODEOWNERS"],
                       repository["owner"]["login"], planned_bump)
     return review, private, bump
+
+
+def branch_ruleset_branches(spec):
+    """Branch names the branch ruleset targets, for the classic protection check."""
+    return [ref.removeprefix("refs/heads/") for ref in spec["conditions"]["ref_name"]["include"]]
 
 
 def browser_checks(baseline, profile, private=None, bump=True):
@@ -341,23 +348,24 @@ def dry_plan(repo, profile, baseline, apply=False, handoff=True):
     root = f"repos/{repo}"
     if apply:
         print("  GET user (verify the repository owner)")
-    branch = baseline["api"]["branch_protection"]["branch"]
+    branches = branch_ruleset_branches(baseline["api"]["branch_ruleset"]["value"])
     checks = (
         (root, "PATCH"),
         (f"{root}/actions/workflows/mise-bump.yml", None),
         (f"{root}/actions/permissions", "PUT"),
         (f"{root}/actions/permissions/workflow", "PUT"),
         *((f"{root}/{suffix}", "PUT") for suffix in BOOL_ENDPOINTS.values()),
-        (f"{root}/branches/{branch}/protection", "PUT if available and configured"),
         (f"{root}/contents/.github/CODEOWNERS", None),
     )
     for endpoint, method in checks:
         print(f"  GET {endpoint}")
         if apply and method:
             print(f"    If changed: {method} {endpoint}; then GET to verify")
-    print(f"  If protection is absent: GET {root}/branches/{branch}")
+    for branch in branches:
+        print(f"  GET {root}/branches/{branch}/protection")
+        print("    If classic protection is set: report it for PA to remove; never written")
     print(f"  GET {root}/rulesets?includes_parents=false&per_page=100")
-    print(f"  If the named ruleset exists: GET {root}/rulesets/<id>")
+    print(f"  For each named ruleset that exists: GET {root}/rulesets/<id>")
     if apply:
         print(f"    If missing: POST {root}/rulesets; then GET to verify")
         print(f"    If changed: PUT {root}/rulesets/<id>; then GET to verify")
