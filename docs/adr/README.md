@@ -97,7 +97,8 @@ Execution work for a decision already recorded goes in an issue, not a new ADR.
 
 | ADR | Title | Status |
 |---|---|---|
-| [0001](0001-protect-main-with-a-ruleset.md) | Protect main with a repository ruleset and no bypass | Accepted |
+| [0001](0001-protect-main-with-a-ruleset.md) | Protect main with a repository ruleset and no bypass | Accepted; amended by 0002 |
+| [0002](0002-admin-pull-request-bypass-on-main.md) | Let the repository admin bypass main's ruleset in pull requests only | Accepted |
 
 ### Harness core log (`harness/docs/adr/`)
 

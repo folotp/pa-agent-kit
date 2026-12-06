@@ -1,6 +1,6 @@
 # 0001 — Protect main with a repository ruleset and no bypass
 
-- **Status:** Accepted
+- **Status:** Accepted; the empty bypass list is amended by [0002](0002-admin-pull-request-bypass-on-main.md)
 - **Date:** 2026-12-06
 - **Deciders:** PA
 - **Consulted:** Claude (assessment and implementation, issue #196)
