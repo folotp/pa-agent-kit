@@ -9,8 +9,10 @@
 After creating your worktree outside the sandbox, enter it with `EnterWorktree`
 and `path` set to its directory (never `name`, which creates it under the
 checkout's `.claude` directory). The sandbox then lets git write that worktree's
-metadata, so `add` and `commit` run sandboxed. See "Worktrees in the agent
-sandbox" in the core README.
+metadata, so `add` and `commit` run sandboxed. While you are in the worktree,
+the main checkout is read-only to you: leave with `ExitWorktree` and `keep`
+before `/dev-update-local-repo`. See "Worktrees in the agent sandbox" in the
+core README.
 
 ### context-mode tools for subagents
 

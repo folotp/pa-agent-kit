@@ -166,7 +166,8 @@ restore_after_refused_fast_forward() {
 # `update-local-repo` (24i row I5d, the skill /dev-update-local-repo): bring the main checkout's
 # `main` up to GitHub's, then reinstall and prune. Steps: refuse, changing nothing, when the main
 # checkout (the first `git worktree list` entry) is not on main, has uncommitted or untracked
-# files, or its main has commits origin/main lacks after the fetch; fetch; fast-forward main
+# files, cannot be written by this process (issue #195; the ending names PA's terminal), or its
+# main has commits origin/main lacks after the fetch; fetch; fast-forward main
 # (`merge --ff-only`, from the fetched ref; when the agent sandbox refuses a path of it, put the
 # written paths back and end with the whole verb for PA's terminal, issue #184); `./dev setup`
 # (tools, hooks, then check); prune merged
@@ -186,6 +187,14 @@ update_local_repo() {
   working_changes=$(git status --porcelain) || die "cannot read main worktree status" "/dev-update-local-repo"
   [ -z "$working_changes" ] ||
     die "the main checkout $main_wt has uncommitted or untracked files" "commit them on a branch or remove them, then /dev-update-local-repo" "decide what to keep of the changes in $main_wt"
+  # Issue #195: a process that cannot write the main checkout at all (a Claude Code session that
+  # has entered a linked worktree, whose sandbox then allows writes only there) would see every
+  # incoming path refused by the fast-forward below. Refuse first, changing nothing, with that
+  # reason; the refusal of single protected paths (#184) stays with the fast-forward.
+  probe_directory "the main checkout" "$main_wt" 2>/dev/null ||
+    die "this process cannot write the main checkout $main_wt (an agent session that has entered a linked worktree can write only there)" \
+      "$(update_verb_step "$main_wt" "$(basename "$(dirname "$self")")")" \
+      "run the update in your own terminal, or from an agent session in the main checkout (in Claude Code, leave the worktree with ExitWorktree and keep)"
   preflight_setup "$hooks_path" || die "setup configuration blocked before fetch" "$setup_step"
   git ls-remote --exit-code origin refs/heads/main >/dev/null || die "cannot reach origin/main; fetch pending" "/dev-update-local-repo"
   git fetch --quiet --prune --no-prune-tags origin || die "git fetch --prune origin failed (line above)" "check the network and the remote, then /dev-update-local-repo"
