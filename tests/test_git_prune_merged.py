@@ -512,6 +512,71 @@ exec "$REAL_GIT" "$@"
         self.assertEqual((cache / "kept.pyc").read_bytes(), b"tracked")
         self.assertTrue(self.has_branch("feature"))
 
+    def claude_session_folder(self, wt):
+        """Leave the empty ignored folder that a Claude Code session leaves when it enters a worktree (#198)."""
+        (self.repo / ".git/info/exclude").write_text("**/.claude/.cc-writes/\n")
+        folder = wt / ".claude/.cc-writes"
+        folder.mkdir(parents=True)
+        return folder
+
+    def test_empty_claude_session_folder_preview_and_cleanup(self):
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        wt = self.wt("feature")
+        folder = self.claude_session_folder(wt)
+        self.assertEqual(self.prune("--dry-run", "feature"), 0, self.out)
+        self.assertIn("would prune feature", self.out)
+        self.assertIn(".claude/.cc-writes", self.out)
+        self.assertTrue(folder.is_dir())
+        self.assertEqual(self.prune("feature"), 0, self.out)
+        self.assertFalse(wt.exists())
+        self.assertFalse(self.has_branch("feature"))
+
+    def test_claude_session_folder_beside_other_artifacts_is_pruned(self):
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        wt = self.wt("feature")
+        self.bytecode_caches(wt)
+        self.claude_session_folder(wt)
+        (self.repo / ".git/info/exclude").write_text("__pycache__\n**/.claude/.cc-writes/\n")
+        self.assertEqual(self.prune("feature"), 0, self.out)
+        self.assertFalse(wt.exists())
+
+    def test_claude_session_folder_with_contents_or_elsewhere_keeps_the_worktree(self):
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        wt = self.wt("feature")
+        folder = self.claude_session_folder(wt)
+        (self.repo / ".git/info/exclude").write_text("**/.claude/.cc-writes\n")
+        elsewhere = self.work / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "draft.txt").write_text("elsewhere\n")
+
+        def check(label, survivor):
+            with self.subTest(label):
+                for args in (("--dry-run", "feature"), ("--all",)):
+                    self.assertEqual(self.prune(*args), 1, self.out)
+                    self.assertIn("unverified ignored files", self.out)
+                    self.assertTrue(survivor.exists() or survivor.is_symlink())
+                    self.assertTrue(self.has_branch("feature"))
+
+        (folder / "pending.txt").write_text("work\n")
+        check("a file inside", folder / "pending.txt")
+        (folder / "pending.txt").unlink()
+        (folder / "nested").mkdir()
+        (folder / "nested/.venv").mkdir()
+        check("a nested directory, even one named like another artifact", folder / "nested")
+        shutil.rmtree(folder / "nested")
+        folder.rmdir()
+        folder.write_text("a file, not a directory\n")
+        check("a file of that name", folder)
+        folder.unlink()
+        (wt / ".claude").rmdir()
+        (wt / ".claude").symlink_to(elsewhere, target_is_directory=True)
+        (elsewhere / ".cc-writes").mkdir()
+        check("a linked .claude directory", elsewhere / ".cc-writes")
+        (wt / ".claude").unlink()
+        (wt / "sub/.claude/.cc-writes").mkdir(parents=True)
+        check("a copy below the worktree root", wt / "sub/.claude/.cc-writes")
+        self.assertEqual((elsewhere / "draft.txt").read_text(), "elsewhere\n")
+
     def test_unreadable_status_preserves_branch_and_worktree(self):
         self.merged("feature", 5, self.new_branch("feature", worktree=True))
         stub = self.work / "bin/git"
