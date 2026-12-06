@@ -34,6 +34,8 @@ When adding a plugin, create its component label and add its Issues, Pull reques
 
 The release procedure and the `stable` pin are in [releases.md](releases.md).
 
+Architecture decision records: one log per independently released component. A plugin's ADRs go in `plugins/<name>/docs/adr/`, created with its first ADR (`/dev-plugin-create` does not scaffold it); the plugin cache carries them but never loads them into a session. Scope rules and the index of every log: [adr/README.md](adr/README.md).
+
 ## Plugin and marketplace metadata
 
 `scripts/validate-marketplace.py` checks both catalogs, the portable packages,

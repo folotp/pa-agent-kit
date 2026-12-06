@@ -216,5 +216,5 @@ Decisions recorded with it:
   [Sub-issues](https://docs.github.com/en/rest/issues/sub-issues),
   [Issue dependencies](https://docs.github.com/en/rest/issues/issue-dependencies),
   [Assignees](https://docs.github.com/en/rest/issues/assignees)
-- Harness core contract: [docs/harness-core.md](../harness-core.md);
-  component labels: [docs/protected-main.md](../protected-main.md#component-labels)
+- Harness core contract: [docs/harness-core.md](../../../docs/harness-core.md);
+  component labels: [docs/protected-main.md](../../../docs/protected-main.md#component-labels)

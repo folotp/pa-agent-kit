@@ -31,6 +31,10 @@ A repository can name its kept root files in a top-level `harness.toml` array su
 - **Guard bindings** (`check-bindings`): `.claude/settings.json`, `.codex/hooks.json` and `.agents/hooks.json` each call `.harness/guard`. A repository with its own file merges the `PreToolUse` entry of `.harness/bindings/<file>` into it, including the template's failure handling.
 - **Shell scripts** (`check-shell`): no shell script of the core uses a here-document (`<<`) or a here-string (`<<<`). macOS bash 3.2 writes those to a temp file in `/tmp` or the current directory and ignores `TMPDIR`, so the agent sandbox refuses them in a linked worktree and `./dev` stops before any check. Feed the command with `< <(printf '%s\n' "$var")` instead, or a pipe in a `/bin/sh` script. Each `mktemp` also names its template on the same line, under `TMPDIR` (`mktemp -d "${TMPDIR:-/tmp}/name.XXXXXX"`): macOS `mktemp` without one (bare, `-d` or `-t prefix`) ignores `TMPDIR` and writes to the per-user `/var/folders` directory, which the sandbox refuses.
 
+## Decision records
+
+The core's architecture decisions, including issue triage, are in the workshop's [harness ADR log](https://github.com/folotp/pa-agent-kit/tree/main/harness/docs/adr). They do not sync: this folder holds only what a consumer's agents need to operate the core.
+
 ## Operator documentation
 
 Core CI validates the root agent instructions and the shipped token guide. Add repository operator Markdown files or directories to the top-level `operator_docs` array in `harness.toml` to check them too. Existing repositories can add directories as they migrate their operator handoffs. A one-time check accepts explicit repo-root paths.
