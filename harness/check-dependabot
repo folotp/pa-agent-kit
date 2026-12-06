@@ -4,7 +4,7 @@
 # Usage: check-dependabot   (from the repository root; `./dev check` and `./dev ci` run it when
 #                            .github/workflows/ exists)
 #
-# Why: check-pins makes every action a SHA pin, and a pin never moves by itself. Dependabot's
+# Why: check-pins.rb makes every action a SHA pin, and a pin never moves by itself. Dependabot's
 # `github-actions` entry moves them, at least a week after a release (report 2.8: a compromised or
 # yanked release is usually caught by then). With `directory: /` it reads `.github/workflows/` and a
 # root `action.yml` only, so a local action under `.github/actions/` that calls a remote action is
@@ -160,7 +160,7 @@ if [ -d .github/actions ]; then
   while IFS= read -r action; do
     [ -n "$action" ] || continue
     # A remote action: a `uses:` value that is neither local nor a docker image.
-    remote=$("$(dirname "$0")/check-pins" --remote "$action") || { add "$action: cannot determine remote uses; check YAML"; continue; }
+    remote=$("$(dirname "$0")/check-pins.rb" --remote "$action") || { add "$action: cannot determine remote uses; check YAML"; continue; }
     [ "$remote" = remote ] || continue
     dir="$(norm "$(dirname "$action")")"
     ok=""

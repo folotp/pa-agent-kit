@@ -10,7 +10,7 @@ The workshop ships the shared dispatcher, checks, release gate, guard, Git hooks
 | `harness/githooks/` | The core git hooks, `pre-commit` and `pre-push` ('Git hooks'). |
 | `harness/guard`, `harness/bindings/` | The pre-tool-use guard and its three binding templates ('Guard'). |
 | `harness/gh-token.sh`, `harness/gh-token.md` | Agents' GitHub identities: a one-hour App token per command, and PA's token behind a Keychain prompt ('Token script'). |
-| `harness/check-pins` | Check workflow and composite-action references. |
+| `harness/check-pins.rb` | Check workflow and composite-action references. |
 | `harness/check-dependabot` | Check the Actions cooldown and directory coverage for local actions. |
 | `harness/check-bindings` | Verify each client's guard command, matcher and failure handling. |
 | `harness/check-shell` | Refuse here-documents, here-strings and template-less `mktemp` in the core's shell scripts, which the agent sandbox breaks on macOS. |
@@ -549,7 +549,7 @@ In the consumer, on a new branch `harness-sync/<rev>` and in one commit:
 | Skill links | Install relative links in `.agents/skills/` and any real `.claude/skills/`. Preserve and report collisions. Remove retired core links. Report the directory-link command where Claude's directory is missing. |
 | Legacy guard path keys | When `.agents/hooks/agent-guard.json` holds `protected.files`, `dirs`, `names_anywhere`, `dirs_anywhere` or `names_allowed`, each item becomes a `secret_paths` rule (`path`, `path/`, `**/name`, `**/name/`, `!**/name`) in a top-level array inserted before the first table of `harness.toml`, above the comment lines directly over that table so that they stay with it (issue #128; a comment separated from the table by a blank line stays where it is), and the keys leave the JSON file, in the sync commit. The core parser must read back exactly those rules. Refused before anything is written when `harness.toml` already declares `secret_paths` or a rule is invalid (a wildcard in a directory, whitespace, `..`). The report lists the rules for review. |
 | CI workflow | When no workflow runs `./dev ci`, the report points to `.harness/templates/ci.yml` and the owner-token push needed to install it. |
-| `harness/check-pins` | Check workflow and composite-action references. |
+| `harness/check-pins.rb` | Check workflow and composite-action references. |
 | `harness/check-dependabot` | Check the Actions cooldown and directory coverage for local actions. |
 | `harness/check-bindings` | Verify that each client's hook invokes the guard. |
 | `harness/check-shell` | Refuse here-documents and here-strings in the core's shell scripts. |

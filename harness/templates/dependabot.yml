@@ -2,7 +2,7 @@
 # `./dev sync` writes it only where the repository has none; from then on it is the repository's
 # file, never overwritten.
 #
-# The github-actions entry moves the SHA pins that `./dev check` requires (check-pins): monthly, in
+# The github-actions entry moves the SHA pins that `./dev check` requires (check-pins.rb): monthly, in
 # one PR, and only for releases at least 7 days old (report 2.8). `./dev check` (check-dependabot)
 # requires a cooldown of 7 days or more and that every local action under .github/actions/ that
 # calls a remote action is covered: `directory: /` reads .github/workflows/ and a root action.yml

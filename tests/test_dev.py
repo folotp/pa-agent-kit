@@ -56,7 +56,7 @@ class FixtureRepo:
         (self.dir / "harness").mkdir()
         shutil.copytree(ROOT / "harness" / "lib", self.dir / "harness" / "lib")
         shutil.copy2(ROOT / "dev", self.dir / "dev")
-        for name in ("dev", "conf.awk", "gate", "check-pins", "check-dependabot", "check-bindings", "check-shell", "skill-links", "commands", "git-prune-abandoned.sh"):
+        for name in ("dev", "conf.awk", "gate", "check-pins.rb", "check-dependabot", "check-bindings", "check-shell", "skill-links", "commands", "git-prune-abandoned.sh"):
             shutil.copy2(ROOT / "harness" / name, self.dir / "harness" / name)
         shutil.copytree(ROOT / "harness" / "githooks", self.dir / "harness" / "githooks")
         # The guard bindings, so that the binding check (24g F5) passes as in the workshop.

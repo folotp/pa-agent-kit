@@ -403,7 +403,7 @@ core_checks() {
   local here failed=""
   here="$(dirname "$self")"
   if [ -d .github ]; then
-    "$here/check-pins" || failed="$failed pins"
+    "$here/check-pins.rb" || failed="$failed pins"
     "$here/check-dependabot" || failed="$failed dependabot"
   fi
   "$here/skill-links" || failed="$failed skill-links"
