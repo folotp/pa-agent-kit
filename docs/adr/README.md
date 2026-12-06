@@ -95,7 +95,9 @@ Execution work for a decision already recorded goes in an issue, not a new ADR.
 
 ### Root log (`docs/adr/`)
 
-No ADR yet.
+| ADR | Title | Status |
+|---|---|---|
+| [0001](0001-protect-main-with-a-ruleset.md) | Protect main with a repository ruleset and no bypass | Accepted |
 
 ### Harness core log (`harness/docs/adr/`)
 

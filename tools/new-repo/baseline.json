@@ -40,21 +40,44 @@
     "dependabot_alerts": {"value": true, "sessions": ["00", "29b"]},
     "dependabot_security_updates": {"value": {"enabled": true, "paused": false}, "sessions": ["00", "29b", "30"]},
     "immutable_releases": {"value": true, "sessions": ["25", "30"]},
-    "branch_protection": {
-      "when": "branch_protection_available",
-      "branch": "main",
-      "required_status_checks": {"value": ["Core checks"], "sessions": ["25", "35"]},
-      "enforce_admins": {"value": true, "sessions": ["25"]},
-      "required_pull_request_reviews": {
-        "value": {
-          "dismiss_stale_reviews": true,
-          "require_code_owner_reviews": true,
-          "required_approving_review_count": 1
+    "branch_ruleset": {
+      "when": "rulesets_available",
+      "value": {
+        "name": "main",
+        "target": "branch",
+        "enforcement": "active",
+        "conditions": {
+          "ref_name": {
+            "include": ["refs/heads/main"],
+            "exclude": []
+          }
         },
-        "sessions": ["25"]
+        "rules": [
+          {"type": "deletion"},
+          {"type": "non_fast_forward"},
+          {
+            "type": "required_status_checks",
+            "parameters": {
+              "strict_required_status_checks_policy": true,
+              "do_not_enforce_on_create": true,
+              "required_status_checks": [{"context": "Core checks"}]
+            }
+          },
+          {
+            "type": "pull_request",
+            "parameters": {
+              "required_approving_review_count": 1,
+              "dismiss_stale_reviews_on_push": true,
+              "require_code_owner_review": true,
+              "require_last_push_approval": false,
+              "required_review_thread_resolution": true,
+              "allowed_merge_methods": ["squash"]
+            }
+          }
+        ],
+        "bypass_actors": []
       },
-      "allow_force_pushes": {"value": false, "sessions": ["25"]},
-      "allow_deletions": {"value": false, "sessions": ["25"]}
+      "sessions": ["25", "35", "issue-196"]
     },
     "tag_ruleset": {
       "when": "rulesets_available",

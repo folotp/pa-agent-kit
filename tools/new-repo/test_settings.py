@@ -121,8 +121,7 @@ class SettingsTest(unittest.TestCase):
             self.run_cli(api, "apply", "--yes")
         self.assertTrue(all(call[0] == "GET" for call in api.calls))
 
-    def test_public_review_keeps_existing_strictness_and_checks_ruleset_actor(self):
-        api = FakeGitHub()
+    def public(self, api, rulesets=()):
         api.records[ROOT][1].update({
             "private": False, "pull_request_creation_policy": "collaborators_only",
             "security_and_analysis": {
@@ -130,26 +129,83 @@ class SettingsTest(unittest.TestCase):
                 "secret_scanning_push_protection": {"status": "enabled"},
             },
         })
-        endpoint = f"{ROOT}/branches/main/protection"
-        api.records[endpoint] = (200, {
-            "required_status_checks": {"strict": False, "contexts": ["Core checks"]},
-            "enforce_admins": {"enabled": False},
-            "required_pull_request_reviews": {
-                "dismiss_stale_reviews": True, "require_code_owner_reviews": True,
-                "required_approving_review_count": 1, "require_last_push_approval": True,
-            },
-            "required_conversation_resolution": {"enabled": True},
-        })
-        api.records[f"{ROOT}/rulesets?includes_parents=false&per_page=100"] = (200, [])
+        api.records[f"{ROOT}/branches/main/protection"] = (404, {"message": "Branch not protected"})
+        api.records[f"{ROOT}/rulesets?includes_parents=false&per_page=100"] = (
+            200, [{"id": index, "name": rule["name"]} for index, rule in enumerate(rulesets, 1)],
+        )
+        for index, rule in enumerate(rulesets, 1):
+            api.records[f"{ROOT}/rulesets/{index}"] = (200, {"id": index, **deepcopy(rule)})
+        return api
+
+    def live_main_ruleset(self):
+        """The main ruleset as GitHub returns it, with fields the baseline does not decide."""
+        expected = settings.rules_payload(settings.load_baseline()["api"]["branch_ruleset"]["value"])
+        for rule in expected["rules"]:
+            if rule["type"] == "required_status_checks":
+                rule["parameters"]["required_status_checks"] = [{"context": "Core checks", "integration_id": 15368}]
+            if rule["type"] == "pull_request":
+                rule["parameters"].update({"required_reviewers": [], "require_extra_approval_for_unattributed_changes": True})
+        expected["rules"].append({"type": "code_scanning", "parameters": {"code_scanning_tools": []}})
+        expected["source"] = REPO
+        return expected
+
+    def tag_ruleset(self):
+        return settings.rules_payload(settings.load_baseline()["api"]["tag_ruleset"]["value"])
+
+    def test_public_review_creates_both_rulesets_without_a_main_bypass(self):
+        api = self.public(FakeGitHub())
         review, _, _ = settings.inspect(api, REPO, settings.load_baseline())
-        protection = next(body for _, resource, body in review.changes if resource == endpoint)
-        self.assertFalse(protection["required_status_checks"]["strict"])
-        self.assertTrue(protection["required_conversation_resolution"])
-        self.assertTrue(protection["required_pull_request_reviews"]["require_last_push_approval"])
-        ruleset = next(body for method, resource, body in review.changes if method == "POST")
-        self.assertEqual(ruleset["bypass_actors"], [
+        posted = {body["name"]: body for method, _, body in review.changes if method == "POST"}
+        self.assertEqual(set(posted), {"main", "release-tags"})
+        self.assertEqual(posted["main"]["bypass_actors"], [])
+        self.assertEqual(posted["main"]["conditions"]["ref_name"]["include"], ["refs/heads/main"])
+        rules = {rule["type"]: rule.get("parameters") for rule in posted["main"]["rules"]}
+        self.assertEqual(rules["required_status_checks"]["required_status_checks"], [{"context": "Core checks"}])
+        self.assertTrue(rules["pull_request"]["required_review_thread_resolution"])
+        self.assertEqual(posted["release-tags"]["bypass_actors"], [
             {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "always"},
         ])
+        self.assertFalse(any("protection" in resource for _, resource, _ in review.changes))
+
+    def test_matching_ruleset_with_live_extras_is_not_drift(self):
+        api = self.public(FakeGitHub(), [self.live_main_ruleset(), self.tag_ruleset()])
+        review, _, _ = settings.inspect(api, REPO, settings.load_baseline())
+        self.assertFalse([change for change in review.changes if "rulesets" in change[1]])
+        self.assertFalse([key for key, *_ in review.differences if "ruleset" in key])
+
+    def test_ruleset_drift_is_corrected_and_live_extras_are_kept(self):
+        live = self.live_main_ruleset()
+        live["bypass_actors"] = [{"actor_id": 1, "actor_type": "User", "bypass_mode": "always"}]
+        for rule in live["rules"]:
+            if rule["type"] == "pull_request":
+                rule["parameters"]["required_review_thread_resolution"] = False
+        api = self.public(FakeGitHub(), [live, self.tag_ruleset()])
+        review, _, _ = settings.inspect(api, REPO, settings.load_baseline())
+        self.assertEqual([key for key, *_ in review.differences if "ruleset" in key], ["main ruleset"])
+        method, resource, body = next(change for change in review.changes if "rulesets" in change[1])
+        self.assertEqual((method, resource), ("PUT", f"{ROOT}/rulesets/1"))
+        self.assertEqual(body["bypass_actors"], [])
+        rules = {rule["type"]: rule.get("parameters") for rule in body["rules"]}
+        self.assertTrue(rules["pull_request"]["required_review_thread_resolution"])
+        self.assertTrue(rules["pull_request"]["require_extra_approval_for_unattributed_changes"])
+        self.assertEqual(rules["required_status_checks"]["required_status_checks"],
+                         [{"context": "Core checks", "integration_id": 15368}])
+        self.assertIn("code_scanning", rules)
+
+    def test_required_check_override_names_the_ruleset_check(self):
+        api = self.public(FakeGitHub(), [self.live_main_ruleset(), self.tag_ruleset()])
+        review, _, _ = settings.inspect(api, REPO, settings.load_baseline(), required_check="Marketplace validation")
+        _, _, body = next(change for change in review.changes if "rulesets" in change[1])
+        checks = next(rule for rule in body["rules"] if rule["type"] == "required_status_checks")
+        self.assertEqual(checks["parameters"]["required_status_checks"], [{"context": "Marketplace validation"}])
+
+    def test_leftover_classic_protection_is_reported_and_never_written(self):
+        api = self.public(FakeGitHub(), [self.live_main_ruleset(), self.tag_ruleset()])
+        endpoint = f"{ROOT}/branches/main/protection"
+        api.records[endpoint] = (200, {"enforce_admins": {"enabled": True}})
+        review, _, _ = settings.inspect(api, REPO, settings.load_baseline())
+        self.assertTrue(any("Classic branch protection is still set on main" in item for item in review.manual))
+        self.assertFalse([change for change in review.changes if change[1] == endpoint])
 
     def test_contents_drift_does_not_emit_file_contents_or_edit_them(self):
         api = FakeGitHub()
