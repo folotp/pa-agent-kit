@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import tempfile
 from urllib.parse import urlencode
 
 from github_credentials import upstream_token
@@ -229,6 +230,10 @@ def preview(reader, draft, digest):
     return result
 
 
+STATE_UNWRITABLE = ("The local publication state directory is not writable; nothing was sent. "
+                     "In Claude Code, run this one fixed command outside the sandbox (see /dev-file-upstream).")
+
+
 class Receipt:
     """One durable send reservation per digest, shared across worktrees on this account."""
 
@@ -237,12 +242,29 @@ class Receipt:
             raise Refusal("The GitHub publication state directory must be private and regular.")
         self.directory = state / digest
 
+    def require_writable(self):
+        """Refuse, before any credential read or network call, if reservations cannot be written.
+
+        An agent sandbox that keeps the state directory read-only (#208) otherwise fails at the
+        first mkdir with an OSError, which the entry point reports as a possibly sent post.
+        The probe is a throwaway subdirectory: creating and removing it proves both operations
+        that reserve() and the backlink lock need, without touching any digest's reservation.
+        """
+        state = self.directory.parent
+        try:
+            state.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.rmdir(tempfile.mkdtemp(prefix=".probe-", dir=state))
+        except OSError as exc:
+            raise Refusal(STATE_UNWRITABLE) from exc
+
     def reserve(self):
-        self.directory.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.require_writable()
         try:
             self.directory.mkdir(mode=0o700)
         except FileExistsError as exc:
             raise Refusal("This digest already has a send reservation. Reconcile through reads before any further submission.") from exc
+        except OSError as exc:
+            raise Refusal(STATE_UNWRITABLE) from exc
         self.record("attempt", {"sent_after": dt.datetime.now(dt.timezone.utc).isoformat()})
         self.sync_directory(self.directory.parent)
 
@@ -324,6 +346,7 @@ def publish(reader, api, draft, digest, receipt, credential=upstream_token):
         raise Refusal("This digest already has a send reservation. Reconcile it first.")
     if "native_url" in preview(reader, draft, digest):
         raise Refusal("Use the approved native form. Preview shows its link and metadata limitation.")
+    receipt.require_writable()  # Before the Keychain prompt: a doomed reservation must not cost PA one.
     token = authenticated(api, draft["author"], credential)
     receipt.reserve()
     try:
@@ -407,6 +430,8 @@ def backlink(reader, api, draft, receipt, token, local_repo):
         lock.mkdir()
     except FileExistsError as exc:
         raise Refusal("Another backlink operation has the lock. Check the tracking issue before recovering it.") from exc
+    except OSError as exc:
+        raise Refusal(STATE_UNWRITABLE) from exc
     try:
         exact_url = re.compile(re.escape(link) + r"(?=$|[\s>)\]\x22',.;])")
         comments = pages(reader, "issue-comments", local_repo, number=track["number"])
