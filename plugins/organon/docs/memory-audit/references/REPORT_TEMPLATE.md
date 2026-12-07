@@ -18,6 +18,7 @@ Render inline in conversation. Write to file only if PA explicitly asks — conv
 - Mode: <interactive | report-only>
 - Plugin source: <readable at <path> | inferred from harness skill list>
 - Canonical vault note: <read at <vault path> | not reachable (no MCP) | paste-driven>
+- Indexed sources: <memory-audit:<topic>, … | none (no context-mode tools)>
 - Checks: <drift | quality | all>
 - Integrity gate: <kepano-check-upstream exit 0 | DRIFT — see Bucket 0 | skipped (--checks=quality)>
 - Quality targets: <resolved orientation files, skills, rule files; or "not run">

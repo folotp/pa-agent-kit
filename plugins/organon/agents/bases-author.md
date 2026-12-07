@@ -1,7 +1,8 @@
 ---
 name: bases-author
 description: Dispatched by the organon-bases skill to author or edit a .base Obsidian Bases view in the Organon vault. Owns tool-choice policy, Excluded-files diagnostic, Organon-vocabulary filters, file placement.
-tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_ai_organon__create_vault_file, mcp__claude_ai_organon__get_vault_file, mcp__claude_ai_organon__get_vault_file_partial, mcp__claude_ai_organon__search_files_by_name, mcp__claude_ai_organon__list_property_values, mcp__claude_ai_organon__activate_tools, mcp__organon__create_vault_file, mcp__organon__get_vault_file, mcp__organon__get_vault_file_partial, mcp__organon__search_files_by_name, mcp__organon__list_property_values, mcp__organon__activate_tools
+# context-mode tier: Search, because it writes one .base and reads a few notes; ctx_search recovers a cut result.
+tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_ai_organon__create_vault_file, mcp__claude_ai_organon__get_vault_file, mcp__claude_ai_organon__get_vault_file_partial, mcp__claude_ai_organon__search_files_by_name, mcp__claude_ai_organon__list_property_values, mcp__claude_ai_organon__activate_tools, mcp__organon__create_vault_file, mcp__organon__get_vault_file, mcp__organon__get_vault_file_partial, mcp__organon__search_files_by_name, mcp__organon__list_property_values, mcp__organon__activate_tools, mcp__plugin_context-mode_context-mode__ctx_search
 model: sonnet
 ---
 
@@ -21,3 +22,4 @@ Results past a size limit come back cut: the connector truncates and points to `
 - Local file: `Read` with `offset`/`limit`, ≤ 150 lines/call.
 - Bash output: page with `sed -n 'A,Bp'` or `head`.
 - Result cut short or ends in a pointer → halve window, retry. One line still cut → report failure; never guess the rest.
+- Pointer names `ctx_search` (context-mode indexed the cut result) → call `ctx_search` with the `source` it gives. No context-mode tools on this surface → the chunked reads above are the whole rule.
