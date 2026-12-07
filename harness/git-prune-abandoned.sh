@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Inspect one branch by default. Deletion requires PA's approval for the full tip shown
-# in that preview, and PA runs the --delete mode in a terminal: the guard refuses it to agents
-# (review C3), because it removes commits that may exist nowhere else. The listing modes supply
+# in that preview, because the --delete mode removes commits that may exist nowhere else (review
+# C3). In an attended Claude Code session the guard turns the agent's run of it into PA's permission
+# prompt; elsewhere the guard refuses it to agents and PA runs it in a terminal. With a worktree it
+# runs only outside the agent sandbox (issue #203). The listing modes supply
 # input to commands next and preserve local branches and worktrees.
 set -euo pipefail
 
@@ -162,11 +164,17 @@ if [ "$mode" = preview ]; then
   esac
   core=${here_dir##*/}
   delete_step=$(terminal_step "$top" "$core/gh-token.sh $bot --read-only -- $core/git-prune-abandoned.sh --delete $tip $(printf '%q' "$branch")")
-  ending "previewed $branch" "decide whether to keep $branch or delete it at the displayed tip; agents never run the deletion" \
-    "to delete, PA runs in a terminal: $delete_step"
+  # In an attended Claude Code session the guard turns the agent's run of this command into PA's
+  # permission prompt; everywhere else it denies the agent, and PA runs the command in a terminal.
+  ending "previewed $branch" "decide whether to keep $branch or delete it at the displayed tip; the deletion runs only on PA's approval of the exact command (Claude Code's permission prompt, or PA's own terminal)" \
+    "to delete: $delete_step"
   exit 0
 fi
 if [ -n "$wt" ]; then
+  # Issue #203: in the agent sandbox `git worktree remove` deletes tracked files before it stops at a
+  # protected agent path. Refuse before anything changes; the same command runs with the sandbox off.
+  sandbox=$(agent_sandbox)
+  [ -z "$sandbox" ] || keep "removing worktree $wt must run outside $sandbox: run the same command with the sandbox off for that one call"
   [ "$(registered_worktree)" = "$wt." ] || keep "worktree registration changed"
   [ "$(git -C "$wt" symbolic-ref -q HEAD)" = "$ref" ] || keep "worktree branch changed"
   # Narrow the window between the check above and the removal: a file created since then stays.

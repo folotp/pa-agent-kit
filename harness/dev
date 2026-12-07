@@ -126,13 +126,13 @@ if [ "${1:-}" = "setup" ]; then
     echo "setup: every locked tool is installed"
   else
     "$mise_bin" install --locked || {
-      ending "locked tool installation failed" "run setup in your own terminal (the agent sandbox cannot write mise's install and shim directories); hook setup and offline check pending" "$setup_step" >&2
+      ending "locked tool installation failed" "$(handoff_note setup "the agent sandbox cannot write mise's install and shim directories"); hook setup and offline check pending" "$setup_step" >&2
       exit 1
     }
   fi
   if [ "$(git config --get core.hooksPath || true)" != "$hooks_path" ]; then
     git config core.hooksPath "$hooks_path" ||
-      die "cannot set core.hooksPath to $hooks_path (the agent sandbox cannot write .git/config)" "$setup_step" "run setup in your own terminal"
+      die "cannot set core.hooksPath to $hooks_path (the agent sandbox cannot write .git/config)" "$setup_step" "$(handoff_note setup "the agent sandbox cannot write .git/config")"
   fi
   exec "$self" check
 fi
@@ -194,7 +194,7 @@ update_local_repo() {
   probe_directory "the main checkout" "$main_wt" 2>/dev/null ||
     die "this process cannot write the main checkout $main_wt (an agent session that has entered a linked worktree can write only there)" \
       "$(update_verb_step "$main_wt" "$(basename "$(dirname "$self")")")" \
-      "run the update in your own terminal, or from an agent session in the main checkout (in Claude Code, leave the worktree with ExitWorktree and keep)"
+      "$(handoff_note "the update" "a session inside a linked worktree can write only there"), or run it from an agent session in the main checkout (in Claude Code, leave the worktree with ExitWorktree and keep)"
   preflight_setup "$hooks_path" || die "setup configuration blocked before fetch" "$setup_step"
   git ls-remote --exit-code origin refs/heads/main >/dev/null || die "cannot reach origin/main; fetch pending" "/dev-update-local-repo"
   git fetch --quiet --prune --no-prune-tags origin || die "git fetch --prune origin failed (line above)" "check the network and the remote, then /dev-update-local-repo"
@@ -222,7 +222,7 @@ update_local_repo() {
     restore_after_refused_fast_forward "$before"
     local leftover note="main is back at ${before:0:7}" left_for_pa
     leftover="$(git status --porcelain || true)"
-    left_for_pa="run the update in your own terminal (the agent sandbox keeps some agent paths read-only and the incoming commits change one; setup and cleanup are pending)"
+    left_for_pa="$(handoff_note "the update" "the agent sandbox keeps some agent paths read-only and the incoming commits change one; setup and cleanup are pending")"
     if [ -n "$leftover" ]; then
       note="main stays at ${before:0:7} with changes the restore could not undo"
       left_for_pa="$left_for_pa; first check git -C $main_wt status, since the update refuses a dirty checkout"
@@ -250,7 +250,7 @@ update_local_repo() {
     verb_step=$(update_verb_step "$main_wt" "$incoming_core")
     if [ "$left" = nothing ]; then left=""; else left="$left; "; fi
     ending "$changed; setup failed${setup_done:+: $setup_done}; cleanup pending" \
-      "${left}run the update in your own terminal (the agent sandbox cannot write mise's directories or .git/config; any other error is in the output above)" \
+      "${left}$(handoff_note "the update" "the agent sandbox cannot write mise's directories or .git/config; any other error is in the output above")" \
       "$verb_step" >&2
     exit 1
   }

@@ -52,6 +52,9 @@ source "$here_dir/lib/ending.sh"
 # shellcheck disable=SC1091
 source "$here_dir/lib/branch-cleanup.sh"
 
+# Empty outside an agent sandbox; otherwise its name, and worktree removal is refused (issue #203).
+sandbox=$(agent_sandbox)
+
 # A usage error or an unreadable repository: nothing was looked at, nothing changed. Exit 2.
 stop() {
   say "$1"
@@ -220,9 +223,9 @@ here=$(pwd -P)
 status=0
 pruned=()
 kept=()
-# Verified branches whose removal itself failed: `git worktree remove` or the ref delete. In the
-# agent sandbox that is the sandbox refusing writes to .git/worktrees or the worktree directory;
-# the ending then gives the exact command for PA's own terminal, where those writes are allowed.
+# Verified branches whose removal was refused up front in the agent sandbox (issue #203) or failed
+# (`git worktree remove`, a stale record or the ref delete). The ending gives the exact command to
+# run outside the sandbox: the agent runs it with the sandbox off for one call, or PA in a terminal.
 blocked=()
 open=0
 
@@ -299,7 +302,7 @@ for b in ${branches[@]+"${branches[@]}"}; do
     refuse "$b" "tip changed during verification"; status=1; kept+=("$b"); continue
   fi
   if [ "$dry_run" = 1 ]; then
-    say "would prune $b ($match)${wt:+, removing worktree $wt}${artifacts:+ with $artifacts}"
+    say "would prune $b ($match)${wt:+, removing worktree $wt}${artifacts:+ with $artifacts}${wt:+${sandbox:+ (outside $sandbox only)}}"
     pruned+=("$b")
     continue
   fi
@@ -317,7 +320,19 @@ for b in ${branches[@]+"${branches[@]}"}; do
       refuse "$b" "worktree artifacts are no longer verified"
       status=1; kept+=("$b"); continue
     fi
+    # Issue #203: in the agent sandbox `git worktree remove` deletes tracked files as it walks the
+    # tree, then stops at the first protected agent path (.claude/settings.json, .git/worktrees/…)
+    # and leaves the worktree half-deleted. Refuse there before anything is deleted; the ending
+    # hands the agent the same command to run outside the sandbox.
+    if [ -n "$sandbox" ]; then
+      refuse "$b" "removing worktree $wt must run outside $sandbox, which keeps its agent paths and git metadata read-only"
+      status=1; kept+=("$b"); blocked+=("$b"); continue
+    fi
     git worktree remove "$wt" || {
+      # A removal that failed part-way outside the sandbox can still have deleted tracked files.
+      # Every local change was verified as a disposable artifact above, so restoring the tracked
+      # files undoes only what the failed removal did.
+      if [ -d "$wt" ]; then git -C "$wt" checkout -q -- . 2>/dev/null || true; fi
       refuse "$b" "git worktree remove failed for $wt"; status=1; kept+=("$b"); blocked+=("$b"); continue
     }
   elif [ -n "$wt" ]; then
@@ -350,10 +365,11 @@ if [ "${#pruned[@]}" -gt 0 ]; then done_line="$verb ${#pruned[@]}: $(join "${pru
 [ "${#kept[@]}" -eq 0 ] || done_line="$done_line; kept ${#kept[@]}: $(join "${kept[@]}")"
 [ "$open" -eq 0 ] || done_line="$done_line; $open without a merged pull request, left alone"
 if [ "${#blocked[@]}" -gt 0 ]; then
-  # The exact command for PA's terminal, from the main checkout, as the agent's bot when known.
+  # The exact command to run outside the agent sandbox (the agent runs it with the sandbox off, or
+  # PA in a terminal), from the main checkout, as the agent's bot when known.
   bot="<bot>"
   case "${HARNESS_BOT:-}" in claude | codex | antigravity) bot=$HARNESS_BOT ;; esac
-  left="run the cleanup in your own terminal (the removal failed; in the agent sandbox, .git/worktrees is read-only)"
+  left=$(handoff_note "the cleanup" "the agent sandbox keeps worktree agent paths and .git/worktrees read-only; any other failure is in the KEEP lines above")
   [ "${#kept[@]}" -eq "${#blocked[@]}" ] || left="$left; decide each other KEEP line above"
   next=$(terminal_step "$top" "$(dirname "$self_name")/gh-token.sh $bot -- $self_name ${blocked[*]}")
 elif [ "${#kept[@]}" -gt 0 ]; then

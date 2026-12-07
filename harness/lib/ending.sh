@@ -4,6 +4,33 @@ ending() {
   printf 'done: %s\nleft for PA: %s\nnext: %s\n' "$1" "$2" "$3"
 }
 
+# Name the agent sandbox this process runs in, for a message; print nothing outside one. Claude
+# Code sets SANDBOX_RUNTIME=1 inside its Bash sandbox and Codex sets CODEX_SANDBOX inside its own;
+# neither is set in a call that runs with the sandbox off (probed 2026-12-07 in Claude Code on
+# macOS, issue #203). Scripts use it to refuse, before changing anything, a write the sandbox
+# would refuse part-way through.
+agent_sandbox() {
+  if [ "${SANDBOX_RUNTIME:-}" = 1 ]; then
+    printf "Claude Code's sandbox"
+  elif [ -n "${CODEX_SANDBOX:-}" ]; then
+    printf "Codex's sandbox"
+  fi
+}
+
+# The `left for PA:` text for a step whose `next:` command is complete but needs writes the agent
+# sandbox refuses. WHAT names the step ("the cleanup"), WHY the refused write. In an agent sandbox,
+# the agent runs the command itself, unchanged, as one call with the sandbox off (Claude Code:
+# dangerouslyDisableSandbox; Codex: sandbox_permissions require_escalated), and PA only answers
+# that call's permission prompt; PA's terminal stays the fallback. Outside a sandbox the step is
+# for PA's terminal. See 'Worktrees in the agent sandbox' in the core README.
+handoff_note() {
+  if [ -n "$(agent_sandbox)" ]; then
+    printf 'approve the agent running %s outside its sandbox (%s): the agent runs the next: command itself, unchanged, with the sandbox off for that one call; or run it in your own terminal' "$1" "$2"
+  else
+    printf 'run %s in your own terminal (%s)' "$1" "$2"
+  fi
+}
+
 # Print a command for the main checkout, including when the caller is in a named worktree.
 # REPO_ROOT is the checkout containing the core. COMMAND is operator-facing text.
 terminal_step() {

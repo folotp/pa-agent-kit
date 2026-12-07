@@ -27,12 +27,16 @@
   },
   "permissions": {
     "allow": [
-      "Bash(./harness/github-read claude *)"
+      "Bash(./harness/github-read claude *)",
+      "Bash(./dev preflight worktree *)",
+      "Bash(git worktree add *)"
     ]
   },
   "sandbox": {
     "excludedCommands": [
-      "./harness/github-read"
+      "./harness/github-read",
+      "./dev preflight worktree",
+      "git worktree add"
     ]
   }
 }

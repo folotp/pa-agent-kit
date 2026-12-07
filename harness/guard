@@ -14,7 +14,8 @@
 #     branch deleted by force (`git branch -D`, `-d -f`, `--delete --force`: nothing checked that
 #     it was merged; the core's prune script deletes only what GitHub shows merged), and the
 #     deletion mode of git-prune-abandoned.sh (it removes commits that exist nowhere else, so PA
-#     runs it in a terminal after the preview; review C3);
+#     runs it in a terminal after the preview; review C3), except that an attended Claude Code Bash
+#     call asks PA in a permission prompt instead;
 #   - where nobody answers a prompt (a Claude Code cloud session, a permission mode that does not
 #     ask, or a mode the hook cannot see): the release verbs and baseline recovery.
 # The agent-guard helper checks protected paths and forwards repository hooks after these rules.
@@ -72,9 +73,23 @@ judge_agent_call() {
     local status=0
     printf '%s' "$payload" | "$guard_dir/agent-guard" "$agent" "$paths" || status=$?
     case "$status" in
-      0 | 2) exit "$status" ;;
+      0) allow_or_ask ;;
+      2) exit 2 ;;
       *) deny "agent-guard did not run ($status): tell PA, who runs \`./dev check\`" ;;
     esac
+  fi
+  allow_or_ask
+}
+
+# A rule that needs PA's answer rather than a denial (only the abandoned-branch deletion, in an
+# attended Claude Code session) sets ask_reason. Every other rule and the agent-guard helper still
+# run first: a denial wins. Claude Code then shows PA a permission prompt for this one call and
+# runs the command only on PA's approval.
+ask_reason=""
+allow_or_ask() {
+  if [ -n "$ask_reason" ]; then
+    jq -cn --arg reason "harness guard: $ask_reason" \
+      '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$reason}}'
   fi
   exit 0
 }
@@ -381,7 +396,16 @@ while IFS= read -r part; do
   if [[ "$part" =~ $branch_re ]] && { [[ "$part" =~ $branch_D_re ]] || { [[ "$part" =~ $branch_delete_re ]] && [[ "$part" =~ $branch_force_re ]]; }; }; then
     deny "git branch -D can discard local work: use /dev-delete-merged-branches for merged PRs or ask PA to review /dev-delete-abandoned-branches; git branch -d stays allowed"
   fi
-  [[ ! "$part" =~ $abandoned_re ]] || deny "deleting an abandoned branch is PA's: show PA the preview of /dev-delete-abandoned-branches <branch>; PA runs the deletion command it prints in a terminal"
+  if [[ "$part" =~ $abandoned_re ]]; then
+    # The deletion stays PA's decision, but an attended Claude Code session asks PA in a permission
+    # prompt instead of sending PA to a terminal. Codex, Antigravity, the context-mode tools, cloud
+    # sessions and modes that do not prompt keep the denial.
+    if [ "$agent" = claude ] && [ "$tool" = Bash ] && [ -z "$unattended" ]; then
+      ask_reason="deleting an abandoned branch is PA's decision: approve only the exact command from the /dev-delete-abandoned-branches preview, at the tip PA chose"
+    else
+      deny "deleting an abandoned branch is PA's: show PA the preview of /dev-delete-abandoned-branches <branch>; PA runs the deletion command it prints in a terminal"
+    fi
+  fi
   if [[ "$part" =~ $merge_re ]] && { [ -z "$owner_recipe_write" ] || [[ ! "$part" =~ $owner_merge_re ]]; }; then
     deny "PA merges PRs and marks them ready: tell PA the PR number; /dev-status lists it"
   fi
