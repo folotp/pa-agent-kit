@@ -2,7 +2,7 @@
 
 ## 0.3.3
 
-- `decision-gatekeeper` keeps its inherited tools but no longer gets context-mode's `ctx_purge`, `ctx_upgrade`, `ctx_stats`, `ctx_doctor` or `ctx_resume` (`disallowedTools`, pa-agent-kit#132).
+- `decision-gatekeeper` gets context-mode's Search tier: it keeps its inherited tools and `ctx_search`, and `disallowedTools` removes `ctx_index`, `ctx_execute` and `ctx_batch` (a consuming project may have no guard for them) and `ctx_purge`, `ctx_upgrade`, `ctx_stats`, `ctx_doctor` and `ctx_resume` (pa-agent-kit#132).
 
 ## 0.3.1
 

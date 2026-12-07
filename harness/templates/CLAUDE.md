@@ -28,7 +28,8 @@ tool name in agent frontmatter.
 | Process | `ctx_execute`, `ctx_batch` | The job distills large logs, traces, command output or structured data. Grant it to agents that already have `Bash` when the job needs it. For an agent without `Bash`, explicitly record the decision to grant shell capability. |
 
 Retrieve with `path` and Process require the Claude Code guard binding that
-covers these tools.
+covers these tools. A plugin subagent runs in every project that installs the
+plugin, which may lack that binding: give it at most Retrieve with `content`.
 
 Exclude `ctx_purge`, `ctx_upgrade`, `ctx_stats`, `ctx_doctor` and `ctx_resume`
 from every project and plugin subagent. Purging clears the shared index and

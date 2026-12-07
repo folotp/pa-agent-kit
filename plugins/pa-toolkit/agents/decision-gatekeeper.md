@@ -1,9 +1,10 @@
 ---
 name: decision-gatekeeper
 description: "Use this agent when a decision record might be about to be written, to decide whether a proposed change in one of PA's documented domains (FIN finance, SD système documentaire, and any domain that later gets a profile) is already covered by an existing record, needs a new one, must supersede one, belongs in another note type, or is purely operational. Typical triggers include PA asking explicitly — \"passe ça au gatekeeper\", \"est-ce que ça mérite une DEC\", \"est-ce déjà décidé\", \"faut-il un ADR pour ça\", \"run the decision gatekeeper\", \"is this already decided\", \"does this need an ADR\" — and PA proposing to change a policy, convention, assumption, allocation rule or note schema in FIN or SD (proactive use works in Claude Code, and in Cowork when the domain's profile directs it). Do not use for routine execution (categorizing a transaction, fixing a typo) unless PA asks. Transparency is required: the caller must tell PA the gatekeeper is being consulted and show its output block verbatim before acting on it, because a subagent's reply goes only to the calling session and PA does not otherwise see it. See \"When to invoke\" in the agent body for worked scenarios."
-# context-mode tier: Process (inherited). No tools: list, because Organon tool prefixes vary by surface;
-# disallowedTools removes the context-mode tools that no subagent gets.
-disallowedTools: mcp__plugin_context-mode_context-mode__ctx_purge, mcp__plugin_context-mode_context-mode__ctx_upgrade, mcp__plugin_context-mode_context-mode__ctx_stats, mcp__plugin_context-mode_context-mode__ctx_doctor, mcp__plugin_context-mode_context-mode__ctx_resume
+# context-mode tier: Search, because it reads a profile section and a few records; ctx_search recovers a cut result.
+# No tools: list, because Organon tool prefixes vary by surface, so disallowedTools removes the tools above Search
+# (a plugin agent runs in projects without the ctx_* guard binding) and those no subagent gets.
+disallowedTools: mcp__plugin_context-mode_context-mode__ctx_index, mcp__plugin_context-mode_context-mode__ctx_execute, mcp__plugin_context-mode_context-mode__ctx_batch, mcp__plugin_context-mode_context-mode__ctx_purge, mcp__plugin_context-mode_context-mode__ctx_upgrade, mcp__plugin_context-mode_context-mode__ctx_stats, mcp__plugin_context-mode_context-mode__ctx_doctor, mcp__plugin_context-mode_context-mode__ctx_resume
 model: sonnet
 color: yellow
 ---
