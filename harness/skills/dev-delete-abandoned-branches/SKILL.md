@@ -1,6 +1,6 @@
 ---
 name: dev-delete-abandoned-branches
-description: Previews a local branch with a missing upstream and no open PR, showing its worktree and commits absent from remote-tracking refs. Run when PA types /dev-delete-abandoned-branches. Agents only preview; PA deletes each approved branch at its displayed tip from a terminal.
+description: Previews a local branch with a missing upstream and no open PR, showing its worktree and commits absent from remote-tracking refs, then deletes it at the displayed tip only on PA's approval. Run when PA types /dev-delete-abandoned-branches. In Claude Code the deletion runs after PA approves the exact command in the permission prompt; elsewhere PA runs it from a terminal.
 disable-model-invocation: true
 ---
 
@@ -11,7 +11,11 @@ Use `/dev-status` to find candidates when PA has given no branch name. An out-of
 `<core>` is `harness` in the workshop and `.harness` in a consumer. Use your own bot in the tracked token wrapper and run from the primary checkout.
 
 1. Preview one branch with `<core>/gh-token.sh <bot> --read-only -- <core>/git-prune-abandoned.sh <branch>`. Show PA the branch, full tip, worktree, commits and any KEEP reason. The script refreshes and prunes origin's branch-tracking refs before checking the upstream and comparing commits.
-2. Ask PA separately for each branch whether to keep it or delete the displayed tip and its worktree. The deletion removes commits that may exist nowhere else, so it is PA's own action: the guard refuses `--delete` to agents, and you never run it or work around the refusal (for example with `git update-ref -d` or `git branch -D`).
-3. If PA chooses deletion, give PA the preview's `next:` line verbatim: it is the exact terminal command, with the main checkout, your bot and the full tip. PA runs it. The script rechecks the upstream, open PRs, worktree contents and tip, so a KEEP result from PA's run is final for that run. If PA reports a changed tip, run a fresh preview and get a new decision.
+2. Ask PA separately for each branch whether to keep it or delete the displayed tip and its worktree (in Claude Code, with `AskUserQuestion`). The deletion removes commits that may exist nowhere else, so it is PA's decision. Never delete such a branch another way (for example with `git update-ref -d` or `git branch -D`).
+3. If PA chooses deletion:
+   - **Claude Code, attended session.** Run the preview's `next:` command yourself, unchanged, as one call with the sandbox off (`dangerouslyDisableSandbox: true`): removing a worktree needs writes the sandbox refuses, and the script refuses it in the sandbox before changing anything. The guard answers `ask`, so Claude Code shows PA the exact command with the tip, and it runs only if PA approves it there. If PA declines, the branch stays: do not retry.
+   - **Elsewhere** (Codex, Antigravity, a cloud session or a mode that does not prompt), the guard denies the deletion to agents. Give PA the `next:` command verbatim; PA runs it in a terminal.
+
+   The script rechecks the upstream, open PRs, worktree contents and tip, so a KEEP result from that run is final for it. If the tip changed, run a fresh preview and get a new decision.
 
 When GitHub verifies that a merged PR contains the local branch's commits, use `/dev-delete-merged-branches`.

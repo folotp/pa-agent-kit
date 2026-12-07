@@ -588,8 +588,8 @@ exec "$REAL_GIT" "$@"
         self.assertTrue(self.has_branch("feature"))
 
     def test_failed_removal_ends_with_the_exact_terminal_command(self):
-        """In the agent sandbox `git worktree remove` fails on .git/worktrees: the ending gives the
-        command for PA's terminal, naming only the blocked branches, as the agent's bot."""
+        """Outside the agent sandbox a failed `git worktree remove` keeps the branch: the ending gives
+        the command to run again, naming only the blocked branches, as the agent's bot."""
         self.merged("fix/l", 112, self.new_branch("fix/l", worktree=True))
         self.new_branch("fix/open")  # no merged PR: an ordinary KEEP, left to PA's decision
         stub = self.work / "bin/git"
@@ -607,6 +607,59 @@ exec "$REAL_GIT" "$@"
         # Without a known bot, the placeholder stays for PA to fill.
         self.prune("fix/l")
         self.assertIn("harness/gh-token.sh <bot> -- harness/git-prune-merged.sh fix/l", self.stdout_lines[-1])
+
+    def test_sandbox_refuses_removal_before_deleting_anything(self):
+        """Issue #203: in the agent sandbox `git worktree remove` deleted tracked files, then stopped
+        at a protected agent path. The prune refuses there before removing anything and hands the
+        agent the same command to run with the sandbox off."""
+        tip = self.new_branch("fix/n", worktree=True)
+        (self.wt("fix/n") / "tracked.txt").write_text("tracked\n")
+        self.git(self.wt("fix/n"), "add", "tracked.txt")
+        self.git(self.wt("fix/n"), "commit", "-qm", "add a tracked file")
+        self.merged("fix/n", 114, self.git(self.repo, "rev-parse", "refs/heads/fix/n"))
+        self.assertNotEqual(tip, self.git(self.repo, "rev-parse", "refs/heads/fix/n"))
+        calls = self.work / "remove-calls"
+        stub = self.work / "bin/git"
+        stub.write_text(f'#!/bin/sh\ncase " $* " in *" worktree remove "*) echo called >> "{calls}" ;; esac\n'
+                        'exec /usr/bin/git "$@"\n')
+        stub.chmod(0o755)
+        for marker in ({"SANDBOX_RUNTIME": "1"}, {"CODEX_SANDBOX": "seatbelt"}):
+            with self.subTest(marker=marker):
+                self.assertEqual(self.prune("--dry-run", "fix/n", **marker), 0, self.out)
+                self.assertIn("removing worktree", self.out)
+                self.assertIn("(outside ", self.out)
+                self.assertEqual(self.prune("fix/n", HARNESS_BOT="claude", **marker), 1, self.out)
+                self.assertFalse(calls.exists(), "git worktree remove ran in the sandbox")
+                self.assertIn("KEEP fix/n: removing worktree", self.out)
+                self.assertTrue(self.has_branch("fix/n"))
+                self.assertEqual(self.git(self.wt("fix/n"), "status", "--porcelain"), "")
+                left, next_line = self.stdout_lines[-2:]
+                self.assertTrue(left.startswith(
+                    "left for PA: approve the agent running the cleanup outside its sandbox"), left)
+                self.assertTrue(next_line.endswith(
+                    " && harness/gh-token.sh claude -- harness/git-prune-merged.sh fix/n"), next_line)
+        # With the sandbox off, the same command removes the worktree and the branch.
+        self.assertEqual(self.prune("fix/n"), 0, self.out)
+        self.assertFalse(self.has_branch("fix/n"))
+        self.assertFalse(self.wt("fix/n").exists())
+
+    def test_removal_that_fails_part_way_restores_the_tracked_files(self):
+        """A removal that deletes tracked files and then fails leaves the worktree as it was."""
+        self.new_branch("fix/o", worktree=True)
+        (self.wt("fix/o") / "tracked.txt").write_text("tracked\n")
+        self.git(self.wt("fix/o"), "add", "tracked.txt")
+        self.git(self.wt("fix/o"), "commit", "-qm", "add a tracked file")
+        self.merged("fix/o", 115, self.git(self.repo, "rev-parse", "refs/heads/fix/o"))
+        stub = self.work / "bin/git"
+        stub.write_text('#!/bin/sh\ncase " $* " in *" worktree remove "*) rm -f "$3/tracked.txt"\n'
+                        '  echo "error: failed to delete: Operation not permitted" >&2; exit 1 ;; esac\n'
+                        'exec /usr/bin/git "$@"\n')
+        stub.chmod(0o755)
+        self.assertEqual(self.prune("fix/o"), 1, self.out)
+        self.assertIn("KEEP fix/o: git worktree remove failed", self.out)
+        self.assertTrue((self.wt("fix/o") / "tracked.txt").is_file())
+        self.assertEqual(self.git(self.wt("fix/o"), "status", "--porcelain"), "")
+        self.assertTrue(self.has_branch("fix/o"))
 
     def test_tip_change_during_pr_lookup_preserves_worktree(self):
         self.merged("feature", 5, self.new_branch("feature", worktree=True))
@@ -633,10 +686,11 @@ exec "$REAL_GIT" "$@"
         stub = self.work / "bin/git"
         stub.write_text('#!/bin/sh\ncase " $* " in *" worktree prune"*) exit 0 ;; esac\nexec /usr/bin/git "$@"\n')
         stub.chmod(0o755)
-        self.assertEqual(self.prune("fix/m", HARNESS_BOT="claude"), 1)
+        self.assertEqual(self.prune("fix/m", HARNESS_BOT="claude", SANDBOX_RUNTIME="1"), 1)
         self.assertTrue(self.has_branch("fix/m"))
         self.assertIn("KEEP fix/m: the record of removed worktree", self.out)
-        self.assertTrue(self.stdout_lines[-2].startswith("left for PA: run the cleanup in your own terminal"))
+        self.assertTrue(self.stdout_lines[-2].startswith(
+            "left for PA: approve the agent running the cleanup outside its sandbox"), self.stdout_lines[-2])
         self.assertTrue(self.stdout_lines[-1].endswith(" && harness/gh-token.sh claude -- harness/git-prune-merged.sh fix/m"),
                         self.stdout_lines[-1])
         stub.unlink()  # In PA's terminal the record can be dropped, and the same command prunes.

@@ -370,9 +370,10 @@ exec /usr/bin/git "$@"
         self.assertIn("Local rehearsal change", self.out)
         self.assertNotIn(" init\n", self.out)
         self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
-        # Review C3: the preview hands the deletion to PA's terminal; agents never run it.
-        self.assertIn("agents never run the deletion", self.out)
-        self.assertIn(f'next: to delete, PA runs in a terminal: cd "{self.repo.resolve()}" && '
+        # Review C3: the deletion runs only on PA's approval of the exact command (Claude Code's
+        # permission prompt, which the guard asks for, or PA's own terminal).
+        self.assertIn("runs only on PA's approval of the exact command", self.out)
+        self.assertIn(f'next: to delete: cd "{self.repo.resolve()}" && '
                       f".harness/gh-token.sh <bot> --read-only -- .harness/git-prune-abandoned.sh "
                       f"--delete {tip} rehearsal", self.out)
         self.assertEqual(self.run_abandoned("rehearsal", HARNESS_BOT="codex"), 0, self.out)
@@ -415,6 +416,24 @@ exec /usr/bin/git "$@"
                 self.assertNotEqual(self.run_abandoned(*args), 0)
                 self.assertIn("could not refresh origin", self.out)
         self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
+    def test_abandoned_delete_refuses_worktree_removal_in_the_agent_sandbox(self):
+        """Issue #203: in the agent sandbox `git worktree remove` would delete tracked files and then
+        stop at a protected path. The deletion is refused before anything changes."""
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        wt = self.work / "rehearsal"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        tracked = self.git("ls-files", cwd=wt)
+        for marker in ({"SANDBOX_RUNTIME": "1"}, {"CODEX_SANDBOX": "seatbelt"}):
+            with self.subTest(marker=marker):
+                self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal", **marker), 1, self.out)
+                self.assertIn("must run outside", self.out)
+                self.assertEqual(self.git("ls-files", cwd=wt), tracked)
+                self.assertEqual(self.git("status", "--porcelain", cwd=wt), "")
+                self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 0, self.out)
+        self.assertFalse(wt.exists())
 
     def test_abandoned_delete_removes_only_the_approved_branch_and_worktree(self):
         self.git("update-ref", "refs/remotes/origin/main", "main")

@@ -18,3 +18,4 @@ records by path (`harness/docs/adr/0002-…`), never as a bare "ADR-0002".
 | [0001](0001-issue-triage-on-native-github.md) | Issue triage as a harness core policy built on native GitHub issue features | Accepted; amended by 0002 and 0003 |
 | [0002](0002-triage-proposals-as-native-issue-approvals.md) | Triage proposals as native issue approvals, and no gh-aw planner | Accepted |
 | [0003](0003-triage-issue-forms-linked-prs-and-event-triggers.md) | Triage inputs from issue forms, linked pull requests and issue events | Accepted |
+| [0004](0004-branch-and-worktree-cleanup-without-pas-terminal.md) | Branch and worktree cleanup without PA's terminal | Accepted |

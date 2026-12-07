@@ -107,6 +107,7 @@ Execution work for a decision already recorded goes in an issue, not a new ADR.
 | [0001](../../harness/docs/adr/0001-issue-triage-on-native-github.md) | Issue triage as a harness core policy built on native GitHub issue features | Accepted; amended by 0002 and 0003 |
 | [0002](../../harness/docs/adr/0002-triage-proposals-as-native-issue-approvals.md) | Triage proposals as native issue approvals, and no gh-aw planner | Accepted |
 | [0003](../../harness/docs/adr/0003-triage-issue-forms-linked-prs-and-event-triggers.md) | Triage inputs from issue forms, linked pull requests and issue events | Accepted |
+| [0004](../../harness/docs/adr/0004-branch-and-worktree-cleanup-without-pas-terminal.md) | Branch and worktree cleanup without PA's terminal | Accepted |
 
 ### Plugin logs (`plugins/<name>/docs/adr/`)
 

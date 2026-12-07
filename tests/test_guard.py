@@ -482,14 +482,36 @@ class GuardTest(unittest.TestCase):
     ]
 
     def test_the_abandoned_branch_deletion_mode_is_pas_in_every_mode(self):
-        # Review C3: the helper deletes commits that exist nowhere else; agents only preview.
+        # Review C3: the helper deletes commits that exist nowhere else; agents only preview. Where
+        # no prompt can carry PA's decision, the guard denies: Codex, Antigravity, the context-mode
+        # tools, cloud sessions and the Claude Code modes that do not prompt.
+        message = "deleting an abandoned branch is PA's: show PA the preview of /dev-delete-abandoned-branches <branch>"
         for command in self.ABANDONED_DELETES:
             with self.subTest(command):
-                for agent, payload in (("claude", claude(command)), ("codex", claude(command, "bypassPermissions")),
-                                       ("antigravity", antigravity(command))):
-                    self.assertDenied(run_guard(agent, payload),
-                                      "deleting an abandoned branch is PA's: show PA the preview of "
-                                      "/dev-delete-abandoned-branches <branch>", agent)
+                for agent, payload in (("codex", claude(command)), ("codex", claude(command, "bypassPermissions")),
+                                       ("antigravity", antigravity(command)),
+                                       ("claude", claude(command, "bypassPermissions")),
+                                       ("claude", claude(command, "dontAsk")),
+                                       ("claude", context_mode("claude", "ctx_execute",
+                                                               {"language": "shell", "code": command}))):
+                    self.assertDenied(run_guard(agent, payload), message, agent)
+                self.assertDenied(run_guard("claude", claude(command), env={"CLAUDE_CODE_REMOTE": "true"}), message)
+
+    def test_the_abandoned_branch_deletion_asks_pa_in_an_attended_claude_session(self):
+        # PA decides in Claude Code's permission prompt instead of a terminal; the guard never allows it.
+        for command in self.ABANDONED_DELETES:
+            for mode in ("default", "acceptEdits", "auto"):
+                with self.subTest(command, mode=mode):
+                    result = run_guard("claude", claude(command, mode))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    decision = json.loads(result.stdout)["hookSpecificOutput"]
+                    self.assertEqual(decision["hookEventName"], "PreToolUse")
+                    self.assertEqual(decision["permissionDecision"], "ask")
+                    self.assertIn("deleting an abandoned branch is PA's decision", decision["permissionDecisionReason"])
+
+    def test_a_denial_in_the_same_command_wins_over_the_abandoned_branch_ask(self):
+        command = "harness/git-prune-abandoned.sh --delete 0123abc feat/x && git push origin HEAD:main"
+        self.assertDenied(run_guard("claude", claude(command)), "pushes to main")
 
     def test_the_abandoned_branch_preview_and_listings_pass(self):
         for command in self.ABANDONED_PASSES:
