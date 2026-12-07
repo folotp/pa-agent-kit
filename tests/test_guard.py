@@ -341,6 +341,100 @@ class GuardTest(unittest.TestCase):
                 else:
                     self.assertAllowed(result)
 
+    def test_gh_prose_quoting_a_refused_command_passes(self):
+        # Issue #212: the single-quoted value of a gh prose flag is sent to GitHub, never run, so a
+        # multi-line body that quotes a refused git command passes; the rest of the command is
+        # still judged.
+        quoting = "Result\n- Guard: `git log -1 --no-verify` is refused through `Bash`. PASS\n"
+        for command in (
+            f"gh issue comment 132 --repo o/r --body '{quoting}'",
+            f"harness/gh-token.sh claude -- gh issue comment 132 --repo o/r --body '{quoting}'",
+            f".harness/gh-token.sh codex --repo o/r -- gh pr comment 5 -b '{quoting}'",
+            "gh issue create -t 'git push origin main' -b 'see #119; git push --force origin feat'",
+            "gh pr create --draft --title x --body='line\ngit push --force origin main\n'",
+            "gh pr review 5 --comment --body 'a\ngit commit -n -m wip'",
+            "gh release create v1 --draft --notes 'a\ngit push origin main' --title 'gh pr merge 5'",
+            "gh release edit v1 -n 'Was a draft=false bug; gh pr ready 5'",
+        ):
+            with self.subTest(command=command):
+                self.assertAllowed(run_guard("claude", claude(command)))
+                self.assertAllowed(run_guard("codex", claude(command, tool="exec_command")))
+                self.assertAllowed(run_guard("antigravity", antigravity(command)))
+                for agent in CONTEXT_MODE_AGENTS:
+                    self.assertAllowed(run_guard(agent, context_mode(
+                        agent, "ctx_execute", {"language": "shell", "code": command})))
+
+    def test_gh_prose_exemption_keeps_every_refusal_outside_the_literal(self):
+        # Quoted text stays code where a shell runs it, and the exemption applies only where the
+        # guard reads the quoting as the shell does.
+        push = "git push --force origin main"
+        for command in (
+            "bash -c 'git commit --no-verify -m x'",
+            "bash -c 'echo ready\ngit commit --no-verify -m x'",
+            "sh -c 'gh issue comment 1 --body x\ngit push --force origin main'",
+            f"gh issue comment 1 --body 'x'; {push}",
+            f"gh issue comment 1 --body 'x' && bash -c '{push}'",
+            f"gh issue comment 1 --body 'x'\n{push}",
+            # The value is not one single-quoted literal.
+            f'gh issue comment 1 --body "x\n{push}"',
+            f"gh issue comment 1 --body $'x\n{push}'",
+            f"gh issue comment 1 --body \"$({push})\"",
+            f"gh issue comment 1 --body 'x'$({push})",
+            f"gh issue comment 1 --body `{push}`",
+            f"gh issue comment 1 --body 'x' 'y\n{push}'",
+            # Not a prose flag, or not a gh command that sends text.
+            f"gh issue comment 1 --body-file f '\n{push}'",
+            "gh pr merge 5 --body 'x'",
+            f"gh api repos/o/r/issues/1/comments -f body='x\n{push}'",
+            f"gh -R o/r issue comment 1 --body 'x\n{push}'",
+            f"eval gh issue comment 1 --body 'x; {push}'",
+            f"watch gh issue comment 1 --body 'x; {push}'",
+            f"ssh host gh issue comment 1 --body 'x; {push}'",
+            f"echo $(cat f) gh issue comment 1 --body '\n{push}'",
+            # The guard's reading of the quoting could differ from the shell's.
+            f"gh issue comment 1 --body 'unterminated\n{push}",
+            f"gh issue comment 1 # --body '\n{push}\n'",
+            f"sh <<EOF\ngh issue comment 1 --body '$({push})'\nEOF",
+            f"gh() {{ eval \"$*\"; }}; gh issue comment 1 --body 'x; {push}'",
+            f"alias gh='sh -c'; gh issue comment 1 --body 'x; {push}'",
+            # The rules still read the rest of a gh command.
+            "gh release create v1 --notes 'Use --draft for previews'",
+            "gh release create v1 --title 'x' --notes 'y'",
+            "gh release edit v1 --notes 'x' --draft=false",
+        ):
+            with self.subTest(command=command):
+                self.assertDenied(run_guard("claude", claude(command)))
+                for agent in CONTEXT_MODE_AGENTS:
+                    self.assertDenied(run_guard(agent, context_mode(
+                        agent, "ctx_execute", {"language": "shell", "code": command})))
+
+    def test_gh_prose_exemption_is_for_shell_text_only(self):
+        # ctx_batch runs each command on its own, so a quote cannot span two of them; other
+        # languages do not quote as a shell does. Both keep judging the text as written.
+        body = "gh issue comment 1 --body 'x\ngit push --force origin main\n'"
+        for agent in CONTEXT_MODE_AGENTS:
+            with self.subTest(agent=agent):
+                self.assertDenied(run_guard(agent, context_mode(
+                    agent, "ctx_batch", {"commands": ["gh issue comment 1 --body 'x", "git push --force origin main #'"],
+                                         "queries": ["q"]})))
+                self.assertDenied(run_guard(agent, context_mode(
+                    agent, "ctx_execute", {"language": "python", "code": body})))
+
+    def test_long_gh_prose_is_judged_well_within_the_hook_timeout(self):
+        body = "lorem ipsum; git push --force origin main\n" * 4000  # about 170 KB
+        for command, denied in (
+            (f"gh issue comment 1 --body '{body}'", False),
+            (f"gh issue comment 1 --body '{body}'; git push origin main", True),
+        ):
+            with self.subTest(denied=denied):
+                start = time.monotonic()
+                result = run_guard("claude", claude(command))
+                self.assertLess(time.monotonic() - start, 5)
+                if denied:
+                    self.assertDenied(result, "pushes to main")
+                else:
+                    self.assertAllowed(result)
+
     def test_literal_write_line_budget_denies_before_hook_timeout(self):
         api = next(command for command in ALWAYS_DENIED if command.startswith("gh api --method PATCH"))
         write = "cat > note <<'END'\nEND\n"

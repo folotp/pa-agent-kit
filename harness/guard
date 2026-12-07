@@ -22,7 +22,9 @@
 # Each denial names the sanctioned way instead (24i's refusal rule): a `/dev-` command or the exact
 # command to run, so that an agent never has to guess and never retries the refusal another way.
 # Anything else passes. Patterns are matched on the command text after shell quoting is removed,
-# so a commit message quoting a denied command is denied too: reword it. Variables, aliases and
+# so a commit message quoting a denied command is denied too: reword it. One exception (issue
+# #212): the single-quoted value of a gh prose flag (`gh issue comment N --body '…'`) is prose that
+# gh sends to GitHub, and is left out before matching; see `prose` below. Variables, aliases and
 # functions defined elsewhere, and interpreters (python -c, …), are not seen.
 #
 # Early warning, not the boundary: an agent with a shell can edit this file or its bindings. The
@@ -196,6 +198,80 @@ def quoted:
      .emit[])] | implode;
 ((flat, quoted) | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|upstream"))), ([2] | implode)'
 
+# Prose that gh sends to GitHub (issue #212). The flat view splits a multi-line argument into
+# lines and reads each as code, which `bash -c '…'` needs; but the text of `gh issue comment N
+# --body '…'` is never run, and a body that quotes a refused git command was refused. Before the
+# views, this pass replaces with '' each single-quoted literal that is the whole value of a prose
+# flag of a gh command that sends text:
+#   - the simple command starts with `gh` (or `<core>/gh-token.sh … -- gh`, which execs its
+#     arguments), then `issue` or `pr` and create, new, comment, edit or review, whose prose flags
+#     are --body, --title, -b, -t; or `release` and create, new or edit: --notes, --title, -n, -t.
+#     gh 2.106 takes a value for each of them, so the literal can never be read as another flag;
+#   - the literal starts the word after the flag (`--body '…'`) or follows `--body=`.
+# Everything else stays as written, so the rules still see the program, the group, the verb and
+# every other flag (`gh release create v1 --notes '…'` without --draft is still denied).
+#
+# It leaves the whole command unmasked wherever its own reading of the shell's quoting could
+# differ from the shell's: an unterminated quote, a heredoc (`<<`), a comment, a backtick, or `$(`
+# or `${` outside single quotes (their nested quoting is not followed). A `(` or `)` ends the
+# exemption for the rest of its simple command. Only plain shell tools and ctx_execute's `shell`
+# language get this pass: ctx_batch commands run one by one (a quote could span two), and other
+# languages do not quote as a shell does. A gh alias or function defined in the same command is
+# not followed either: a command that mentions `alias`, `function` or `gh (` is left unmasked.
+# Each character is handled once, as in the views, and a word is kept up to 40 characters.
+# shellcheck disable=SC2016 # jq program, not shell
+prose='
+def flags:
+  if . == "body" then ["--body", "--title", "-b", "-t"]
+  elif . == "notes" then ["--notes", "--title", "-n", "-t"]
+  else [] end;
+def advance($w):
+  if .st == "start" then
+    if $w == "gh" then "gh" elif ($w | test("^(\\./)?\\.?harness/gh-token\\.sh$")) then "wrapper" else "other" end
+  elif .st == "wrapper" then (if $w == "--" then "wrapped" else "wrapper" end)
+  elif .st == "wrapped" then (if $w == "gh" then "gh" else "other" end)
+  elif .st == "gh" then (if $w == "issue" or $w == "pr" then "issue" elif $w == "release" then "release" else "other" end)
+  elif .st == "issue" then (if ($w | IN("create", "new", "comment", "edit", "review")) then "body" else "other" end)
+  elif .st == "release" then (if ($w | IN("create", "new", "edit")) then "notes" else "other" end)
+  else .st end;
+def endword: if .inw then .st = advance(.w) | .prev = .w | .w = "" | .inw = false else . end;
+def addc($c): .inw = true | .w = (if (.w | length) < 40 then .w + ([$c] | implode) else .w end);
+def mask:
+  [foreach (explode[], null) as $c ({q: "", esc: false, dol: false, lt: false, st: "start", w: "", prev: "", inw: false, emit: []};
+     if $c == null then .emit = (if .q != "" then [-1] else [] end)
+     elif .q == "m" then .emit = [] | (if $c == 39 then .q = "" else . end)
+     elif .q == "s" then .emit = [$c] | (if $c == 39 then .q = "" else addc($c) end)
+     elif .esc then .esc = false | .dol = false | .lt = false | .emit = [$c] | (if .q == "" and $c == 10 then . else addc($c) end)
+     elif .q != "" then
+       .emit = [$c]
+       | (if .q == "d" and ((.dol and ($c == 40 or $c == 123)) or $c == 96) then .emit = [-1]
+          elif $c == 92 then .esc = true
+          elif ($c == 34 and .q == "d") or ($c == 39 and .q == "a") then .q = ""
+          else addc($c) end)
+       | .dol = ($c == 36 and .q == "d")
+     else
+       .emit = [$c]
+       | (if (.dol and ($c == 40 or $c == 123)) or $c == 96 or (.lt and $c == 60) then .emit = [-1]
+          elif .dol and $c == 39 then .q = "a"
+          elif .dol and $c == 34 then .q = "d"
+          elif $c == 92 then .esc = true
+          elif $c == 39 then
+            (.st | flags) as $f
+            | if ((.inw | not) and (.prev | IN($f[]))) or (.inw and (.w | IN($f[] | select(startswith("--")) + "=")))
+              then .q = "m" | .inw = true | .emit = [39, 39]
+              else .q = "s" | .inw = true end
+          elif $c == 34 then .q = "d" | .inw = true
+          elif $c == 35 and (.inw | not) then .emit = [-1]
+          elif $c == 10 or $c == 59 or $c == 38 or $c == 124 then endword | .st = "start" | .prev = ""
+          elif $c == 40 or $c == 41 then endword | .st = "other"
+          elif $c == 32 or $c == 9 then endword
+          else addc($c) end)
+       | .dol = ($c == 36) | .lt = ($c == 60)
+     end;
+     .emit[])]
+  | if any(.[]; . < 0) then null else implode end;
+(mask // .) + ([2] | implode)'
+
 # Where can a prompt be answered? Claude Code documents CLAUDE_CODE_REMOTE=true in cloud
 # sessions. Session 12 measured that an `ask` rule did not prompt in bypass mode; dontAsk refuses
 # instead of asking. Antigravity's payload carries no mode. An unknown or missing mode counts as
@@ -336,6 +412,21 @@ if [[ "$cmd" == *"<<"* && ( "$cmd" == *releases* || "$cmd" == *"$owner_skill"* )
   literal_writes=1
 fi
 
+# The text the rules read: the command with gh prose masked (see `prose`), or as written. The
+# \002 suffix shows that jq ran to the end (command substitution would also drop trailing
+# newlines); without it the guard denies rather than judge an empty text.
+judged="$cmd"
+case "$tool" in
+  mcp__*__ctx_execute) shell_text="$(printf '%s' "$payload" | jq -r '.tool_input.language // "" | strings' 2>/dev/null)" ;;
+  mcp__*__ctx_batch) shell_text="" ;;
+  *) shell_text=shell ;;
+esac
+if [ "$shell_text" = shell ] && [[ "$cmd" == *gh*\'* ]] && [[ ! "$cmd" =~ alias|function|gh[[:space:]]*\( ]]; then
+  judged="$(printf '%s' "$cmd" | jq -Rrsj "$prose" 2>/dev/null)"
+  [[ "$judged" == *$'\002' ]] || deny "cannot read the gh prose in the command: run \`./dev setup\` (it checks jq), then retry, or put the text in a file (\`--body-file <file>\`)"
+  judged="${judged%$'\002'}"
+fi
+
 # Read through a process substitution, not a here-document: bash writes a here-document to a
 # temporary file, and where it cannot (an unwritable TMPDIR, a sandbox) the loop read nothing and
 # every command passed (until session 24b). A jq or pipe failure leaves out the \002 line, and
@@ -420,7 +511,7 @@ while IFS= read -r part; do
   if [ -n "$api_release" ] && [[ "$part" =~ $api_write_re ]] && [[ "$part" != *draft=true* ]]; then
     deny "releases stay drafts: a release written through gh api needs draft=true; PA publishes them, with /dev-plugin-release in the workshop or /dev-run-with-owner-token elsewhere"
   fi
-done < <(printf '%s' "$cmd" | jq -Rrs "$views" 2>/dev/null)
+done < <(printf '%s' "$judged" | jq -Rrs "$views" 2>/dev/null)
 [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 
 judge_agent_call
