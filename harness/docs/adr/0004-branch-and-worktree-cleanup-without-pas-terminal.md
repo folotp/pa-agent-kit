@@ -1,6 +1,8 @@
 # 0004 — Branch and worktree cleanup without PA's terminal
 
-- **Status:** Accepted
+- **Status:** Accepted; decision 2 amended by
+  [0005](0005-chat-approval-before-an-unsandboxed-handoff.md) (PA approves an
+  unsandboxed handoff in the chat, not only in the permission prompt)
 - **Date:** 2026-12-07
 - **Deciders:** PA (repository owner)
 - **Consulted:** Claude, author of this record and of the change for

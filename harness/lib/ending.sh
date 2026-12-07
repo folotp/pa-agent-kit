@@ -19,10 +19,11 @@ agent_sandbox() {
 
 # The `left for PA:` text for a step whose `next:` command is complete but needs writes the agent
 # sandbox refuses. WHAT names the step ("the cleanup"), WHY the refused write. In an agent sandbox,
-# the agent runs the command itself, unchanged, as one call with the sandbox off (Claude Code:
-# dangerouslyDisableSandbox; Codex: sandbox_permissions require_escalated), and PA only answers
-# that call's permission prompt; PA's terminal stays the fallback. Outside a sandbox the step is
-# for PA's terminal. See 'Worktrees in the agent sandbox' in the core README.
+# the agent first asks PA in the chat, then runs the command itself, unchanged, as one call with
+# the sandbox off (Claude Code: dangerouslyDisableSandbox; Codex: sandbox_permissions
+# require_escalated). A permission prompt alone is not PA's approval (harness ADR 0005); PA's
+# terminal stays the fallback. Outside a sandbox the step is for PA's terminal. See 'Worktrees in
+# the agent sandbox' in the core README.
 handoff_note() {
   if [ -n "$(agent_sandbox)" ]; then
     printf 'approve the agent running %s outside its sandbox (%s): the agent runs the next: command itself, unchanged, with the sandbox off for that one call; or run it in your own terminal' "$1" "$2"
