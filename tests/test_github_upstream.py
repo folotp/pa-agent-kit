@@ -263,6 +263,26 @@ class PublisherTest(unittest.TestCase):
             keychain.assert_called_once()
         self.assertEqual(self.fixture.requests, [])
 
+    def test_unwritable_state_refuses_before_keychain_and_backlink_posts_nothing(self):
+        """A read-only state directory (the Claude Code sandbox, #208) says nothing was sent."""
+        self.state.mkdir(mode=0o700)
+        self.state.chmod(0o500)
+        self.addCleanup(self.state.chmod, 0o700)
+        draft, digest, receipt = self.draft()
+        with self.assertRaisesRegex(Refusal, "not writable; nothing was sent"):
+            publish(self.reader, self.api, draft, digest, receipt, self.keychain)
+        self.keychain.assert_not_called()
+        self.assertEqual((self.fixture.requests, list(self.state.iterdir())), ([], []))
+        self.state.chmod(0o700)
+        self.fixture.responses += [self.identity_response(), Response(201, {"id": 33, "html_url": URL + "/issues/9"})]
+        publish(self.reader, self.api, draft, digest, receipt, self.keychain)
+        receipt.directory.chmod(0o500)
+        self.addCleanup(receipt.directory.chmod, 0o700)
+        sent = len(self.fixture.requests)
+        with self.assertRaisesRegex(Refusal, "not writable; nothing was sent"):
+            backlink(self.reader, self.api, draft, receipt, "fixture-local-bot", TRACK)
+        self.assertEqual(len(self.fixture.requests), sent)
+
     def test_response_loss_graphql_error_and_backlink_recover_without_second_public_post(self):
         for action, fault in (("issue", ConnectionResetError()), ("discussion-reply", Response(200, {"errors": [{"message": "fixture"}]}))):
             with self.subTest(action=action):

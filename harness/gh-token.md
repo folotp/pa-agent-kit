@@ -325,6 +325,18 @@ no HTTP redirects or automatic retries. Codex still uses exact-command escalatio
 attended publication. The separate Keychain read occurs only after privacy and destination
 checks and PA's review. The launcher sends the token only to the fixed GitHub API host.
 
+In Claude Code, the agent sandbox keeps the reservation directory
+(`~/.local/state/pa-harness-upstream`) read-only. That is deliberate: reservations are the
+guard against a duplicate public post, and a sandboxed agent must not be able to edit or
+clear them, so never add the directory to `sandbox.filesystem.allowWrite`. Run upstream-publish
+and the bot's backlink each as one fixed command with the sandbox off
+(`dangerouslyDisableSandbox: true`), after preview and approval, with PA at the screen for the
+permission and Keychain prompts. upstream-preview, upstream-status and upstream-reconcile
+(apart from recording a match it finds) only read and work inside the sandbox. Publication
+probes the directory before the Keychain read, and the backlink before its lock: when it is
+not writable, both refuse with "not writable; nothing was sent", and the same command can
+simply be rerun outside the sandbox.
+
 The user's local state directory holds a private digest reservation and the starting time
 before sending. Preserve the draft and reservation after any uncertainty. Run upstream-reconcile
 with the same draft and digest. It paginates the reviewed target and matches author, time,
