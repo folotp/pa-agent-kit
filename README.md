@@ -19,8 +19,8 @@ Codex: `codex plugin marketplace add folotp/pa-agent-kit`, then `codex plugin ad
 | --- | --- | --- | --- |
 | [`projectionlab`](plugins/projectionlab/) | 0.1.1 | in-repo | Read-only access to ProjectionLab financial plans via the Chrome MCP. |
 | [`session-telemetry`](plugins/session-telemetry/) | 0.2.2 | in-repo | Captures a structured snapshot of the current Claude session and appends one NDJSON line to the Organon vault telemetry log via Organon MCP. |
-| [`organon`](plugins/organon/) | 1.5.10 | in-repo | Organon vault conventions for Claude — 8 description-triggered skills covering read and write discipline, frontmatter, markdown style, session discipline, Bases, JSON Canvas, and diagramming. |
-| [`pa-toolkit`](plugins/pa-toolkit/) | 0.3.2 | in-repo | PA's personal toolkit — decision-gatekeeper agent (triages a proposed change against a domain's decision records, driven by governance profiles in the Organon vault) and six PocketSmith and Rogers skills. |
+| [`organon`](plugins/organon/) | 1.5.11 | in-repo | Organon vault conventions for Claude — 8 description-triggered skills covering read and write discipline, frontmatter, markdown style, session discipline, Bases, JSON Canvas, and diagramming. |
+| [`pa-toolkit`](plugins/pa-toolkit/) | 0.3.3 | in-repo | PA's personal toolkit — decision-gatekeeper agent (triages a proposed change against a domain's decision records, driven by governance profiles in the Organon vault) and six PocketSmith and Rogers skills. |
 
 ## Plugin sources
 

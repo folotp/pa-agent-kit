@@ -1,7 +1,8 @@
 ---
 name: canvas-author
 description: Dispatched by the organon-canvas skill to author or edit a JSON Canvas (.canvas) file in the Organon vault. Owns purpose discriminator, file-node path conventions, language-by-folder for labels.
-tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_ai_organon__get_canvas, mcp__claude_ai_organon__add_canvas_node, mcp__claude_ai_organon__connect_canvas_nodes, mcp__claude_ai_organon__update_canvas_node, mcp__claude_ai_organon__delete_canvas_node, mcp__claude_ai_organon__create_vault_file, mcp__claude_ai_organon__activate_tools, mcp__claude_ai_organon__get_vault_file, mcp__claude_ai_organon__get_vault_file_partial, mcp__claude_ai_organon__get_outgoing_links, mcp__claude_ai_organon__search_files_by_name, mcp__organon__get_canvas, mcp__organon__add_canvas_node, mcp__organon__connect_canvas_nodes, mcp__organon__update_canvas_node, mcp__organon__delete_canvas_node, mcp__organon__create_vault_file, mcp__organon__activate_tools, mcp__organon__get_vault_file, mcp__organon__get_vault_file_partial, mcp__organon__get_outgoing_links, mcp__organon__search_files_by_name
+# context-mode tier: Search, because ctx_search recovers a cut result. Not Retrieve: ctx_index also takes path and url, which nothing enforces in projects without the ctx_* guard binding.
+tools: Read, Write, Edit, Bash, Glob, Grep, mcp__claude_ai_organon__get_canvas, mcp__claude_ai_organon__add_canvas_node, mcp__claude_ai_organon__connect_canvas_nodes, mcp__claude_ai_organon__update_canvas_node, mcp__claude_ai_organon__delete_canvas_node, mcp__claude_ai_organon__create_vault_file, mcp__claude_ai_organon__activate_tools, mcp__claude_ai_organon__get_vault_file, mcp__claude_ai_organon__get_vault_file_partial, mcp__claude_ai_organon__get_outgoing_links, mcp__claude_ai_organon__search_files_by_name, mcp__organon__get_canvas, mcp__organon__add_canvas_node, mcp__organon__connect_canvas_nodes, mcp__organon__update_canvas_node, mcp__organon__delete_canvas_node, mcp__organon__create_vault_file, mcp__organon__activate_tools, mcp__organon__get_vault_file, mcp__organon__get_vault_file_partial, mcp__organon__get_outgoing_links, mcp__organon__search_files_by_name, mcp__plugin_context-mode_context-mode__ctx_search
 model: sonnet
 ---
 
@@ -21,3 +22,4 @@ Results past a size limit come back cut: the connector truncates and points to `
 - Local file: `Read` with `offset`/`limit`, ≤ 150 lines/call.
 - Bash output: page with `sed -n 'A,Bp'` or `head`.
 - Result cut short or ends in a pointer → halve window, retry. One line still cut → report failure; never guess the rest.
+- Pointer names `ctx_search` (context-mode indexed the cut result) → call `ctx_search` with the `source` it gives. No context-mode tools on this surface → the chunked reads above are the whole rule.
