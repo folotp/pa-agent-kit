@@ -388,6 +388,25 @@ The workshop's owner-token skill also accepts literal examples of PA's wrapped r
 
 So a commit message that quotes a denied command is denied too (flat view): reword it, or put a test payload in a file. Each view's simple commands are judged on their own, so a release creation is denied when either view finds it without a draft flag. One gap remains: inside a nested shell the quote-aware view sees one quoted word and the flat view sees the notes' text as words, so `bash -c 'gh release create v1 --notes "x --draft"'` passes.
 
+**gh prose** (issue #212). The text of a `gh` comment, body, title or release notes goes to GitHub and is never run, so a refused command it quotes, on any of its lines, is not refused. Before the two views, the guard replaces with `''` each single-quoted literal that is the whole value of a prose flag of a gh command that sends text:
+
+| Command | Prose flags |
+|---|---|
+| `gh issue` or `gh pr`, then `create`, `new`, `comment`, `edit` or `review` | `--body`, `--title`, `-b`, `-t` |
+| `gh release`, then `create`, `new` or `edit` | `--notes`, `--title`, `-n`, `-t` |
+
+The literal follows the flag as the next word (`--body '…'`) or after `=` (`--body='…'`). The command starts with `gh`, or with the token wrapper up to its `--` (`harness/gh-token.sh claude -- gh …`), which runs its arguments directly. gh takes a value for each of these flags, so the literal can never be read as another flag. The rules still read the rest of the command: `gh release create v1 --notes '…'` without `--draft` is still denied.
+
+The exemption is narrow on purpose, because quoted text is code where a shell runs it (`bash -c '…'`, `sh -c`, `eval`, `ssh host '…'`, `watch`). It does not apply to:
+
+- a double-quoted or `$'…'` value, a value followed by more text in the same word, or the second literal after a flag;
+- another program before `gh` (`eval gh …`, `ssh host gh …`), a gh flag before the group (`gh -R o/r issue …`) or another group or verb (`gh api`, `gh pr merge`);
+- a command where the guard's reading of the quoting could differ from the shell's: an unterminated quote, a heredoc (`<<`), a comment, a backtick, or `$(` or `${` outside single quotes. The whole command is then judged as written. A `(` or `)` ends the exemption for the rest of its simple command;
+- a command that mentions `alias`, `function` or `gh (`, which could redefine `gh`;
+- `ctx_batch`, whose commands run one by one, so a quote cannot span two of them, and `ctx_execute` code in a language other than `shell`.
+
+Where it does not apply, the way out is unchanged: `--body-file <file>` or `--notes-file <file>`.
+
 What it cannot see, by design (it reads text, not the shell's evaluation):
 
 - a bare `git push` (or `git push origin HEAD`) while the checked-out branch is `main`: the destination comes from the branch and its upstream, not the text (the core's `pre-push` hook refuses it, 'Git hooks', where `./dev setup` installed the hooks);
