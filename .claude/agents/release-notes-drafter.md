@@ -34,7 +34,7 @@ The version is read as `scripts/release-plugins.py` reads it: the plugin's root 
 
 ### 2. Walk the commits
 
-A long range (more than about 20 commits, or bodies you need for breaking-change markers): run the `git log` inside `ctx_execute` (`language: shell`) and print only what the draft needs, for example `git log --format='%h %s' <start>..<end> -- plugins/<dir>/` plus the subjects of commits whose body holds `BREAKING CHANGE:`. A result cut with a `ctx_search` pointer: search it with the `source` the pointer names. Without the context-mode tools, page the log with `--max-count` and `--skip`.
+A long range (more than about 20 commits, or bodies you need for breaking-change markers): run the `git log` inside `ctx_execute` (`language: shell`) and print only what the draft needs, for example `git log --format='%h %s' <start>..<end> -- plugins/<dir>/` plus the subjects of commits whose body holds `BREAKING CHANGE:`. A result cut with a context-mode pointer (it names an index `source` such as `s6m`, with or without a `ctx_search` call): call `ctx_search` with that `source`; never run the `search.mjs` command it shows. Without the context-mode tools, page the log with `--max-count` and `--skip`.
 
 For each commit, classify by **conventional-commit prefix** in the subject line:
 

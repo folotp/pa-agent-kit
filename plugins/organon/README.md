@@ -73,6 +73,9 @@ Net effect: when `organon-frontmatter` triggers (drafting an ADR / VLT-BUG / FIN
 
 Historical record: each entry cites paths and components as they were at that release, and many have since been retired.
 
+### v1.5.12 (context-mode pointer on a cut Read)
+- `bases-author`, `canvas-author` and `memory-audit-executor` recover any result cut with a context-mode pointer by calling `ctx_search` with the `source` it names, including the `Read` pointer that shows a `search.mjs` command instead of a `ctx_search` call. They never run that command. The context-mode rule now comes before the halve-and-retry fallback (pa-agent-kit#211).
+
 ### v1.5.11 (context-mode tiers for subagents)
 - `bases-author`, `canvas-author` and `memory-audit-executor` get context-mode's `ctx_search` to recover a cut result, with the tier recorded next to each `tools:` list. No agent gets `ctx_index`, `ctx_execute` or `ctx_batch`, because a consuming project may have no guard for them. The chunked reads remain the fallback (pa-agent-kit#132).
 
