@@ -27,9 +27,10 @@ tool name in agent frontmatter.
 | Retrieve | `ctx_index` | The job gathers or reuses reference material. Use a stable `source` such as `<agent>:<topic>` and report it to the caller. Use `path` for the project and added folders, `content` for material already in hand, and `url` when the job requires a network fetch. |
 | Process | `ctx_execute`, `ctx_batch` | The job distills large logs, traces, command output or structured data. Grant it to agents that already have `Bash` when the job needs it. For an agent without `Bash`, explicitly record the decision to grant shell capability. |
 
-Retrieve with `path` and Process require the Claude Code guard binding that
-covers these tools. A plugin subagent runs in every project that installs the
-plugin, which may lack that binding: give it at most Retrieve with `content`.
+Retrieve and Process require the Claude Code guard binding that covers these
+tools: `ctx_index` accepts `path` and `url` whatever the agent is told to use. A
+plugin subagent runs in every project that installs the plugin, which may lack
+that binding: give it Search only.
 
 Exclude `ctx_purge`, `ctx_upgrade`, `ctx_stats`, `ctx_doctor` and `ctx_resume`
 from every project and plugin subagent. Purging clears the shared index and

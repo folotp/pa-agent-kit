@@ -74,8 +74,7 @@ Net effect: when `organon-frontmatter` triggers (drafting an ADR / VLT-BUG / FIN
 Historical record: each entry cites paths and components as they were at that release, and many have since been retired.
 
 ### v1.5.11 (context-mode tiers for subagents)
-- `bases-author` gets `ctx_search`; `canvas-author` and `memory-audit-executor` also get `ctx_index`, used with `content` only. Each agent's tier is recorded next to its `tools:` list. No agent gets `ctx_execute` or `ctx_batch`, because a consuming project may have no guard for them. The chunked reads remain the fallback (pa-agent-kit#132).
-- The memory-audit report lists the index sources it used.
+- `bases-author`, `canvas-author` and `memory-audit-executor` get context-mode's `ctx_search` to recover a cut result, with the tier recorded next to each `tools:` list. No agent gets `ctx_index`, `ctx_execute` or `ctx_batch`, because a consuming project may have no guard for them. The chunked reads remain the fallback (pa-agent-kit#132).
 
 ### v1.5.10 (Prepared gate environment)
 - `scripts/dev prepare` builds the locked environment and tokenizer data where the network works; the spec and token gates then run from it offline in the agent sandbox and in cloud sessions (#175).

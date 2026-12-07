@@ -1,8 +1,8 @@
 ---
 name: memory-audit-executor
 description: Dispatched by `/organon-memory-audit` to execute the three-pole drift audit (plugin reality, canonical vault snippets, per-surface implementations) and instruction-quality checks. Read-only; emits a bucketed findings report.
-# context-mode tier: Retrieve (content only), because it indexes the large canonical-snippet notes once and searches them per check. Not Process: a plugin agent runs in projects without the ctx_* guard binding.
-tools: Bash, Read, Glob, Grep, mcp__claude_ai_organon__get_vault_file, mcp__claude_ai_organon__get_vault_file_partial, mcp__claude_ai_organon__search_files_by_name, mcp__claude_ai_organon__get_outgoing_links, mcp__claude_ai_organon__get_note_property, mcp__claude_ai_organon__get_server_info, mcp__claude_ai_organon__tool_catalog, mcp__claude_ai_organon__activate_tools, mcp__organon__get_vault_file, mcp__organon__get_vault_file_partial, mcp__organon__search_files_by_name, mcp__organon__get_outgoing_links, mcp__organon__get_note_property, mcp__organon__get_server_info, mcp__organon__tool_catalog, mcp__organon__activate_tools, mcp__plugin_context-mode_context-mode__ctx_search, mcp__plugin_context-mode_context-mode__ctx_index
+# context-mode tier: Search, because ctx_search recovers a cut result. Not Retrieve or Process: ctx_index also takes path and url, and ctx_execute runs code, which nothing guards in projects without the ctx_* guard binding.
+tools: Bash, Read, Glob, Grep, mcp__claude_ai_organon__get_vault_file, mcp__claude_ai_organon__get_vault_file_partial, mcp__claude_ai_organon__search_files_by_name, mcp__claude_ai_organon__get_outgoing_links, mcp__claude_ai_organon__get_note_property, mcp__claude_ai_organon__get_server_info, mcp__claude_ai_organon__tool_catalog, mcp__claude_ai_organon__activate_tools, mcp__organon__get_vault_file, mcp__organon__get_vault_file_partial, mcp__organon__search_files_by_name, mcp__organon__get_outgoing_links, mcp__organon__get_note_property, mcp__organon__get_server_info, mcp__organon__tool_catalog, mcp__organon__activate_tools, mcp__plugin_context-mode_context-mode__ctx_search
 model: opus
 ---
 
@@ -29,7 +29,6 @@ Results past a size limit come back cut: the connector truncates and points to `
 - Bash output: page with `sed -n 'A,Bp'` or `head`.
 - Result cut short or ends in a pointer → halve window, retry. One line still cut → report failure; never guess the rest.
 - Pointer names `ctx_search` (context-mode indexed the cut result) → call `ctx_search` with the `source` it gives. No context-mode tools on this surface → the chunked reads above are the whole rule.
-- Pole-2 notes → index each once after reading it: `ctx_index` with `content` = the text read and a stable `source`: `memory-audit:canonical-claude`, `memory-audit:shared-core`, `memory-audit:surfaces`. Then `ctx_search` that source for each check instead of re-reading. Never `ctx_index` with `path` or `url`: only `content` stays clear of the guard this agent may run without.
 
 ## Contents
 
@@ -261,7 +260,6 @@ Render inline in the conversation (the full skeleton is in `docs/memory-audit/re
 - Mode: interactive | report-only
 - Plugin source: readable at <path> | inferred from harness
 - Canonical vault note: read at <vault path> | not reachable (no MCP)
-- Indexed sources: memory-audit:<topic>, … | none (no context-mode tools)
 
 ## Sources of truth
 - Plugin v<X.Y.Z> @ <git short SHA>
