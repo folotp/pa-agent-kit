@@ -27,8 +27,8 @@ Results past a size limit come back cut: the connector truncates and points to `
 - Vault note: `get_vault_file_partial mode=document-map` → `mode=lines`, ≤ 40 lines/window, section by section. No `get_vault_file` on a note of unknown size (the Claude snippets note is ~720 lines).
 - Local file: `Read` with `offset`/`limit`, ≤ 150 lines/call.
 - Bash output: page with `sed -n 'A,Bp'` or `head`.
-- Result cut short or ends in a pointer → halve window, retry. One line still cut → report failure; never guess the rest.
-- Pointer names `ctx_search` (context-mode indexed the cut result) → call `ctx_search` with the `source` it gives. No context-mode tools on this surface → the chunked reads above are the whole rule.
+- Result cut with a context-mode pointer (it names an index `source` such as `s6m`, with or without a `ctx_search` call) → call `ctx_search` with that `source`; never run the `search.mjs` command it shows. No context-mode tools on this surface → the chunked reads are the whole rule.
+- Any other cut result or pointer → halve window, retry. One line still cut → report failure; never guess the rest.
 
 ## Contents
 
