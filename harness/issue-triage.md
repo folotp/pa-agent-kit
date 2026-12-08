@@ -132,7 +132,7 @@ States are written with `-` (derived); labels with `:` (stored).
 | Priority visibility **Public** | Priority in a public repository | `adopt-check` refuses |
 | Sub-issues and dependencies | Steps and blocking | Required (all plans) |
 | "Auto-close issues with merged linked pull requests" | Merge closes the issue | `adopt-check` reports it |
-| Agent Apps at the `gh-token.md` baseline (Contents, Pull requests, Issues write; listed reads) and nothing more | Writes | `adopt-check` **fails** on any extra scope (Workflows, Administration, Secrets, Variables write, Actions write, Pages write, Projects write). The baseline is under review in [#224](https://github.com/folotp/pa-agent-kit/issues/224) |
+| Agent Apps (claude, codex, antigravity) at the [App permission baseline](gh-token.md#app-permission-baseline) (Contents, Pull requests, Issues write; listed reads; each App's reviewed additions) and nothing more | Writes | `adopt-check` **fails** on any scope or level above an App's baseline (Workflows, Administration write, Secrets, Variables write, Actions write, Pages, Projects, any other write; Administration read for any App but claude) and names it. The vendor Apps (official Claude App, ChatGPT Codex Connector) are reported as not checked |
 | Actions and the existing `CLAUDE_CODE_OAUTH_TOKEN` secret (the one the Claude Code workflows already use) | The automatic writer and its AI step | Without the secret, the AI step is skipped and only rule-based work runs. Without Actions, run locally (`automatic_writer: "none"`) |
 | The owner token (`/dev-run-with-owner-token`) | Owner operations by API, attended, one prompt each | Done by hand in GitHub's settings |
 
