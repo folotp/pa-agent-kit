@@ -245,7 +245,10 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | The read budget exhausted, and the anonymous quota at 0 | Authenticated reads; "evidence incomplete"; dependent writes withheld |
 | `provision` with `skill` and `memory-audit` to retire | Archived and named; never re-added; hold labels created with their descriptions |
 | An agent App at the baseline | `adopt-check` passes |
-| An agent App with Workflows, Administration, Variables write or Actions write | `adopt-check` fails and names the scope |
+| An agent App with Workflows, Administration write, Variables write, Actions write or Discussions write | `adopt-check` fails and names the scope |
+| codex or antigravity with Administration read | `adopt-check` fails and names the scope |
+| claude with Administration read and its other reviewed reads | `adopt-check` passes |
+| The vendor Apps (official Claude App, ChatGPT Codex Connector) | `adopt-check` reports them as not checked |
 | The auto-close setting off | `adopt-check` reports it |
 | Any `adopt-check` report | Ends with the numbered adoption steps and the next one |
 | A repository without its own forms and an owner-wide `.github` repository | `adopt-check` reads the owner's forms |

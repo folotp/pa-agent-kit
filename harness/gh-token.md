@@ -15,7 +15,7 @@ core, its own copy stays (with the old `pa` mode).
 
 | Identity | Rights | Lifetime | Released by |
 |---|---|---|---|
-| `<app>[bot]` (claude, codex, antigravity) | Contents, Pull requests, Issues: read and write. Actions, Checks, Commit statuses, Dependabot alerts, Code scanning alerts, Code quality: read. No Workflows, no Administration, no Secret scanning alerts, no Actions write | One hour, one repository, revoked when the wrapped command ends | The App key in the Keychain, no prompt |
+| `<app>[bot]` (claude, codex, antigravity) | The [App permission baseline](#app-permission-baseline): Contents, Pull requests, Issues read and write, the listed reads, and each App's reviewed additions. No write scope beyond the three; no Workflows, no Secrets, no Actions write | One hour, one repository, revoked when the wrapped command ends | The App key in the Keychain, no prompt |
 | owner (PA) | Everything PA's token carries (merge, settings, workflow files, direct push to `main`) | The one wrapped command | Keychain prompt on every read |
 
 A bot cannot push a change to `.github/workflows/` (no Workflows permission;
@@ -27,7 +27,55 @@ Read back an App's real permissions after any change on its settings page:
 
 ```bash
 .harness/gh-token.sh claude --info
+.harness/gh-token.sh claude --repo OWNER/NAME --info
 ```
+
+A changed permission takes effect only once PA accepts the App's pending permission
+request on each installation; until then `--info` still shows the old level.
+
+## App permission baseline
+
+Reviewed with PA on 2026-12-08 ([#224](https://github.com/folotp/pa-agent-kit/issues/224)),
+on every repository that uses the core. An App's permissions are the same on every
+repository it is installed on. This section is the one place the baseline is defined:
+harness ADR 0001 (D14), `issue-triage.md` and `adopt-check` refer to it. Least privilege
+is the default. A scope kept beyond the common baseline names its use here, or says that
+PA kept it without one.
+
+### Common baseline (claude, codex, antigravity)
+
+| Level | Scopes (`--info` names) |
+|---|---|
+| Read and write | Contents (`contents`), Pull requests (`pull_requests`), Issues (`issues`) |
+| Read | Metadata (`metadata`), Actions (`actions`), Checks (`checks`), Commit statuses (`statuses`), Dependabot alerts (`vulnerability_alerts`), Code scanning alerts (`security_events`), Code quality (`code_quality`) |
+
+### Additions per App
+
+| App | Scope | Level | Reason |
+|---|---|---|---|
+| claude | `administration` | read | Kept by PA on 2026-12-08. Read as the bot: branch protection and ruleset details for the merge-readiness check ([#218](https://github.com/folotp/pa-agent-kit/issues/218)); the repository settings `adopt-check` reports (harness ADR 0001, D14); the settings read-back of `tools/new-repo` without the owner token |
+| claude | `actions_variables`, `agent_tasks`, `agent_variables`, `artifact_metadata`, `attestations`, `codespaces`, `codespaces_lifecycle_admin`, `codespaces_metadata`, `copilot_agent_settings`, `deployments`, `discussions`, `license_compliance_alerts`, `merge_queues`, `packages`, `repository_custom_properties`, `repository_hooks`, `repository_license_policy` | read | Kept by PA on 2026-12-08, with no operation using them yet. All read; none writes |
+| codex | `discussions` | read | Set by PA on 2026-12-08 (it was write, with no use on PA's repositories). Upstream discussion posts use the attended owner credential, not the App |
+| antigravity | — | — | The common baseline only |
+
+A scope or level that is not in an App's rows is above its baseline. Workflows,
+Administration write, Secrets, Variables write, Actions write, Pages and Projects are
+above every App's baseline.
+
+### Vendor Apps, outside the baseline
+
+Two Apps that PA installed are not agent bots of the harness. `gh-token.sh` cannot read
+them; their permissions are on each installation page. Their vendor sets the permissions:
+PA accepts them as requested and can only change which repositories the installation
+covers, or uninstall it. Read on their installation pages on 2026-12-08:
+
+| App | Read | Read and write |
+|---|---|---|
+| Claude (`claude[bot]`, the Claude Code workflows) | Administration, Commit statuses, Dependabot alerts, Merge queues, Metadata | Actions, Checks, Contents, Discussions, Issues, Pull requests, Repository creation, Repository hooks, Workflows |
+| ChatGPT Codex Connector (Codex reviews) | Checks, Commit statuses, Metadata | Actions, Contents, Issues, Pull requests, Workflows |
+
+Both hold Workflows write, which no agent bot holds. `adopt-check` reports them as not
+checked and does not fail on them.
 
 ## Run a command as an agent
 

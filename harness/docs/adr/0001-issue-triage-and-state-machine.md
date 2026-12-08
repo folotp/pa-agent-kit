@@ -1087,15 +1087,23 @@ and never writes a managed construct.
    priority visibility, suggestions, the auto-close setting, configuration,
    variables, overlapping workflows, forms, migration sizes, the sweep, and
    the Apps' permissions.
-   - It **fails** on a scope above the `gh-token.md` App baseline (Contents,
-     Pull requests and Issues read and write, plus the listed read scopes).
-     Workflows, Administration, Secrets, Variables write, Actions write,
-     Pages write and Projects write all fail.
-   - The baseline is under review in
-     [#224](https://github.com/folotp/pa-agent-kit/issues/224): PA removed
-     Workflows, Pages and Repository projects from the Claude App and kept
-     Administration: read (2026-12-08). This list follows #224's outcome.
-     App permissions change only on each App's settings page, by PA.
+   - It **fails** when an agent App (claude, codex, antigravity, read with
+     `gh-token.sh <bot> --info`) holds a scope, or a level, above its row of
+     the `gh-token.md` "App permission baseline": the common baseline
+     (Contents, Pull requests and Issues read and write, plus the listed
+     reads) and that App's reviewed additions. It names each failing scope.
+     Workflows, Administration write, Secrets, Variables write, Actions
+     write, Pages, Projects and any other write all fail; Administration read
+     fails for every App but claude, and Discussions write fails.
+   - That section is the one definition of the baseline, reviewed in
+     [#224](https://github.com/folotp/pa-agent-kit/issues/224) (PA,
+     2026-12-08). The implementation reads it from one place and does not
+     copy the list. App permissions change only on each App's settings page,
+     by PA.
+   - The vendor Apps (the official Claude App and the ChatGPT Codex
+     Connector) are outside the baseline: their vendor sets their
+     permissions and the bot cannot read them. `adopt-check` reports them as
+     not checked.
    - Every report ends with the numbered adoption steps, and the next one to
      run.
 2. **`provision`**, owner-approved, creates the hold labels with their
@@ -1142,7 +1150,7 @@ and never writes a managed construct.
 | Tag protection | [#219](https://github.com/folotp/pa-agent-kit/issues/219) |
 | The upstream tool for organization discussions | [#220](https://github.com/folotp/pa-agent-kit/issues/220) |
 | A directive through a GitHub comment (`@claude`) | After v1 |
-| The agent Apps' permission baseline, `gh-token.md` and `adopt-check`'s list | [#224](https://github.com/folotp/pa-agent-kit/issues/224) |
+| The agent Apps' permission baseline, `gh-token.md` and `adopt-check`'s list | Reviewed in [#224](https://github.com/folotp/pa-agent-kit/issues/224); defined in `gh-token.md` (D14) |
 | Label-based priority | Not part of the design (PA, 2026-12-07) |
 | Effort and the dates | Not managed |
 | A reporter-reply trigger; a guard tripwire; a cross-repository queue command | Future improvements (design decisions 9 and 5; saved views meanwhile) |
