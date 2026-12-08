@@ -411,7 +411,7 @@ Actors:
 - **T:** triage (reconcile or a plan);
 - **I:** an implementer (`claim`, `release`, `request-review`, `complete`,
   `take`);
-- **O:** the owner or an approver holding the capability the row needs (D8): `schedule` for scheduling rows, `accept_design` or `accept_verification` for row 22;
+- **O:** the owner or an approver holding the capability the row needs (D8): `schedule` for scheduling rows (or `approve_untrusted` on an outsider's issue), `accept_design` or `accept_verification` for row 22;
 - **H:** another human;
 - **G:** GitHub.
 
@@ -457,6 +457,7 @@ owner's act) and the I rows write in either mode.
 | 28 | any open | `waiting-pa` | T | Row 2 (`pr-merged-after-reopen`) | A linked PR merged after the last reopen |
 | 29 | `closed` (Duplicate by triage) | `needs-triage` | T | Reopen; explain | D7's post-write check failed |
 | 30 | any | `closed` | O, H, G, D7 | Remove holds | — |
+| 31 | `waiting-pa` (`owner-operation`) | `blocked` | T | Remove `waiting:pa` | An open blocker appeared on the operation step; row 2 raises the hold again once it is unblocked |
 
 The writer refuses any other transition. A repository may make a row
 stricter, never add one.
@@ -628,7 +629,8 @@ automatic writer is the Action". This is PA's follow-up (design decision 4).
 - **Approvers** hold up to four separate capabilities (PA, 2026-12-08):
   - `schedule`: schedule an issue (D3);
   - `approve_untrusted`: approve an outsider's issue for triage, by
-    scheduling it;
+    scheduling it. On an outsider's issue this capability alone authorizes
+    that scheduling act (rows 11 and 12), without `schedule`;
   - `accept_design`: accept a design;
   - `accept_verification`: accept a verification.
 
@@ -1282,7 +1284,7 @@ so each can be built without changing the state machine (PA, 2026-12-08).
 | Next actor | Inside `in-review`, `next_actor` is `owner`, `approver`, `implementer`, `automated-reviewer` or `none`; `machine-approver` is reserved (D15). `ready`, a design comment and a verification name the owner or an approver; `needs-implementer` names the implementer; `pending-automated` names the automated reviewers. `unknown` names the owner, with "readiness unknown" (PA, 2026-12-08): it errs toward the owner's attention, never toward autonomy, and adds no hold |
 | Headlines | `owner` or `approver`: "YOUR REVIEW: <what> (#PR)"; `implementer`: "In review: fixing findings (#PR)"; `automated-reviewer`: "In review: automated review pending (#PR)"; `unknown`: "YOUR REVIEW: readiness unknown (#PR)". Fixed phrases, no model |
 | Rework | A changes-requested review leaves the status In review (GitHub keeps a ready PR there) and changes only `next_actor`. Row 23 stays for a PR back to draft, closed unmerged, or the owner's rework |
-| Wake-up | #218's own workflow dispatches `issue-triage.yml` with the linked issue's number after a review, a resolved thread or a pushed head (PA, 2026-12-08). Its dispatch job holds `actions: write` only, uses `GITHUB_TOKEN` (V14), runs on `pull_request_review` and `pull_request_review_thread` for same-repository PRs, and never on `pull_request_target`. Triage itself keeps no `pull_request` trigger (decision 28). The daily sweep is the fallback |
+| Wake-up | #218's own workflow dispatches `issue-triage.yml` with the linked issue's number after a review or a PR change (PA, 2026-12-08). Its dispatch job holds `actions: write` only, uses `GITHUB_TOKEN` (V14), and runs on Actions-supported events for same-repository PRs: `pull_request_review` (`submitted`, `dismissed`) and `pull_request` (`synchronize`, `ready_for_review`, `converted_to_draft`); never on `pull_request_target`. A resolved thread has no Actions trigger (`pull_request_review_thread` is a webhook event only), so it reaches triage at the PR's next review or push, or at the daily sweep; no webhook receiver is added. Triage itself keeps no `pull_request` trigger (decision 28) |
 | Link rule | #218 is the authority for the closing-keyword rule and its exemptions (D5 points to it). A PR may close several managed issues (PA, 2026-12-08). Its readiness check lists every issue the PR closes, and fails a non-exempt PR that closes none, or that closes an issue that is not scheduled, is claimed by another identity, or is a parent with a split. "Fully delivered" is the author's declaration in the PR body; partial work uses `Refs #n`. Each closed issue derives its own state from the same PR, which is the active claim of each (row 17). Triage adds `waiting:pa` (`pr-merged-unlinked`) when a claim's linked branch merges with no link |
 | Risk | The summary JSON reserves `risk: {value, set_by, attributable}`, null in v1. #218 reads it and applies "higher of the issue's risk and the paths' risk"; a PR with no linked issue takes the highest risk unless it is exempt |
 | Separation of duties | The summary JSON exposes `claim.identity`. #218's policy applies D8's rule to PRs: no approval by the claimant or by the identity that pushed the head |
@@ -1292,7 +1294,7 @@ so each can be built without changing the state machine (PA, 2026-12-08).
 | Connection | Contract |
 |---|---|
 | Verification evidence | `complete <n> --result pass\|fail --evidence <url>…`, evidence required for both (PA, 2026-12-08): a CI run, a PR, a comment or a committed `/verify` recipe path. Triage checks the URL's shape and repository, never the content. The summary JSON records `results[]: {result, at, by, evidence[], tests[]}`; #222 defines the `tests[]` identifiers |
-| Regression test slot | Bug and Incident forms, and the creation contract, gain an optional `## Regression test` heading: a test identifier or path, or "none: <why>". Triage records only whether it is present. A repository makes it required through `readiness.require_form_fields`. The writer's Fix step body (row 21) includes it, pre-filled with the failed result's evidence; the Postmortem step lists a regression test among its follow-ups |
+| Regression test slot | Bug and Incident forms, and the creation contract, gain an optional `## Regression test` heading: a test identifier or path, or "none: <why>". Triage checks its shape only: a test identifier or path, or a line starting `none:` with a reason; a bare URL does not count. A repository makes it required through `readiness.require_form_fields`. The writer's Fix step body (row 21) puts the failed result's evidence under `## Failure evidence` and leaves `## Regression test` empty for the implementer; the Postmortem step lists a regression test among its follow-ups |
 | Acceptance criteria | Criteria are a Markdown list. The summary JSON stores `criteria[]: {id: "AC<n>", text}`; IDs never renumber, and new items append. A test cites `<repo>#<issue>/AC<n>` |
 | AI corrections | A correction of an agent is not an issue: it goes straight into #222's test library (PA, 2026-12-08). Triage has no path for it |
 | Triage's own tests | Offline unit, replay and state-enumeration tests live in `tests/test_issue_triage_*.py` and run in `./dev ci`; the fast subset also runs in `./dev check`. Live checks run by hand against the disposable test repository, outside CI. Each scenario of the acceptance list gets a stable ID with its test, and `./dev check` fails on an ID without a test or a test that cites an unknown ID |

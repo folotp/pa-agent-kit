@@ -111,7 +111,11 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | A trusted PR closes two scheduled, unclaimed issues | Both `in-review` from the same PR, the PR the active claim of each; both Done at merge; readiness lists both |
 | A PR closes an issue claimed by another identity, an unscheduled issue, or a parent with a split | Readiness fails, naming the issue |
 | A PR cites `Refs #n` for partial work | Issue #n is not closed and not claimed by the PR |
-| A Bug with `## Regression test` | Recorded as present in the summary JSON; required only when `readiness.require_form_fields` names it |
+| A Bug with `## Regression test` | Recorded in the summary JSON when it holds a test identifier or path, or `none:` with a reason; a bare URL does not count; required only when `readiness.require_form_fields` names it |
+| The Fix step created by a failed verification | Evidence under `## Failure evidence`; `## Regression test` left empty |
+| An approver with only `approve_untrusted` moves an outsider's issue to Todo | Row 11: recorded as the approval; not reverted |
+| The same approver moves a trusted author's issue to Todo | Row 12: reverted, `waiting:pa` (unauthorized schedule) |
+| A review thread is resolved with no other PR event | The issue updates at the PR's next review or push, or at the daily sweep |
 | An Incident with a recorded impact | The split proposal ends with a Postmortem step (`design`); the owner can remove it before scheduling |
 | `approvers` names a machine identity, for any capability | Refused by the configuration check in v1 |
 | `approvers` as an object: a login with `accept_design` only sets Todo | Row 12: reverted, `waiting:pa` (unauthorized schedule) |
@@ -121,6 +125,7 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | A verification with no parent fails | The Fix (and Redeploy) issues are created top-level as Todo, related to it; it is `blocked_by` them |
 | A failed verification set In review by hand | Inconsistent: the latest result is not `pass` |
 | An owner-performed `operation` step | `blocked` while it has an open blocker; then `waiting:pa` (owner operation); `claim` refuses it |
+| A blocker added to an operation step that has `waiting:pa` (owner operation) | Row 31: the hold is removed; `blocked`; the hold returns once unblocked |
 | Every step Done or Duplicate | Row 25: the parent closes (a proposal in `mode: "propose"`) |
 | The owner reopens a parent whose steps are all Done | Not closed again; `waiting:pa` (parent reopened) |
 | A step Not planned, the rest closed | `waiting:pa` (step not planned) on the parent |
