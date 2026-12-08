@@ -60,6 +60,7 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | Two reports of one symptom that need separate fixes | Not closed; a "relates to" proposal |
 | A duplicate pair with an untrusted author on either side | A proposal only |
 | A candidate scored below 0.35; 0.35 to 0.6; 0.6 or more | Dropped; listed as "possibly related" without AI; sent to `JUDGE` |
+| Two issues with the same title and opening, differing in later scope | `JUDGE` sees each candidate's contract sections or body up to 2 KB; a cut candidate can only be proposed, never closed |
 | A plan supplies a raw ID, or an issue in another repository | Refused before any write |
 | A parent conflict, a dependency in either direction, a cycle, an existing edge, an ordinary mention | Correct direction; a replay adds nothing; ambiguous writes are withheld |
 | A related issue in the same repository; in another repository | A native "Relates to" link, read back; `waiting:pa` (cross-repository edge) |
@@ -110,6 +111,7 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | A readiness result for an older head SHA | Ignored; recomputed |
 | A check run or comment claiming "ready" | Never taken as the readiness result |
 | #218's workflow dispatches triage after a review | The issue's headline reflects the new next actor in the same run |
+| A linked PR closes unmerged | #218's workflow wakes triage (`closed`); row 23, or `waiting:pa` (PR closed unmerged) without a claim; the sweep is the fallback |
 | A claim's linked branch merges with no PR link | `waiting:pa` (PR merged unlinked) |
 | A trusted PR closes two scheduled, unclaimed issues | Both `in-review` from the same PR, the PR the active claim of each; both Done at merge; readiness lists both |
 | A PR closes an issue claimed by another identity, an unscheduled issue, or a parent with a split | Readiness fails, naming the issue |
@@ -125,7 +127,7 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | An approver accepts a verification they claimed | Not an acceptance; the owner is the exception |
 | A verification fails | Row 21: the result recorded; status Todo; claim released; a Fix step and (when needed) a Redeploy step created as Todo; Redeploy `blocked_by` Fix; the verification `blocked_by` both |
 | A verification fails for the second time (`TRIAGE_MAX_VERIFY_FAILURES` = 2) | No Fix step created; `waiting:pa` (repeated failure) |
-| A verification with no parent fails | The Fix (and Redeploy) issues are created top-level as Todo, related to it; it is `blocked_by` them |
+| A verification with no parent fails | The Fix (and Redeploy) issues are created top-level as Todo, related to it; it is `blocked_by` them; the writer's scope allows them |
 | A failed verification set In review by hand | Inconsistent: the latest result is not `pass` |
 | An owner-performed `operation` step | `blocked` while it has an open blocker; then `waiting:pa` (owner operation); `claim` refuses it |
 | A blocker added to an operation step that has `waiting:pa` (owner operation) | Row 31: the hold is removed; `blocked`; the hold returns once unblocked |
@@ -139,7 +141,7 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | A blocker closed as Not planned; as Duplicate | `waiting:pa` (blocker not planned); a proposal to move the edge |
 | `waiting:pa` added during implementation, then removed | The status stays In progress; the claim and assignee survive |
 | A checkbox tick or a whitespace edit | No re-triage, no hold |
-| A repository without native statuses | `adopt-check` reports it; the repository stays in `propose` |
+| A repository without native statuses | `adopt-check` reports it; the repository stays in `propose`; no status is written; a triaged issue derives as if in Backlog |
 | In `mode: "propose"`, triage finds a blocker, an exact duplicate, or `schedule: "auto"` applies | Proposals only (a close suggestion where approvals are on); no `blocked_by`, closure or Todo written |
 
 ## Claims and the directive

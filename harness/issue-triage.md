@@ -256,6 +256,9 @@ exists, do it in Settings › Planning.
    - **To schedule:** `is:issue is:open user:<owner> status:Backlog -label:waiting:reporter -label:waiting:pa`
    - **In review:** `is:issue is:open user:<owner> status:"In review"`
 
+   For an organization's repositories use `org:<name>` instead of
+   `user:<owner>`; for both, keep one set of views for each.
+
    They span all your repositories and are private to you. These qualifiers
    work on the web, not in the REST API.
 

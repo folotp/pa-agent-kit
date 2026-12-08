@@ -284,6 +284,11 @@ field does not fit. The writer never adds a label that does not exist.
 Statuses are matched by `id` or `category`, never by name, through one
 adapter.
 
+**Without native statuses** (a repository where GitHub does not offer them),
+no transition writes a status: every status write is summary text, and a
+triaged open issue with no status derives as if it were in Backlog. Such a
+repository stays in `mode: propose` (D14).
+
 **Holds and blockers.**
 
 - **Hold:** at most one of `waiting:pa` (the owner must act) and
@@ -431,7 +436,7 @@ owner's act) and the I rows write in either mode.
 |---|---|---|---|---|---|
 | 1 | new or reopened | `needs-triage` | G | Backlog, or the chosen status | None |
 | 2 | any open | `waiting-pa` | T or I | Add `waiting:pa`, with a reason code; remove `waiting:reporter` if present, so one hold remains (the summary keeps the reporter's open question); nothing else | A reason in the table applies, and the summary records no owner answer to the same condition with unchanged evidence (`inconsistent` is exempt) |
-| 3 | `needs-triage`, status none or Backlog | `ready-to-schedule` | T | Backlog; full summary, including the split proposal | Readiness evidence; repository guards. Migrated issues: "scope pending" |
+| 3 | `needs-triage`, status none or Backlog | `ready-to-schedule` | T | Backlog (without native statuses: no status write, D3); full summary, including the split proposal | Readiness evidence; repository guards. Migrated issues: "scope pending" |
 | 4 | `needs-triage`, status Todo or later | its derived state | T | Summary only, status kept; re-bind the analyzed revision | The scheduling was recorded (D3); a trusted author, or an approver's approval bound to this revision (D8). `waiting:pa` (`split-changed`) when the proposed split changed |
 | 5 | `needs-triage` or `ready-to-schedule` | `ready-for-implementation` | T | Todo (`mode: propose`: a proposal) | `schedule: auto`; trusted author, and a human at the issue's provenance root (an agent-created issue never schedules itself); no proposed split (the owner schedules a parent, then row 13 runs); no hold; triaged |
 | 6 | `needs-triage` | `blocked` | T or I | A `blocked_by` link (`mode: propose`, T: a proposal) | The blocker is an issue |
@@ -687,6 +692,8 @@ automatic writer is the Action". This is PA's follow-up (design decision 4).
     - the existing writer-created steps of the run's issue (rows 13, 14,
       27);
     - the run's issue's parent, for row 25 only;
+    - the top-level Fix and Redeploy issues it creates for row 21 when the
+      verification has no parent;
     - edges incident to the run's issue, or between issues created in the
       same run.
 
@@ -887,7 +894,7 @@ setting. The notification is the only @mention the writer ever posts.
   | `parent` | `actions: write` | None | Only when `reconcile` output a parent: dispatches the parent's run, which reconciles it in its own concurrency group. A separate job, so that no job holds both `issues: write` and `actions: write` |
   | `plan` | `contents: read`, `issues: read`, `actions: read` | `CLAUDE_CODE_OAUTH_TOKEN`; no `id-token` | Only when D16 needs a model. Group `issue-triage-plan`, `queue: max` (V22), so one runs at a time. Its first step counts today's completed plan runs; at `TRIAGE_MODEL_RUNS_PER_DAY` it stops with "cap reached" and no model call, which makes the cap exact under concurrent events. Then one isolated Claude Code print-mode call. Skipped without the secret |
   | `apply` | `contents: read`, `issues: write` | None | Validates the plan's schema and scope; runs the writer |
-  | `sweep` | `contents: read`, `issues: read`, `actions: write` | None | Dispatches per-issue runs within its cap, for issues where reconcile would write: inconsistent issues; closed blockers; answered holds; Backlog or Todo issues with an unreflected open linked PR; parents whose steps are all closed; steps whose parent is closed or in Backlog; `in-review` issues whose PR head or reviews changed since the last run; issues in Todo or later with no recorded scheduler (a missed or failed `status_changed` run), which reconcile reverts or records. Lists status-less issues without a summary for `migrate`. Flags staleness and a disabled schedule |
+  | `sweep` | `contents: read`, `issues: read`, `actions: write` | None | Dispatches per-issue runs within its cap, for issues where reconcile would write: inconsistent issues; closed blockers; answered holds; Backlog or Todo issues with an unreflected open linked PR; parents whose steps are all closed; steps whose parent is closed or in Backlog; `in-review` issues whose PR head or reviews changed, or whose linked PR closed, since the last run; issues in Todo or later with no recorded scheduler (a missed or failed `status_changed` run), which reconcile reverts or records. Lists status-less issues without a summary for `migrate`. Flags staleness and a disabled schedule |
 
 - **Concurrency.** Per-issue runs use `issue-triage-<number>`,
   `cancel-in-progress: false`, and the default queue, which is safe because
@@ -940,10 +947,13 @@ of **saved views on GitHub's issues dashboard**. They are native, private,
 span every repository, and need no bot access. The guide gives their exact
 filters:
 
-1. "Your move": `is:issue is:open user:<owner> label:waiting:pa`;
-2. "To schedule": `is:issue is:open user:<owner> status:Backlog
+1. "Your move": `is:issue is:open <scope> label:waiting:pa`;
+2. "To schedule": `is:issue is:open <scope> status:Backlog
    -label:waiting:reporter -label:waiting:pa`;
-3. "In review": `is:issue is:open user:<owner> status:"In review"`.
+3. "In review": `is:issue is:open <scope> status:"In review"`.
+
+`<scope>` is `user:<login>` for repositories a user owns and `org:<name>` for
+an organization's; an owner of both keeps one set of views per scope.
 
 `queue owner` prints the same three groups.
 
@@ -1207,7 +1217,10 @@ reply changes the hash. A checkbox tick does not.
 - the title and body, without HTML comments;
 - the contract or form sections;
 - trusted comments since the last summary, and the reporter's replies;
-- the high-scoring candidates' titles, with 200-character excerpts;
+- the high-scoring candidates' titles, with their contract sections (Scope,
+  Acceptance criteria) or, without them, their body, up to 2 KB each.
+  When a candidate is cut, the verdict can only propose a duplicate,
+  never close one (D7);
 - the configured areas.
 
 It is capped at 16 KB. The full bundle never reaches a model.
@@ -1288,7 +1301,7 @@ so each can be built without changing the state machine (PA, 2026-12-08).
 | Next actor | Inside `in-review`, `next_actor` is `owner`, `approver`, `implementer`, `automated-reviewer` or `none`; `machine-approver` is reserved (D15). `ready`, a design comment and a verification name the owner or an approver; `needs-implementer` names the implementer; `pending-automated` names the automated reviewers. `unknown` names the owner, with "readiness unknown" (PA, 2026-12-08): it errs toward the owner's attention, never toward autonomy, and adds no hold |
 | Headlines | `owner` or `approver`: "YOUR REVIEW: <what> (#PR)"; `implementer`: "In review: fixing findings (#PR)"; `automated-reviewer`: "In review: automated review pending (#PR)"; `unknown`: "YOUR REVIEW: readiness unknown (#PR)". Fixed phrases, no model |
 | Rework | A changes-requested review leaves the status In review (GitHub keeps a ready PR there) and changes only `next_actor`. Row 23 stays for a PR back to draft, closed unmerged, or the owner's rework |
-| Wake-up | #218's own workflow dispatches `issue-triage.yml` with the linked issue's number after a review or a PR change (PA, 2026-12-08). Its dispatch job holds `actions: write` only, uses `GITHUB_TOKEN` (V14), and runs on Actions-supported events for same-repository PRs: `pull_request_review` (`submitted`, `dismissed`) and `pull_request` (`synchronize`, `ready_for_review`, `converted_to_draft`); never on `pull_request_target`. A resolved thread has no Actions trigger (`pull_request_review_thread` is a webhook event only), so it reaches triage at the PR's next review or push, or at the daily sweep; no webhook receiver is added. Triage itself keeps no `pull_request` trigger (decision 28) |
+| Wake-up | #218's own workflow dispatches `issue-triage.yml` with the linked issue's number after a review or a PR change (PA, 2026-12-08). Its dispatch job holds `actions: write` only, uses `GITHUB_TOKEN` (V14), and runs on Actions-supported events for same-repository PRs: `pull_request_review` (`submitted`, `dismissed`) and `pull_request` (`synchronize`, `ready_for_review`, `converted_to_draft`, `closed`); never on `pull_request_target`. A resolved thread has no Actions trigger (`pull_request_review_thread` is a webhook event only), so it reaches triage at the PR's next review or push, or at the daily sweep; no webhook receiver is added. Triage itself keeps no `pull_request` trigger (decision 28) |
 | Link rule | #218 is the authority for the closing-keyword rule and its exemptions (D5 points to it). A PR may close several managed issues (PA, 2026-12-08). Its readiness check lists every issue the PR closes, and fails a non-exempt PR that closes none, or that closes an issue that is not scheduled, is claimed by another identity, or is a parent with a split. "Fully delivered" is the author's declaration in the PR body; partial work uses `Refs #n`. Each closed issue derives its own state from the same PR, which is the active claim of each (row 17). Triage adds `waiting:pa` (`pr-merged-unlinked`) when a claim's linked branch merges with no link |
 | Risk | The summary JSON reserves `risk: {value, set_by, attributable}`, null in v1. #218 reads it and applies "higher of the issue's risk and the paths' risk"; a PR with no linked issue takes the highest risk unless it is exempt |
 | Separation of duties | The summary JSON exposes `claim.identity`. #218's policy applies D8's rule to PRs: no approval by the claimant or by the identity that pushed the head |
