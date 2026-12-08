@@ -147,10 +147,12 @@ Seven facts changed it after the former records:
     the step needs.
 - **No new credentials** (PA, 2026-12-08). GitHub access uses only:
   - the existing `folotp-claude` App, locally through `gh-token.sh`;
-  - the official Claude App, through the existing Claude Code workflows and
-    their existing `CLAUDE_CODE_OAUTH_TOKEN` secret;
+  - the official Claude App, through Claude Code workflows, existing or new:
+    their Claude Code step acts with the Claude App's permissions, and they
+    share the existing `CLAUDE_CODE_OAUTH_TOKEN` secret;
   - the `GITHUB_TOKEN` that GitHub issues to each Actions job and revokes at
-    its end, which nobody creates or stores.
+    its end, which nobody creates or stores. The triage workflow's
+    deterministic jobs write with it, as `github-actions[bot]`.
 
   The **owner token** serves only steps that are already attended: owner
   operations (`/dev-run-with-owner-token`, one prompt each) where an API
@@ -395,7 +397,7 @@ the headline, by `queue owner`, and to avoid re-raising an answered hold:
 - `unauthorized-schedule`, `started-before-scheduling`, `confirm-scheduling`;
 - `untrusted-unreviewed`, `untrusted-scope`, `schema-rejected`;
 - `pr-merged-after-reopen`, `pr-closed-unmerged`;
-- `step-not-planned`, `parent-closed`, `parent-reopened`;
+- `step-not-planned`, `parent-closed`, `parent-reopened`, `parent-unscheduled`;
 - `blocker-not-planned`, `edited-while-claimed`, `split-changed`;
 - `suggestion-applied-not-held`, `cross-repository-edge`;
 - `stale-claim`, `stale-hold`.
@@ -436,14 +438,14 @@ owner's act) and the I rows write in either mode.
 | 11 | status none or Backlog | status Todo or later | O, or G by O's assignment | Record the scheduler and the revision; on a parent with a split, row 13 follows | The revision equals the analyzed one |
 | 12 | status none or Backlog | status Todo or later | H, G by a non-approver, or G from a non-owner's PR | Revert to the previous status; row 2 (`unauthorized-schedule` or `started-before-scheduling`) | — |
 | 13 | a scheduled parent with a recorded split | `blocked` | T, or I `take` | Create each step from the parent's summary: marker, summary, status Todo, sub-issue link, `blocked_by` order. Deterministic, no model | Scheduled by O or a directive; revision unchanged; no active claim on the parent |
-| 14 | status Todo or later | Backlog | O | Record it. The writer returns the writer-created steps' Todo to Backlog, and claims become void | Unscheduling |
+| 14 | status Todo or later | Backlog | O | Record it. The writer returns every open writer-created step (Todo, In progress or In review) to Backlog, and their claims become void (D6). A step with a human assignee or an open linked PR also gets row 2 (`parent-unscheduled`), so the owner decides what happens to that work | Unscheduling |
 | 15 | any open, not closed | `in-progress` | I `take` | Directive record, Todo, row 13 if needed, a claim, In progress | The owner's directive after a permission prompt (D6) |
 | 16 | `ready-for-implementation` | `in-progress` | I `claim` | Claim record; In progress; a linked branch where possible | D6 |
 | 17 | `ready-for-implementation` | `in-progress` or `in-review` | G (a linked PR by a trusted author or machine identity), then T | T records the PR as an active claim | Scheduled |
 | 18 | `in-progress` | `ready-for-implementation` | I `release` | Release record; Todo | None |
 | 19 | `in-progress` | `in-review` | I `request-review [--artifact <url>]`, or G (a PR or design PR marked ready), then T | In review; the summary links the evidence | An active claim and the review evidence |
 | 20 | `in-progress` (verification) | `in-review`, or `closed` (Done) | I `complete --result pass` | Result in the summary; In review. Under `schedule: auto`, still In review: a verification is always accepted by an approver | An active claim |
-| 21 | `in-progress` (verification) | `blocked` | I `complete --result fail` | Result in the summary; status Todo; claim released. The writer creates a "Fix" Bug step and, when the repository needs one, a "Redeploy" `operation` step under the parent, both Todo. The redeploy step is `blocked_by` the fix; the verification is `blocked_by` both | An active claim; evidenced failure (PA, 2026-12-07) |
+| 21 | `in-progress` (verification) | `blocked` | I `complete --result fail` | Result in the summary; status Todo; claim released. The writer creates a "Fix" Bug step and, when the repository needs one, a "Redeploy" `operation` step under the parent, both Todo. A verification without a parent gets them as top-level issues, Todo, linked as related. The redeploy step is `blocked_by` the fix; the verification is `blocked_by` both | An active claim; evidenced failure (PA, 2026-12-07) |
 | 22 | `in-review` | `closed` (Done) | O (closes), or G (merge), then T | Remove holds; record the PR or acceptance | Design: merged, or accepted by O. Implementation: merged. Verification: closed by O |
 | 23 | `in-review` | `in-progress` | O (In progress: rework), or G (PR back to draft or closed unmerged), then T | In progress | An active claim; else row 2 (`pr-closed-unmerged`) |
 | 24 | any open | `needs-triage` | T | Remove holds; mark the revision stale | The revision changed. Untrusted author, scheduled: approval revoked, back to Backlog. Claimed: approval revoked if untrusted, status kept, row 2 (`edited-while-claimed`) |
@@ -480,7 +482,8 @@ stricter, never add one.
   - unscheduling the parent (row 14);
   - revoking an untrusted parent's approval.
 - **A failed verification** creates the Fix and Redeploy steps
-  automatically (row 21). Triage never writes code: the fix is done by
+  automatically (row 21), under its parent, or as top-level issues when the
+  verification has none. Triage never writes code: the fix is done by
   whoever claims the Fix step.
 - The parent derives `blocked` while steps are open. A step's `closed` event
   makes the `parent` job dispatch its parent's run (D11, row 25).
@@ -851,9 +854,9 @@ setting. The notification is the only @mention the writer ever posts.
 
   | Job | Permissions | Secrets | Does |
   |---|---|---|---|
-  | `reconcile` | `contents: read`, `issues: write`, `pull-requests: read`, `actions: read` | None | Derives the state; applies the rows that need no judgment (row 13 included); counts today's plan jobs; records the `status_changed` sender; outputs the parent's number when a step closes |
+  | `reconcile` | `contents: read`, `issues: write`, `pull-requests: read`, `actions: read` | None | Derives the state; applies the rows that need no judgment (row 13 included); decides whether a model is needed; records the `status_changed` sender; outputs the parent's number when a step closes |
   | `parent` | `actions: write` | None | Only when `reconcile` output a parent: dispatches the parent's run, which reconciles it in its own concurrency group. A separate job, so that no job holds both `issues: write` and `actions: write` |
-  | `plan` | `contents: read`, `issues: read` | `CLAUDE_CODE_OAUTH_TOKEN`; no `id-token` | Only when D16 needs a model. One isolated Claude Code print-mode call. Group `issue-triage-plan`, `queue: max` (V22). Skipped without the secret |
+  | `plan` | `contents: read`, `issues: read`, `actions: read` | `CLAUDE_CODE_OAUTH_TOKEN`; no `id-token` | Only when D16 needs a model. Group `issue-triage-plan`, `queue: max` (V22), so one runs at a time. Its first step counts today's completed plan runs; at `TRIAGE_MODEL_RUNS_PER_DAY` it stops with "cap reached" and no model call, which makes the cap exact under concurrent events. Then one isolated Claude Code print-mode call. Skipped without the secret |
   | `apply` | `contents: read`, `issues: write` | None | Validates the plan's schema and scope; runs the writer |
   | `sweep` | `contents: read`, `issues: read`, `actions: write` | None | Dispatches per-issue runs within its cap, for issues where reconcile would write: inconsistent issues; closed blockers; answered holds; Backlog or Todo issues with an unreflected open linked PR; parents whose steps are all closed; steps whose parent is closed or in Backlog. Lists status-less issues without a summary for `migrate`. Flags staleness and a disabled schedule |
 
@@ -1396,7 +1399,7 @@ decided by PA (Appendix A).
 | 42 | 2026-12-07 | An owner's edit keeps the issue scheduled; the owner is asked only if the split changed |
 | 43 | 2026-12-07 | An outsider's issue: one move with a stub summary that explains it |
 | 44 | 2026-12-07 | A smaller pilot for small repositories; the owner's queue as saved views (a private Project optional); a notification when it becomes the owner's move |
-| 45 | 2026-12-08 | No new credentials: the `folotp-claude` App, the official Claude App and the per-run `GITHUB_TOKEN`; the owner token only in attended steps |
+| 45 | 2026-12-08 | No new credentials: the `folotp-claude` App, the official Claude App (through Claude Code workflows, existing or new) and the per-run `GITHUB_TOKEN`; the owner token only in attended steps |
 | 46 | 2026-12-08 | Recommend `/verify` for verification evidence, without a dependency |
 | 47 | 2026-12-08 | Incident form and Postmortem step inspired by the `engineering` plugin's `incident-response`, without a dependency |
 | 48 | 2026-12-08 | Keep room for autonomous approval and delivery of low-risk work later; Anthropic's PR tools go to #218 |

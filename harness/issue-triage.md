@@ -136,7 +136,7 @@ States are written with `-` (derived); labels with `:` (stored).
 | Actions and the existing `CLAUDE_CODE_OAUTH_TOKEN` secret (the one the Claude Code workflows already use) | The automatic writer and its AI step | Without the secret, the AI step is skipped and only rule-based work runs. Without Actions, run locally (`automatic_writer: "none"`) |
 | The owner token (`/dev-run-with-owner-token`) | Owner operations by API, attended, one prompt each | Done by hand in GitHub's settings |
 
-No new credential is needed. Triage uses the existing `folotp-claude` App locally, the official Claude App's existing workflows and secret, and the `GITHUB_TOKEN` that GitHub gives each Actions job. The owner token is never used by anything automated.
+No new credential is needed. Triage uses the existing `folotp-claude` App locally; the official Claude App through Claude Code workflows, existing or new, with the existing secret; and the `GITHUB_TOKEN` that GitHub gives each Actions job, with which the triage workflow's rule-based jobs write. The owner token is never used by anything automated.
 
 Free and private repositories are supported. Triage uses no rulesets.
 

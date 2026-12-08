@@ -102,13 +102,14 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | An Incident with a recorded impact | The split proposal ends with a Postmortem step (`design`); the owner can remove it before scheduling |
 | `approvers` names a machine identity | Refused by the configuration check in v1 |
 | A verification fails | Row 21: the result recorded; status Todo; claim released; a Fix step and (when needed) a Redeploy step created as Todo; Redeploy `blocked_by` Fix; the verification `blocked_by` both |
+| A verification with no parent fails | The Fix (and Redeploy) issues are created top-level as Todo, related to it; it is `blocked_by` them |
 | A failed verification set In review by hand | Inconsistent: the latest result is not `pass` |
 | An owner-performed `operation` step | `waiting:pa` (owner operation) once it has no open blocker; `claim` refuses it |
 | Every step Done or Duplicate | Row 25: the parent closes (a proposal in `mode: "propose"`) |
 | The owner reopens a parent whose steps are all Done | Not closed again; `waiting:pa` (parent reopened) |
 | A step Not planned, the rest closed | `waiting:pa` (step not planned) on the parent |
 | A parent closed with open steps | `waiting:pa` (parent closed) on each open step |
-| The owner moves a scheduled parent back to Backlog | Row 14: its writer-created steps return to Backlog; claims void |
+| The owner moves a scheduled parent back to Backlog | Row 14: every open writer-created step returns to Backlog, In progress and In review included; claims void; a step with a human assignee or an open linked PR also gets `waiting:pa` (parent unscheduled) |
 | The owner reschedules that parent | Row 11, then row 13: the existing steps return to Todo; nothing duplicated |
 | A blocker closed as Not planned; as Duplicate | `waiting:pa` (blocker not planned); a proposal to move the edge |
 | `waiting:pa` added during implementation, then removed | The status stays In progress; the claim and assignee survive |
@@ -172,7 +173,7 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | No `CLAUDE_CODE_OAUTH_TOKEN` | The plan job skipped; rule-based work runs |
 | `status_changed` caused by the writer, an App and a human | No loop; the sender recorded; no AI unless needed |
 | Two events for the same issue at once | They run one after the other |
-| N concurrent `needs-triage` events with the cap at N−1 | At most N−1 AI runs |
+| N concurrent `needs-triage` events with the cap at N−1 | At most N−1 AI runs: each queued `plan` job re-counts inside the serialized group, and the last stops with "cap reached" |
 | A step closes | `reconcile` outputs the parent; the `parent` job, with `actions: write` only, dispatches it |
 | The sweep | Selects parents whose steps are all closed and steps whose parent is closed or in Backlog, besides D11's other cases |
 | An outsider opens an issue in a repository without statuses | Reconcile adds `waiting:pa` (allowed in `propose`); no AI run |
