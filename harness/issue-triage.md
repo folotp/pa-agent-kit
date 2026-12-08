@@ -126,7 +126,7 @@ States are written with `-` (derived); labels with `:` (stored).
 
 | Feature | Needed for | If missing |
 |---|---|---|
-| Native issue statuses (public preview) | `mode: "apply"` | The repository stays in `propose`; `adopt-check` says so |
+| Native issue statuses (public preview) | Everything | Required: `adopt-check` fails and triage does not run |
 | Native issue types on the owner | Classification | Required |
 | The owner's **Priority** issue field | Priority | Required; triage uses no priority labels |
 | Priority visibility **Public** | Priority in a public repository | `adopt-check` refuses |

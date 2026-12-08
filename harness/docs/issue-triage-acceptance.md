@@ -141,7 +141,7 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | A blocker closed as Not planned; as Duplicate | `waiting:pa` (blocker not planned); a proposal to move the edge |
 | `waiting:pa` added during implementation, then removed | The status stays In progress; the claim and assignee survive |
 | A checkbox tick or a whitespace edit | No re-triage, no hold |
-| A repository without native statuses | `adopt-check` reports it; the repository stays in `propose`; no status is written; a triaged issue derives as if in Backlog |
+| A repository without native statuses, issue types or issue fields | `adopt-check` fails; triage does not run there |
 | In `mode: "propose"`, triage finds a blocker, an exact duplicate, or `schedule: "auto"` applies | Proposals only (a close suggestion where approvals are on); no `blocked_by`, closure or Todo written |
 
 ## Claims and the directive
@@ -205,7 +205,6 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | N concurrent `needs-triage` events with the cap at N−1 | At most N−1 AI runs: each queued `plan` job re-counts inside the serialized group, and the last stops with "cap reached" |
 | A step closes | `reconcile` outputs the parent; the `parent` job, with `actions: write` only, dispatches it |
 | The sweep | Selects parents whose steps are all closed and steps whose parent is closed or in Backlog, besides D11's other cases |
-| An outsider opens an issue in a repository without statuses | Reconcile adds `waiting:pa` (allowed in `propose`); no AI run |
 | A reporter replies on `waiting:reporter` | No run starts. The sweep lists it; the next run removes the hold and makes one AI run that sees the reply |
 | A fork PR with a closing keyword | No status change; the sweep reports it |
 | The sweep with 70 status-less issues without summaries | None dispatched; listed for `migrate` |

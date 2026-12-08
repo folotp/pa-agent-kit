@@ -284,10 +284,10 @@ field does not fit. The writer never adds a label that does not exist.
 Statuses are matched by `id` or `category`, never by name, through one
 adapter.
 
-**Without native statuses** (a repository where GitHub does not offer them),
-no transition writes a status: every status write is summary text, and a
-triaged open issue with no status derives as if it were in Backlog. Such a
-repository stays in `mode: propose` (D14).
+**Native features are required** (PA, 2026-12-08). Triage runs only where
+GitHub offers native issue statuses, issue types and issue fields.
+`adopt-check` fails without them, and triage stays inactive there. No
+fallback is designed or built for repositories without them.
 
 **Holds and blockers.**
 
@@ -436,7 +436,7 @@ owner's act) and the I rows write in either mode.
 |---|---|---|---|---|---|
 | 1 | new or reopened | `needs-triage` | G | Backlog, or the chosen status | None |
 | 2 | any open | `waiting-pa` | T or I | Add `waiting:pa`, with a reason code; remove `waiting:reporter` if present, so one hold remains (the summary keeps the reporter's open question); nothing else | A reason in the table applies, and the summary records no owner answer to the same condition with unchanged evidence (`inconsistent` is exempt) |
-| 3 | `needs-triage`, status none or Backlog | `ready-to-schedule` | T | Backlog (without native statuses: no status write, D3); full summary, including the split proposal | Readiness evidence; repository guards. Migrated issues: "scope pending" |
+| 3 | `needs-triage`, status none or Backlog | `ready-to-schedule` | T | Backlog; full summary, including the split proposal | Readiness evidence; repository guards. Migrated issues: "scope pending" |
 | 4 | `needs-triage`, status Todo or later | its derived state | T | Summary only, status kept; re-bind the analyzed revision | The scheduling was recorded (D3); a trusted author, or an approver's approval bound to this revision (D8). `waiting:pa` (`split-changed`) when the proposed split changed |
 | 5 | `needs-triage` or `ready-to-schedule` | `ready-for-implementation` | T | Todo (`mode: propose`: a proposal) | `schedule: auto`; trusted author, and a human at the issue's provenance root (an agent-created issue never schedules itself); no proposed split (the owner schedules a parent, then row 13 runs); no hold; triaged |
 | 6 | `needs-triage` | `blocked` | T or I | A `blocked_by` link (`mode: propose`, T: a proposal) | The blocker is an issue |
@@ -1065,7 +1065,8 @@ and never writes a managed construct.
 
 ### D14. Adoption, migration, pilot and cutover
 
-1. **`adopt-check`** is read-only. It reports labels, types, statuses,
+1. **`adopt-check`** is read-only. It **fails** when native issue statuses,
+   issue types or issue fields are missing (D3). It reports labels, types, statuses,
    priority visibility, suggestions, the auto-close setting, configuration,
    variables, overlapping workflows, forms, migration sizes, the sweep, and
    the Apps' permissions.
@@ -1536,6 +1537,7 @@ decided by PA (Appendix A).
 | 57 | 2026-12-08 | AI corrections go straight into #222's test library, not into issues |
 | 58 | 2026-12-08 | A PR may close several issues, each scheduled, fully delivered, not claimed by another identity and not a parent with a split; partial work uses `Refs #n` |
 | 59 | 2026-12-08 | CODEOWNERS for each repository is decided in #218 |
+| 60 | 2026-12-08 | Native statuses, types and fields are required; nothing is built for repositories without them |
 
 ## Links
 
