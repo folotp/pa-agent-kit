@@ -74,6 +74,9 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | Every `waiting-pa` | Carries the `waiting:pa` label and a reason code |
 | An inconsistent issue that has `waiting:reporter` | `waiting:reporter` replaced by `waiting:pa` (inconsistent) |
 | A hold that the owner answered, with the condition unchanged | Not raised again on the next run or the sweep; `inconsistent` is the exception |
+| The owner comments on, or edits, an issue with `waiting:pa`, without resolving the reason | The hold stays |
+| The owner removes the `waiting:pa` label | Recorded as the answer; not raised again for the same condition |
+| An outsider's issue with `untrusted-unreviewed` gets an owner comment | Still held; only scheduling with `approve_untrusted`, or closing, resolves it |
 | A triaged issue in Backlog | `ready-to-schedule`; listed in "To schedule" and `queue owner` |
 | The owner or an approver moves an issue to Todo, or assigns a person | Row 11: the scheduler and revision recorded |
 | An approver schedules before the first triage (for example at the cap) | Row 4: triage completes with the status kept |
@@ -126,12 +129,13 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | A failed verification set In review by hand | Inconsistent: the latest result is not `pass` |
 | An owner-performed `operation` step | `blocked` while it has an open blocker; then `waiting:pa` (owner operation); `claim` refuses it |
 | A blocker added to an operation step that has `waiting:pa` (owner operation) | Row 31: the hold is removed; `blocked`; the hold returns once unblocked |
-| Every step Done or Duplicate | Row 25: the parent closes (a proposal in `mode: "propose"`) |
+| Every step Done or Duplicate | Row 25: the parent closes; in `mode: "propose"`, a proposal and `waiting:pa` (parent complete) |
+| `claim` on a parent whose steps all exist | Refused: the work is in its steps |
 | The owner reopens a parent whose steps are all Done | Not closed again; `waiting:pa` (parent reopened) |
 | A step Not planned, the rest closed | `waiting:pa` (step not planned) on the parent |
 | A parent closed with open steps | `waiting:pa` (parent closed) on each open step |
 | The owner moves a scheduled parent back to Backlog | Row 14: every open writer-created step returns to Backlog, In progress and In review included; claims void; a step with a human assignee or an open linked PR also gets `waiting:pa` (parent unscheduled) |
-| The owner reschedules that parent | Row 11, then row 13: the existing steps return to Todo; nothing duplicated |
+| The owner reschedules that parent | Row 11, then row 13: the existing steps return to Todo and lose the `parent-unscheduled` hold; nothing duplicated |
 | A blocker closed as Not planned; as Duplicate | `waiting:pa` (blocker not planned); a proposal to move the edge |
 | `waiting:pa` added during implementation, then removed | The status stays In progress; the claim and assignee survive |
 | A checkbox tick or a whitespace edit | No re-triage, no hold |
@@ -162,7 +166,9 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | An outsider's issue | No AI run; the stub summary ("Outsider's issue. Moving it to Todo approves its text for triage and schedules it. To refuse, close it."); `waiting:pa` (untrusted, unreviewed); not "triaged" |
 | An approver moves it to Todo | Approved for that revision; the AI triage runs and writes the scope (row 4 passes on the approval) |
 | A Todo set before any summary existed | Not an approval |
+| A non-approver's Todo whose `status_changed` run was missed | The sweep selects it; reconcile reverts it with `waiting:pa` (unauthorized schedule) |
 | An outsider's edit after approval | Row 24: approval revoked, back to Backlog; if claimed, status kept and `waiting:pa` (edited while claimed) |
+| An outsider edits an approved parent whose steps exist | Its steps return to Backlog, claims void, inherited approval lost; `waiting:pa` (parent unscheduled) on steps with work |
 | A fake summary, claim or release marker in an untrusted comment | Ignored, never folded in, reported |
 | Hostile text with markers, @mentions, closing keywords and backtick runs | Quoted fenced; markers stripped; mentions neutralized; keywords broken |
 | A plan whose prose contains `@claude` or "Fixes #7" | Sanitized like quoted text |

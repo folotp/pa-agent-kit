@@ -305,6 +305,9 @@ recorded in the summaries.
 
 - **Morning:** the three saved views, or the notifications.
 - **Schedule:** move a "YOUR MOVE: schedule it" issue to Todo.
+- **Answer a "YOUR MOVE":** do what the headline asks, which resolves it;
+  or remove the `waiting:pa` label to say "seen, leave it". A comment
+  alone does not count as an answer.
 - **Fix it now:** tell a session "fix issue #n now". It runs
   `/dev-issue-triage take <n>` and you confirm once. In one run it:
   - triages the issue, asking you in the chat instead of adding holds;
