@@ -99,6 +99,8 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | The design PR merges | The design step closes; the next step becomes `ready-for-implementation` with no new scheduling; the parent stays open |
 | A comment-only design | Accepted when an approver closes it as Done; rework: the approver sets In progress |
 | A verification passes | `in-review`, then Done by an approver |
+| An Incident with a recorded impact | The split proposal ends with a Postmortem step (`design`); the owner can remove it before scheduling |
+| `approvers` names a machine identity | Refused by the configuration check in v1 |
 | A verification fails | Row 21: the result recorded; status Todo; claim released; a Fix step and (when needed) a Redeploy step created as Todo; Redeploy `blocked_by` Fix; the verification `blocked_by` both |
 | A failed verification set In review by hand | Inconsistent: the latest result is not `pass` |
 | An owner-performed `operation` step | `waiting:pa` (owner operation) once it has no open blocker; `claim` refuses it |

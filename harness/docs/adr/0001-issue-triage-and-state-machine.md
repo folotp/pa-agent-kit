@@ -145,8 +145,16 @@ Seven facts changed it after the former records:
   - Native features first, deterministic code second, AI only for judgment.
   - The cheapest suitable model, a bounded and scripted call, and the tools
     the step needs.
-- **Owner operations use the owner token** (`/dev-run-with-owner-token`,
-  one prompt each), not manual steps, where an API exists.
+- **No new credentials** (PA, 2026-12-08). GitHub access uses only:
+  - the existing `folotp-claude` App, locally through `gh-token.sh`;
+  - the official Claude App, through the existing Claude Code workflows and
+    their existing `CLAUDE_CODE_OAUTH_TOKEN` secret;
+  - the `GITHUB_TOKEN` that GitHub issues to each Actions job and revokes at
+    its end, which nobody creates or stores.
+
+  The **owner token** serves only steps that are already attended: owner
+  operations (`/dev-run-with-owner-token`, one prompt each) where an API
+  exists. It is never used in an automated or autonomous path.
 - **GitHub's limits.**
   - Issues have no conditional write.
   - Relationship writes take the numeric REST `id`, not the number.
@@ -354,6 +362,13 @@ gets `waiting:pa` (`inconsistent`).
 | `implementation` | Its PR merges |
 | `operation` | Owner-performed only: a deployment or a tag push. A version-bump PR is an `implementation` |
 | `verification` | `complete --result pass`, accepted by an approver |
+
+**Verification evidence.** The guide recommends Claude Code's built-in
+`/verify` skill to whoever claims a `verification` step, where the repository
+has something to run: it builds and runs the change and keeps its recipe in
+the repository. The core does not depend on it; `complete` records the result
+whatever produced it. How each repository tests is assessed in
+[#222](https://github.com/folotp/pa-agent-kit/issues/222).
 
 **Statuses GitHub sets itself** (documented, 2026-11-23). They are actor G.
 They happen only when the PR author or the assigner may set statuses.
@@ -678,9 +693,8 @@ automatic writer is the Action". This is PA's follow-up (design decision 4).
 - Everything else is summary text: status, relationships, removals,
   assignees and **field values**. The headline carries priority proposals:
   "Proposed: Priority High (now Medium). To apply: issue sidebar › Priority".
-- > **Workaround W1** (upstream report pending on
-  > [community #189141](https://github.com/orgs/community/discussions/189141);
-  > [#220](https://github.com/folotp/pa-agent-kit/issues/220) for the tool):
+- > **Workaround W1** (reported upstream on
+  > [community #189141](https://github.com/orgs/community/discussions/189141#discussioncomment-20232556)):
   > GitHub drops field suggestions silently. Priority proposals are
   > headline text, `mode: propose` writes no field, and no field write
   > carries `suggest: true`. Exit: a probe sees a field suggestion held.
@@ -867,12 +881,19 @@ setting. The notification is the only @mention the writer ever posts.
   network-config. ha-config keeps and migrates its own.
 - A form sets the native `type` only. It cannot set a field. It sets no
   managed label and no assignee.
+- **Incidents** borrow their structure from the `incident-response` skill of
+  Anthropic's `engineering` plugin, without depending on it. Severity is the
+  native Priority field, never a SEV label. When an Incident's impact is
+  recorded, triage proposes a last **Postmortem** step in its split
+  (deliverable `design`): a blameless write-up with the timeline, the root
+  cause (five whys) and the follow-up issues. The owner removes it before
+  scheduling when it is not worth it.
 - The form headings are the **creation contract** (D7):
 
   | Form | Headings |
   |---|---|
   | Bug | What happened, Expected behaviour, Steps to reproduce |
-  | Incident | Affected system, Impact, Started, Current state |
+  | Incident | Affected system, Impact (who and what), Started (date and 24 h time), Detected how, Current state (ongoing, mitigated, resolved), Mitigation so far |
   | Feature | Problem, Outcome wanted |
   | Task | Scope |
   | All | Optional Acceptance criteria and Deliverable |
@@ -1001,9 +1022,11 @@ and never writes a managed construct.
      Pull requests and Issues read and write, plus the listed read scopes).
      Workflows, Administration, Secrets, Variables write, Actions write,
      Pages write and Projects write all fail.
-   - The Claude App currently fails, and PA trims its scopes (decision 38).
-     No command, because App permissions are edited in the App's settings
-     page.
+   - The baseline is under review in
+     [#224](https://github.com/folotp/pa-agent-kit/issues/224): PA removed
+     Workflows, Pages and Repository projects from the Claude App and kept
+     Administration: read (2026-12-08). This list follows #224's outcome.
+     App permissions change only on each App's settings page, by PA.
    - Every report ends with the numbered adoption steps, and the next one to
      run.
 2. **`provision`**, owner-approved, creates the hold labels with their
@@ -1049,12 +1072,37 @@ and never writes a managed construct.
 | Tag protection | [#219](https://github.com/folotp/pa-agent-kit/issues/219) |
 | The upstream tool for organization discussions | [#220](https://github.com/folotp/pa-agent-kit/issues/220) |
 | A directive through a GitHub comment (`@claude`) | After v1 |
-| Trimming the Claude App's scopes | PA's step (D14) |
+| The agent Apps' permission baseline, `gh-token.md` and `adopt-check`'s list | [#224](https://github.com/folotp/pa-agent-kit/issues/224) |
 | Label-based priority | Not part of the design (PA, 2026-12-07) |
 | Effort and the dates | Not managed |
 | A reporter-reply trigger; a guard tripwire; a cross-repository queue command | Future improvements (design decisions 9 and 5; saved views meanwhile) |
 | A status adapter review | At statuses' general availability |
 | Spike leftovers (gh-aw CLI, spike-187 in test-repo) | Candidate steps for PA |
+| Testing methodology, test libraries, `/verify` and evals per repository | [#222](https://github.com/folotp/pa-agent-kit/issues/222) |
+| Anthropic's PR tools (`/code-review`, `/autofix-pr`, `/ship`, `/steward`, Claude Ship, Claude Approvals) | [#218](https://github.com/folotp/pa-agent-kit/issues/218): they act on PRs, not issues |
+
+**Room for more autonomy later** (PA, 2026-12-08). PA may later let Claude
+or another agent approve low-risk PRs, and let autonomous agents take
+low-risk issues through development, test, approval, deployment and fixes.
+v1 does none of this, but it must not need a redesign. The extension points:
+
+- **Risk.** v1 records none. Its place is a native single-select issue field,
+  like Priority, proposed by triage; never a label.
+- **Scheduling.** `schedule: auto` (row 5) already lets triage schedule a
+  trusted, unheld issue. A later rule can limit it to a risk class.
+- **Claiming.** The claim protocol (D6) already serves agents by machine
+  identity. An autonomous loop is a claimant that runs `claim` on
+  `ready-for-implementation` within the caps of D13 and D16.
+- **Accepting.** Approvers are numeric IDs (D8). v1 refuses a machine
+  identity there. An amendment can allow one per risk class for designs and
+  verifications. PR approval follows #218's policy, which keeps the same room.
+- **Operations.** `operation` steps are owner-performed in v1. A machine
+  deployment needs a path through the repository's gate that needs no owner
+  token, since the owner token is never automated.
+- **Kept invariants.** Every autonomous act carries provenance in the
+  summary and is read back. Budgets and caps bound it. `automatic_writer:
+  none` and `mode: propose` stop it. A refusal by the guard, a hook or the
+  gate stays final. No new credentials.
 
 ### D16. Cost discipline for AI steps
 
@@ -1151,7 +1199,7 @@ byte-stable; the projection comes last. Cache reads are recorded.
 
 | ID | Shapes | Upstream | Exit |
 |---|---|---|---|
-| W1 | D2, D9: no field suggestions; priority proposals in the headline; no field writes in `mode: propose` | Drafted for [community #189141](https://github.com/orgs/community/discussions/189141); PA posts it ([#220](https://github.com/folotp/pa-agent-kit/issues/220) for the tool) | A probe sees a held field suggestion. The implementation adds an entry and a probe to `docs/workaround-register.md` |
+| W1 | D2, D9: no field suggestions; priority proposals in the headline; no field writes in `mode: propose` | [Reported](https://github.com/orgs/community/discussions/189141#discussioncomment-20232556) on community #189141 (PA, 2026-12-08) | A probe sees a held field suggestion. The implementation adds an entry and a probe to `docs/workaround-register.md` |
 
 ### Verify before relying on it
 
@@ -1348,6 +1396,10 @@ decided by PA (Appendix A).
 | 42 | 2026-12-07 | An owner's edit keeps the issue scheduled; the owner is asked only if the split changed |
 | 43 | 2026-12-07 | An outsider's issue: one move with a stub summary that explains it |
 | 44 | 2026-12-07 | A smaller pilot for small repositories; the owner's queue as saved views (a private Project optional); a notification when it becomes the owner's move |
+| 45 | 2026-12-08 | No new credentials: the `folotp-claude` App, the official Claude App and the per-run `GITHUB_TOKEN`; the owner token only in attended steps |
+| 46 | 2026-12-08 | Recommend `/verify` for verification evidence, without a dependency |
+| 47 | 2026-12-08 | Incident form and Postmortem step inspired by the `engineering` plugin's `incident-response`, without a dependency |
+| 48 | 2026-12-08 | Keep room for autonomous approval and delivery of low-risk work later; Anthropic's PR tools go to #218 |
 
 ## Links
 
@@ -1361,7 +1413,9 @@ decided by PA (Appendix A).
   [#189](https://github.com/folotp/pa-agent-kit/issues/189),
   [#218](https://github.com/folotp/pa-agent-kit/issues/218),
   [#219](https://github.com/folotp/pa-agent-kit/issues/219),
-  [#220](https://github.com/folotp/pa-agent-kit/issues/220)
+  [#220](https://github.com/folotp/pa-agent-kit/issues/220),
+  [#222](https://github.com/folotp/pa-agent-kit/issues/222),
+  [#224](https://github.com/folotp/pa-agent-kit/issues/224)
 - [`harness/issue-triage.md`](../../issue-triage.md),
   [`harness/docs/issue-triage-acceptance.md`](../issue-triage-acceptance.md)
 - GitHub documentation:

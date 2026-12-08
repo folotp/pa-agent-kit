@@ -117,7 +117,7 @@ States are written with `-` (derived); labels with `:` (stored).
 | `take <n>` | "Fix issue #n now" (5.3) | Yes, after a permission prompt |
 | `claim <n>`, `release <n>` | Take or give back a ready issue | Claim record, status |
 | `request-review <n> [--artifact <comment-url>]` | Send claimed work to review; finds the PR itself, or records a design comment | Status, summary |
-| `complete <n> --result pass\|fail` | Finish a verification step; a failure creates the fix steps | Result, status, steps |
+| `complete <n> --result pass\|fail` | Finish a verification step; a failure creates the fix steps. Claude Code's built-in `/verify` is the recommended way to get the evidence where there is something to run | Result, status, steps |
 | `adopt-check` | Adoption report, ending with the next step | Nothing |
 | `provision`, `migrate` | Owner-approved setup and migration | Yes, after a permission prompt |
 | `evidence <n> [--for-model]`, `validate`, `explain` | Building blocks; `explain` prints the full transition table | Nothing |
@@ -132,9 +132,11 @@ States are written with `-` (derived); labels with `:` (stored).
 | Priority visibility **Public** | Priority in a public repository | `adopt-check` refuses |
 | Sub-issues and dependencies | Steps and blocking | Required (all plans) |
 | "Auto-close issues with merged linked pull requests" | Merge closes the issue | `adopt-check` reports it |
-| Agent Apps at the `gh-token.md` baseline (Contents, Pull requests, Issues write; listed reads) and nothing more | Writes | `adopt-check` **fails** on any extra scope (Workflows, Administration, Secrets, Variables write, Actions write, Pages write, Projects write) |
-| Actions and the `CLAUDE_CODE_OAUTH_TOKEN` secret | The automatic writer and its AI step | Without the secret, the AI step is skipped and only rule-based work runs. Without Actions, run locally (`automatic_writer: "none"`) |
-| The owner token (`/dev-run-with-owner-token`) | Owner operations by API | Done by hand in GitHub's settings |
+| Agent Apps at the `gh-token.md` baseline (Contents, Pull requests, Issues write; listed reads) and nothing more | Writes | `adopt-check` **fails** on any extra scope (Workflows, Administration, Secrets, Variables write, Actions write, Pages write, Projects write). The baseline is under review in [#224](https://github.com/folotp/pa-agent-kit/issues/224) |
+| Actions and the existing `CLAUDE_CODE_OAUTH_TOKEN` secret (the one the Claude Code workflows already use) | The automatic writer and its AI step | Without the secret, the AI step is skipped and only rule-based work runs. Without Actions, run locally (`automatic_writer: "none"`) |
+| The owner token (`/dev-run-with-owner-token`) | Owner operations by API, attended, one prompt each | Done by hand in GitHub's settings |
+
+No new credential is needed. Triage uses the existing `folotp-claude` App locally, the official Claude App's existing workflows and secret, and the `GITHUB_TOKEN` that GitHub gives each Actions job. The owner token is never used by anything automated.
 
 Free and private repositories are supported. Triage uses no rulesets.
 
@@ -186,7 +188,7 @@ refused. No file means triage is inactive.
 | `automatic_writer` | No | `"none"` (default), `"actions"` | The single automatic writer. `github-actions[bot]` is trusted only under `actions` |
 | `schedule` | No | `"manual"` (default), `"auto"` | `auto`: triage schedules trusted, unheld, triaged issues itself. Never an outsider's, and a verification is still accepted by an approver |
 | `machine_identities` | Yes | bot logins | Resolved to numeric IDs. **Widens trust: owner review** |
-| `approvers` | No | logins | Resolved to numeric IDs. The owner is always one. They schedule and accept designs and verifications. **Owner review** |
+| `approvers` | No | logins | Resolved to numeric IDs. The owner is always one; a machine identity is refused in v1. They schedule and accept designs and verifications. **Owner review** |
 | `types` | Yes | type → `defect`, `change`, `work`, `unmanaged` | An enabled type left out sends its issues to you (`waiting:pa`, "unmapped type"); `adopt-check` warns |
 | `priority` | Yes | `{"field": NAME, "levels": {LEVEL: OPTION}}` | Maps Urgent, High, Medium, Low to the field's options. An option outside the map is left alone and reported |
 | `areas` | No | list | `label` with `paths` (path prefixes found in the issue, its PRs and forms) and `description`; or `label_pattern` with `{name}` for each directory matching `from_directories` |
@@ -346,11 +348,14 @@ Rules:
   | Form | Headings |
   |---|---|
   | Bug | What happened, Expected behaviour, Steps to reproduce |
-  | Incident | Affected system, Impact, Started, Current state |
+  | Incident | Affected system, Impact (who and what), Started (date and 24 h time), Detected how, Current state (ongoing, mitigated, resolved), Mitigation so far |
   | Feature | Problem, Outcome wanted |
   | Task | Scope |
   | All | Optional Acceptance criteria and Deliverable |
 
+- **Incidents:** severity is the Priority field. Triage proposes a last
+  **Postmortem** step (timeline, root cause, follow-up issues); remove it
+  from the split before scheduling if it is not worth it.
 - **Agents that create issues** write `## Scope`, `## Acceptance criteria`
   and `## Deliverable`, set the type, the priority when known, and the
   relationship links. A conforming issue needs no AI.
