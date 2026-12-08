@@ -153,6 +153,7 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | A release with the right nonce from another identity | Ignored |
 | A human sets Todo or Backlog on a claimed issue; the parent is unscheduled | The claim becomes void |
 | `claim` with an open trusted linked PR or branch | Refused |
+| A Todo issue with a trusted linked branch and no claim record | `in-progress` (the branch is the active claim), not `ready-for-implementation`; the sweep selects it if unreflected |
 | `claim` with an untrusted fork PR | Allowed; the fork PR is listed only |
 | "Fix issue #n now" on a `needs-triage` parent | One permission prompt; triage with questions in the chat; the directive recorded; Todo; steps created; the first claimed and In progress; a brief of 40 lines or fewer |
 | `take` on a parent whose steps exist in Backlog | They return to Todo; nothing duplicated |
@@ -168,6 +169,9 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | An outsider's issue | No AI run; the stub summary ("Outsider's issue. Moving it to Todo approves its text for triage and schedules it. To refuse, close it."); `waiting:pa` (untrusted, unreviewed); not "triaged" |
 | An approver moves it to Todo | Approved for that revision; the AI triage runs and writes the scope (row 4 passes on the approval) |
 | A Todo set before any summary existed | Not an approval |
+| A collaborator without the capability closes an implementation, design or verification issue as Done, with no merge | Row 32: reopened with its previous status, `waiting:pa` (unauthorized close) |
+| The same person closes it as Not planned | Row 30: stays closed |
+| `TRIAGE_MODEL_RUNS_PER_DAY` = 0 and a local triage | No model call; rule-based work only |
 | A non-approver's Todo whose `status_changed` run was missed | The sweep selects it; reconcile reverts it with `waiting:pa` (unauthorized schedule) |
 | An outsider's edit after approval | Row 24: approval revoked, back to Backlog; if claimed, status kept and `waiting:pa` (edited while claimed) |
 | An outsider edits an approved parent whose steps exist | Its steps return to Backlog, claims void, inherited approval lost; `waiting:pa` (parent unscheduled) on steps with work |

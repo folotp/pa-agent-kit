@@ -402,7 +402,8 @@ act or condition that resolves it (row 9). It is used in the headline, by
 `queue owner`, and to avoid re-raising an answered hold:
 
 - `unmapped-type`, `owner-operation`, `inconsistent`, `conflict`;
-- `unauthorized-schedule`, `started-before-scheduling`, `confirm-scheduling`;
+- `unauthorized-schedule`, `unauthorized-close`, `started-before-scheduling`,
+  `confirm-scheduling`;
 - `untrusted-unreviewed`, `untrusted-scope`, `schema-rejected`;
 - `pr-merged-after-reopen`, `pr-closed-unmerged`;
 - `step-not-planned`, `parent-closed`, `parent-reopened`, `parent-unscheduled`,
@@ -463,7 +464,8 @@ owner's act) and the I rows write in either mode.
 | 27 | parent closed with open steps | (steps) `waiting-pa` | T | Row 2 (`parent-closed`) on each open step | — |
 | 28 | any open | `waiting-pa` | T | Row 2 (`pr-merged-after-reopen`) | A linked PR merged after the last reopen |
 | 29 | `closed` (Duplicate by triage) | `needs-triage` | T | Reopen; explain | D7's post-write check failed |
-| 30 | any | `closed` | O, H, G, D7 | Remove holds | — |
+| 30 | any | `closed` | O, H, G, D7 | Remove holds | Any closure, except a Done closure by H: that is row 32 |
+| 32 | `closed` (Done) by H | `needs-triage` | T | Reopen with the previous status; row 2 (`unauthorized-close`) | A Done closure by someone without the deliverable's capability (D8), not by a merge (row 22). Not planned and Duplicate closures by H stay (row 30) |
 | 31 | `waiting-pa` (`owner-operation`) | `blocked` | T | Remove `waiting:pa` | An open blocker appeared on the operation step; row 2 raises the hold again once it is unblocked |
 
 The writer refuses any other transition. A repository may make a row
@@ -539,7 +541,9 @@ stricter, never add one.
 3. **Active claim:** the earliest valid claim by `created_at`, then by ID.
    - Only machine identities and trusted authors count.
    - A trusted linked PR recorded by row 17 is also an active claim, until
-     it closes or merges.
+     it closes or merges. So is a trusted linked branch (a Development link
+     by a trusted identity), until it is deleted or its PR closes, so the
+     queue never offers work that `claim` refuses.
    - A claim is void after a release
      (`<!-- harness-triage:release v1 nonce=… -->`, same identity and
      nonce), a close, a reopen, a human Todo or Backlog, or the parent's
@@ -894,7 +898,7 @@ setting. The notification is the only @mention the writer ever posts.
   | `parent` | `actions: write` | None | Only when `reconcile` output a parent: dispatches the parent's run, which reconciles it in its own concurrency group. A separate job, so that no job holds both `issues: write` and `actions: write` |
   | `plan` | `contents: read`, `issues: read`, `actions: read` | `CLAUDE_CODE_OAUTH_TOKEN`; no `id-token` | Only when D16 needs a model. Group `issue-triage-plan`, `queue: max` (V22), so one runs at a time. Its first step counts today's completed plan runs; at `TRIAGE_MODEL_RUNS_PER_DAY` it stops with "cap reached" and no model call, which makes the cap exact under concurrent events. Then one isolated Claude Code print-mode call. Skipped without the secret |
   | `apply` | `contents: read`, `issues: write` | None | Validates the plan's schema and scope; runs the writer |
-  | `sweep` | `contents: read`, `issues: read`, `actions: write` | None | Dispatches per-issue runs within its cap, for issues where reconcile would write: inconsistent issues; closed blockers; answered holds; Backlog or Todo issues with an unreflected open linked PR; parents whose steps are all closed; steps whose parent is closed or in Backlog; `in-review` issues whose PR head or reviews changed, or whose linked PR closed, since the last run; issues in Todo or later with no recorded scheduler (a missed or failed `status_changed` run), which reconcile reverts or records. Lists status-less issues without a summary for `migrate`. Flags staleness and a disabled schedule |
+  | `sweep` | `contents: read`, `issues: read`, `actions: write` | None | Dispatches per-issue runs within its cap, for issues where reconcile would write: inconsistent issues; closed blockers; answered holds; Backlog or Todo issues with an unreflected open linked PR or trusted linked branch; parents whose steps are all closed; steps whose parent is closed or in Backlog; `in-review` issues whose PR head or reviews changed, or whose linked PR closed, since the last run; issues in Todo or later with no recorded scheduler (a missed or failed `status_changed` run), which reconcile reverts or records. Lists status-less issues without a summary for `migrate`. Flags staleness and a disabled schedule |
 
 - **Concurrency.** Per-issue runs use `issue-triage-<number>`,
   `cancel-in-progress: false`, and the default queue, which is safe because
@@ -1034,6 +1038,13 @@ the sixth on 2026-12-08). Actions reads them. A local run reads them only
 for an explicit operation that needs one (`complete` reads
 `TRIAGE_MAX_VERIFY_FAILURES`), through the bot's Actions variables: read
 where the App has it (#224); otherwise it uses the default and says so.
+
+`TRIAGE_MODEL_RUNS_PER_DAY` caps the **automatic** model runs in Actions.
+A local run is started by a person in an attended session, and D16's per-run
+limits bound it (turns, timeout, output). It reads the variable where the
+bot can and refuses any model call when it is 0, so 0 stops triage's AI
+everywhere. The local runs are counted in the summaries and in
+`queue --json --cost`.
 
 | Variable | Default | Bounds |
 |---|---|---|
