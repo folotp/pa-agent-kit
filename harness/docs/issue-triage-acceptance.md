@@ -83,6 +83,7 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | An unattributable Todo (local run) on an outsider's issue | Not an approval; `waiting:pa` (confirm scheduling) |
 | Triage with `schedule: "manual"` and no directive | Never sets Todo |
 | `schedule: "auto"` on an outsider's or held issue | Not scheduled |
+| `schedule: "auto"` on a parent with a proposed split, or on an issue an agent created | Not scheduled; listed in "To schedule" for the owner |
 | `schedule: "auto"` and a verification passes | `in-review`; still accepted by an approver |
 | A linked draft PR by a trusted author on a Todo issue | GitHub sets In progress; row 17 records the PR as the active claim; `in-progress`, not inconsistent |
 | The same on a Backlog issue, by a non-owner | Row 12: reverted, `waiting:pa` (started before scheduling) |
@@ -100,11 +101,14 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | A comment-only design | Accepted when an approver closes it as Done; rework: the approver sets In progress |
 | A verification passes | `in-review`, then Done by an approver |
 | An Incident with a recorded impact | The split proposal ends with a Postmortem step (`design`); the owner can remove it before scheduling |
-| `approvers` names a machine identity | Refused by the configuration check in v1 |
+| `approvers` names a machine identity, for any capability | Refused by the configuration check in v1 |
+| `approvers` as an object: a login with `accept_design` only sets Todo | Row 12: reverted, `waiting:pa` (unauthorized schedule) |
+| An approver accepts a verification they claimed | Not an acceptance; the owner is the exception |
 | A verification fails | Row 21: the result recorded; status Todo; claim released; a Fix step and (when needed) a Redeploy step created as Todo; Redeploy `blocked_by` Fix; the verification `blocked_by` both |
+| A verification fails for the second time (`TRIAGE_MAX_VERIFY_FAILURES` = 2) | No Fix step created; `waiting:pa` (repeated failure) |
 | A verification with no parent fails | The Fix (and Redeploy) issues are created top-level as Todo, related to it; it is `blocked_by` them |
 | A failed verification set In review by hand | Inconsistent: the latest result is not `pass` |
-| An owner-performed `operation` step | `waiting:pa` (owner operation) once it has no open blocker; `claim` refuses it |
+| An owner-performed `operation` step | `blocked` while it has an open blocker; then `waiting:pa` (owner operation); `claim` refuses it |
 | Every step Done or Duplicate | Row 25: the parent closes (a proposal in `mode: "propose"`) |
 | The owner reopens a parent whose steps are all Done | Not closed again; `waiting:pa` (parent reopened) |
 | A step Not planned, the rest closed | `waiting:pa` (step not planned) on the parent |

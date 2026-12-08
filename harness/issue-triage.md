@@ -30,7 +30,7 @@ Action.
 | Apply a proposed priority | Issue sidebar › Priority. The summary says "Proposed: Priority …" |
 | Accept a design or a verification | Close the issue as Done |
 | Ask for rework | Set the issue to In progress |
-| Change a limit | Repository variables (4.2); only five exist |
+| Change a limit | Repository variables (4.2); only six exist |
 | Adopt in a new repository | `/dev-issue-triage adopt-check`, then follow its "next" line |
 
 Notifications: when something newly becomes your move, the bot posts one
@@ -186,9 +186,9 @@ refused. No file means triage is inactive.
 | `version` | Yes | integer | Schema version; `adopt-check` prints the accepted ones |
 | `mode` | No | `"propose"` (default), `"apply"` | `propose`: triage writes only its summary, native suggestions where approvals are on, holds, the initial Backlog and the undoing of unauthorized scheduling. `apply`: it writes its changes. `take`, `claim`, `release`, `request-review`, `complete`, `provision`, `migrate` and step creation after scheduling write in both |
 | `automatic_writer` | No | `"none"` (default), `"actions"` | The single automatic writer. `github-actions[bot]` is trusted only under `actions` |
-| `schedule` | No | `"manual"` (default), `"auto"` | `auto`: triage schedules trusted, unheld, triaged issues itself. Never an outsider's, and a verification is still accepted by an approver |
+| `schedule` | No | `"manual"` (default), `"auto"` | `auto`: triage schedules trusted, unheld, triaged issues itself. Never an outsider's, never one an agent created, never one with a proposed split (you schedule those), and a verification is still accepted by an approver |
 | `machine_identities` | Yes | bot logins | Resolved to numeric IDs. **Widens trust: owner review** |
-| `approvers` | No | logins | Resolved to numeric IDs. The owner is always one; a machine identity is refused in v1. They schedule and accept designs and verifications. **Owner review** |
+| `approvers` | No | logins, or `{"schedule": [...], "approve_untrusted": [...], "accept_design": [...], "accept_verification": [...]}` | A plain list gives each login all four capabilities; the object gives each one separately. Resolved to numeric IDs. The owner always holds all four; a machine identity is refused in v1. Nobody but you accepts a step they claimed or produced evidence for. **Owner review** |
 | `types` | Yes | type → `defect`, `change`, `work`, `unmanaged` | An enabled type left out sends its issues to you (`waiting:pa`, "unmapped type"); `adopt-check` warns |
 | `priority` | Yes | `{"field": NAME, "levels": {LEVEL: OPTION}}` | Maps Urgent, High, Medium, Low to the field's options. An option outside the map is left alone and reported |
 | `areas` | No | list | `label` with `paths` (path prefixes found in the issue, its PRs and forms) and `description`; or `label_pattern` with `{name}` for each directory matching `from_directories` |
@@ -201,12 +201,13 @@ refused. No file means triage is inactive.
 
 Cover the file with CODEOWNERS where the repository has them.
 
-### 4.2 Limits: five repository variables
+### 4.2 Limits: six repository variables
 
 Set them under Settings › Secrets and variables › Actions › Variables, at
 **repository** level, or with the owner token through
-`/dev-run-with-owner-token`. They change without a PR. Only Actions reads
-them; local runs use the defaults.
+`/dev-run-with-owner-token`. They change without a PR. Actions reads
+them. Local runs use the defaults, except `complete`, which reads
+`TRIAGE_MAX_VERIFY_FAILURES` where the bot can read variables.
 
 | Variable | What it limits | Default | Bounds |
 |---|---|---|---|
@@ -215,6 +216,7 @@ them; local runs use the defaults.
 | `TRIAGE_MODEL_CLASSIFY` | AI family for simple classification | `haiku` | `haiku`, `sonnet` |
 | `TRIAGE_MODEL_JUDGE` | AI family for duplicates, splits and conflicts | `sonnet` | `haiku`, `sonnet` |
 | `TRIAGE_STALE_PA_DAYS` | When an unanswered "your move" is flagged | 14 | 1–365 |
+| `TRIAGE_MAX_VERIFY_FAILURES` | Failed results of one verification before it comes to you instead of creating more Fix steps | 2 | 1–5 |
 
 - A value out of bounds is clamped to the nearest bound; an unset one uses
   the default. `adopt-check` prints the effective value of each.

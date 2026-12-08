@@ -187,7 +187,7 @@ Seven facts changed it after the former records:
 | Areas | (a) **labels**; (b) a field | a |
 | Proposals | (a) text only; (b) **native suggestions where GitHub holds them, text otherwise**; (c) gh-aw; (d) gh-aw plus the writer | b |
 | Review states | (a) one per deliverable; (b) **one `in-review` state, the deliverable says what is reviewed** | b |
-| Limits | (a) the configuration file; (b) all in variables; (c) **five tunable variables, other knobs as core constants** | c |
+| Limits | (a) the configuration file; (b) all in variables; (c) **six tunable variables, other knobs as core constants** | c |
 | Triggers | (a) issue events plus a `pull_request` fan-out; (b) **issue events plus a daily sweep** | b |
 | Model location | (a) the session's model, a direct API call; (b) **subagents pinned by family name locally; Claude Code print mode in Actions** | b |
 | Extension | (a) **fixed core, configured edges**; (b) pluggable states | a |
@@ -299,13 +299,13 @@ adapter.
 **Scheduling.** An issue is scheduled when its status is Todo or later. A
 scheduling act is recorded only when it comes from one of these:
 
-- the owner or an approver, through the status or a board card;
-- GitHub, when an approver assigns someone;
+- the owner or an approver with `schedule` (D8), through the status or a board card;
+- GitHub, when such an approver assigns someone;
 - a directive (`take`);
 - the writer: for sub-issues it creates under a scheduled parent (D5); when
   it returns an already scheduled issue to Todo (`release`, a failed
   verification); or under `schedule: auto` for a trusted, unheld,
-  triaged issue.
+  triaged issue with a human at its origin and no proposed split (row 5).
 
 Attribution:
 
@@ -313,7 +313,8 @@ Attribution:
   actor.
 - Locally, an unexplained Todo counts as the owner's on a trusted author's
   issue. This is a documented residual risk. It is never an approval of an
-  untrusted author's issue.
+  untrusted author's issue, and it no longer holds once any autonomy level
+  above `off` is enabled (D15).
 - A Todo or later set by anyone else is reverted by the writer to its
   previous status, with `waiting:pa` (`unauthorized-schedule`).
 
@@ -341,7 +342,7 @@ The headline phrases are fixed core constants, and they need no model.
 | `design` | An open design PR, or the design comment recorded by `request-review --artifact` |
 | `implementation` | An open, ready, linked PR |
 | `verification` | The **latest** result recorded in the summary is `pass` |
-| `operation` | Not reviewed: an owner-performed operation is `waiting-pa` from creation |
+| `operation` | Not reviewed: an owner-performed operation gets `waiting:pa` (`owner-operation`) once it is scheduled and has no open blocker; while blocked it derives `blocked` |
 
 **Inconsistent combinations.** The writer never creates these, and a run
 names each one:
@@ -362,7 +363,7 @@ gets `waiting:pa` (`inconsistent`).
 |---|---|
 | `design` | Its PR merges, or an approver closes it after accepting the design comment |
 | `implementation` | Its PR merges |
-| `operation` | Owner-performed only: a deployment or a tag push. A version-bump PR is an `implementation` |
+| `operation` | A deployment or a tag push. In v1 the owner performs it and closes it as Done, and the closure is its record. A later performer other than the owner ends it with an evidenced record, like a verification (D15). A version-bump PR is an `implementation` |
 | `verification` | `complete --result pass`, accepted by an approver |
 
 **Verification evidence.** The guide recommends Claude Code's built-in
@@ -400,7 +401,7 @@ the headline, by `queue owner`, and to avoid re-raising an answered hold:
 - `step-not-planned`, `parent-closed`, `parent-reopened`, `parent-unscheduled`;
 - `blocker-not-planned`, `edited-while-claimed`, `split-changed`;
 - `suggestion-applied-not-held`, `cross-repository-edge`;
-- `stale-claim`, `stale-hold`.
+- `stale-claim`, `stale-hold`, `repeated-failure`.
 
 ### D4. Transitions
 
@@ -409,7 +410,7 @@ Actors:
 - **T:** triage (reconcile or a plan);
 - **I:** an implementer (`claim`, `release`, `request-review`, `complete`,
   `take`);
-- **O:** the owner or an approver;
+- **O:** the owner or an approver holding the capability the row needs (D8): `schedule` for scheduling rows, `accept_design` or `accept_verification` for row 22;
 - **H:** another human;
 - **G:** GitHub.
 
@@ -429,14 +430,14 @@ owner's act) and the I rows write in either mode.
 | 2 | any open | `waiting-pa` | T or I | Add `waiting:pa`, with a reason code; remove `waiting:reporter` if present, so one hold remains (the summary keeps the reporter's open question); nothing else | A reason in the table applies, and the summary records no owner answer to the same condition with unchanged evidence (`inconsistent` is exempt) |
 | 3 | `needs-triage`, status none or Backlog | `ready-to-schedule` | T | Backlog; full summary, including the split proposal | Readiness evidence; repository guards. Migrated issues: "scope pending" |
 | 4 | `needs-triage`, status Todo or later | its derived state | T | Summary only, status kept; re-bind the analyzed revision | The scheduling was recorded (D3); a trusted author, or an approver's approval bound to this revision (D8). `waiting:pa` (`split-changed`) when the proposed split changed |
-| 5 | `needs-triage` or `ready-to-schedule` | `ready-for-implementation` | T | Todo (`mode: propose`: a proposal) | `schedule: auto`; trusted author; no hold; triaged |
+| 5 | `needs-triage` or `ready-to-schedule` | `ready-for-implementation` | T | Todo (`mode: propose`: a proposal) | `schedule: auto`; trusted author, and a human at the issue's provenance root (an agent-created issue never schedules itself); no proposed split (the owner schedules a parent, then row 13 runs); no hold; triaged |
 | 6 | `needs-triage` | `blocked` | T or I | A `blocked_by` link (`mode: propose`, T: a proposal) | The blocker is an issue |
 | 7 | `needs-triage` | `closed` (Duplicate) | T | Duplicate with `duplicate_issue_id` (`mode: propose`: a close suggestion where approvals are on, V17, else a proposal) | D7 |
 | 8 | `waiting-reporter` | `needs-triage` | T | Remove the label | The reporter replied or edited after the question |
 | 9 | `waiting-pa` | its derived state | T | Remove the label; record the answer | The owner's comment, edit or status change is newer than the question |
 | 10 | `blocked` | its derived state | T | None | Every blocker closed as Done (Not planned: row 2, `blocker-not-planned`; Duplicate: a proposal to move the edge) |
 | 11 | status none or Backlog | status Todo or later | O, or G by O's assignment | Record the scheduler and the revision; on a parent with a split, row 13 follows | The revision equals the analyzed one |
-| 12 | status none or Backlog | status Todo or later | H, G by a non-approver, or G from a non-owner's PR | Revert to the previous status; row 2 (`unauthorized-schedule` or `started-before-scheduling`) | — |
+| 12 | status none or Backlog | status Todo or later | H, G by someone without `schedule`, or G from a non-owner's PR | Revert to the previous status; row 2 (`unauthorized-schedule` or `started-before-scheduling`) | — |
 | 13 | a scheduled parent with a recorded split | `blocked` | T, or I `take` | Create each step from the parent's summary: marker, summary, status Todo, sub-issue link, `blocked_by` order. Deterministic, no model | Scheduled by O or a directive; revision unchanged; no active claim on the parent |
 | 14 | status Todo or later | Backlog | O | Record it. The writer returns every open writer-created step (Todo, In progress or In review) to Backlog, and their claims become void (D6). A step with a human assignee or an open linked PR also gets row 2 (`parent-unscheduled`), so the owner decides what happens to that work | Unscheduling |
 | 15 | any open, not closed | `in-progress` | I `take` | Directive record, Todo, row 13 if needed, a claim, In progress | The owner's directive after a permission prompt (D6) |
@@ -445,7 +446,7 @@ owner's act) and the I rows write in either mode.
 | 18 | `in-progress` | `ready-for-implementation` | I `release` | Release record; Todo | None |
 | 19 | `in-progress` | `in-review` | I `request-review [--artifact <url>]`, or G (a PR or design PR marked ready), then T | In review; the summary links the evidence | An active claim and the review evidence |
 | 20 | `in-progress` (verification) | `in-review`, or `closed` (Done) | I `complete --result pass` | Result in the summary; In review. Under `schedule: auto`, still In review: a verification is always accepted by an approver | An active claim |
-| 21 | `in-progress` (verification) | `blocked` | I `complete --result fail` | Result in the summary; status Todo; claim released. The writer creates a "Fix" Bug step and, when the repository needs one, a "Redeploy" `operation` step under the parent, both Todo. A verification without a parent gets them as top-level issues, Todo, linked as related. The redeploy step is `blocked_by` the fix; the verification is `blocked_by` both | An active claim; evidenced failure (PA, 2026-12-07) |
+| 21 | `in-progress` (verification) | `blocked` | I `complete --result fail` | Result in the summary; status Todo; claim released. The writer creates a "Fix" Bug step and, when the repository needs one, a "Redeploy" `operation` step under the parent, both Todo. A verification without a parent gets them as top-level issues, Todo, linked as related. The redeploy step is `blocked_by` the fix; the verification is `blocked_by` both | An active claim; evidenced failure (PA, 2026-12-07). The summary counts this verification's failed results: at `TRIAGE_MAX_VERIFY_FAILURES` (default 2), no step is created and row 2 applies (`repeated-failure`) |
 | 22 | `in-review` | `closed` (Done) | O (closes), or G (merge), then T | Remove holds; record the PR or acceptance | Design: merged, or accepted by O. Implementation: merged. Verification: closed by O |
 | 23 | `in-review` | `in-progress` | O (In progress: rework), or G (PR back to draft or closed unmerged), then T | In progress | An active claim; else row 2 (`pr-closed-unmerged`) |
 | 24 | any open | `needs-triage` | T | Remove holds; mark the revision stale | The revision changed. Untrusted author, scheduled: approval revoked, back to Backlog. Claimed: approval revoked if untrusted, status kept, row 2 (`edited-while-claimed`) |
@@ -618,13 +619,23 @@ automatic writer is the Action". This is PA's follow-up (design decision 4).
   - MEMBER, with write permission checked live for organizations;
   - COLLABORATOR with write permission, checked live;
   - machine identities, by numeric ID.
-- **Approvers:** the owner, and the configured `approvers`, by numeric ID.
-  They schedule, accept designs and accept verifications.
+- **Approvers** hold up to four separate capabilities (PA, 2026-12-08):
+  - `schedule`: schedule an issue (D3);
+  - `approve_untrusted`: approve an outsider's issue for triage, by
+    scheduling it;
+  - `accept_design`: accept a design;
+  - `accept_verification`: accept a verification.
+
+  The owner holds all four. The configured `approvers` are numeric IDs, each
+  with all four or a named subset (D13). In v1 a machine identity is refused
+  for every capability. Two rules are permanent: a machine identity never
+  holds `approve_untrusted`, and nobody but the owner accepts a step they
+  claimed or whose evidence they produced.
 - **An untrusted author's issue** gets no model run. It gets a deterministic
   **stub summary** headed: "Outsider's issue. Moving it to Todo approves its
   text for triage and schedules it. To refuse, close it." It also gets
   `waiting:pa` (`untrusted-unreviewed`). It is not "triaged".
-- **Approval.** An approver schedules the issue, attributed in Actions or by
+- **Approval.** An approver with `approve_untrusted` schedules the issue, attributed in Actions or by
   a directive. The approval binds the revision at that moment.
   - The model triage then **runs** and writes the scope.
   - A later edit by the untrusted author revokes the approval (row 24).
@@ -981,12 +992,19 @@ default branch. The guide (§4.1) is normative for every key and sub-key:
   `legacy_labels`, `readiness`, `approvals`, `notify_owner` (default true),
   `language` (`en` or `fr`), and `pilot` (a smaller gate, D14).
 
+`approvers` is a list of logins, each holding all four capabilities, or an
+object that maps each capability (`schedule`, `approve_untrusted`,
+`accept_design`, `accept_verification`) to logins (D8).
+
 Unknown keys, unmanaged labels and unsupported versions are refused.
 `machine_identities`, `approvers` and `readiness` change trust or
 enforcement, so they get owner review, with CODEOWNERS where present.
 
-**Tunable limits: five Actions repository variables** (PA, 2026-12-07). They
-are read in Actions only, so the agent Apps' baseline gains no permission.
+**Tunable limits: six Actions repository variables** (PA, 2026-12-07;
+the sixth on 2026-12-08). Actions reads them. A local run reads them only
+for an explicit operation that needs one (`complete` reads
+`TRIAGE_MAX_VERIFY_FAILURES`), through the bot's Actions variables: read
+where the App has it (#224); otherwise it uses the default and says so.
 
 | Variable | Default | Bounds |
 |---|---|---|
@@ -995,6 +1013,7 @@ are read in Actions only, so the agent Apps' baseline gains no permission.
 | `TRIAGE_MODEL_CLASSIFY` | `haiku` | `haiku`, `sonnet` |
 | `TRIAGE_MODEL_JUDGE` | `sonnet` | `haiku`, `sonnet` |
 | `TRIAGE_STALE_PA_DAYS` | 14 | 1–365 |
+| `TRIAGE_MAX_VERIFY_FAILURES` | 2 | 1–5 |
 
 - An out-of-bounds value is **clamped** to the nearest bound, and an unset
   one uses the default.
@@ -1090,22 +1109,55 @@ low-risk issues through development, test, approval, deployment and fixes.
 v1 does none of this, but it must not need a redesign. The extension points:
 
 - **Risk.** v1 records none. Its place is a native single-select issue field,
-  like Priority, proposed by triage; never a label.
+  like Priority; never a label. A value that unlocks autonomy counts only
+  when an approver set it: triage only proposes it, and an unattributable
+  value counts as unset. A PR's risk is the higher of its issue's risk and
+  the risk of the paths it touches (#218).
 - **Scheduling.** `schedule: auto` (row 5) already lets triage schedule a
-  trusted, unheld issue. A later rule can limit it to a risk class.
+  trusted, unheld issue with a human origin and no split. A later rule can
+  limit it to a risk class.
 - **Claiming.** The claim protocol (D6) already serves agents by machine
   identity. An autonomous loop is a claimant that runs `claim` on
   `ready-for-implementation` within the caps of D13 and D16.
-- **Accepting.** Approvers are numeric IDs (D8). v1 refuses a machine
-  identity there. An amendment can allow one per risk class for designs and
-  verifications. PR approval follows #218's policy, which keeps the same room.
-- **Operations.** `operation` steps are owner-performed in v1. A machine
-  deployment needs a path through the repository's gate that needs no owner
-  token, since the owner token is never automated.
+- **Accepting.** Approver capabilities are separate (D8). v1 refuses a
+  machine identity for each. An amendment can grant a machine
+  `accept_design` or `accept_verification` per risk class, never
+  `approve_untrusted`, and never for a step it claimed or produced evidence
+  for. A machine acceptor is a distinct identity, never
+  `github-actions[bot]`, so attribution keeps showing who did what. PR
+  approval follows #218's policy, which keeps the same room.
+- **Operations.** `operation` steps are owner-performed in v1 (D3). A
+  machine deployment needs a path through the repository's gate that needs
+  no owner token, since the owner token is never automated. It ends with an
+  evidenced record, like a verification.
+- **Fix loops.** `TRIAGE_MAX_VERIFY_FAILURES` (row 21) already bounds
+  repeated failures.
+- **Where loops run.** On the owner's Mac, through the `folotp-claude` App,
+  and in Claude Code cloud sessions, through the official Claude App (PA,
+  2026-12-08). Actions jobs write as `github-actions[bot]`, which PA keeps
+  because it shows who did what. `GITHUB_TOKEN` writes start no runs, so a
+  PR, merge or tag that must trigger CI or a release comes from an App
+  identity. A deployment that needs the local network runs from the Mac.
+- **Stopping it.** Three levels, each reserved now and built with the
+  first autonomous loop:
+  - **Emergency stop:** suspend the App installation (native; it cuts the
+    agents' GitHub access at once);
+  - **Pause:** a repository variable, `TRIAGE_AUTONOMY` (reserved), which can
+    only lower the level;
+  - **Ceiling:** an `autonomy` key in the reviewed configuration file
+    (reserved, default `off`); raising it needs a merged PR.
+
+  Every autonomous claimant reads the effective level before each `claim`.
+  A loop that cannot read the pause variable does not start (fail closed). A
+  probe (V26) checks that cloud sessions can read it before cloud loops are
+  allowed. An implementation-runs budget is reserved beside it, apart from
+  `TRIAGE_MODEL_RUNS_PER_DAY`, which counts triage only. `automatic_writer`
+  and `mode` do not stop explicit operations, so they are not the switch.
 - **Kept invariants.** Every autonomous act carries provenance in the
-  summary and is read back. Budgets and caps bound it. `automatic_writer:
-  none` and `mode: propose` stop it. A refusal by the guard, a hook or the
-  gate stays final. No new credentials.
+  summary and is read back. Budgets and caps bound it. The three stop levels
+  above can halt it. A refusal by the guard, a hook or the gate stays final.
+  No new credentials. Agents merging is a core rule (`AGENTS.md`), changed
+  only by a core decision.
 
 ### D16. Cost discipline for AI steps
 
@@ -1232,6 +1284,7 @@ byte-stable; the projection comes last. Cache reads are recorded.
 | V23 | `GITHUB_TOKEN` with `contents: read` sets the type | Read-back failure; set locally |
 | V24 | `typed`, `untyped` and `status_changed` fire for `GITHUB_TOKEN` and App writes | The sweep |
 | V25 | Status descriptions and saved views can be set by API | The owner sets them in the UI; the guide gives the text |
+| V26 | A Claude Code cloud session reads a repository variable through the official Claude App | Cloud loops stay off |
 
 ### How the sub-issues' findings were used
 
@@ -1307,10 +1360,10 @@ byte-stable; the projection comes last. Cache reads are recorded.
   headline names what is reviewed.
 - **Con:** `queue review` must group by deliverable.
 
-### Five tunable variables, other limits in the core
+### Six tunable variables, other limits in the core
 
-- **Pro:** what the owner tunes stays tunable without a PR. No extra App
-  permission. Local runs read no variables.
+- **Pro:** what the owner tunes stays tunable without a PR. Local runs read
+  only the one variable an explicit operation needs.
 - **Con:** engineering knobs change through a core release.
 
 ### Saved views for the owner's queue
@@ -1403,6 +1456,11 @@ decided by PA (Appendix A).
 | 46 | 2026-12-08 | Recommend `/verify` for verification evidence, without a dependency |
 | 47 | 2026-12-08 | Incident form and Postmortem step inspired by the `engineering` plugin's `incident-response`, without a dependency |
 | 48 | 2026-12-08 | Keep room for autonomous approval and delivery of low-risk work later; Anthropic's PR tools go to #218 |
+| 49 | 2026-12-08 | Actions writes stay `github-actions[bot]`: it shows who did what |
+| 50 | 2026-12-08 | Approver capabilities split now (schedule, approve untrusted, accept design, accept verification); humans only in v1 |
+| 51 | 2026-12-08 | `TRIAGE_MAX_VERIFY_FAILURES`, default 2, bounds 1–5: a sixth variable |
+| 52 | 2026-12-08 | `schedule: auto` skips issues with a proposed split and agent-originated issues; the owner schedules those |
+| 53 | 2026-12-08 | Autonomous loops later on the Mac and in cloud sessions; three stop levels (suspend the App, a pause variable, a configuration ceiling), fail closed |
 
 ## Links
 
