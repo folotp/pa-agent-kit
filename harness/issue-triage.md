@@ -206,7 +206,8 @@ Cover the file with CODEOWNERS where the repository has them.
 Set them under Settings › Secrets and variables › Actions › Variables, at
 **repository** level, or with the owner token through
 `/dev-run-with-owner-token`. They change without a PR. Actions reads
-them. Local runs use the defaults, except `complete`, which reads
+them. Local runs use the defaults, with two exceptions: a local triage
+makes no model call when `TRIAGE_MODEL_RUNS_PER_DAY` is 0, and `complete` reads
 `TRIAGE_MAX_VERIFY_FAILURES` where the bot can read variables.
 
 | Variable | What it limits | Default | Bounds |
@@ -256,8 +257,6 @@ exists, do it in Settings › Planning.
    - **To schedule:** `is:issue is:open user:<owner> status:Backlog -label:waiting:reporter -label:waiting:pa`
    - **In review:** `is:issue is:open user:<owner> status:"In review"`
 
-   For an organization's repositories use `org:<name>` instead of
-   `user:<owner>`; for both, keep one set of views for each.
 
    They span all your repositories and are private to you. These qualifiers
    work on the web, not in the REST API.

@@ -285,7 +285,10 @@ Statuses are matched by `id` or `category`, never by name, through one
 adapter.
 
 **Native features are required** (PA, 2026-12-08). Triage runs only where
-GitHub offers native issue statuses, issue types and issue fields.
+GitHub offers native issue statuses, issue types and issue fields, in
+user-owned repositories: an organization-owned repository fails
+`adopt-check` in v1, since nothing maps an organization to the people who
+schedule, accept and receive notifications.
 `adopt-check` fails without them, and triage stays inactive there. No
 fallback is designed or built for repositories without them.
 
@@ -447,12 +450,12 @@ owner's act) and the I rows write in either mode.
 | 10 | `blocked` | its derived state | T | None | Every blocker closed as Done (Not planned: row 2, `blocker-not-planned`; Duplicate: a proposal to move the edge) |
 | 11 | status none or Backlog | status Todo or later | O, or G by O's assignment | Record the scheduler and the revision; on a parent with a split, row 13 follows | The revision equals the analyzed one |
 | 12 | status none or Backlog | status Todo or later | H, G by someone without `schedule`, or G from a non-owner's PR | Revert to the previous status; row 2 (`unauthorized-schedule` or `started-before-scheduling`) | — |
-| 13 | a scheduled parent with a recorded split | `blocked` | T, or I `take` | Create each step from the parent's summary: marker, summary, status Todo, sub-issue link, `blocked_by` order. Existing writer-created steps return to Todo instead, and lose a `parent-unscheduled` hold. Deterministic, no model | Scheduled by O or a directive; revision unchanged; no active claim on the parent |
+| 13 | a scheduled parent with a recorded split | `blocked` | T, or I `take` | Create each step from the parent's summary: marker, summary, status Todo, sub-issue link, `blocked_by` order. Existing open writer-created steps in Backlog return to Todo instead, and lose a `parent-unscheduled` hold; closed steps are left alone. Deterministic, no model | Scheduled by O or a directive; revision unchanged; no active claim on the parent |
 | 14 | status Todo or later | Backlog | O | Record it. The writer returns every open writer-created step (Todo, In progress or In review) to Backlog, and their claims become void (D6). A step with a human assignee or an open linked PR also gets row 2 (`parent-unscheduled`), so the owner decides what happens to that work | Unscheduling |
 | 15 | any open, not closed | `in-progress` | I `take` | Directive record, Todo, row 13 if needed, a claim, In progress | The owner's directive after a permission prompt (D6) |
 | 16 | `ready-for-implementation` | `in-progress` | I `claim` | Claim record; In progress; a linked branch where possible | D6 |
 | 17 | `ready-for-implementation` | `in-progress` or `in-review` | G (a linked PR by a trusted author or machine identity), then T | T records the PR as an active claim | Scheduled |
-| 18 | `in-progress` | `ready-for-implementation` | I `release` | Release record; Todo | None |
+| 18 | `in-progress` | `ready-for-implementation` | I `release` | Release record, naming the claim's linked branch, which then stops counting as a claim (D6); Todo | None |
 | 19 | `in-progress` | `in-review` | I `request-review [--artifact <url>]`, or G (a PR or design PR marked ready), then T | In review; the summary links the evidence | An active claim and the review evidence |
 | 20 | `in-progress` (verification) | `in-review`, or `closed` (Done) | I `complete --result pass --evidence <url>` | Result in the summary; In review. Under `schedule: auto`, still In review: a verification is always accepted by an approver | An active claim |
 | 21 | `in-progress` (verification) | `blocked` | I `complete --result fail --evidence <url>` | Result in the summary; status Todo; claim released. The writer creates a "Fix" Bug step and, when the repository needs one, a "Redeploy" `operation` step under the parent, both Todo. A verification without a parent gets them as top-level issues, Todo, linked as related. The redeploy step is `blocked_by` the fix; the verification is `blocked_by` both | An active claim; evidenced failure (PA, 2026-12-07). The summary counts this verification's failed results: at `TRIAGE_MAX_VERIFY_FAILURES` (default 2), no step is created and row 2 applies (`repeated-failure`) |
@@ -465,8 +468,9 @@ owner's act) and the I rows write in either mode.
 | 28 | any open | `waiting-pa` | T | Row 2 (`pr-merged-after-reopen`) | A linked PR merged after the last reopen |
 | 29 | `closed` (Duplicate by triage) | `needs-triage` | T | Reopen; explain | D7's post-write check failed |
 | 30 | any | `closed` | O, H, G, D7 | Remove holds | Any closure, except a Done closure by H: that is row 32 |
-| 32 | `closed` (Done) by H | `needs-triage` | T | Reopen with the previous status; row 2 (`unauthorized-close`) | A Done closure by someone without the deliverable's capability (D8), not by a merge (row 22). Not planned and Duplicate closures by H stay (row 30) |
 | 31 | `waiting-pa` (`owner-operation`) | `blocked` | T | Remove `waiting:pa` | An open blocker appeared on the operation step; row 2 raises the hold again once it is unblocked |
+| 32 | `closed` (Done) by H | `needs-triage` | T | Reopen with the previous status; row 2 (`unauthorized-close`) | A Done closure by someone without the deliverable's capability (D8), not by a merge (row 22). Not planned and Duplicate closures by H stay (row 30) |
+| 33 | `needs-triage` | `waiting-reporter` | T | Add `waiting:reporter`; the summary asks the reporter one question | A required fact (form or readiness) is missing and only the reporter can supply it; status Backlog; no `waiting:pa`. The sweep finds the reply (no reporter-reply trigger in v1, decision 9) |
 
 The writer refuses any other transition. A repository may make a row
 stricter, never add one.
@@ -542,7 +546,9 @@ stricter, never add one.
    - Only machine identities and trusted authors count.
    - A trusted linked PR recorded by row 17 is also an active claim, until
      it closes or merges. So is a trusted linked branch (a Development link
-     by a trusted identity), until it is deleted or its PR closes, so the
+     by a trusted identity), until it is deleted, its PR closes, or the
+     claim that linked it is released or void; the branch then stays for
+     the next implementer to reuse or delete, and no longer counts. So the
      queue never offers work that `claim` refuses.
    - A claim is void after a release
      (`<!-- harness-triage:release v1 nonce=… -->`, same identity and
@@ -695,7 +701,8 @@ automatic writer is the Action". This is PA's follow-up (design decision 4).
     - sub-issues it creates;
     - the existing writer-created steps of the run's issue (rows 13, 14,
       27);
-    - the run's issue's parent, for row 25 only;
+    - the run's issue's parent, for row 25, and for row 21's sub-issue
+      links of the Fix and Redeploy steps it creates;
     - the top-level Fix and Redeploy issues it creates for row 21 when the
       verification has no parent;
     - edges incident to the run's issue, or between issues created in the
@@ -897,12 +904,14 @@ setting. The notification is the only @mention the writer ever posts.
   | `reconcile` | `contents: read`, `issues: write`, `pull-requests: read`, `checks: read`, `actions: read` | None | Derives the state; applies the rows that need no judgment (row 13 included); decides whether a model is needed; records the `status_changed` sender; outputs the parent's number when a step closes |
   | `parent` | `actions: write` | None | Only when `reconcile` output a parent: dispatches the parent's run, which reconciles it in its own concurrency group. A separate job, so that no job holds both `issues: write` and `actions: write` |
   | `plan` | `contents: read`, `issues: read`, `actions: read` | `CLAUDE_CODE_OAUTH_TOKEN`; no `id-token` | Only when D16 needs a model. Group `issue-triage-plan`, `queue: max` (V22), so one runs at a time. Its first step counts today's completed plan runs; at `TRIAGE_MODEL_RUNS_PER_DAY` it stops with "cap reached" and no model call, which makes the cap exact under concurrent events. Then one isolated Claude Code print-mode call. Skipped without the secret |
-  | `apply` | `contents: read`, `issues: write` | None | Validates the plan's schema and scope; runs the writer |
-  | `sweep` | `contents: read`, `issues: read`, `actions: write` | None | Dispatches per-issue runs within its cap, for issues where reconcile would write: inconsistent issues; closed blockers; answered holds; Backlog or Todo issues with an unreflected open linked PR or trusted linked branch; parents whose steps are all closed; steps whose parent is closed or in Backlog; `in-review` issues whose PR head or reviews changed, or whose linked PR closed, since the last run; issues in Todo or later with no recorded scheduler (a missed or failed `status_changed` run), which reconcile reverts or records. Lists status-less issues without a summary for `migrate`. Flags staleness and a disabled schedule |
+  | `apply` | `contents: read`, `issues: write`, `pull-requests: read`, `checks: read` | None | Validates the plan's schema and scope; runs the writer |
+  | `sweep` | `contents: read`, `issues: read`, `pull-requests: read`, `actions: write` | None | Dispatches per-issue runs within its cap, for issues where reconcile would write: inconsistent issues; closed blockers; answered holds; Backlog or Todo issues with an unreflected open linked PR or trusted linked branch; parents whose steps are all closed; steps whose parent is closed or in Backlog; `in-review` issues whose PR head or reviews changed, or whose linked PR closed, since the last run; issues in Todo or later with no recorded scheduler (a missed or failed `status_changed` run), which reconcile reverts or records. Lists status-less issues without a summary for `migrate`. Flags staleness and a disabled schedule |
 
 - **Concurrency.** Per-issue runs use `issue-triage-<number>`,
-  `cancel-in-progress: false`, and the default queue, which is safe because
-  every run re-derives the whole state.
+  `cancel-in-progress: false`, and `queue: max` (V22), so no pending run is
+  replaced: a `status_changed` event's sender exists only in that event, and
+  it is the proof of a scheduling act (D3). Every run re-derives the whole
+  state, so queued runs are idempotent.
 - **Other rules.**
   - Failures fail the job.
   - `GITHUB_TOKEN` writes start no runs. App writes are reconciled
@@ -951,13 +960,10 @@ of **saved views on GitHub's issues dashboard**. They are native, private,
 span every repository, and need no bot access. The guide gives their exact
 filters:
 
-1. "Your move": `is:issue is:open <scope> label:waiting:pa`;
-2. "To schedule": `is:issue is:open <scope> status:Backlog
+1. "Your move": `is:issue is:open user:<owner> label:waiting:pa`;
+2. "To schedule": `is:issue is:open user:<owner> status:Backlog
    -label:waiting:reporter -label:waiting:pa`;
-3. "In review": `is:issue is:open <scope> status:"In review"`.
-
-`<scope>` is `user:<login>` for repositories a user owns and `org:<name>` for
-an organization's; an owner of both keeps one set of views per scope.
+3. "In review": `is:issue is:open user:<owner> status:"In review"`.
 
 `queue owner` prints the same three groups.
 
@@ -1549,6 +1555,7 @@ decided by PA (Appendix A).
 | 58 | 2026-12-08 | A PR may close several issues, each scheduled, fully delivered, not claimed by another identity and not a parent with a split; partial work uses `Refs #n` |
 | 59 | 2026-12-08 | CODEOWNERS for each repository is decided in #218 |
 | 60 | 2026-12-08 | Native statuses, types and fields are required; nothing is built for repositories without them |
+| 61 | 2026-12-08 | v1 supports user-owned repositories only; an organization-owned one fails `adopt-check` |
 
 ## Links
 

@@ -23,7 +23,7 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | A variable out of bounds; unset | Clamped to the nearest bound; the default. `adopt-check` prints the effective values |
 | A model variable set to `opus`, `fable`, or a versioned ID such as `claude-sonnet-5-5` | Refused; the default family applies |
 | `TRIAGE_*` set at organization level | `adopt-check` warns |
-| A local run | Reads no variables; uses the defaults and core constants |
+| A local run | Uses the defaults and core constants, except: no model call when `TRIAGE_MODEL_RUNS_PER_DAY` is 0, and `complete` reads `TRIAGE_MAX_VERIFY_FAILURES`; each read through the bot where it can |
 | The guide's tables and the core constants differ | `./dev check` fails |
 
 ## Summary and notification
@@ -137,7 +137,13 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | A step Not planned, the rest closed | `waiting:pa` (step not planned) on the parent |
 | A parent closed with open steps | `waiting:pa` (parent closed) on each open step |
 | The owner moves a scheduled parent back to Backlog | Row 14: every open writer-created step returns to Backlog, In progress and In review included; claims void; a step with a human assignee or an open linked PR also gets `waiting:pa` (parent unscheduled) |
-| The owner reschedules that parent | Row 11, then row 13: the existing steps return to Todo and lose the `parent-unscheduled` hold; nothing duplicated |
+| The owner reschedules that parent | Row 11, then row 13: the existing open steps in Backlog return to Todo and lose the `parent-unscheduled` hold; nothing duplicated |
+| A parent with a Done design step and Backlog steps is rescheduled | Only the Backlog steps return to Todo; the Done step stays closed |
+| The owner moves an outsider's issue to Todo, then changes its priority while a run is active | Both runs queue (`queue: max`); the scheduling is recorded as the approval |
+| A verification with a parent fails | The Fix and Redeploy steps are linked under the parent; within the writer's scope |
+| A report misses a required fact that only the reporter knows | Row 33: `waiting:reporter` with one question; the sweep finds the reply |
+| `release` on a claim that linked a branch | The branch stays, stops counting as a claim; the next `claim` succeeds |
+| An organization-owned repository | `adopt-check` fails |
 | A blocker closed as Not planned; as Duplicate | `waiting:pa` (blocker not planned); a proposal to move the edge |
 | `waiting:pa` added during implementation, then removed | The status stays In progress; the claim and assignee survive |
 | A checkbox tick or a whitespace edit | No re-triage, no hold |
