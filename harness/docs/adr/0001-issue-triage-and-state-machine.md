@@ -400,15 +400,21 @@ Actors:
 on the **status change and its actor**, from any open state. The other rows
 are keyed on the derived state.
 
+The Writes column is what `mode: apply` writes. In `mode: propose`, a T write
+that needs judgment becomes a proposal (D9): summary text, or a native
+suggestion where approvals are on. Rows 5, 6, 7 and 25 are such writes. Holds,
+the initial Backlog, D3's reverts, rows 13 and 14 (the consequences of an
+owner's act) and the I rows write in either mode.
+
 | # | From | To | Actor | Writes | Guard |
 |---|---|---|---|---|---|
 | 1 | new or reopened | `needs-triage` | G | Backlog, or the chosen status | None |
-| 2 | any open | `waiting-pa` | T or I | Add `waiting:pa`, with a reason code; nothing else | A reason in the table applies, and the summary records no owner answer to the same condition with unchanged evidence (`inconsistent` is exempt) |
+| 2 | any open | `waiting-pa` | T or I | Add `waiting:pa`, with a reason code; remove `waiting:reporter` if present, so one hold remains (the summary keeps the reporter's open question); nothing else | A reason in the table applies, and the summary records no owner answer to the same condition with unchanged evidence (`inconsistent` is exempt) |
 | 3 | `needs-triage`, status none or Backlog | `ready-to-schedule` | T | Backlog; full summary, including the split proposal | Readiness evidence; repository guards. Migrated issues: "scope pending" |
-| 4 | `needs-triage`, status Todo or later | its derived state | T | Summary only, status kept; re-bind the analyzed revision | The scheduling was recorded (D3); a trusted author. `waiting:pa` (`split-changed`) when the proposed split changed |
-| 5 | `needs-triage` or `ready-to-schedule` | `ready-for-implementation` | T | Todo | `schedule: auto`; trusted author; no hold; triaged |
-| 6 | `needs-triage` | `blocked` | T or I | A `blocked_by` link | The blocker is an issue |
-| 7 | `needs-triage` | `closed` (Duplicate) | T | Duplicate with `duplicate_issue_id` | D7 |
+| 4 | `needs-triage`, status Todo or later | its derived state | T | Summary only, status kept; re-bind the analyzed revision | The scheduling was recorded (D3); a trusted author, or an approver's approval bound to this revision (D8). `waiting:pa` (`split-changed`) when the proposed split changed |
+| 5 | `needs-triage` or `ready-to-schedule` | `ready-for-implementation` | T | Todo (`mode: propose`: a proposal) | `schedule: auto`; trusted author; no hold; triaged |
+| 6 | `needs-triage` | `blocked` | T or I | A `blocked_by` link (`mode: propose`, T: a proposal) | The blocker is an issue |
+| 7 | `needs-triage` | `closed` (Duplicate) | T | Duplicate with `duplicate_issue_id` (`mode: propose`: a close suggestion where approvals are on, V17, else a proposal) | D7 |
 | 8 | `waiting-reporter` | `needs-triage` | T | Remove the label | The reporter replied or edited after the question |
 | 9 | `waiting-pa` | its derived state | T | Remove the label; record the answer | The owner's comment, edit or status change is newer than the question |
 | 10 | `blocked` | its derived state | T | None | Every blocker closed as Done (Not planned: row 2, `blocker-not-planned`; Duplicate: a proposal to move the edge) |
@@ -462,7 +468,7 @@ stricter, never add one.
   automatically (row 21). Triage never writes code: the fix is done by
   whoever claims the Fix step.
 - The parent derives `blocked` while steps are open. A step's `closed` event
-  makes reconcile dispatch its parent (row 25).
+  makes the `parent` job dispatch its parent's run (D11, row 25).
 
 **Pull requests.**
 
@@ -657,8 +663,8 @@ automatic writer is the Action". This is PA's follow-up (design decision 4).
 | `apply` | Writes | Writes |
 
 - The explicit operations write in either mode: `take`, `claim`, `release`,
-  `request-review`, `complete`, `provision`, `migrate`, and row 13 after a
-  scheduling act.
+  `request-review`, `complete`, `provision`, `migrate`, and rows 13 and 14
+  after the owner schedules or unschedules.
 - The command `preview <n>` writes nothing. It doubles as "why is #n here?".
 
 **Proposals.**
@@ -831,7 +837,8 @@ setting. The notification is the only @mention the writer ever posts.
 
   | Job | Permissions | Secrets | Does |
   |---|---|---|---|
-  | `reconcile` | `contents: read`, `issues: write`, `pull-requests: read`, `actions: read` | None | Derives the state; applies the rows that need no judgment (row 13 included); counts today's plan jobs; records the `status_changed` sender; dispatches the parent when a step closes |
+  | `reconcile` | `contents: read`, `issues: write`, `pull-requests: read`, `actions: read` | None | Derives the state; applies the rows that need no judgment (row 13 included); counts today's plan jobs; records the `status_changed` sender; outputs the parent's number when a step closes |
+  | `parent` | `actions: write` | None | Only when `reconcile` output a parent: dispatches the parent's run, which reconciles it in its own concurrency group. A separate job, so that no job holds both `issues: write` and `actions: write` |
   | `plan` | `contents: read`, `issues: read` | `CLAUDE_CODE_OAUTH_TOKEN`; no `id-token` | Only when D16 needs a model. One isolated Claude Code print-mode call. Group `issue-triage-plan`, `queue: max` (V22). Skipped without the secret |
   | `apply` | `contents: read`, `issues: write` | None | Validates the plan's schema and scope; runs the writer |
   | `sweep` | `contents: read`, `issues: read`, `actions: write` | None | Dispatches per-issue runs within its cap, for issues where reconcile would write: inconsistent issues; closed blockers; answered holds; Backlog or Todo issues with an unreflected open linked PR; parents whose steps are all closed; steps whose parent is closed or in Backlog. Lists status-less issues without a summary for `migrate`. Flags staleness and a disabled schedule |

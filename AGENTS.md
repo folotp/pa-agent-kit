@@ -38,7 +38,7 @@ Read Codex's review before reporting a PR ready. An absent review is unverified.
 
 ## This repository
 
-Repo: pa-marketplace (checkout `pa-agent-kit`). Manifest and tooling only: no app runtime, no language toolchain. Read `docs/protected-main.md` for automation architecture, validation, CI and recovery, and `docs/harness-core.md` for the core contract. Architecture decisions are recorded in one append-only log per component: `docs/adr/` (this repository), `harness/docs/adr/` (harness core, issue triage) and `plugins/<name>/docs/adr/` (one plugin, created with its first ADR); `docs/adr/README.md` indexes them. Read the relevant ADR before changing what it decided. No vault access is needed for development checks.
+Repo: pa-marketplace (checkout `pa-agent-kit`). Manifest and tooling only: no app runtime, no language toolchain. Read `docs/protected-main.md` for automation architecture, validation, CI and recovery, and `docs/harness-core.md` for the core contract. Architecture decisions are recorded in one log per component, append-only except for the Proposed and owner's-exception rules of `docs/adr/README.md`: `docs/adr/` (this repository), `harness/docs/adr/` (harness core, issue triage) and `plugins/<name>/docs/adr/` (one plugin, created with its first ADR); `docs/adr/README.md` indexes them. Read the relevant ADR before changing what it decided. No vault access is needed for development checks.
 
 Use `/dev-help` for the workshop command index. Use `./dev ci` for automation changes: it runs the unit tests, the online `scripts/validate-marketplace.py`, shellcheck and actionlint under the pinned tools of `mise.toml` (`./dev setup` installs them).
 

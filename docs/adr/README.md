@@ -36,8 +36,9 @@ here finds all of them.
 3. This README indexes every log.
 4. A decision goes in the log of the component whose component label it would
    carry. A cross-component decision goes in the root log.
-5. ADRs stay append-only. Moving a file with `git mv` keeps its content and
-   number; links to it are updated.
+5. ADRs stay append-only, except a Proposed ADR and the owner's exception
+   (see [Status workflow](#status-workflow)). Moving a file with `git mv` keeps
+   its content and number; links to it are updated.
 
 Docs inside `plugins/<name>/` ship in the plugin install but cost no session
 tokens: Claude Code loads a plugin's skill, command and agent descriptions,
@@ -86,7 +87,7 @@ until it is Accepted.
 **Owner's exception.** The owner may merge Accepted records whose decisions
 have not shipped into one Proposed record, edited in place until it ships. The
 merged numbers are Retired: the index lists them, they are never reused, and
-their text stays in git history. This was done once, on 2026-12-07, for the
+their text stays in git history, linked from the index. This was done once, on 2026-12-07, for the
 issue-triage records of the harness log (#166).
 
 ## When to write one
@@ -115,7 +116,7 @@ Execution work for a decision already recorded goes in an issue, not a new ADR.
 | ADR | Title | Status |
 |---|---|---|
 | [0001](../../harness/docs/adr/0001-issue-triage-and-state-machine.md) | Issue triage and the issue state machine in the harness core | Proposed (edited in place until production; replaces the former 0001–0003) |
-| 0002, 0003 | Retired: merged into 0001 on 2026-12-07, before implementation; text in git history and on #166 | Retired |
+| 0002, 0003 | Retired: merged into 0001 on 2026-12-07, before implementation. Last accepted text: [former 0001](https://github.com/folotp/pa-agent-kit/blob/cd2393b26856771c01c590910efca9bbc1175805/harness/docs/adr/0001-issue-triage-on-native-github.md), [0002](https://github.com/folotp/pa-agent-kit/blob/cd2393b26856771c01c590910efca9bbc1175805/harness/docs/adr/0002-triage-proposals-as-native-issue-approvals.md), [0003](https://github.com/folotp/pa-agent-kit/blob/cd2393b26856771c01c590910efca9bbc1175805/harness/docs/adr/0003-triage-issue-forms-linked-prs-and-event-triggers.md) | Retired |
 | [0004](../../harness/docs/adr/0004-branch-and-worktree-cleanup-without-pas-terminal.md) | Branch and worktree cleanup without PA's terminal | Accepted; amended by 0005 |
 | [0005](../../harness/docs/adr/0005-chat-approval-before-an-unsandboxed-handoff.md) | PA's chat approval before an unsandboxed handoff | Accepted |
 

@@ -112,6 +112,7 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | `waiting:pa` added during implementation, then removed | The status stays In progress; the claim and assignee survive |
 | A checkbox tick or a whitespace edit | No re-triage, no hold |
 | A repository without native statuses | `adopt-check` reports it; the repository stays in `propose` |
+| In `mode: "propose"`, triage finds a blocker, an exact duplicate, or `schedule: "auto"` applies | Proposals only (a close suggestion where approvals are on); no `blocked_by`, closure or Todo written |
 
 ## Claims and the directive
 
@@ -135,7 +136,7 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | Scenario | Expected result |
 |---|---|
 | An outsider's issue | No AI run; the stub summary ("Outsider's issue. Moving it to Todo approves its text for triage and schedules it. To refuse, close it."); `waiting:pa` (untrusted, unreviewed); not "triaged" |
-| An approver moves it to Todo | Approved for that revision; the AI triage runs and writes the scope |
+| An approver moves it to Todo | Approved for that revision; the AI triage runs and writes the scope (row 4 passes on the approval) |
 | A Todo set before any summary existed | Not an approval |
 | An outsider's edit after approval | Row 24: approval revoked, back to Backlog; if claimed, status kept and `waiting:pa` (edited while claimed) |
 | A fake summary, claim or release marker in an untrusted comment | Ignored, never folded in, reported |
@@ -170,7 +171,7 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | `status_changed` caused by the writer, an App and a human | No loop; the sender recorded; no AI unless needed |
 | Two events for the same issue at once | They run one after the other |
 | N concurrent `needs-triage` events with the cap at N−1 | At most N−1 AI runs |
-| A step closes | Reconcile dispatches its parent |
+| A step closes | `reconcile` outputs the parent; the `parent` job, with `actions: write` only, dispatches it |
 | The sweep | Selects parents whose steps are all closed and steps whose parent is closed or in Backlog, besides D11's other cases |
 | An outsider opens an issue in a repository without statuses | Reconcile adds `waiting:pa` (allowed in `propose`); no AI run |
 | A reporter replies on `waiting:reporter` | No run starts. The sweep lists it; the next run removes the hold and makes one AI run that sees the reply |
