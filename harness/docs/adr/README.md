@@ -15,8 +15,7 @@ records by path (`harness/docs/adr/0002-…`), never as a bare "ADR-0002".
 
 | ADR | Title | Status |
 |---|---|---|
-| [0001](0001-issue-triage-on-native-github.md) | Issue triage as a harness core policy built on native GitHub issue features | Accepted; amended by 0002 and 0003 |
-| [0002](0002-triage-proposals-as-native-issue-approvals.md) | Triage proposals as native issue approvals, and no gh-aw planner | Accepted |
-| [0003](0003-triage-issue-forms-linked-prs-and-event-triggers.md) | Triage inputs from issue forms, linked pull requests and issue events | Accepted |
+| [0001](0001-issue-triage-and-state-machine.md) | Issue triage and the issue state machine in the harness core | Proposed (edited in place until production; replaces the former 0001–0003) |
+| 0002, 0003 | Retired: merged into 0001 on 2026-12-07, before implementation; text in git history and on #166 | Retired |
 | [0004](0004-branch-and-worktree-cleanup-without-pas-terminal.md) | Branch and worktree cleanup without PA's terminal | Accepted; amended by 0005 |
 | [0005](0005-chat-approval-before-an-unsandboxed-handoff.md) | PA's chat approval before an unsandboxed handoff | Accepted |

@@ -67,6 +67,7 @@ Proposed → Accepted → Superseded
 | Accepted | The decision is in effect, whether or not its implementation has shipped |
 | Superseded | Replaced by a newer ADR, linked from the status line |
 | Deprecated | No longer applies, with no direct successor |
+| Retired | Merged into another record before its decisions shipped (owner's exception); the number is not reused |
 
 ## Append-only convention
 
@@ -78,6 +79,15 @@ the old one stays Accepted with a status line that names them and links to the
 new ADR. Typos,
 broken links and clarifications that do not change the decision may be fixed
 in place.
+
+A **Proposed** ADR is still under discussion, so it may be edited in place
+until it is Accepted.
+
+**Owner's exception.** The owner may merge Accepted records whose decisions
+have not shipped into one Proposed record, edited in place until it ships. The
+merged numbers are Retired: the index lists them, they are never reused, and
+their text stays in git history. This was done once, on 2026-12-07, for the
+issue-triage records of the harness log (#166).
 
 ## When to write one
 
@@ -104,9 +114,8 @@ Execution work for a decision already recorded goes in an issue, not a new ADR.
 
 | ADR | Title | Status |
 |---|---|---|
-| [0001](../../harness/docs/adr/0001-issue-triage-on-native-github.md) | Issue triage as a harness core policy built on native GitHub issue features | Accepted; amended by 0002 and 0003 |
-| [0002](../../harness/docs/adr/0002-triage-proposals-as-native-issue-approvals.md) | Triage proposals as native issue approvals, and no gh-aw planner | Accepted |
-| [0003](../../harness/docs/adr/0003-triage-issue-forms-linked-prs-and-event-triggers.md) | Triage inputs from issue forms, linked pull requests and issue events | Accepted |
+| [0001](../../harness/docs/adr/0001-issue-triage-and-state-machine.md) | Issue triage and the issue state machine in the harness core | Proposed (edited in place until production; replaces the former 0001–0003) |
+| 0002, 0003 | Retired: merged into 0001 on 2026-12-07, before implementation; text in git history and on #166 | Retired |
 | [0004](../../harness/docs/adr/0004-branch-and-worktree-cleanup-without-pas-terminal.md) | Branch and worktree cleanup without PA's terminal | Accepted; amended by 0005 |
 | [0005](../../harness/docs/adr/0005-chat-approval-before-an-unsandboxed-handoff.md) | PA's chat approval before an unsandboxed handoff | Accepted |
 
