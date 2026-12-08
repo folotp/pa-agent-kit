@@ -499,7 +499,10 @@ stricter, never add one.
   2026-12-07). The repository setting "Auto-close issues with merged linked
   pull requests" stays on (V15). With sub-issues, each PR closes its own
   step, and a design PR closes the design step.
-- Agent PRs link the issue they close. An agent never writes a closing
+- Agent PRs link the issues they close: one or more managed issues, each
+  scheduled, fully delivered by the PR, not claimed by another identity,
+  and not a parent with a split (PA, 2026-12-08; D17). Partial work cites
+  `Refs #n`, which never closes. An agent never writes a closing
   keyword for any other issue, in a PR title, body or commit message.
   Enforcing this, the exemption list and PR review belong to
   [#218](https://github.com/folotp/pa-agent-kit/issues/218).
@@ -1101,6 +1104,7 @@ and never writes a managed construct.
 | Topic | Where it goes |
 |---|---|
 | PR review and approval, merge readiness, the owner's PR queue, the PR-link exemptions, the closing-keyword rule | [#218](https://github.com/folotp/pa-agent-kit/issues/218), through D17's connection points |
+| CODEOWNERS in each repository, as the map of who reviews which path (and, later, where a machine approver may approve) | [#218](https://github.com/folotp/pa-agent-kit/issues/218); pa-agent-kit keeps `* @folotp` meanwhile |
 | Tag protection | [#219](https://github.com/folotp/pa-agent-kit/issues/219) |
 | The upstream tool for organization discussions | [#220](https://github.com/folotp/pa-agent-kit/issues/220) |
 | A directive through a GitHub comment (`@claude`) | After v1 |
@@ -1279,7 +1283,7 @@ so each can be built without changing the state machine (PA, 2026-12-08).
 | Headlines | `owner` or `approver`: "YOUR REVIEW: <what> (#PR)"; `implementer`: "In review: fixing findings (#PR)"; `automated-reviewer`: "In review: automated review pending (#PR)"; `unknown`: "YOUR REVIEW: readiness unknown (#PR)". Fixed phrases, no model |
 | Rework | A changes-requested review leaves the status In review (GitHub keeps a ready PR there) and changes only `next_actor`. Row 23 stays for a PR back to draft, closed unmerged, or the owner's rework |
 | Wake-up | #218's own workflow dispatches `issue-triage.yml` with the linked issue's number after a review, a resolved thread or a pushed head (PA, 2026-12-08). Its dispatch job holds `actions: write` only, uses `GITHUB_TOKEN` (V14), runs on `pull_request_review` and `pull_request_review_thread` for same-repository PRs, and never on `pull_request_target`. Triage itself keeps no `pull_request` trigger (decision 28). The daily sweep is the fallback |
-| Link rule | #218 is the authority for the closing-keyword rule and its exemptions (D5 points to it). Its readiness check fails a non-exempt PR that does not close exactly one managed issue, or that closes a parent with a split. Triage adds `waiting:pa` (`pr-merged-unlinked`) when a claim's linked branch merges with no link |
+| Link rule | #218 is the authority for the closing-keyword rule and its exemptions (D5 points to it). A PR may close several managed issues (PA, 2026-12-08). Its readiness check lists every issue the PR closes, and fails a non-exempt PR that closes none, or that closes an issue that is not scheduled, is claimed by another identity, or is a parent with a split. "Fully delivered" is the author's declaration in the PR body; partial work uses `Refs #n`. Each closed issue derives its own state from the same PR, which is the active claim of each (row 17). Triage adds `waiting:pa` (`pr-merged-unlinked`) when a claim's linked branch merges with no link |
 | Risk | The summary JSON reserves `risk: {value, set_by, attributable}`, null in v1. #218 reads it and applies "higher of the issue's risk and the paths' risk"; a PR with no linked issue takes the highest risk unless it is exempt |
 | Separation of duties | The summary JSON exposes `claim.identity`. #218's policy applies D8's rule to PRs: no approval by the claimant or by the identity that pushed the head |
 
@@ -1511,6 +1515,8 @@ decided by PA (Appendix A).
 | 55 | 2026-12-08 | Unknown readiness shows the owner, "readiness unknown", with no hold |
 | 56 | 2026-12-08 | `complete` requires evidence for pass and fail |
 | 57 | 2026-12-08 | AI corrections go straight into #222's test library, not into issues |
+| 58 | 2026-12-08 | A PR may close several issues, each scheduled, fully delivered, not claimed by another identity and not a parent with a split; partial work uses `Refs #n` |
+| 59 | 2026-12-08 | CODEOWNERS for each repository is decided in #218 |
 
 ## Links
 

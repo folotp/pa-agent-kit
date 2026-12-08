@@ -108,6 +108,9 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | A check run or comment claiming "ready" | Never taken as the readiness result |
 | #218's workflow dispatches triage after a review | The issue's headline reflects the new next actor in the same run |
 | A claim's linked branch merges with no PR link | `waiting:pa` (PR merged unlinked) |
+| A trusted PR closes two scheduled, unclaimed issues | Both `in-review` from the same PR, the PR the active claim of each; both Done at merge; readiness lists both |
+| A PR closes an issue claimed by another identity, an unscheduled issue, or a parent with a split | Readiness fails, naming the issue |
+| A PR cites `Refs #n` for partial work | Issue #n is not closed and not claimed by the PR |
 | A Bug with `## Regression test` | Recorded as present in the summary JSON; required only when `readiness.require_form_fields` names it |
 | An Incident with a recorded impact | The split proposal ends with a Postmortem step (`design`); the owner can remove it before scheduling |
 | `approvers` names a machine identity, for any capability | Refused by the configuration check in v1 |
