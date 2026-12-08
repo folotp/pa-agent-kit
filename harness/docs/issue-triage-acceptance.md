@@ -100,6 +100,15 @@ amendment 2 (9), and the three review rounds of 2026-12-07.
 | The design PR merges | The design step closes; the next step becomes `ready-for-implementation` with no new scheduling; the parent stays open |
 | A comment-only design | Accepted when an approver closes it as Done; rework: the approver sets In progress |
 | A verification passes | `in-review`, then Done by an approver |
+| `complete` without `--evidence`, or with a URL outside the repository's allowed shapes | Refused before any write |
+| A ready PR with changes requested | Still In review; headline "In review: fixing findings"; no owner notification |
+| A ready PR with automated reviews pending | Headline "In review: automated review pending"; no owner notification |
+| The readiness function fails to read | Headline "YOUR REVIEW: readiness unknown"; no hold added |
+| A readiness result for an older head SHA | Ignored; recomputed |
+| A check run or comment claiming "ready" | Never taken as the readiness result |
+| #218's workflow dispatches triage after a review | The issue's headline reflects the new next actor in the same run |
+| A claim's linked branch merges with no PR link | `waiting:pa` (PR merged unlinked) |
+| A Bug with `## Regression test` | Recorded as present in the summary JSON; required only when `readiness.require_form_fields` names it |
 | An Incident with a recorded impact | The split proposal ends with a Postmortem step (`design`); the owner can remove it before scheduling |
 | `approvers` names a machine identity, for any capability | Refused by the configuration check in v1 |
 | `approvers` as an object: a login with `accept_design` only sets Todo | Row 12: reverted, `waiting:pa` (unauthorized schedule) |

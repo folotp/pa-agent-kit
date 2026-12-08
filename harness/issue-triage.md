@@ -117,7 +117,7 @@ States are written with `-` (derived); labels with `:` (stored).
 | `take <n>` | "Fix issue #n now" (5.3) | Yes, after a permission prompt |
 | `claim <n>`, `release <n>` | Take or give back a ready issue | Claim record, status |
 | `request-review <n> [--artifact <comment-url>]` | Send claimed work to review; finds the PR itself, or records a design comment | Status, summary |
-| `complete <n> --result pass\|fail` | Finish a verification step; a failure creates the fix steps. Claude Code's built-in `/verify` is the recommended way to get the evidence where there is something to run | Result, status, steps |
+| `complete <n> --result pass\|fail --evidence <url>…` | Finish a verification step; evidence is required (a CI run, PR, comment or committed `/verify` recipe); a failure creates the fix steps. Claude Code's built-in `/verify` is the recommended way to get the evidence where there is something to run | Result, status, steps |
 | `adopt-check` | Adoption report, ending with the next step | Nothing |
 | `provision`, `migrate` | Owner-approved setup and migration | Yes, after a permission prompt |
 | `evidence <n> [--for-model]`, `validate`, `explain` | Building blocks; `explain` prints the full transition table | Nothing |
@@ -349,8 +349,8 @@ Rules:
 
   | Form | Headings |
   |---|---|
-  | Bug | What happened, Expected behaviour, Steps to reproduce |
-  | Incident | Affected system, Impact (who and what), Started (date and 24 h time), Detected how, Current state (ongoing, mitigated, resolved), Mitigation so far |
+  | Bug | What happened, Expected behaviour, Steps to reproduce, optional Regression test |
+  | Incident | Affected system, Impact (who and what), Started (date and 24 h time), Detected how, Current state (ongoing, mitigated, resolved), Mitigation so far, optional Regression test |
   | Feature | Problem, Outcome wanted |
   | Task | Scope |
   | All | Optional Acceptance criteria and Deliverable |
@@ -415,11 +415,16 @@ JSON:
  "type": "Bug", "priority": "High", "areas": ["area: core"], "revision": "sha256:…",
  "input_hash": "sha256:…", "scheduled_by": null, "claim": null, "holds": [], "blockers": [],
  "parent": null, "steps": [], "proposals": 1,
+ "readiness": null, "risk": null, "last_result": null, "verify_failures": 0, "criteria": [],
  "cost": {"model_runs": 1, "input_tokens": 2100, "output_tokens": 300, "cache_read_tokens": 0},
  "since": "2026-12-07", "last_run": "2026-12-07T12:00:00Z"}
 ```
 
 Within one `schema` version, fields are only added.
+
+`next_actor`, `readiness` and `risk` connect triage with PR review (#218);
+`last_result`, `verify_failures` and `criteria` with testing (#222). See ADR
+D17. `risk` stays null in v1.
 
 ## 8. Staying compatible
 

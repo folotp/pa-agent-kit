@@ -206,6 +206,7 @@ Seven facts changed it after the former records:
 | Operator and extension guide (normative: cheat sheet, commands, configuration, variables) | Core | [`harness/issue-triage.md`](../../issue-triage.md) | Yes, from the implementation PR |
 | Starter workflow, configuration, issue forms, creation contract | Core | `harness/templates/` | Yes (templates) |
 | This record; the acceptance list | Workshop | `harness/docs/` | No |
+| Triage's tests (D17) | Workshop | `tests/test_issue_triage_*.py`, run by `./dev ci` | No |
 | Configuration; tunable limits | Repository | `.github/issue-triage.json`; Actions variables `TRIAGE_*` | No |
 | Installed workflow; forms | Repository, or the owner's public `.github` repository for forms | `.github/` | No |
 
@@ -331,7 +332,7 @@ Attribution:
 | 7 | `ready-to-schedule` | Backlog | YOUR MOVE: schedule it, or close it |
 | 8 | `ready-for-implementation` | Todo, no active claim, no assignee | Scheduled: nobody has started |
 | 9 | `in-progress` | Todo or In progress, with an active claim or any assignee | In progress: <claimant> since <date> |
-| 10 | `in-review` | In review, with the review evidence for its deliverable | YOUR REVIEW: <what> (#PR, design or result) |
+| 10 | `in-review` | In review, with the review evidence for its deliverable | By next actor (D17): YOUR REVIEW: <what> (#PR, design or result); or "In review: fixing findings"; or "In review: automated review pending" |
 
 The headline phrases are fixed core constants, and they need no model.
 
@@ -339,7 +340,7 @@ The headline phrases are fixed core constants, and they need no model.
 
 | Deliverable | Review evidence |
 |---|---|
-| `design` | An open design PR, or the design comment recorded by `request-review --artifact` |
+| `design` | An open, ready design PR, or the design comment recorded by `request-review --artifact` |
 | `implementation` | An open, ready, linked PR |
 | `verification` | The **latest** result recorded in the summary is `pass` |
 | `operation` | Not reviewed: an owner-performed operation gets `waiting:pa` (`owner-operation`) once it is scheduled and has no open blocker; while blocked it derives `blocked` |
@@ -401,7 +402,7 @@ the headline, by `queue owner`, and to avoid re-raising an answered hold:
 - `step-not-planned`, `parent-closed`, `parent-reopened`, `parent-unscheduled`;
 - `blocker-not-planned`, `edited-while-claimed`, `split-changed`;
 - `suggestion-applied-not-held`, `cross-repository-edge`;
-- `stale-claim`, `stale-hold`, `repeated-failure`.
+- `stale-claim`, `stale-hold`, `repeated-failure`, `pr-merged-unlinked`.
 
 ### D4. Transitions
 
@@ -445,10 +446,10 @@ owner's act) and the I rows write in either mode.
 | 17 | `ready-for-implementation` | `in-progress` or `in-review` | G (a linked PR by a trusted author or machine identity), then T | T records the PR as an active claim | Scheduled |
 | 18 | `in-progress` | `ready-for-implementation` | I `release` | Release record; Todo | None |
 | 19 | `in-progress` | `in-review` | I `request-review [--artifact <url>]`, or G (a PR or design PR marked ready), then T | In review; the summary links the evidence | An active claim and the review evidence |
-| 20 | `in-progress` (verification) | `in-review`, or `closed` (Done) | I `complete --result pass` | Result in the summary; In review. Under `schedule: auto`, still In review: a verification is always accepted by an approver | An active claim |
-| 21 | `in-progress` (verification) | `blocked` | I `complete --result fail` | Result in the summary; status Todo; claim released. The writer creates a "Fix" Bug step and, when the repository needs one, a "Redeploy" `operation` step under the parent, both Todo. A verification without a parent gets them as top-level issues, Todo, linked as related. The redeploy step is `blocked_by` the fix; the verification is `blocked_by` both | An active claim; evidenced failure (PA, 2026-12-07). The summary counts this verification's failed results: at `TRIAGE_MAX_VERIFY_FAILURES` (default 2), no step is created and row 2 applies (`repeated-failure`) |
+| 20 | `in-progress` (verification) | `in-review`, or `closed` (Done) | I `complete --result pass --evidence <url>` | Result in the summary; In review. Under `schedule: auto`, still In review: a verification is always accepted by an approver | An active claim |
+| 21 | `in-progress` (verification) | `blocked` | I `complete --result fail --evidence <url>` | Result in the summary; status Todo; claim released. The writer creates a "Fix" Bug step and, when the repository needs one, a "Redeploy" `operation` step under the parent, both Todo. A verification without a parent gets them as top-level issues, Todo, linked as related. The redeploy step is `blocked_by` the fix; the verification is `blocked_by` both | An active claim; evidenced failure (PA, 2026-12-07). The summary counts this verification's failed results: at `TRIAGE_MAX_VERIFY_FAILURES` (default 2), no step is created and row 2 applies (`repeated-failure`) |
 | 22 | `in-review` | `closed` (Done) | O (closes), or G (merge), then T | Remove holds; record the PR or acceptance | Design: merged, or accepted by O. Implementation: merged. Verification: closed by O |
-| 23 | `in-review` | `in-progress` | O (In progress: rework), or G (PR back to draft or closed unmerged), then T | In progress | An active claim; else row 2 (`pr-closed-unmerged`) |
+| 23 | `in-review` | `in-progress` | O (In progress: rework), or G (PR back to draft or closed unmerged), then T. A changes-requested review is not this row: it changes only the next actor (D17) | In progress | An active claim; else row 2 (`pr-closed-unmerged`) |
 | 24 | any open | `needs-triage` | T | Remove holds; mark the revision stale | The revision changed. Untrusted author, scheduled: approval revoked, back to Backlog. Claimed: approval revoked if untrusted, status kept, row 2 (`edited-while-claimed`) |
 | 25 | parent, every step closed | `closed` (Done) | T | Close the parent (a proposal in `mode: propose`) | Every step is Done or Duplicate; the parent has no deliverable of its own; not reopened since its last step closed (else row 2, `parent-reopened`) |
 | 26 | parent, a step Not planned | `waiting-pa` | T | Row 2 (`step-not-planned`) | Every step closed |
@@ -504,7 +505,9 @@ stricter, never add one.
   [#218](https://github.com/folotp/pa-agent-kit/issues/218).
 - Untrusted authors' linked PRs are listed only. They count neither for the
   state nor for claims.
-- Triage reads PR state only: open, closed, draft, merged.
+- Triage reads a linked PR's state (open, closed, draft, merged) and head
+  SHA from GitHub. Everything else about its review comes only from #218's
+  readiness function (D17).
 
 ### D6. Claims and the owner's directive
 
@@ -805,8 +808,10 @@ state · revision · input_hash · cost counters · JSON (schema 1)
   within one schema version.
 
 **Notification** (PA, 2026-12-07). When an issue newly becomes the owner's
-move (`waiting-pa`, `ready-to-schedule`, or `in-review` awaiting an
-approver), the writer posts one short comment. It is a fixed template with
+move (`waiting-pa`, `ready-to-schedule`, or `in-review` whose next actor
+is the owner or an approver, D17), the writer posts one short comment. No
+notification while the implementer or the automated reviewers have the
+move. It is a fixed template with
 no model text, and it is posted once per condition key:
 
 > @<owner> Your move: <headline>. Details in the triage summary above.
@@ -846,7 +851,9 @@ setting. The notification is the only @mention the writer ever posts.
   - `planning-statuses`;
   - `collaborator-permission`;
   - `issue-suggestions`;
-  - `repo-settings`.
+  - `repo-settings`;
+  - `pr-readiness` (D17: the PR's state, head, review decision, threads and
+    checks, for the readiness function).
 
 **Actions.** The starter `issue-triage.yml` passes actionlint and
 `check-pins`. The owner installs it with the owner token.
@@ -855,21 +862,23 @@ setting. The notification is the only @mention the writer ever posts.
   - `issues`, with explicit types: `opened`, `reopened`, `edited` (title or
     body), `closed`, `assigned`, `unassigned`, `unlabeled` (holds only),
     `status_changed`, `typed`, `untyped`, `field_added`, `field_removed`;
-  - `workflow_dispatch`, with a numeric `issue` input;
+  - `workflow_dispatch`, with a numeric `issue` input, from the owner, the
+    sweep, the `parent` job, or #218's review workflow (D17);
   - a daily `schedule` at a fixed local time (`timezone:`).
 
-  There is no `pull_request` trigger and no comment trigger.
+  There is no `pull_request` trigger and no comment trigger: PR events
+  arrive through #218's dispatch (D17).
 - **Jobs.** The default is `permissions: {}`. Checkouts use the default
   branch with `persist-credentials: false`. A `setup` step turns variables
   into validated, clamped outputs, and only those outputs reach expressions.
 
   | Job | Permissions | Secrets | Does |
   |---|---|---|---|
-  | `reconcile` | `contents: read`, `issues: write`, `pull-requests: read`, `actions: read` | None | Derives the state; applies the rows that need no judgment (row 13 included); decides whether a model is needed; records the `status_changed` sender; outputs the parent's number when a step closes |
+  | `reconcile` | `contents: read`, `issues: write`, `pull-requests: read`, `checks: read`, `actions: read` | None | Derives the state; applies the rows that need no judgment (row 13 included); decides whether a model is needed; records the `status_changed` sender; outputs the parent's number when a step closes |
   | `parent` | `actions: write` | None | Only when `reconcile` output a parent: dispatches the parent's run, which reconciles it in its own concurrency group. A separate job, so that no job holds both `issues: write` and `actions: write` |
   | `plan` | `contents: read`, `issues: read`, `actions: read` | `CLAUDE_CODE_OAUTH_TOKEN`; no `id-token` | Only when D16 needs a model. Group `issue-triage-plan`, `queue: max` (V22), so one runs at a time. Its first step counts today's completed plan runs; at `TRIAGE_MODEL_RUNS_PER_DAY` it stops with "cap reached" and no model call, which makes the cap exact under concurrent events. Then one isolated Claude Code print-mode call. Skipped without the secret |
   | `apply` | `contents: read`, `issues: write` | None | Validates the plan's schema and scope; runs the writer |
-  | `sweep` | `contents: read`, `issues: read`, `actions: write` | None | Dispatches per-issue runs within its cap, for issues where reconcile would write: inconsistent issues; closed blockers; answered holds; Backlog or Todo issues with an unreflected open linked PR; parents whose steps are all closed; steps whose parent is closed or in Backlog. Lists status-less issues without a summary for `migrate`. Flags staleness and a disabled schedule |
+  | `sweep` | `contents: read`, `issues: read`, `actions: write` | None | Dispatches per-issue runs within its cap, for issues where reconcile would write: inconsistent issues; closed blockers; answered holds; Backlog or Todo issues with an unreflected open linked PR; parents whose steps are all closed; steps whose parent is closed or in Backlog; `in-review` issues whose PR head or reviews changed since the last run. Lists status-less issues without a summary for `migrate`. Flags staleness and a disabled schedule |
 
 - **Concurrency.** Per-issue runs use `issue-triage-<number>`,
   `cancel-in-progress: false`, and the default queue, which is safe because
@@ -900,14 +909,15 @@ setting. The notification is the only @mention the writer ever posts.
   native Priority field, never a SEV label. When an Incident's impact is
   recorded, triage proposes a last **Postmortem** step in its split
   (deliverable `design`): a blameless write-up with the timeline, the root
-  cause (five whys) and the follow-up issues. The owner removes it before
+  cause (five whys) and the follow-up issues, a regression test among them
+  (D17). The owner removes it before
   scheduling when it is not worth it.
 - The form headings are the **creation contract** (D7):
 
   | Form | Headings |
   |---|---|
-  | Bug | What happened, Expected behaviour, Steps to reproduce |
-  | Incident | Affected system, Impact (who and what), Started (date and 24 h time), Detected how, Current state (ongoing, mitigated, resolved), Mitigation so far |
+  | Bug | What happened, Expected behaviour, Steps to reproduce, optional Regression test |
+  | Incident | Affected system, Impact (who and what), Started (date and 24 h time), Detected how, Current state (ongoing, mitigated, resolved), Mitigation so far, optional Regression test |
   | Feature | Problem, Outcome wanted |
   | Task | Scope |
   | All | Optional Acceptance criteria and Deliverable |
@@ -1090,7 +1100,7 @@ and never writes a managed construct.
 
 | Topic | Where it goes |
 |---|---|
-| PR review and approval, merge readiness, the owner's PR queue, the PR-link exemptions, the closing-keyword rule | [#218](https://github.com/folotp/pa-agent-kit/issues/218) |
+| PR review and approval, merge readiness, the owner's PR queue, the PR-link exemptions, the closing-keyword rule | [#218](https://github.com/folotp/pa-agent-kit/issues/218), through D17's connection points |
 | Tag protection | [#219](https://github.com/folotp/pa-agent-kit/issues/219) |
 | The upstream tool for organization discussions | [#220](https://github.com/folotp/pa-agent-kit/issues/220) |
 | A directive through a GitHub comment (`@claude`) | After v1 |
@@ -1100,7 +1110,7 @@ and never writes a managed construct.
 | A reporter-reply trigger; a guard tripwire; a cross-repository queue command | Future improvements (design decisions 9 and 5; saved views meanwhile) |
 | A status adapter review | At statuses' general availability |
 | Spike leftovers (gh-aw CLI, spike-187 in test-repo) | Candidate steps for PA |
-| Testing methodology, test libraries, `/verify` and evals per repository | [#222](https://github.com/folotp/pa-agent-kit/issues/222) |
+| Testing methodology, test libraries, `/verify` and evals per repository; AI corrections as test cases | [#222](https://github.com/folotp/pa-agent-kit/issues/222), through D17's connection points |
 | Anthropic's PR tools (`/code-review`, `/autofix-pr`, `/ship`, `/steward`, Claude Ship, Claude Approvals) | [#218](https://github.com/folotp/pa-agent-kit/issues/218): they act on PRs, not issues |
 
 **Room for more autonomy later** (PA, 2026-12-08). PA may later let Claude
@@ -1249,6 +1259,42 @@ byte-stable; the projection comes last. Cache reads are recorded.
 - The summary keeps cumulative counters.
 - `queue --json --cost` rolls them up, with agreement per model.
 - The implementation PR includes a cost review on the acceptance fixtures.
+
+### D17. Connection points with PR review and testing
+
+PR review ([#218](https://github.com/folotp/pa-agent-kit/issues/218)) and
+testing ([#222](https://github.com/folotp/pa-agent-kit/issues/222)) are
+designed later. This section is the whole contract between them and triage,
+so each can be built without changing the state machine (PA, 2026-12-08).
+
+**PR review (#218 defines; triage consumes).**
+
+| Connection | Contract |
+|---|---|
+| What triage reads | From GitHub: a linked PR's state (open, closed, draft, merged) and its head SHA. Everything else about review (review decision, threads, checks, findings) only through #218's **readiness function** |
+| Readiness function | A core library that triage runs in its own process, from the synced core, with the default branch's configuration. #218's command wraps the same function. Triage never takes a check run, a status or a comment as the result, because a PR's own workflow could fake one |
+| Readiness result | `{pr, head_sha, verdict, reasons[]}`, with `verdict` one of `ready`, `needs-implementer`, `pending-automated`, `unknown`. It is bound to `head_sha` and recomputed on every run. A changes-requested review or an unresolved thread always gives `needs-implementer`. Only trusted, same-repository PRs are assessed; fork PRs stay listed only (D5) |
+| Until #218 ships | A core stub decides from GitHub's review decision alone: changes requested gives `needs-implementer`, anything else `ready`. A read failure gives `unknown` |
+| Next actor | Inside `in-review`, `next_actor` is `owner`, `approver`, `implementer`, `automated-reviewer` or `none`; `machine-approver` is reserved (D15). `ready`, a design comment and a verification name the owner or an approver; `needs-implementer` names the implementer; `pending-automated` names the automated reviewers. `unknown` names the owner, with "readiness unknown" (PA, 2026-12-08): it errs toward the owner's attention, never toward autonomy, and adds no hold |
+| Headlines | `owner` or `approver`: "YOUR REVIEW: <what> (#PR)"; `implementer`: "In review: fixing findings (#PR)"; `automated-reviewer`: "In review: automated review pending (#PR)"; `unknown`: "YOUR REVIEW: readiness unknown (#PR)". Fixed phrases, no model |
+| Rework | A changes-requested review leaves the status In review (GitHub keeps a ready PR there) and changes only `next_actor`. Row 23 stays for a PR back to draft, closed unmerged, or the owner's rework |
+| Wake-up | #218's own workflow dispatches `issue-triage.yml` with the linked issue's number after a review, a resolved thread or a pushed head (PA, 2026-12-08). Its dispatch job holds `actions: write` only, uses `GITHUB_TOKEN` (V14), runs on `pull_request_review` and `pull_request_review_thread` for same-repository PRs, and never on `pull_request_target`. Triage itself keeps no `pull_request` trigger (decision 28). The daily sweep is the fallback |
+| Link rule | #218 is the authority for the closing-keyword rule and its exemptions (D5 points to it). Its readiness check fails a non-exempt PR that does not close exactly one managed issue, or that closes a parent with a split. Triage adds `waiting:pa` (`pr-merged-unlinked`) when a claim's linked branch merges with no link |
+| Risk | The summary JSON reserves `risk: {value, set_by, attributable}`, null in v1. #218 reads it and applies "higher of the issue's risk and the paths' risk"; a PR with no linked issue takes the highest risk unless it is exempt |
+| Separation of duties | The summary JSON exposes `claim.identity`. #218's policy applies D8's rule to PRs: no approval by the claimant or by the identity that pushed the head |
+
+**Testing (#222 defines how to test; triage records).**
+
+| Connection | Contract |
+|---|---|
+| Verification evidence | `complete <n> --result pass\|fail --evidence <url>…`, evidence required for both (PA, 2026-12-08): a CI run, a PR, a comment or a committed `/verify` recipe path. Triage checks the URL's shape and repository, never the content. The summary JSON records `results[]: {result, at, by, evidence[], tests[]}`; #222 defines the `tests[]` identifiers |
+| Regression test slot | Bug and Incident forms, and the creation contract, gain an optional `## Regression test` heading: a test identifier or path, or "none: <why>". Triage records only whether it is present. A repository makes it required through `readiness.require_form_fields`. The writer's Fix step body (row 21) includes it, pre-filled with the failed result's evidence; the Postmortem step lists a regression test among its follow-ups |
+| Acceptance criteria | Criteria are a Markdown list. The summary JSON stores `criteria[]: {id: "AC<n>", text}`; IDs never renumber, and new items append. A test cites `<repo>#<issue>/AC<n>` |
+| AI corrections | A correction of an agent is not an issue: it goes straight into #222's test library (PA, 2026-12-08). Triage has no path for it |
+| Triage's own tests | Offline unit, replay and state-enumeration tests live in `tests/test_issue_triage_*.py` and run in `./dev ci`; the fast subset also runs in `./dev check`. Live checks run by hand against the disposable test repository, outside CI. Each scenario of the acceptance list gets a stable ID with its test, and `./dev check` fails on an ID without a test or a test that cites an unknown ID |
+| Model quality | Writer and `apply` tests replay recorded plans, with no model. A model run over the classification fixtures happens only when the prompt, rubric or plan schema version changes; the owner starts it, and D16's counters report it |
+| Test selection | `areas.paths` is already a path-to-component map; #222 reuses it for "run only relevant tests" or says why not |
+| `/verify` | The recommendation (D3) follows #222's outcome; the core depends only on the evidence shape |
 
 ### Workarounds
 
@@ -1461,6 +1507,10 @@ decided by PA (Appendix A).
 | 51 | 2026-12-08 | `TRIAGE_MAX_VERIFY_FAILURES`, default 2, bounds 1–5: a sixth variable |
 | 52 | 2026-12-08 | `schedule: auto` skips issues with a proposed split and agent-originated issues; the owner schedules those |
 | 53 | 2026-12-08 | Autonomous loops later on the Mac and in cloud sessions; three stop levels (suspend the App, a pause variable, a configuration ceiling), fail closed |
+| 54 | 2026-12-08 | D17 connection points with #218 and #222; #218's workflow may wake triage for the linked issue |
+| 55 | 2026-12-08 | Unknown readiness shows the owner, "readiness unknown", with no hold |
+| 56 | 2026-12-08 | `complete` requires evidence for pass and fail |
+| 57 | 2026-12-08 | AI corrections go straight into #222's test library, not into issues |
 
 ## Links
 
