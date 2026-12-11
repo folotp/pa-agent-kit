@@ -1581,7 +1581,8 @@ decided by PA (Appendix A).
   [#222](https://github.com/folotp/pa-agent-kit/issues/222),
   [#224](https://github.com/folotp/pa-agent-kit/issues/224)
 - [`harness/issue-triage.md`](../../issue-triage.md),
-  [`harness/docs/issue-triage-acceptance.md`](../issue-triage-acceptance.md)
+  [`harness/docs/issue-triage-acceptance.md`](../issue-triage-acceptance.md),
+  [`harness/docs/issue-triage-implementation-plan.md`](../issue-triage-implementation-plan.md)
 - GitHub documentation:
   - [issue statuses](https://docs.github.com/en/issues/tracking-your-work-with-issues/learning-about-issues/about-issue-statuses)
   - [status webhooks](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/issue-status-webhooks-and-workflows)
