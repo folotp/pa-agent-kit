@@ -50,8 +50,3 @@ observed test coverage differ by client/surface; consult the
 and [reusable acceptance plan](https://github.com/folotp/pa-toolkit/blob/main/docs/agent-test-plan.md).
 Client files point here; they do not redefine repository policy. Native hooks need
 actual delivery evidence and never replace the staged-index/required-CI gates.
-
-Every component works the same in Claude Code, Codex and Antigravity, and in local
-and cloud sessions. A difference needs PA's approval as an exception in the
-workshop's `docs/adr/0003-same-behavior-in-every-client-and-session-kind.md` or in
-this plugin's `docs/adr/`; otherwise it is a bug.

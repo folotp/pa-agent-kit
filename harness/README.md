@@ -76,13 +76,13 @@ Set the top-level `secret_paths` array in `harness.toml` to protect paths named 
 
 ## Clients and session kinds
 
-Everything a repository ships or runs works the same in each client (Claude Code, Codex, Antigravity) and each session kind (a local session on PA's Mac, a cloud session). Workshop decision: [`docs/adr/0003`](https://github.com/folotp/pa-agent-kit/blob/main/docs/adr/0003-same-behavior-in-every-client-and-session-kind.md).
+Everything a repository ships or runs (the core and its bindings, plugins, skills, commands, hooks, agents, MCP configuration, workflows, scripts, and the instructions about them) works the same in each client (Claude Code, Codex, Antigravity) and each session kind (local on PA's Mac, cloud): the same result, or the same documented refusal with the same `next:` step.
 
-- **Scope.** The harness core and its bindings, plugins, skills, commands, hooks, agents, MCP configuration, workflows and scripts, and the instructions that tell an agent how to use them.
-- **Same behavior.** The same task reaches the same result, or the same documented refusal with the same `next:` step. A client adapter (a binding, a `CLAUDE.md` note, a cloud setup script, a twin tool prefix) is how parity is reached, not an exception, as long as the policy it adapts has one implementation.
-- **Exception.** A difference is allowed only when PA approved it explicitly and a decision record lists it with its reason, the clients or session kinds it affects and what an agent does there instead. The workshop's exceptions are in its ADR 0003; a repository records its own in its decision log. A temporary workaround with an exit condition can also go in the workshop's workaround register.
-- **Anything else is a bug.** An agent that finds an unrecorded difference opens an issue with the component label, and does not work around it silently.
-- **Review.** The harness review guidelines make an unrecorded difference a P1 finding.
+- A client adapter (a binding, a `CLAUDE.md` note, a cloud setup script, a twin MCP tool prefix) is how parity is reached, not an exception, as long as the policy it adapts has one implementation.
+- A difference is allowed only when PA approves it explicitly and the repository's decision log records it: what differs, where, why, and what an agent does there instead.
+- Any other difference is a bug: open an issue with the component label rather than working around it. Review flags it as P1.
+
+Decision and the workshop's own exceptions: [ADR 0003](https://github.com/folotp/pa-agent-kit/blob/main/docs/adr/0003-same-behavior-in-every-client-and-session-kind.md).
 
 ### Cloud sessions
 

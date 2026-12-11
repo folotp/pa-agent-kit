@@ -193,7 +193,7 @@ No question waits on PA. What the core accepts as limits, after session 24c (Cod
 
 ## Cloud sessions
 
-Cloud sessions are in scope of the parity rule of [ADR 0003](adr/0003-same-behavior-in-every-client-and-session-kind.md): what this section describes as missing in a cloud session is either an exception listed there or a bug.
+Each gap below is an exception or a tracked bug of [ADR 0003](adr/0003-same-behavior-in-every-client-and-session-kind.md).
 
 Checked 2026-11-17 in a cloud session on this repository:
 
