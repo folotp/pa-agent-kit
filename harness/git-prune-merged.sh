@@ -23,7 +23,7 @@
 #      that every local branch commit was included, even under another head branch name;
 #   4. if a worktree has the branch checked out: it is not the current directory, and
 #      Git reports no local changes except verified ignored Finder data, generated Python
-#      environments, bytecode caches or the empty `.claude/.cc-writes` folder a Claude Code
+#      environments, bytecode caches or any empty `.claude/.cc-writes` folder a Claude Code
 #      session leaves. Git itself removes the verified worktree, including these artifacts.
 # Then the worktree is removed (`git worktree remove`, no --force) and the branch is deleted
 # (forced, which is safe after check 3).

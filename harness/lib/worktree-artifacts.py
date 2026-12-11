@@ -13,7 +13,7 @@ FINDER_HEADER = bytes.fromhex("0000000142756431")
 VENV_IGNORE = b"# Created by venv; see https://docs.python.org/3/library/venv.html\n*\n"
 UV_CACHE_HEADER = b"Signature: 8a477f597d28d172789f06886806bc55"
 # The empty folder Claude Code leaves under `.claude` in a worktree a session entered.
-CLAUDE_WRITES = Path(".claude/.cc-writes")
+CLAUDE_WRITES = (".claude", ".cc-writes")
 ACTIVATORS = {
     "Activate.ps1", "activate", "activate.bat", "activate.csh", "activate.fish",
     "activate.nu", "activate.ps1", "activate.xsh", "activate_this.py", "deactivate.bat", "pydoc.bat",
@@ -163,6 +163,20 @@ def empty_directory(path):
     return directory(path) and next(path.iterdir(), None) is None
 
 
+def is_claude_writes(relative):
+    """True when the worktree-relative path itself is a `.claude/.cc-writes` folder."""
+    return relative.parts[-2:] == CLAUDE_WRITES
+
+
+def claude_writes_folder(relative):
+    """The outermost `.claude/.cc-writes` folder that contains or equals `relative`, else None."""
+    parts = relative.parts
+    for index in range(len(parts) - 1):
+        if parts[index:index + 2] == CLAUDE_WRITES:
+            return Path(*parts[:index + 2])
+    return None
+
+
 def worktree_artifacts(root, status):
     candidates = set()
     for record in status.split(b"\0"):
@@ -173,11 +187,14 @@ def worktree_artifacts(root, status):
         relative = Path(os.fsdecode(record[3:].rstrip(b"/")))
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError("invalid Git path")
-        # Claude Code leaves this folder in every worktree a session enters (#198). Only the
-        # worktree-root copy is recognized; anything Git reports inside it is folded into the
-        # folder, which must then be empty, so its contents always keep the worktree.
-        if relative.parts[:2] == CLAUDE_WRITES.parts:
-            candidates.add(CLAUDE_WRITES)
+        # Claude Code leaves this folder under the directory a command ran from, so a session
+        # that changed directory leaves one beside the worktree-root copy (#198, #251). Any
+        # `.claude/.cc-writes` inside the worktree is recognized; anything Git reports inside
+        # it is folded into the folder, which must then be empty, so its contents always keep
+        # the worktree. A `.cc-writes` outside a `.claude` directory is not recognized.
+        folder = claude_writes_folder(relative)
+        if folder:
+            candidates.add(folder)
             continue
         # A venv owns everything beneath it, including its own bytecode caches. Elsewhere, Git
         # reports a wholly ignored cache as its directory, or each file when something in it is
@@ -195,12 +212,12 @@ def worktree_artifacts(root, status):
         path = root / relative
         if path.resolve(strict=True) != path:
             raise ValueError("redirected artifact")
-        if relative == CLAUDE_WRITES or relative.name in (".venv", "__pycache__"):
+        if is_claude_writes(relative) or relative.name in (".venv", "__pycache__"):
             tracked = subprocess.check_output(["git", "-C", str(root), "ls-files", "-z", "--",
                                                f":(literal){relative}"])
             if tracked:
                 raise ValueError("tracked artifact")
-            if relative == CLAUDE_WRITES:
+            if is_claude_writes(relative):
                 if not empty_directory(path):
                     raise ValueError("unverified Claude Code session folder")
             elif relative.name == ".venv":
