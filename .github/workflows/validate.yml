@@ -4,8 +4,10 @@ on:
   # gets its pull_request run only after a maintainer approves it (see protected-main.md).
   workflow_dispatch:
   pull_request:
-  push:
-    branches: [main]
+  # No push trigger: it retested the PR's tree; the weekly run covers bypass merges and tool drift
+  # (docs/protected-main.md, 'Redundant runs').
+  schedule:
+    - cron: "29 4 * * 2" # Tuesdays 04:29 UTC, off the other scheduled jobs
 permissions:
   contents: read
 jobs:
@@ -81,7 +83,7 @@ jobs:
           fetch-depth: 0
       - id: filter
         env:
-          # Empty outside pull requests: pushes to main and manual runs check every plugin.
+          # Empty outside pull requests: scheduled and manual runs check every plugin.
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail

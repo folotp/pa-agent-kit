@@ -16,8 +16,9 @@ operator_docs = ["docs"]
 # Run in order by `./dev ci`, from the repository root, each through `bash -c`.
 [checks]
 cited-paths = "python3 -B tools/workshop/check_docs.py check-paths"
-unit-tests = "python3 -B -m unittest discover -s tests -v"
-new-repo-tests = "python3 -B -m unittest discover -s tools/new-repo -v"
+# One process per test module, several at a time (tools/workshop/run_tests.py, #257).
+unit-tests = "python3 -B tools/workshop/run_tests.py tests"
+new-repo-tests = "python3 -B tools/workshop/run_tests.py tools/new-repo"
 marketplace = "python3 -B scripts/validate-marketplace.py"
 shellcheck = "shellcheck dev harness/dev harness/templates/dev harness/gate harness/guard harness/check-dependabot harness/check-bindings harness/gh-token.sh harness/git-prune-merged.sh harness/commands harness/harness-sync harness/skill-links harness/githooks/* tools/probes/*.sh scripts/cloud-env-setup.sh"
 # The workflows, and the consumers' CI skeleton (never under .github/workflows/ here).
