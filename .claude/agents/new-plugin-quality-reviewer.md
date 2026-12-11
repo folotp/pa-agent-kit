@@ -73,6 +73,16 @@ If `.mcp.json` exists:
 - Sensitive values use `${VAR}` references rather than hard-coded strings.
 - Uses `${CLAUDE_PLUGIN_ROOT}` for plugin-relative paths.
 
+### 8. Same behavior in every client and session kind
+
+The plugin must work the same in Claude Code, Codex and Antigravity, and in local and cloud sessions (`docs/adr/0003-same-behavior-in-every-client-and-session-kind.md`). Read that record's Exceptions table and the plugin's own `docs/adr/` (if present): a difference listed there with PA's decision is approved. For every other component, flag:
+
+- A macOS-only command or path in a script, hook or skill (`security`, `osascript`, `pbcopy`, `open`, `launchctl`, `/Users/…`, `~/Library/…`) with no fallback for a Linux cloud container.
+- A dependency on PA's Mac being on (a local app, a local folder, a linked computer, a local-only MCP server) that the component does not detect and report.
+- A component written for one client only (a Claude Code agent or command, a Codex-only hook) with no equivalent or documented refusal in the other two.
+- An MCP tool referenced under one prefix only when the server is exposed under another prefix in cloud sessions.
+- A `compatibility` field or README that does not say which clients and session kinds the component needs.
+
 ## Output format
 
 ```
@@ -101,7 +111,7 @@ plugins/<name>/ looks good. N skills, M commands, K agents reviewed, no issues.
 
 ## Severity rules
 
-- **Errors:** invalid JSON anywhere, missing required `plugin.json` fields, `author` as string, no components, frontmatter `name` mismatches directory, description that won't trigger (restates name only / no concrete surface), agent body is third-person prose, hook script not executable, `.mcp.json` with hard-coded secret-shaped strings.
+- **Errors:** invalid JSON anywhere, missing required `plugin.json` fields, `author` as string, no components, frontmatter `name` mismatches directory, description that won't trigger (restates name only / no concrete surface), agent body is third-person prose, hook script not executable, `.mcp.json` with hard-coded secret-shaped strings, a client or session-kind difference (check 8) with no approved exception.
 - **Warnings:** description has use-case anchor but no concrete trigger surface, command `$N` arg mismatch with hint, missing `argument-hint` on a command that uses `$1`, agent without explicit read-only declaration when its name suggests review, body lacking headings.
 - **Suggestions:** purely advisory — missing per-plugin README, terse description that could be richer, unused frontmatter fields.
 
@@ -109,5 +119,5 @@ plugins/<name>/ looks good. N skills, M commands, K agents reviewed, no issues.
 
 - Do not edit any file — read-only.
 - Do not propose code rewrites — list issues with file paths and the rule violated. The caller fixes.
-- Do not check anything outside `plugins/<name>/`. The marketplace registration check belongs to `marketplace-consistency-checker`, not here.
+- Do not check anything outside `plugins/<name>/`, except reading the exceptions of `docs/adr/0003-same-behavior-in-every-client-and-session-kind.md` for check 8. The marketplace registration check belongs to `marketplace-consistency-checker`, not here.
 - Do not run network calls — this review is local-only.

@@ -8,6 +8,7 @@ This repository ships Organon vault skills, not the Obsidian MCP server.
 - `plugin.json`: sole version source; preserve `.claude-plugin/plugin.json` symlink.
 - `scripts/dev`: shared development command; `docs/development.md`: setup and workflow.
 - Architecture, source ownership and change procedures: `docs/development-architecture.md`.
+- Every runtime and development component works the same in Claude Code, Codex and Antigravity, and in local and cloud sessions; a difference needs PA's approval as an exception in the workshop's `docs/adr/0003-same-behavior-in-every-client-and-session-kind.md` or this plugin's `docs/adr/`, otherwise it is a bug.
 - Vault access is unnecessary for development checks. Use an explicitly selected test vault for integration tests; never infer permission to change Organon from a repository task.
 
 ## Workflow

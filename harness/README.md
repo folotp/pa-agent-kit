@@ -74,7 +74,17 @@ Set the top-level `secret_paths` array in `harness.toml` to protect paths named 
 
 `/dev-status` reports merged branches, branches whose upstream is absent or gone and that have no open PR, and linked worktrees outside `~/Developer/Worktrees/<repo>/`. Use `/dev-delete-merged-branches` when a merged PR contains the local commits, including equivalent changes after a rebase. Use `/dev-delete-abandoned-branches <branch>` to review the exact tip, local commits and worktree of an abandoned branch, then get PA's decision for that branch. Agents only preview: PA runs the deletion command the preview prints in a terminal, and the guard refuses it to agents. Both commands preserve `main`, `master` and the repository's standing branches in `harness.toml` under `protected_branches`.
 
-## Cloud sessions
+## Clients and session kinds
+
+Everything a repository ships or runs works the same in each client (Claude Code, Codex, Antigravity) and each session kind (a local session on PA's Mac, a cloud session). Workshop decision: [`docs/adr/0003`](https://github.com/folotp/pa-agent-kit/blob/main/docs/adr/0003-same-behavior-in-every-client-and-session-kind.md).
+
+- **Scope.** The harness core and its bindings, plugins, skills, commands, hooks, agents, MCP configuration, workflows and scripts, and the instructions that tell an agent how to use them.
+- **Same behavior.** The same task reaches the same result, or the same documented refusal with the same `next:` step. A client adapter (a binding, a `CLAUDE.md` note, a cloud setup script, a twin tool prefix) is how parity is reached, not an exception, as long as the policy it adapts has one implementation.
+- **Exception.** A difference is allowed only when PA approved it explicitly and a decision record lists it with its reason, the clients or session kinds it affects and what an agent does there instead. The workshop's exceptions are in its ADR 0003; a repository records its own in its decision log. A temporary workaround with an exit condition can also go in the workshop's workaround register.
+- **Anything else is a bug.** An agent that finds an unrecorded difference opens an issue with the component label, and does not work around it silently.
+- **Review.** The harness review guidelines make an unrecorded difference a P1 finding.
+
+### Cloud sessions
 
 A cloud session has no mise: `./dev` stops with `mise not found` and installs nothing. Install mise with its official installer (it lands in `~/.local/bin`, where `./dev` looks), then run `./dev setup`.
 
