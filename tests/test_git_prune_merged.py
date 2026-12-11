@@ -531,6 +531,18 @@ exec "$REAL_GIT" "$@"
         self.assertFalse(wt.exists())
         self.assertFalse(self.has_branch("feature"))
 
+    def test_nested_empty_claude_session_folders_are_pruned(self):
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        wt = self.wt("feature")
+        self.claude_session_folder(wt)
+        for nested in ("tests/.claude/.cc-writes", "harness/lib/pkg/.claude/.cc-writes"):
+            (wt / nested).mkdir(parents=True)
+        self.assertEqual(self.prune("--dry-run", "feature"), 0, self.out)
+        self.assertIn("tests/.claude/.cc-writes", self.out)
+        self.assertEqual(self.prune("feature"), 0, self.out)
+        self.assertFalse(wt.exists())
+        self.assertFalse(self.has_branch("feature"))
+
     def test_claude_session_folder_beside_other_artifacts_is_pruned(self):
         self.merged("feature", 5, self.new_branch("feature", worktree=True))
         wt = self.wt("feature")
@@ -574,7 +586,18 @@ exec "$REAL_GIT" "$@"
         check("a linked .claude directory", elsewhere / ".cc-writes")
         (wt / ".claude").unlink()
         (wt / "sub/.claude/.cc-writes").mkdir(parents=True)
-        check("a copy below the worktree root", wt / "sub/.claude/.cc-writes")
+        (wt / "sub/.claude/.cc-writes/pending.txt").write_text("work\n")
+        check("a nested copy holding a file", wt / "sub/.claude/.cc-writes/pending.txt")
+        (wt / "sub/.claude/.cc-writes/pending.txt").unlink()
+        shutil.rmtree(wt / "sub")
+        (wt / "sub").mkdir()
+        (wt / "sub/.cc-writes").mkdir()
+        (self.repo / ".git/info/exclude").write_text("**/.cc-writes\n")
+        check("a folder outside a .claude directory", wt / "sub/.cc-writes")
+        shutil.rmtree(wt / "sub")
+        (wt / "linked").mkdir()
+        (wt / "linked/.claude").symlink_to(elsewhere, target_is_directory=True)
+        check("a nested linked .claude directory", elsewhere / ".cc-writes")
         self.assertEqual((elsewhere / "draft.txt").read_text(), "elsewhere\n")
 
     def test_unreadable_status_preserves_branch_and_worktree(self):
