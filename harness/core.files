@@ -14,6 +14,7 @@ gh-token.sh
 gh-token.md
 github-read
 github-upstream
+issue-triage
 reader-bindings/
 git-prune-merged.sh
 git-prune-abandoned.sh

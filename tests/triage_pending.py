@@ -9,11 +9,6 @@ and lists the pending IDs by session. Moving an ID to another session is an ordi
 from triage_ids import pending
 
 pending(
-    "S1.2",
-    "AT-CC-05", "AT-CC-06", "AT-CC-07", "AT-CC-08",
-)
-
-pending(
     "S2.2",
     "AT-CO-01", "AT-CO-03", "AT-DR-04", "AT-DR-05", "AT-TR-01", "AT-TR-02", "AT-TR-03", "AT-TR-04",
     "AT-TR-05", "AT-TR-06", "AT-TR-07", "AT-TR-08", "AT-TR-09", "AT-TR-10", "AT-TR-11", "AT-TR-12",

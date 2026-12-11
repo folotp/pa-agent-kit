@@ -246,6 +246,10 @@ Gate session of phase 1.
 - `issue-triage validate` for a configuration file.
 - Acceptance: "Contract and clients" (configuration and variable rows), "Budgets
   and adoption" (variable rows).
+- List the command `issue-triage` in `harness/core.files` (decided by PA, 2026-12-11,
+  on finding #248). The guide stays out until S6.2, so a consumer gets an inert
+  command that prints the core tables and validates a configuration; the phase 1
+  gate then tests the real synced path.
 - **Phase 1 gate:** `./dev ci` green; `explain` and `validate` work from a synced
   copy (`./dev sync` into a scratch consumer); no live call made.
 
@@ -403,7 +407,8 @@ template half.
 
 - `harness/templates/`: the four issue forms and `config.yml` (D12), the creation
   contract, a starter `.github/issue-triage.json`.
-- `harness/core.files`; `docs/harness-core.md` ("Core or workshop");
+- `harness/core.files` (the command `issue-triage` is already listed since S1.2; add the
+  guide and every other triage path); `docs/harness-core.md` ("Core or workshop");
   `docs/protected-main.md` (the area source); the guide's "synced from the
   implementation PR" note removed.
 - **Phase 6 gate:** `./dev sync` into a scratch consumer brings every triage path;

@@ -1,19 +1,66 @@
 #!/usr/bin/python3 -IB
 """Issue triage command of the harness core (ADR 0001, D1).
 
-This session's operation is `explain`, which prints the core's tables. It reads nothing outside the core
-and writes nothing, in any mode. Later sessions add the other operations of harness/issue-triage.md.
+Operations so far, both read-only and offline:
+  explain [topic]     prints the core's tables;
+  validate [path]     checks a configuration file (guide section 4.1): the file at `path`, or with no path
+                      `.github/issue-triage.json` as it is on origin's default branch, which is where triage
+                      reads it. No file there means triage is inactive, which is not a failure.
+Exit status: 0 accepted (or inactive), 1 refused, 2 misuse. Later sessions add the other operations of
+harness/issue-triage.md.
 """
+import os
+import stat
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-from issue_triage import explain
+from issue_triage import config, explain
 
-USAGE = "Usage: issue-triage explain [%s]" % "|".join(explain.TOPICS)
+USAGE = "Usage: issue-triage explain [%s] | issue-triage validate [path]" % "|".join(explain.TOPICS)
+
+
+def read_file(path):
+    """The text of a configuration file given on the command line; ConfigError if it cannot be used."""
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):  # a link is refused, as `load` refuses a committed one
+            raise config.ConfigError(["%s: not a regular file (a link is not accepted)" % path])
+        with open(path, "rb") as handle:
+            raw = handle.read(config.MAX_CONFIG_BYTES + 1)
+        if len(raw) > config.MAX_CONFIG_BYTES:
+            raise config.ConfigError(["%s: larger than %d bytes" % (path, config.MAX_CONFIG_BYTES)])
+        return raw.decode("utf-8")
+    except OSError as exc:
+        raise config.ConfigError(["%s: %s" % (path, exc.strerror or exc)]) from None
+    except UnicodeDecodeError:
+        raise config.ConfigError(["%s: not valid UTF-8" % path]) from None
+
+
+def validate(args):
+    if len(args) > 1 or (args and args[0].startswith("-")):
+        print(USAGE, file=sys.stderr)
+        return 2
+    try:
+        if args:
+            loaded, source = config.parse(read_file(args[0])), args[0]
+        else:
+            loaded, source = config.load("."), "origin's default branch"
+    except config.ConfigError as exc:
+        print("issue-triage: configuration refused:", file=sys.stderr)
+        for problem in exc.problems:
+            print("  - %s" % problem, file=sys.stderr)
+        return 1
+    if loaded is None:
+        print("inactive: %s is not on %s, so triage does not run here." % (config.CONFIG_PATH, source))
+    else:
+        print("valid: %s (version %d, mode %s, automatic writer %s)"
+              % (source, loaded["version"], loaded["mode"], loaded["automatic_writer"]))
+    return 0
 
 
 def main(args):
+    if args and args[0] == "validate":
+        return validate(args[1:])
     if not args or args[0] != "explain" or len(args) > 2:
         print(USAGE, file=sys.stderr)
         return 2
