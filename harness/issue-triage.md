@@ -120,7 +120,7 @@ States are written with `-` (derived); labels with `:` (stored).
 | `complete <n> --result pass\|fail --evidence <url>…` | Finish a verification step; evidence is required (a CI run, PR, comment or committed `/verify` recipe); a failure creates the fix steps. Claude Code's built-in `/verify` is the recommended way to get the evidence where there is something to run | Result, status, steps |
 | `adopt-check` | Adoption report, ending with the next step | Nothing |
 | `provision`, `migrate` | Owner-approved setup and migration | Yes, after a permission prompt |
-| `evidence <n> [--for-model]`, `validate`, `explain` | Building blocks; `explain` prints the full transition table | Nothing |
+| `evidence <n> [--for-model]`, `validate [path]`, `explain` | Building blocks; `explain` prints the full transition table; `validate` checks a configuration file (the one at `path`, or `.github/issue-triage.json` as it is on the default branch) and exits 0 when it is accepted or absent, 1 when it is refused | Nothing |
 
 ## 3. Prerequisites
 
@@ -148,6 +148,15 @@ Free and private repositories are supported. Triage uses no rulesets.
 a reviewed PR and is read from the default branch. Unknown keys, an
 unsupported `version`, and labels outside the managed and legacy sets are
 refused. No file means triage is inactive.
+
+`issue-triage validate` lists every refusal at once. The refusals are: an unknown key at any
+level; a missing required key; an unsupported `version`; `automatic_writer: "local"` (a local run
+is attended, so it is never the automatic writer); `priority.labels` (priority is the owner's
+field); a hold label or a declared area label named as a legacy label; a legacy label, area or
+readiness entry that names a type or area label this file does not declare; a machine
+identity (a login ending in `[bot]`, or one listed in `machine_identities`) among the
+approvers; a duplicate login or label; malformed JSON, duplicate keys, a file over 64 KB, and
+anything but a regular file on the default branch.
 
 ```json
 {
@@ -224,6 +233,9 @@ makes no model call when `TRIAGE_MODEL_RUNS_PER_DAY` is 0, and `complete` reads
 - Collaborators can write variables, so the bounds are the protection.
 - Models are family names, never versions: each run uses the family's
   current model.
+- A value that is not a whole number, or a model variable that is not `haiku` or `sonnet`
+  (`opus`, `fable` and versioned IDs such as `claude-sonnet-5-5` included), is refused and the
+  default applies. `adopt-check` says which.
 - Everything else (reads and searches per run, AI turns, timeout, output
   size, the AI input size, the reporter and claim stale timers) is a core
   constant, tuned after the pilot.

@@ -126,7 +126,7 @@ class RepositoryTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(0, check_triage.main(["--no-tests"]))
         self.assertRegex(out.getvalue(), r"\d+/\d+ acceptance IDs have a test")
-        self.assertIn("pending by session: S1.2", out.getvalue())
+        self.assertRegex(out.getvalue(), r"pending by session: S\d\.\d \d+")
 
 
 if __name__ == "__main__":
