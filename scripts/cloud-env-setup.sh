@@ -77,10 +77,12 @@ install_mise() {
   return "$rc"
 }
 
-# Language servers for the LSP plugins that .claude/settings.json enables. A plugin starts
-# its server by command name, so these are npm globals on the session PATH and not mise
-# tools, whose directories stay off the outer PATH on purpose (see run_dev). A person moves
-# the pins.
+# Language servers for the LSP plugins (pyright-lsp, bash-lsp, json-lsp, yaml-lsp), which come
+# from the user's claude.ai account, not from this repository. Cloud sessions do not start
+# plugin language servers yet (docs/harness-core.md, Cloud sessions); the servers are installed
+# now so that they are ready when that changes. A plugin starts its server by command name, so
+# these are npm globals on the session PATH and not mise tools, whose directories stay off the
+# outer PATH on purpose (see run_dev). A person moves the pins.
 LSP_NPM_PACKAGES=(
   pyright@1.1.414
   bash-language-server@5.8.1
