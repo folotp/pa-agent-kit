@@ -74,7 +74,17 @@ Set the top-level `secret_paths` array in `harness.toml` to protect paths named 
 
 `/dev-status` reports merged branches, branches whose upstream is absent or gone and that have no open PR, and linked worktrees outside `~/Developer/Worktrees/<repo>/`. Use `/dev-delete-merged-branches` when a merged PR contains the local commits, including equivalent changes after a rebase. Use `/dev-delete-abandoned-branches <branch>` to review the exact tip, local commits and worktree of an abandoned branch, then get PA's decision for that branch. Agents only preview: PA runs the deletion command the preview prints in a terminal, and the guard refuses it to agents. Both commands preserve `main`, `master` and the repository's standing branches in `harness.toml` under `protected_branches`.
 
-## Cloud sessions
+## Clients and session kinds
+
+Everything a repository ships or runs (the core and its bindings, plugins, skills, commands, hooks, agents, MCP configuration, workflows, scripts, and the instructions about them) works the same in each client (Claude Code, Codex, Antigravity) and each session kind (local on PA's Mac, cloud): the same result, or the same documented refusal with the same `next:` step.
+
+- A client adapter (a binding, a `CLAUDE.md` note, a cloud setup script, a twin MCP tool prefix) is how parity is reached, not an exception, as long as the policy it adapts has one implementation.
+- A difference is allowed only when PA approves it explicitly and the repository's decision log records it: what differs, where, why, and what an agent does there instead.
+- Any other difference is a bug: open an issue with the component label rather than working around it. Review flags it as P1.
+
+Decision and the workshop's own exceptions: [ADR 0003](https://github.com/folotp/pa-agent-kit/blob/main/docs/adr/0003-same-behavior-in-every-client-and-session-kind.md).
+
+### Cloud sessions
 
 A cloud session has no mise: `./dev` stops with `mise not found` and installs nothing. Install mise with its official installer (it lands in `~/.local/bin`, where `./dev` looks), then run `./dev setup`.
 

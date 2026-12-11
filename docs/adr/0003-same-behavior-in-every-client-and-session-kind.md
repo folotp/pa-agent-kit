@@ -1,0 +1,100 @@
+# 0003 — Same behavior in every client and session kind
+
+- **Status:** Accepted
+- **Date:** 2026-12-11
+- **Deciders:** PA (repository owner)
+- **Consulted:** Claude, author of this record
+
+## Context and problem statement
+
+PA works in three agent clients (Claude Code, Codex, Antigravity) and in two
+session kinds: a local session on PA's Mac, and a cloud session that runs in a
+Linux container with no access to the Mac. The harness core, the plugins and
+the repositories that use the core were built for the three clients, but that
+requirement was never written down as a rule. Cloud sessions were never in
+scope: the core learned about them one gap at a time (no mise, no LSP tool, no
+Keychain), and several features silently work only on the Mac.
+
+Instructions kept outside the repositories (`~/.claude/CLAUDE.md`) reach local
+Claude Code sessions only. A rule meant for every session has to live in the
+repositories.
+
+## Decision drivers
+
+- PA should be able to start any task from any client, local or cloud, and get
+  the same result or the same documented refusal.
+- A difference that nobody decided is a defect, and should be found in review
+  rather than in use.
+- Some differences are deliberate (PA's credentials and release approvals stay
+  on the Mac). They need to be visible, justified and few.
+- One authoritative statement, reaching every repository and every client.
+
+## Considered options
+
+1. **The rule in the shipped core.** One normative text in the core README,
+   section 'Clients and session kinds'; a line in the shared block of
+   `AGENTS.md` and a P1 item in its harness review guidelines; the plugin
+   scaffold and the plugin quality reviewer check it.
+   Pro: reaches every repository, client and session kind; enforced in review.
+   Con: applies to a consumer only after a core release and sync.
+2. **A line in PA's global `~/.claude/CLAUDE.md`.** Pro: immediate. Con: read
+   by local Claude Code only, the one surface the rule is not about.
+3. **An automated check only** (for example `harness/check-shell` refusing
+   macOS-only commands). Pro: mechanical. Con: sees scripts only, not skills,
+   agents, workflows or instructions, and has no place for approved
+   exceptions.
+
+## Decision outcome
+
+**Chosen option: 1.**
+
+1. **Rule.** The normative text is the core README section 'Clients and
+   session kinds' (`harness/README.md`): everything a repository ships or runs
+   works the same in every client and session kind; client adapters are how
+   parity is reached; a difference is allowed only as an exception PA approved
+   and a decision record lists; any other difference is a bug, reported as an
+   issue. Every other place states it in one line and links there.
+2. **Exceptions are decisions.** The workshop's, its plugins' included, are
+   listed below. Adding one, or turning a tracked bug into an exception, needs
+   PA's approval and a record that amends this one. A consumer repository
+   records its own in its decision log.
+
+### Consequences
+
+- Each existing gap is either an approved exception below or an open issue.
+- Every new feature needs a thought about cloud sessions and the two other
+  clients before it merges.
+- Review catches only what a diff shows. A scripted check of macOS-only
+  commands, run by `./dev check` in every client, is left as a later
+  improvement.
+
+## Exceptions
+
+PA decided each difference found on 2026-12-11.
+
+### Approved exceptions
+
+| ID | Difference | Affects | What an agent does there instead | Exit condition |
+|---|---|---|---|---|
+| X7 | Local checkout upkeep (`/dev-update-local-repo`, `./dev setup` writes in PA's terminal, merged-branch cleanup of local worktrees): a cloud container has no lasting checkout | Cloud | Nothing: the step does not apply | None |
+| X9 | No LSP tool ([`docs/harness-core.md`](../harness-core.md), 'Cloud sessions') | Cloud | `shellcheck`, the validators and `./dev ci` | A Claude Code release note announces cloud LSP support |
+| X10 | The harness review and its workaround probes drive the agent CLIs installed on macOS | Cloud | PA runs `/dev-harness-review` in a local session | The probes run without the installed clients |
+| X12 | The Organon MCP server answers only while PA's Mac is on and Obsidian is open | Every session | Report the connector unavailable; never use another copy of the vault | The vault is reachable without the Mac |
+| X13 | `/organon-memory-audit` audits Claude's memory stores, so it exists for Claude Code only | Codex, Antigravity | Nothing: the audit has no subject there | None. Its narrower cloud scope is a bug (#56); a name that says Claude is requested in #76 |
+| X14 | The pa-toolkit Amazon, Apple and Rogers skills reach their sources (Apple Mail, a signed-in browser, the invoice folder) through PA's linked Mac | Every session without it | Detect the missing source, stop and report it | The sources, already in iCloud for mail and invoices, are reached without the Mac |
+
+### Tracked as issues
+
+Not exceptions: each stays a defect until its issue removes it, or until a
+later record approves it. The issues hold the current state.
+
+| ID | Difference | Affects | Issue |
+|---|---|---|---|
+| X1 | Bot identities and `github-read` need the App keys on the Mac ([`harness/gh-token.md`](../../harness/gh-token.md)); a design flaw | Cloud | #262 |
+| X2 | Owner-token operations need PA's Keychain prompt; PA wants a solution looked for before any exception | Cloud | #262 |
+| X3 | Upstream publication is refused | Cloud | #265 |
+| X4 | The guard's unattended mode ([`docs/harness-core.md`](../harness-core.md), 'Guard') denies the release verbs, gate release and baseline recovery, though PA can answer prompts in an interactive cloud session | Cloud | #264 |
+| X5 | Abandoned-branch deletion ([harness ADR 0004](../../harness/docs/adr/0004-branch-and-worktree-cleanup-without-pas-terminal.md)) is a prompt only in local Claude Code; whether it joins the follow-up queue is to be determined | Codex, Antigravity, cloud | #264 |
+| X6 | Worktree rules are written for the Mac; cloud behavior is unspecified | Cloud | #227 |
+| X8 | The cloud toolchain comes from a hand-pasted copy of the setup script, which drifts | Cloud | #259 |
+| X11 | The workshop's three review agents exist for Claude Code only | Codex, Antigravity | #266 |
