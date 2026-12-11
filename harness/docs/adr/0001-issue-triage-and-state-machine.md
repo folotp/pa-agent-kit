@@ -1,7 +1,11 @@
 # 0001 — Issue triage and the issue state machine in the harness core
 
 - **Status:** Proposed. This record is a work in progress, and it is edited in
-  place until triage reaches production (PA, 2026-12-07). It replaces the
+  place until triage reaches production (PA, 2026-12-07). It becomes
+  Accepted only when the full implementation is complete (session S8.2 of
+  the [implementation plan](../issue-triage-implementation-plan.md)). Until
+  then, every change to a decision is an update of this record, never a
+  supersession (PA, 2026-12-10). It replaces the
   former records 0001, 0002 and 0003. Those three were Accepted but had not
   shipped. PA merged them into this record on 2026-12-07, as the owner's
   exception described in

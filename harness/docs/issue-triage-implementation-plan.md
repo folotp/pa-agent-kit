@@ -8,6 +8,11 @@ commands, configuration and variables. This plan says only in what order to buil
 them, how to prove each step works, and how to track the work. It stays in the
 workshop and is not synced.
 
+**ADR 0001 stays a work in progress until the full implementation is complete**
+(PA, 2026-12-10). Until S8.2 moves it to Accepted, every change to a decision,
+from any session or finding, is an in-place update of ADR 0001: never a new ADR,
+never a supersession. Each update says in its PR what changed and why.
+
 Sections:
 
 1. How the work is tracked
@@ -68,8 +73,8 @@ Each finding is its own issue, so it cannot be forgotten:
   | Before triage is in production | S8.2, the closing session |
 
 - a finding that needs PA's decision, such as a change to an ADR decision, says
-  so in its first line. The session that resolves it edits the ADR in place (the
-  ADR is Proposed until production).
+  so in its first line. The session that resolves it updates ADR 0001 in place, never
+  through a new or superseding record (see the rule at the top).
 
 Each session starts by listing the open findings that block it, and fixes them
 first. A finding that PA decides not to fix is closed as Not planned with the
