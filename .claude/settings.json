@@ -1,4 +1,21 @@
 {
+  "env": {
+    "ENABLE_LSP_TOOL": "1"
+  },
+  "extraKnownMarketplaces": {
+    "zircote-lsp": {
+      "source": {
+        "source": "github",
+        "repo": "zircote/lsp-marketplace"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "pyright-lsp@claude-plugins-official": true,
+    "bash-lsp@zircote-lsp": true,
+    "json-lsp@zircote-lsp": true,
+    "yaml-lsp@zircote-lsp": true
+  },
   "hooks": {
     "PreToolUse": [
       {
