@@ -104,6 +104,35 @@ S0 below creates the milestones, the session issues, the sub-issue links and the
 - Tests first for every acceptance scenario in scope: `tests/test_issue_triage_*.py`,
   each citing its scenario ID. Fixtures are recorded GitHub JSON under
   `tests/fixtures/issue_triage/`, never a live call.
+- Test layout (settled in S1.1, with `engineering:testing-strategy`):
+  - **Unit** tests (`unittest`, Python 3.9 standard library) cover the constants, the
+    tables and the pure functions. They compare the constants with the ADR and the guide
+    as they are, never with a copy, so a fixture cannot drift from the document.
+  - **Replay** tests feed recorded GitHub JSON and recorded plans through the reader and
+    the writer, with no model and no network (S2.1 and later). A recording is one file,
+    `tests/fixtures/issue_triage/<operation>/<case>.json`, exactly as GitHub returned
+    it minus credentials; the first session that needs one creates the directory.
+  - **State enumeration** (S3.1): one parameterized test over every combination of
+    D3's inputs; it asserts exactly one state each.
+  - **Live** checks stay by hand on `folotp/test-repo`, outside CI, with their output
+    in the PR body.
+  - Helpers have no `test_` prefix, so discovery skips them: `tests/triage_support.py`
+    (paths, the ADR's tables), `tests/triage_ids.py` (`covers`, `pending`) and
+    `tests/triage_pending.py` (the scenario IDs whose test a later session writes).
+  - **Traceability.** A test (or test class) cites the acceptance IDs it proves with
+    `@covers("AT-…")`. The ID of a scenario with no test yet is listed in
+    `tests/triage_pending.py` under the session that writes it; that session removes
+    the ID in the PR that adds the test. `./dev check` runs
+    `tools/workshop/check_triage.py` (through `harness.toml`), which fails on an ID
+    with neither, on a citation of an unknown ID, on an ID both covered and pending,
+    and on a duplicate or malformed ID; it also compares the guide's tables with the
+    constants and runs the fast subset (`tests/test_issue_triage_*.py`). It prints
+    the IDs with a passing test out of the total, and the pending IDs by session.
+    The IDs and their rules are in the
+    [acceptance list](issue-triage-acceptance.md#scenario-ids-and-traceability).
+  - The pending sessions in `tests/triage_pending.py` are S1.1's estimate, assigned
+    by section and by keyword. A session that finds a scenario belongs elsewhere moves
+    the ID in that file.
 - Live checks run only against the disposable repository `folotp/test-repo`, by
   hand, never in CI. Their outputs go in the PR body.
 - Documentation changes in the same PR: the guide where behaviour shows, the ADR

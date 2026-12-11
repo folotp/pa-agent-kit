@@ -45,6 +45,7 @@ Every core file serves two or more repositories and is tested in the workshop. T
 | Plugin operations | Version enforcement, manifests, packaging, release, workshop commands and marketplace docs stay in the workshop. |
 | Specifications and client workarounds | Spec lock, scheduled checks, probes and harness review stay in the workshop for this tag. |
 | Documentation checks | Workshop work covers cited paths and command documentation checks. |
+| Issue triage | The constants (`harness/lib/issue_triage/`) and the `harness/issue-triage` command are core. The constants ride with `harness/lib/`; the command and the guide are listed in `core.files` when the triage implementation completes. The decision record, the acceptance list with its scenario IDs, the traceability and guide-versus-constants check (`tools/workshop/check_triage.py`, run by `./dev check`) and the tests stay in the workshop. See [the implementation plan](../harness/docs/issue-triage-implementation-plan.md). |
 | GitHub settings | CODEOWNERS, settings baselines, drift commands and repository creation belong to provisioning. |
 | Repository policy | Tool pins, ignore rules, linting, PR templates, secret-access hooks, domain agents and issue workflows stay with their repositories. |
 | Live operations | State, deployment, Terraform, connector credentials and local command names stay with the consumer. |

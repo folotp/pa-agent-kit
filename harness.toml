@@ -3,8 +3,9 @@
 # a check. This repository releases nothing to a live system, so it has no [gate] table.
 profile = "plugin"
 
-# Offline check run by `./dev check` and at the start of `./dev ci`: specs.lock against its watch list.
-check = "python3 -B tools/specs/specs.py check"
+# Offline check run by `./dev check` and at the start of `./dev ci`: specs.lock against its watch list, then
+# issue triage's traceability, guide-versus-constants and fast-test checks (tools/workshop/check_triage.py).
+check = "python3 -B tools/specs/specs.py check && python3 -B tools/workshop/check_triage.py"
 
 # Commands that must resolve under mise (names as found on PATH, not mise tool names).
 tools = ["python3", "shellcheck", "actionlint", "jq", "ruby"]
