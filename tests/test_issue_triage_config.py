@@ -184,6 +184,30 @@ class RefusedConfigurationTest(unittest.TestCase):
         self.assertEqual(1, len(refusals(data)))
         self.assertEqual([], refusals(dict(minimal(), legacy_labels={"a": {"priority": "Low"}})))
 
+    def test_two_levels_cannot_share_one_priority_option(self):
+        data = minimal()
+        data["priority"]["levels"] = {"Urgent": "P1", "High": "p1", "Low": "P3"}
+        problems = refusals(data)
+        self.assertEqual(1, len(problems))
+        self.assertIn("priority.levels.High", problems[0])
+        data["priority"]["levels"] = {"Urgent": "P0", "High": "P1", "Low": "P3"}
+        self.assertEqual([], refusals(data))
+
+    def test_logins_follow_githubs_hyphen_and_length_rules(self):
+        for login in ("alice-", "alice--reviewer", "-alice", "a" * 40, "x-[bot]", "[bot]", "a b", "al_ice"):
+            self.assertTrue(refusals(dict(minimal(), approvers=[login])), login)
+        for login in ("alice", "al-ice", "a" * 39, "A1-b2-c3"):
+            self.assertEqual([], refusals(dict(minimal(), approvers=[login])), login)
+        self.assertTrue(refusals(dict(minimal(), machine_identities=["alice--x[bot]"])))
+        self.assertEqual([], refusals(dict(minimal(), machine_identities=["a" * 39 + "[bot]"])))
+
+    def test_an_area_pattern_that_can_produce_a_hold_label_is_refused(self):
+        for pattern in ("waiting:{name}", "{name}", "WAITING:{name}", "waiting:p{name}", "waiting:{name}r"):
+            data = dict(minimal(), areas=[{"label_pattern": pattern, "from_directories": "d/*"}])
+            self.assertTrue([p for p in refusals(data) if "hold label" in p], pattern)
+        ok = dict(minimal(), areas=[{"label_pattern": "area: plugin/{name}", "from_directories": "d/*"}])
+        self.assertEqual([], refusals(ok))
+
     def test_an_unsupported_or_malformed_version_is_refused_and_names_the_accepted_ones(self):
         for version in (0, 2, "1", 1.0, True, None):
             problems = refusals(dict(minimal(), version=version))
@@ -288,6 +312,18 @@ class LoadFromTheDefaultBranchTest(unittest.TestCase):
             with self.assertRaises(config.ConfigError) as caught:
                 config.load(clone)
             self.assertIn("larger than", caught.exception.problems[0])
+        with tempfile.TemporaryDirectory() as root:
+            # The size is read before the content, so an oversized file is refused without being captured.
+            clone = make_clone(root, {config.CONFIG_PATH: "x" * (config.MAX_CONFIG_BYTES * 20)})
+            calls = []
+            real = config._git
+            config._git = lambda r, *args: (calls.append(args[:2]), real(r, *args))[1]
+            try:
+                with self.assertRaises(config.ConfigError):
+                    config.load(clone)
+            finally:
+                config._git = real
+            self.assertNotIn(("cat-file", "blob"), calls)
         with tempfile.TemporaryDirectory() as root:
             origin = os.path.join(root, "o")
             git(root, "init", "-q", "-b", "trunk", origin)

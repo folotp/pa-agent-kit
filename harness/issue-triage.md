@@ -155,7 +155,7 @@ is attended, so it is never the automatic writer); `priority.labels` (priority i
 field); a hold label or a declared area label named as a legacy label; a legacy label, area or
 readiness entry that names a type or area label this file does not declare; a machine
 identity (a login ending in `[bot]`, or one listed in `machine_identities`) among the
-approvers; a duplicate login or label; malformed JSON, duplicate keys, a file over 64 KB, and
+approvers; a duplicate login or label, or two priority levels sharing one field option; an area `label_pattern` that can produce a hold label; a login with a leading, trailing or doubled hyphen; malformed JSON, duplicate keys, a file over 64 KB, and
 anything but a regular file on the default branch.
 
 Without a path, `validate` finds the default branch from the clone's `refs/remotes/origin/HEAD`, and refuses

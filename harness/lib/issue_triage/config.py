@@ -56,7 +56,9 @@ REFUSED_VALUE_HELP = {
                                    'is never the automatic writer (D13)',
 }
 
-LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})(?:\[bot\])?$")
+MAX_LOGIN_LENGTH = 39                # GitHub's limit, not counting a bot's "[bot]"
+# Alphanumeric runs joined by single hyphens: no leading, trailing or doubled hyphen. Used with fullmatch.
+LOGIN = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?:\[bot\])?")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -133,8 +135,10 @@ class _Checker:
         return out
 
     def login(self, where, value):
-        if not isinstance(value, str) or not LOGIN.fullmatch(value):
-            self.refuse(where, "expected a GitHub login")
+        name = value[:-len("[bot]")] if isinstance(value, str) and value.endswith("[bot]") else value
+        if not isinstance(value, str) or not LOGIN.fullmatch(value) or len(name) > MAX_LOGIN_LENGTH:
+            self.refuse(where, "expected a GitHub login (letters, digits and single hyphens, at most %d characters)"
+                        % MAX_LOGIN_LENGTH)
             return None
         return value
 
@@ -236,11 +240,17 @@ class _Checker:
             self.refuse("priority.levels", "expected a non-empty object mapping levels to the field's options")
             return
         self.levels = tuple(level for level in levels if level in vocabulary.PRIORITY_LEVEL_NAMES)
+        options = {}
         for level, option in levels.items():
             if level not in vocabulary.PRIORITY_LEVEL_NAMES:
                 self.refuse("priority.levels.%s" % level, "unknown level; expected one of %s"
                             % ", ".join(vocabulary.PRIORITY_LEVEL_NAMES))
-            self.text("priority.levels.%s" % level, option)
+            if self.text("priority.levels.%s" % level, option) is None:
+                continue
+            earlier = options.setdefault(option.casefold(), level)
+            if earlier != level:  # two levels on one option: the field could not be read back as one level
+                self.refuse("priority.levels.%s" % level, "option %r is already the option of %s; each level "
+                            "needs its own option" % (option, earlier))
 
     def areas(self, value):
         if not isinstance(value, list):
@@ -286,12 +296,17 @@ class _Checker:
                 self.refuse(where + ".label_pattern", "must contain {name} exactly once")
             else:
                 head, tail = pattern.split("{name}")
-                self.area_patterns.append(re.compile("^%s.+%s$" % (re.escape(head), re.escape(tail)), re.IGNORECASE))
+                rule = re.compile("%s.+%s" % (re.escape(head), re.escape(tail)), re.IGNORECASE)
+                for hold in vocabulary.HOLDS:  # `waiting:{name}` would label a `pa` directory as a hold
+                    if rule.fullmatch(hold):
+                        self.refuse(where + ".label_pattern", "can produce the hold label %r, which triage "
+                                    "manages itself" % hold)
+                self.area_patterns.append(rule)
         if "from_directories" in area:
             self.text(where + ".from_directories", area["from_directories"], 200)
 
     def is_area_label(self, label):
-        return label.lower() in self.area_labels or any(p.match(label) for p in self.area_patterns)
+        return label.lower() in self.area_labels or any(p.fullmatch(label) for p in self.area_patterns)
 
     def legacy_labels(self, value):
         if not isinstance(value, dict):
@@ -456,14 +471,21 @@ def load(root):
     line = listed.stdout.decode("utf-8", "replace").strip()
     if not line:
         return None
-    mode, kind, _rest = line.split(None, 2)
+    mode, kind, blob_and_path = line.split(None, 2)
+    blob = blob_and_path.split(None, 1)[0]
     if kind != "blob" or mode not in ("100644", "100755"):
         raise ConfigError(["%s: expected a regular file, not a link or a directory" % CONFIG_PATH])
-    shown = _git(root, "show", "%s:%s" % (ref, CONFIG_PATH))
-    if shown.returncode != 0:
-        raise ConfigError(["git: cannot read %s:%s" % (ref, CONFIG_PATH)])
-    if len(shown.stdout) > MAX_CONFIG_BYTES:
+    # Ask for the size first, by the blob's id: the id cannot change under us, and git never prints more than
+    # a number here, so an oversized file is refused before any of it is read into memory.
+    sized = _git(root, "cat-file", "-s", blob)
+    size = sized.stdout.strip()
+    if sized.returncode != 0 or not size.isdigit():
+        raise ConfigError(["git: cannot read %s on %s" % (CONFIG_PATH, ref)])
+    if int(size) > MAX_CONFIG_BYTES:
         raise ConfigError(["%s: larger than %d bytes" % (CONFIG_PATH, MAX_CONFIG_BYTES)])
+    shown = _git(root, "cat-file", "blob", blob)
+    if shown.returncode != 0:
+        raise ConfigError(["git: cannot read %s on %s" % (CONFIG_PATH, ref)])
     try:
         return parse(shown.stdout.decode("utf-8"))
     except UnicodeDecodeError:
