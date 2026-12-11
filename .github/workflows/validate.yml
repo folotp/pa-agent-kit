@@ -4,9 +4,8 @@ on:
   # gets its pull_request run only after a maintainer approves it (see protected-main.md).
   workflow_dispatch:
   pull_request:
-  # No push trigger (#257): the main ruleset merges only an up-to-date branch whose PR run passed,
-  # by squash, so a push run would test the same tree again. The weekly run covers what that does
-  # not: a merge through PA's bypass, and drift in the runner image or the downloaded tools.
+  # No push trigger: it retested the PR's tree; the weekly run covers bypass merges and tool drift
+  # (docs/protected-main.md, 'Redundant runs').
   schedule:
     - cron: "29 4 * * 2" # Tuesdays 04:29 UTC, off the other scheduled jobs
 permissions:
@@ -45,8 +44,7 @@ jobs:
         run: ./dev setup
 
       # Runs the unit tests, the marketplace validator, shellcheck and actionlint (harness.toml).
-      # On a prose-only PR the two unit-test suites say they were skipped and pass; every other
-      # check still runs (tools/workshop/prose_only.py, docs/protected-main.md).
+      # A prose-only PR skips the unit-test suites only (docs/protected-main.md, 'Prose-only changes').
       - name: ./dev ci
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

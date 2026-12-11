@@ -2,8 +2,7 @@ name: Claude Code Review
 
 on:
   pull_request:
-    # Not on `synchronize` (#257): Codex already reviews every push, so a second LLM review of each
-    # follow-up commit repeats it. Ask for a later Claude review with an @claude comment (claude.yml).
+    # Not on `synchronize`: Codex reviews each push (docs/protected-main.md, #257).
     types: [opened, ready_for_review, reopened]
     # Optional: Only run on specific file changes
     # paths:

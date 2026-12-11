@@ -6,12 +6,10 @@ Usage: python3 -B tools/workshop/run_tests.py <start-dir> [--jobs N]
 Same discovery as `python3 -B -m unittest discover -s <start-dir> -v`, split by module: each
 `test_*.py` file under <start-dir> runs as `unittest discover -s <start-dir> -p <file>` in its own
 process, so the modules keep the import path and the isolation they have under plain discovery.
-The largest files start first, so the slowest modules do not end the run alone (issue #257: the
-serial `tests/` suite was about 95 % of `./dev ci`).
+The largest files start first, so the slowest modules do not end the run alone.
 
-CI skip: when PROSE_ONLY_CHANGE=true, the suite is not run and the command exits 0 after saying
-so. Only `validate.yml` sets it, from tools/workshop/prose_only.py in its `changes` job; the
-aggregate check still requires every other check of `./dev ci` to pass.
+PROSE_ONLY_CHANGE=true skips the suite and exits 0; only validate.yml sets it
+(docs/protected-main.md, 'Prose-only changes').
 
 Each module's output is printed whole when it finishes, never interleaved. Exit status: 0 when
 every module passed, 1 when any module failed or errored, or when no module was found (an empty

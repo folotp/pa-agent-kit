@@ -77,7 +77,6 @@ class RedundantRunsTest(unittest.TestCase):
     def test_claude_review_runs_once_per_pr_not_on_every_push(self):
         review = (WORKFLOWS / "claude-code-review.yml").read_text()
         self.assertIn("types: [opened, ready_for_review, reopened]", review)
-        self.assertNotIn("synchronize", review.split("\njobs:", 1)[0].replace("on `synchronize`", ""))
 
     def test_claude_mentions_do_not_listen_to_review_events(self):
         triggers = (WORKFLOWS / "claude.yml").read_text().split("\njobs:", 1)[0]

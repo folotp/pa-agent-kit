@@ -59,33 +59,28 @@ class WhyNotProseTest(unittest.TestCase):
 class ChangedPathsTest(unittest.TestCase):
     """The verdict on a real diff, in a disposable repository."""
 
+    ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_CONFIG_GLOBAL": os.devnull}
+
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
         self.git("init", "-q", "-b", "main")
         (self.tmp / "docs").mkdir()
         (self.tmp / "docs" / "a.md").write_text("a\n")
         self.commit("base")
         self.base = self.git("rev-parse", "HEAD").strip()
 
-    def tearDown(self):
-        subprocess.run(["rm", "-rf", str(self.tmp)], check=True)
-
     def git(self, *args):
-        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
-               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid", "GIT_CONFIG_GLOBAL": os.devnull}
-        return subprocess.run(["git", "-C", str(self.tmp), *args], capture_output=True, text=True, check=True, env=env).stdout
+        return subprocess.run(["git", "-C", str(self.tmp), *args], capture_output=True, text=True, check=True, env=self.ENV).stdout
 
     def commit(self, message):
         self.git("add", "-A")
         self.git("commit", "-q", "--allow-empty", "-m", message)
 
     def paths(self):
-        original = prose_only.ROOT
-        prose_only.ROOT = self.tmp
-        try:
-            return prose_only.changed_paths(self.base, "HEAD")
-        finally:
-            prose_only.ROOT = original
+        return prose_only.changed_paths(self.base, "HEAD", root=self.tmp)
 
     def test_a_rename_lists_both_names(self):
         self.git("mv", "docs/a.md", "docs/b.md")

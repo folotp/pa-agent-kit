@@ -3,20 +3,10 @@
 
 Usage: python3 -B tools/workshop/prose_only.py --base <rev> [--head <rev>]
 
-This file is the one definition of "prose-only"; docs/protected-main.md describes it and
-`validate.yml` (job `changes`) calls it. A change is prose-only when it changes at least one
-file and every changed path (renames count under both names):
-
-- ends in `.md` and sits under `docs/` or `harness/docs/`;
-- is not under an `adr/` folder (ADRs are compared with code constants by the checks);
-- has a file name that no unit-test source mentions (`tests/*.py`, `tools/*/test_*.py`), since
-  a test that names a document reads it. A document that a test reads only through a glob of
-  `docs/` or `harness/docs/` would escape this rule: such a test must name its files instead.
-
-Only the unit-test suites may be skipped on a prose-only change: `./dev check`, the cited-paths,
-operator-docs and marketplace checks, shellcheck and actionlint still run, and they are the
-checks that read prose. Exit status: 0 prose-only, 1 not prose-only, 2 usage or git error.
-One line per path that is not prose explains why (the first ten).
+The rule is `why_not_prose` below; docs/protected-main.md ('Prose-only changes') explains it
+and what CI skips. A change with no changed file is not prose-only. Exit status: 0 prose-only,
+1 not prose-only, 2 usage or git error. One line per path that is not prose says why (the first
+ten).
 """
 import argparse
 import subprocess
@@ -28,9 +18,9 @@ PROSE_ROOTS = ("docs/", "harness/docs/")
 UNIT_TEST_SOURCES = ("tests/*.py", "tools/*/test_*.py")
 
 
-def changed_paths(base: str, head: str) -> list[str]:
+def changed_paths(base: str, head: str, root: Path = ROOT) -> list[str]:
     out = subprocess.run(
-        ["git", "-C", str(ROOT), "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}"],
+        ["git", "-C", str(root), "diff", "--name-only", "--no-renames", "-z", f"{base}...{head}"],
         capture_output=True, text=True, check=True,
     ).stdout
     return [p for p in out.split("\0") if p]
@@ -41,7 +31,12 @@ def test_text(root: Path = ROOT) -> str:
 
 
 def why_not_prose(path: str, tests: str) -> str | None:
-    """None when `path` is prose no unit test reads, else the reason it is not."""
+    """None when `path` is prose no unit test reads, else the reason it is not.
+
+    Prose is a `.md` file under `docs/` or `harness/docs/`, outside `adr/`, whose file name no
+    unit-test source mentions (a test that names a document reads it). Renames are passed under
+    both names by `changed_paths`.
+    """
     if not path.endswith(".md"):
         return "not Markdown"
     if not path.startswith(PROSE_ROOTS):
@@ -66,7 +61,8 @@ def main() -> int:
     if not paths:
         print("prose-only: no: no changed file")
         return 1
-    tests = test_text()
+    # Reading the test sources is needed only when a path passes the cheap checks.
+    tests = test_text() if any(why_not_prose(p, "") is None for p in paths) else ""
     reasons = [(p, r) for p in paths if (r := why_not_prose(p, tests))]
     if reasons:
         print(f"prose-only: no: {len(reasons)} of {len(paths)} changed files are not prose")
