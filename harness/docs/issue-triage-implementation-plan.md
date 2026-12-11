@@ -174,6 +174,8 @@ The sizes are estimates of changed lines, tests included.
 ### Phase 0. Tracking
 
 **S0. Create the tracking.** Sonnet 5.5, `medium`. Size: none (GitHub only).
+Done on 2026-12-10: issues #231 to #246, listed on
+[#166](https://github.com/folotp/pa-agent-kit/issues/166#issuecomment-7607481302).
 
 - Milestones P1 to P8; one issue per session S1.1 to S8.2; each a sub-issue of
   #166, with its milestone; `blocked_by` links from section 4; a comment on #166
@@ -183,7 +185,7 @@ The sizes are estimates of changed lines, tests included.
 
 ### Phase 1. Foundations (offline)
 
-**S1.1. Acceptance IDs, traceability and core constants.** Sonnet 5.5, `high`.
+**S1.1 (#231). Acceptance IDs, traceability and core constants.** Sonnet 5.5, `high`.
 About 900 lines.
 
 - Stable IDs on every acceptance scenario (`AT-<section>-<nn>`), edited into
@@ -203,7 +205,7 @@ About 900 lines.
   guide comparison fails on a deliberately edited row (test); every scenario has
   an ID.
 
-**S1.2. Configuration and variables.** Sonnet 5.5, `high`. About 700 lines.
+**S1.2 (#232). Configuration and variables.** Sonnet 5.5, `high`. About 700 lines.
 Gate session of phase 1.
 
 - Loading `.github/issue-triage.json` from `origin/<default>`; every key of guide
@@ -220,7 +222,7 @@ Gate session of phase 1.
 
 ### Phase 2. Reading (read-only live)
 
-**S2.1. Reader operations.** Sonnet 5.5, `high`. About 800 lines.
+**S2.1 (#233). Reader operations.** Sonnet 5.5, `high`. About 800 lines.
 
 - The ten operations of D11 in `harness/lib/github_read.py`: `labels`,
   `issue-timeline`, `issue-relationships`, `issue-development`, `issue-fields`,
@@ -234,7 +236,7 @@ Gate session of phase 1.
 - Done when: every operation returns the documented shape on test-repo; the
   budget refusal is tested.
 
-**S2.2. Evidence, trust and sanitization.** Opus 5.5, `high`. About 1,000 lines.
+**S2.2 (#234). Evidence, trust and sanitization.** Opus 5.5, `high`. About 1,000 lines.
 Gate session of phase 2.
 
 - `evidence <n>`: the full provenance-tagged bundle; the revision hash (D3); the
@@ -253,7 +255,7 @@ Gate session of phase 2.
 
 ### Phase 3. Decision (pure, offline)
 
-**S3.1. State derivation, summary and read-only commands.** Opus 5.5, `high`.
+**S3.1 (#235). State derivation, summary and read-only commands.** Opus 5.5, `high`.
 About 1,000 lines.
 
 - The status adapter (match by `id` or `category`); derivation of the ten states
@@ -268,7 +270,7 @@ About 1,000 lines.
   blockers, claims and evidence, with exactly one state each; `preview` on
   test-repo prints a state for each of the five fixture issues.
 
-**S3.2. Transition engine, plan schema and reconcile planner.** Opus 5.5,
+**S3.2 (#236). Transition engine, plan schema and reconcile planner.** Opus 5.5,
 `high`. About 900 lines. Gate session of phase 3.
 
 - D4 rows as guarded transitions; refusal of any other transition; repository
@@ -286,7 +288,7 @@ About 1,000 lines.
 
 ### Phase 4. Writing (live on test-repo)
 
-**S4.1. Writer core.** Opus 5.5, `high`. About 1,000 lines.
+**S4.1 (#237). Writer core.** Opus 5.5, `high`. About 1,000 lines.
 
 - `apply <n>` as the only writer: re-read before each write, additive and removal
   endpoints, read-back, `pending` then `done` records in the summary, scope
@@ -303,7 +305,7 @@ About 1,000 lines.
   `mode: propose`, and a second run of the same event changes nothing
   (idempotency); the PR lists the issue numbers used.
 
-**S4.2. Structure writes.** Opus 5.5, `high`. About 1,000 lines. Gate session of
+**S4.2 (#238). Structure writes.** Opus 5.5, `high`. About 1,000 lines. Gate session of
 phase 4.
 
 - Relationships (D7): numeric IDs resolved by the writer, cycle and conflict
@@ -319,7 +321,7 @@ phase 4.
 
 ### Phase 5. Operations and the model path
 
-**S5.1. Claims, the directive and client bindings.** Opus 5.5, `high`. About 900
+**S5.1 (#239). Claims, the directive and client bindings.** Opus 5.5, `high`. About 900
 lines.
 
 - `claim`, `release`, `request-review [--artifact]`, `complete --result
@@ -334,7 +336,7 @@ lines.
   a closed parent reopens, schedules, creates steps and claims the first one, in
   one prompt; a regression test shows `take` prompting in each client binding.
 
-**S5.2. Planner subagents and the skill.** Sonnet 5.5, `high`. About 800 lines.
+**S5.2 (#240). Planner subagents and the skill.** Sonnet 5.5, `high`. About 800 lines.
 Gate session of phase 5.
 
 - The generated subagents `issue-triage-classifier` (`haiku`) and
@@ -353,7 +355,7 @@ Gate session of phase 5.
 
 ### Phase 6. Adoption tooling
 
-**S6.1. `adopt-check`, `provision` and `migrate`.** Sonnet 5.5, `high`. About 900
+**S6.1 (#241). `adopt-check`, `provision` and `migrate`.** Sonnet 5.5, `high`. About 900
 lines.
 
 - `adopt-check` (D14 §1), reading the App permission baseline from
@@ -366,7 +368,7 @@ lines.
   report and fails on a deliberately missing native feature (fixture);
   `migrate` moves one batch on test-repo and reads it back.
 
-**S6.2. Templates, core listing and documents.** Sonnet 5.5, `medium`. About 700
+**S6.2 (#242). Templates, core listing and documents.** Sonnet 5.5, `medium`. About 700
 lines. Gate session of phase 6. Can run in parallel with phase 4 or 5 for its
 template half.
 
@@ -380,7 +382,7 @@ template half.
 
 ### Phase 7. Actions
 
-**S7.1. The starter workflow.** Sonnet 5.5, `high`. About 700 lines.
+**S7.1 (#243). The starter workflow.** Sonnet 5.5, `high`. About 700 lines.
 
 - `harness/templates/issue-triage.yml`: triggers, jobs and permissions of D11;
   the `setup` step that validates and clamps variables; the `plan` job through
@@ -392,7 +394,7 @@ template half.
 - Done when: the workflow passes every offline check; PA has the install command
   for test-repo (a bot cannot push workflows).
 
-**S7.2. Live Actions acceptance and probes.** Sonnet 5.5, `high`. Size: fixes
+**S7.2 (#244). Live Actions acceptance and probes.** Sonnet 5.5, `high`. Size: fixes
 only. Gate session of phase 7.
 
 - After PA installs the workflow in test-repo: the "Actions" acceptance rows live;
@@ -404,7 +406,7 @@ only. Gate session of phase 7.
 
 ### Phase 8. Rollout
 
-**S8.1. Adopt in pa-agent-kit, pilot start.** Sonnet 5.5, `medium`.
+**S8.1 (#245). Adopt in pa-agent-kit, pilot start.** Sonnet 5.5, `medium`.
 
 - PA's owner steps (section 6); `.github/issue-triage.json` in `mode: propose`;
   `provision`; `migrate` in batches; the pilot's start date recorded on #166.
@@ -414,7 +416,7 @@ only. Gate session of phase 7.
 The pilot then runs for 4 weeks or 20 issues (D14 §4). No session is needed
 during it; findings from it are filed as usual.
 
-**S8.2. Pilot review and production.** Opus 5.5, `high`. Closing session.
+**S8.2 (#246). Pilot review and production.** Opus 5.5, `high`. Closing session.
 
 - The pilot gate measured (wrong closures, overwritten values, agreement, cost);
   the `mode: apply` PR; the ADR moved to Accepted; ha-config and network-config
@@ -469,7 +471,7 @@ graph LR
 ## 5. Session prompts
 
 Paste each prompt into a fresh session in the main checkout, started with the
-command of its profile (2.5). `<issue>` is the session's issue number from S0.
+command of its profile (2.5).
 
 ### S0
 
@@ -481,157 +483,157 @@ command of its profile (2.5). `<issue>` is the session's issue number from S0.
 Read harness/docs/issue-triage-implementation-plan.md §1 and §3–4. As the claude bot (harness/gh-token.sh claude -- gh …), create milestones "Triage P1: Foundations" to "Triage P8: Rollout", one Task issue per session (title "Triage S<x.y>: <name>", body = link to its plan section + its "Done when" items as checkboxes), add each as a sub-issue of #166, set its milestone, and add the blocked_by links of §4. Use the REST numeric ids for relationships. Read everything back with ./harness/github-read claude, then comment on #166 with the table of sessions and issue numbers. Write nothing else.
 ```
 
-### S1.1
+### S1.1 (#231)
 
 `claude --model sonnet --effort high`
 
 ```
-/goal Issue #<issue> is done per its "Done when" list and plan §2.3, proven in a ready PR.
+/goal Issue #231 is done per its "Done when" list and plan §2.3, proven in a ready PR.
 
-Implement session S1.1 of harness/docs/issue-triage-implementation-plan.md (read §2 first, then §3 S1.1). Use the skill engineering:testing-strategy to settle the test, fixture and traceability layout before writing code, and record that layout in the plan's §2.2 if it changes anything. Assign stable IDs to every scenario in harness/docs/issue-triage-acceptance.md, add the traceability check to ./dev check, create harness/lib/issue_triage/ with the D13 constants and the D4 table as data, and the harness/issue-triage command with `explain`. ./dev check must compare harness/issue-triage.md's tables with the constants. File findings per plan §1.2. Finish with /dev-run-ci-locally, /simplify, /code-review high, the PR and the handoff comment on #<issue>.
+Implement session S1.1 of harness/docs/issue-triage-implementation-plan.md (read §2 first, then §3 S1.1). Use the skill engineering:testing-strategy to settle the test, fixture and traceability layout before writing code, and record that layout in the plan's §2.2 if it changes anything. Assign stable IDs to every scenario in harness/docs/issue-triage-acceptance.md, add the traceability check to ./dev check, create harness/lib/issue_triage/ with the D13 constants and the D4 table as data, and the harness/issue-triage command with `explain`. ./dev check must compare harness/issue-triage.md's tables with the constants. File findings per plan §1.2. Finish with /dev-run-ci-locally, /simplify, /code-review high, the PR and the handoff comment on #231.
 ```
 
-### S1.2
+### S1.2 (#232)
 
 `claude --model sonnet --effort high`
 
 ```
-/goal Issue #<issue> is done per its "Done when" list, the phase 1 gate in plan §3 is proven, in a ready PR.
+/goal Issue #232 is done per its "Done when" list, the phase 1 gate in plan §3 is proven, in a ready PR.
 
-Implement session S1.2 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 S1.2). Start by listing open findings that block #<issue> and fix them first. Configuration loading and refusals per harness/issue-triage.md §4.1 and ADR D13, the six variables per §4.2, `issue-triage validate`. Tests cite the acceptance IDs. Prove the phase 1 gate: sync the core into a scratch consumer with ./dev sync and run explain and validate there; paste the output in the PR. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
+Implement session S1.2 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 S1.2). Start by listing open findings that block #232 and fix them first. Configuration loading and refusals per harness/issue-triage.md §4.1 and ADR D13, the six variables per §4.2, `issue-triage validate`. Tests cite the acceptance IDs. Prove the phase 1 gate: sync the core into a scratch consumer with ./dev sync and run explain and validate there; paste the output in the PR. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
 ```
 
-### S2.1
+### S2.1 (#233)
 
 `claude --model sonnet --effort high`
 
 ```
-/goal Issue #<issue> is done per its "Done when" list, proven in a ready PR with live read outputs from folotp/test-repo.
+/goal Issue #233 is done per its "Done when" list, proven in a ready PR with live read outputs from folotp/test-repo.
 
 Implement session S2.1 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 S2.1). Add the ten reader operations of ADR D11 to harness/lib/github_read.py with the read budget, tested on recorded responses under tests/fixtures/issue_triage/. Then run each operation live on folotp/test-repo through ./harness/github-read claude (read-only) and record V16, V19 and V20's read side in the ADR's "Verify" table. Any GraphQL field that GitHub does not return as documented is a finding (plan §1.2). Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
 ```
 
-### S2.2
+### S2.2 (#234)
 
 `claude --model opus --effort high`
 
 ```
-/goal Issue #<issue> is done per its "Done when" list and the phase 2 gate in plan §3 is proven, in a ready PR.
+/goal Issue #234 is done per its "Done when" list and the phase 2 gate in plan §3 is proven, in a ready PR.
 
 Implement session S2.2 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 S2.2). This is the trust boundary: ADR D8 and D10's marker rules are invariants, and untrusted text must never widen what the writer does. Build `evidence` and `evidence --for-model`, the revision hash, marker parsing with spoof reports, trust tiers and capabilities, provenance, the judgment projection, input_hash, the duplicate scorer and sanitization. Create the five fixture issues of the phase 2 gate on folotp/test-repo (as the claude bot; the outsider issue needs PA: ask), record their bundles, and prove the gate. Finish with /dev-run-ci-locally, /simplify, /code-review high, the PR and the handoff comment.
 ```
 
-### S3.1
+### S3.1 (#235)
 
 `claude --model opus --effort high`
 
 ```
-/goal Issue #<issue> is done per its "Done when" list, including a state-enumeration test with exactly one state per combination, in a ready PR.
+/goal Issue #235 is done per its "Done when" list, including a state-enumeration test with exactly one state per combination, in a ready PR.
 
 Implement session S3.1 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 S3.1). Derivation of ADR D3's ten states through one status adapter, inconsistent combinations, review evidence, the D17 readiness stub and next_actor, the D10 summary layout in English and French, `preview` and `queue`. No code path may write. Prove it on the five test-repo fixture issues. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
 ```
 
-### S3.2
+### S3.2 (#236)
 
 `claude --model opus --effort high`
 
 ```
-/goal Issue #<issue> is done per its "Done when" list and the phase 3 gate in plan §3 is proven, in a ready PR.
+/goal Issue #236 is done per its "Done when" list and the phase 3 gate in plan §3 is proven, in a ready PR.
 
 Implement session S3.2 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 S3.2). ADR D4's rows as guarded transitions with refusal of anything else, the versioned plan prompt and schema (byte-stable), plan validation with scope withholding, and the reconcile planner for both modes (D9). Still no write path. The replay test of the phase 3 gate covers every D4 row. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
 ```
 
-### S4.1
+### S4.1 (#237)
 
 `claude --model opus --effort high`
 
 ```
-/goal Issue #<issue> is done per its "Done when" list, with every listed D4 row run live on folotp/test-repo in both modes and an idempotent second run, in a ready PR.
+/goal Issue #237 is done per its "Done when" list, with every listed D4 row run live on folotp/test-repo in both modes and an idempotent second run, in a ready PR.
 
 Implement session S4.1 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 S4.1). `apply` is the only writer: re-read, write, read back, pending/done records, scope enforcement, never an assignee, W1 for fields. Writes run as one wrapped command, ./harness/gh-token.sh claude -- harness/issue-triage apply …, against folotp/test-repo only. Use /verify to keep the live recipe in the repository. Any GitHub behaviour that differs from the ADR is a finding; do not work around it silently. Finish with /dev-run-ci-locally, /simplify, /code-review high, the PR and the handoff comment.
 ```
 
-### S4.2
+### S4.2 (#238)
 
 `claude --model opus --effort high`
 
 ```
-/goal Issue #<issue> is done per its "Done when" list and the phase 4 gate in plan §3 is proven live on folotp/test-repo, in a ready PR.
+/goal Issue #238 is done per its "Done when" list and the phase 4 gate in plan §3 is proven live on folotp/test-repo, in a ready PR.
 
 Implement session S4.2 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 S4.2). Relationships and duplicates per ADR D7 (numeric ids resolved by the writer, cycle checks, post-checks, row 29), work structure per D5 (rows 13, 14, 25–28), and the W1 entry with its probe in docs/workaround-register.md. Use /verify for the live recipe. Finish with /dev-run-ci-locally, /simplify, /code-review high, the PR and the handoff comment.
 ```
 
-### S5.1
+### S5.1 (#239)
 
 `claude --model opus --effort high`
 
 ```
-/goal Issue #<issue> is done per its "Done when" list, with a regression test per client proving take, provision and migrate still prompt, in a ready PR.
+/goal Issue #239 is done per its "Done when" list, with a regression test per client proving take, provision and migrate still prompt, in a ready PR.
 
 Implement session S5.1 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 S5.1). Claims, release, request-review, complete (row 21 and the failure cap) and take per ADR D6, then the guard and command bindings for Claude Code, Codex and Antigravity per D11. The harness review guidelines in AGENTS.md apply: no refusal may be lost. Prove the two-claim race and `take` on folotp/test-repo with /verify. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
 ```
 
-### S5.2
+### S5.2 (#240)
 
 `claude --model sonnet --effort high`
 
 ```
-/goal Issue #<issue> is done per its "Done when" list and the phase 5 gate in plan §3 is proven, in a ready PR.
+/goal Issue #240 is done per its "Done when" list and the phase 5 gate in plan §3 is proven, in a ready PR.
 
 Implement session S5.2 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 S5.2). Generate the classifier (haiku) and judge (sonnet) subagents from the core prompt and schema, with only their tools; write harness/skills/dev-issue-triage/ with one script per mode (ADR D16 §7), using /skill-creator's guidance for the description; add the no-model cases, cost counters and `queue --json --cost`. Tests replay recorded plans. Then ask PA to start the one model run over the classification fixtures and put its cost review in the PR. Run "fix issue #n now" end to end on folotp/test-repo. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment, which tells PA to run the same from Codex.
 ```
 
-### S6.1
+### S6.1 (#241)
 
 `claude --model sonnet --effort high`
 
 ```
-/goal Issue #<issue> is done per its "Done when" list, in a ready PR.
+/goal Issue #241 is done per its "Done when" list, in a ready PR.
 
 Implement session S6.1 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 S6.1). adopt-check per ADR D14 §1, reading the App permission baseline from harness/gh-token.md (one definition, never copied); provision and migrate per D14 §2–3, both prompting. Run adopt-check on folotp/test-repo and on this repository and paste both reports; run one migrate batch on test-repo. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
 ```
 
-### S6.2
+### S6.2 (#242)
 
 `claude --model sonnet --effort medium`
 
 ```
-/goal Issue #<issue> is done per its "Done when" list and the phase 6 gate in plan §3 is proven, in a ready PR.
+/goal Issue #242 is done per its "Done when" list and the phase 6 gate in plan §3 is proven, in a ready PR.
 
 Implement session S6.2 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 S6.2). Forms and config.yml per ADR D12, the creation contract and a starter configuration in harness/templates/; list every triage path in harness/core.files; update docs/harness-core.md, docs/protected-main.md and harness/issue-triage.md. Prove the gate by syncing into a scratch consumer and running adopt-check there. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
 ```
 
-### S7.1
+### S7.1 (#243)
 
 `claude --model sonnet --effort high`
 
 ```
-/goal Issue #<issue> is done per its "Done when" list, with actionlint, check-pins and the workflow tests green, in a ready PR.
+/goal Issue #243 is done per its "Done when" list, with actionlint, check-pins and the workflow tests green, in a ready PR.
 
 Implement session S7.1 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 S7.1). harness/templates/issue-triage.yml per ADR D11 and D16 §6: permissions: {} by default, the job table's permissions exactly, setup outputs as the only expression input, claude-code-action pinned by full SHA, queue: max. Add workflow tests. The handoff comment gives PA the exact /dev-run-with-owner-token step to install the workflow and the variables in folotp/test-repo. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
 ```
 
-### S7.2
+### S7.2 (#244)
 
 `claude --model sonnet --effort high`
 
 ```
-/goal Issue #<issue> is done per its "Done when" list and the phase 7 gate in plan §3 is proven on folotp/test-repo, in a ready PR.
+/goal Issue #244 is done per its "Done when" list and the phase 7 gate in plan §3 is proven on folotp/test-repo, in a ready PR.
 
 Run session S7.2 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 S7.2). Drive the "Actions" acceptance rows live on folotp/test-repo, reading every run with /dev-read-github-actions-log. Run probes V1, V2, V4, V5, V10–V13, V17, V21–V24 and write each result into the ADR's "Verify" table; apply the documented fallback where one fails and file a finding where none exists. Use /dev-file-upstream only with PA's approval. Finish with /dev-run-ci-locally, /code-review high, the PR (fixes and ADR results) and the handoff comment.
 ```
 
-### S8.1
+### S8.1 (#245)
 
 `claude --model sonnet --effort medium`
 
 ```
-/goal adopt-check passes on pa-agent-kit, triage runs in mode propose, and #<issue> records the pilot's start date.
+/goal adopt-check passes on pa-agent-kit, triage runs in mode propose, and #245 records the pilot's start date.
 
 Run session S8.1 of harness/docs/issue-triage-implementation-plan.md (§2, §3 S8.1 and §6). Check that PA's owner steps are done (adopt-check names the missing ones), add .github/issue-triage.json in mode propose through a PR, then run provision and migrate (each prompts). Open one test issue and show the Action's summary. Post the pilot's start date and gate on #166.
 ```
 
-### S8.2
+### S8.2 (#246)
 
 `claude --model opus --effort high`
 
