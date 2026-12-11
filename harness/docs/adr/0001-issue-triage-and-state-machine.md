@@ -1,7 +1,11 @@
 # 0001 — Issue triage and the issue state machine in the harness core
 
 - **Status:** Proposed. This record is a work in progress, and it is edited in
-  place until triage reaches production (PA, 2026-12-07). It replaces the
+  place until triage reaches production (PA, 2026-12-07). It becomes
+  Accepted only when the full implementation is complete (session S8.2 of
+  the [implementation plan](../issue-triage-implementation-plan.md)). Until
+  then, every change to a decision is an update of this record, never a
+  supersession (PA, 2026-12-10). It replaces the
   former records 0001, 0002 and 0003. Those three were Accepted but had not
   shipped. PA merged them into this record on 2026-12-07, as the owner's
   exception described in
@@ -1581,7 +1585,8 @@ decided by PA (Appendix A).
   [#222](https://github.com/folotp/pa-agent-kit/issues/222),
   [#224](https://github.com/folotp/pa-agent-kit/issues/224)
 - [`harness/issue-triage.md`](../../issue-triage.md),
-  [`harness/docs/issue-triage-acceptance.md`](../issue-triage-acceptance.md)
+  [`harness/docs/issue-triage-acceptance.md`](../issue-triage-acceptance.md),
+  [`harness/docs/issue-triage-implementation-plan.md`](../issue-triage-implementation-plan.md)
 - GitHub documentation:
   - [issue statuses](https://docs.github.com/en/issues/tracking-your-work-with-issues/learning-about-issues/about-issue-statuses)
   - [status webhooks](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/issue-status-webhooks-and-workflows)
