@@ -86,6 +86,19 @@ class TraceabilityTest(unittest.TestCase):
                                   extra_tests='ID = "AT-CC-01"\n@covers(ID)\ndef test_x(): pass\n')
         self.assertTrue(any("covers() takes string literals only" in p for p in problems), problems)
 
+    def test_covers_on_a_helper_or_a_bare_call_fails(self):
+        problems, *_ = self.check(rows=["AT-CC-01"], extra_tests='@covers("AT-CC-01")\ndef helper(): pass\ncovers("AT-CC-01")\n')
+        self.assertEqual(2, sum("covers() must decorate" in p for p in problems), problems)
+
+    def test_an_unknown_section_code_and_a_table_without_an_id_column_fail(self):
+        problems, *_ = self.check(rows=["AT-XX-01"], covered=[])
+        self.assertIn("acceptance: malformed ID 'AT-XX-01'", problems)
+        root = make_root(rows=["AT-CC-01"], covered=["AT-CC-01"])
+        self.addCleanup(shutil.rmtree, root)
+        doc = root / "harness" / "docs" / "issue-triage-acceptance.md"
+        doc.write_text(doc.read_text() + "\n| Scenario | Expected result |\n|---|---|\n| x | y |\n")
+        self.assertTrue(any("without an ID column" in p for p in check_triage.traceability(root)[0]))
+
     def test_covers_works_on_a_class_and_with_several_ids(self):
         problems, covered, _, _ = self.check(
             rows=["AT-CC-01", "AT-CC-02"],

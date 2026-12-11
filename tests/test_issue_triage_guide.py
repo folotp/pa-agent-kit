@@ -77,6 +77,13 @@ class GuideComparisonTest(unittest.TestCase):
         self.assertEqual(["guide variable table lacks TRIAGE_STALE_PA_DAYS"],
                          guide.compare(self.text.replace(row + "\n", "")))
 
+    def test_a_duplicate_row_and_a_short_row_are_reported_not_raised(self):
+        row = next(l for l in self.text.split("\n") if l.startswith("| `TRIAGE_STALE_PA_DAYS`"))
+        self.assertEqual(["guide variable table lists TRIAGE_STALE_PA_DAYS twice"],
+                         guide.compare(self.text.replace(row, row + "\n" + row)))
+        short = guide.compare(self.text.replace(row, "| `TRIAGE_STALE_PA_DAYS` | When |"))
+        self.assertTrue(any("has 2 cells, expected 4" in f for f in short), short)
+
     def test_a_renamed_table_header_is_a_failure_not_a_skip(self):
         findings = guide.compare(self.edited("| Variable | What it limits | Default | Bounds |",
                                              "| Variable | Limits | Default | Bounds |"))

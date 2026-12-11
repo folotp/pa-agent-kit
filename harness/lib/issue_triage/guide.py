@@ -21,10 +21,17 @@ def _compare_table(text, header, core, columns, noun, findings):
     """
     try:
         rows = tables.find_table(text, header)[1]
-    except LookupError as exc:
+    except (LookupError, ValueError) as exc:
         findings.append(str(exc))
         return
-    guide = {tables.plain(r[0]): r for r in rows}
+    guide = {}
+    for row in rows:
+        if len(row) != len(header):
+            findings.append("guide %s table row %r has %d cells, expected %d" % (noun, row[0], len(row), len(header)))
+        elif tables.plain(row[0]) in guide:
+            findings.append("guide %s table lists %s twice" % (noun, tables.plain(row[0])))
+        else:
+            guide[tables.plain(row[0])] = row
     for name in sorted(core.keys() - guide.keys()):
         findings.append("guide %s table lacks %s" % (noun, name))
     for name in sorted(guide.keys() - core.keys()):

@@ -26,6 +26,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.dont_write_bytecode = True  # the package under harness/lib is core: leave no __pycache__ in it
 sys.path.insert(0, str(ROOT / "harness" / "lib"))
 from issue_triage import guide, tables  # noqa: E402
 
@@ -33,7 +34,8 @@ ACCEPTANCE = Path("harness/docs/issue-triage-acceptance.md")
 GUIDE = Path("harness/issue-triage.md")
 TESTS = Path("tests")
 PENDING = TESTS / "triage_pending.py"
-ID = re.compile(r"^AT-[A-Z]{2}-\d{2,3}$")
+SECTIONS = ("CC", "SN", "CL", "DR", "SM", "CD", "TR", "PA", "AC", "CO", "BA")  # the acceptance list's section codes
+ID = re.compile(r"^AT-(?:%s)-\d{2,3}$" % "|".join(SECTIONS))
 SESSION = re.compile(r"^S\d+\.\d+$")  # the plan owns which sessions exist
 TEST_GLOB = "test_issue_triage_*.py"
 
@@ -46,6 +48,8 @@ def acceptance_ids(text):
     ids, problems, seen = [], [], set()
     for header, rows in tables.find_tables(text):
         if header[:1] != ["ID"]:
+            if "Scenario" in header:
+                problems.append("acceptance: a scenario table without an ID column (header %r)" % header)
             continue
         for row in rows:
             if not ID.match(row[0]):
@@ -69,15 +73,35 @@ def _calls(tree, name):
             yield node
 
 
+def _covers_decorations(tree):
+    """Yield `(call, decorates_a_test)` for every `covers(...)` call of `tree`.
+
+    A call counts only as a decorator of a `test*` function or of a class, since a call on a helper or
+    anywhere else proves nothing.
+    """
+    decorators = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            runnable = isinstance(node, ast.ClassDef) or node.name.startswith("test")
+            for decorator in node.decorator_list:
+                decorators.add((decorator, runnable))
+    marked = {id(d): ok for d, ok in decorators}
+    for call in _calls(tree, "covers"):
+        yield call, marked.get(id(call), False)
+
+
 def covered_ids(root):
-    """Return `({id: [file, …]}, problems)` from the `covers(...)` calls of tests/test_issue_triage_*.py."""
+    """Return `({id: [file, …]}, problems)` from the `covers(...)` decorators of tests/test_issue_triage_*.py."""
     found, problems = {}, []
     for path in sorted((root / TESTS).glob(TEST_GLOB)):
-        for call in _calls(ast.parse(path.read_text(), str(path)), "covers"):
-            if len(_string_args(call)) != len(call.args):
+        for call, on_a_test in _covers_decorations(ast.parse(path.read_text(), str(path))):
+            if not on_a_test:
+                problems.append("%s:%d: covers() must decorate a test_* function or a test class" % (path.name, call.lineno))
+            elif len(_string_args(call)) != len(call.args):
                 problems.append("%s:%d: covers() takes string literals only" % (path.name, call.lineno))
-            for id_ in _string_args(call):
-                found.setdefault(id_, []).append(path.name)
+            else:
+                for id_ in _string_args(call):
+                    found.setdefault(id_, []).append(path.name)
     return found, problems
 
 
