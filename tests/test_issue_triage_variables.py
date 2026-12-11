@@ -23,8 +23,13 @@ class DefaultsAndClampingTest(unittest.TestCase):
 
     @covers("AT-CC-07")
     def test_a_blank_or_missing_value_is_unset(self):
-        for raw in ("", "  ", None, 5):
+        for raw in ("", "  ", None):
             self.assertEqual("default", one("TRIAGE_STALE_PA_DAYS", raw).status, raw)
+
+    @covers("AT-CC-07")
+    def test_a_value_that_is_not_text_is_refused_not_silently_dropped(self):
+        got = one("TRIAGE_STALE_PA_DAYS", 500)
+        self.assertEqual((14, "refused"), (got.value, got.status))
 
     @covers("AT-CC-07")
     def test_an_integer_out_of_bounds_is_clamped_to_the_nearest_bound(self):

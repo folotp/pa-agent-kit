@@ -9,6 +9,8 @@ Operations so far, both read-only and offline:
 Exit status: 0 accepted (or inactive), 1 refused, 2 misuse. Later sessions add the other operations of
 harness/issue-triage.md.
 """
+import os
+import stat
 import sys
 from pathlib import Path
 
@@ -21,6 +23,8 @@ USAGE = "Usage: issue-triage explain [%s] | issue-triage validate [path]" % "|".
 def read_file(path):
     """The text of a configuration file given on the command line; ConfigError if it cannot be used."""
     try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            raise config.ConfigError(["%s: not a regular file" % path])
         with open(path, "rb") as handle:
             raw = handle.read(config.MAX_CONFIG_BYTES + 1)
         if len(raw) > config.MAX_CONFIG_BYTES:
@@ -33,7 +37,7 @@ def read_file(path):
 
 
 def validate(args):
-    if len(args) > 1:
+    if len(args) > 1 or (args and args[0].startswith("-")):
         print(USAGE, file=sys.stderr)
         return 2
     try:

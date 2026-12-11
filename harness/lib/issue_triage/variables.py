@@ -55,13 +55,16 @@ def _family(variable, raw):
 def effective(values=None):
     """The six effective variables, in the guide's order, from `values` (name -> raw string or None).
 
-    A name that is not one of the six is ignored. A missing, None or blank value is "default".
+    A name that is not one of the six is ignored. A missing, None or blank value is "default"; a value that is not text is "refused".
     """
     values = values or {}
     result = []
     for variable in limits.VARIABLES:
         raw = values.get(variable.name)
-        if raw is None or not isinstance(raw, str) or not raw.strip():
+        if raw is not None and not isinstance(raw, str):
+            result.append(Effective(variable.name, variable.default, variable.default, "refused",
+                                    "expected text; the default applies", raw))
+        elif raw is None or not raw.strip():
             result.append(Effective(variable.name, variable.default, variable.default, "default", "", raw))
         elif variable.choices is None:
             result.append(_integer(variable, raw.strip()))

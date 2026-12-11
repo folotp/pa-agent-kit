@@ -158,6 +158,10 @@ identity (a login ending in `[bot]`, or one listed in `machine_identities`) amon
 approvers; a duplicate login or label; malformed JSON, duplicate keys, a file over 64 KB, and
 anything but a regular file on the default branch.
 
+Without a path, `validate` finds the default branch from the clone's `refs/remotes/origin/HEAD`, and refuses
+(it never guesses) when that is not set; `git remote set-head origin -a` sets it. A checkout that records no
+remote head, such as a shallow Actions checkout, needs it set first. Label names are compared without case.
+
 ```json
 {
   "version": 1,

@@ -156,6 +156,34 @@ class RefusedConfigurationTest(unittest.TestCase):
         for name, data in cases.items():
             self.assertTrue(refusals(data), name)
 
+    def test_label_names_are_compared_without_case(self):
+        areas = [{"label": "Area: Core"}]
+        for data in (
+            dict(minimal(), legacy_labels={"WAITING:PA": {"retire": True}}),
+            dict(minimal(), areas=[{"label": "Waiting:Reporter"}]),
+            dict(minimal(), areas=[{"label": "Area: X"}, {"label": "area: x"}]),
+            dict(minimal(), areas=areas, legacy_labels={"area: core": {"retire": True}}),
+            dict(minimal(), legacy_labels={"Bug": {"type": "Bug"}, "bug": {"type": "Bug"}}),
+            dict(minimal(), areas=areas, legacy_labels={"old": {"area": "AREA: CORE"}, "OLD": {"retire": True}}),
+        ):
+            self.assertTrue(refusals(data), data)
+        self.assertEqual([], refusals(dict(minimal(), areas=areas, legacy_labels={"old": {"area": "AREA: CORE"}})))
+
+    def test_a_partial_nested_object_keeps_the_defaults_of_the_keys_it_omits(self):
+        loaded = config.check(dict(minimal(), pilot={}, approvals={}))
+        self.assertEqual({"min_issues": 20}, loaded["pilot"])
+        self.assertEqual({"enabled": False}, loaded["approvals"])
+        self.assertEqual({"enabled": True}, config.check(dict(minimal(), approvals={"enabled": True}))["approvals"])
+
+    def test_a_login_with_a_trailing_newline_is_refused(self):
+        self.assertTrue(refusals(dict(minimal(), approvers=["alice\n"])))
+        self.assertTrue(refusals(dict(minimal(), machine_identities=["x[bot]\n"])))
+
+    def test_a_legacy_priority_must_be_a_level_the_file_maps(self):
+        data = dict(minimal(), legacy_labels={"a": {"priority": "Urgent"}})  # minimal() maps High and Low only
+        self.assertEqual(1, len(refusals(data)))
+        self.assertEqual([], refusals(dict(minimal(), legacy_labels={"a": {"priority": "Low"}})))
+
     def test_an_unsupported_or_malformed_version_is_refused_and_names_the_accepted_ones(self):
         for version in (0, 2, "1", 1.0, True, None):
             problems = refusals(dict(minimal(), version=version))
@@ -325,6 +353,16 @@ class ValidateCommandTest(unittest.TestCase):
                 done = run_command("validate", target, cwd=scratch)
                 self.assertEqual(1, done.returncode, target)
                 self.assertNotIn("Traceback", done.stderr)
+
+    def test_a_flag_or_a_non_regular_file_is_refused_without_blocking(self):
+        done = run_command("validate", "--help", cwd=".")
+        self.assertEqual((2, ""), (done.returncode, done.stdout))
+        with tempfile.TemporaryDirectory() as scratch:
+            fifo = os.path.join(scratch, "pipe")
+            os.mkfifo(fifo)
+            done = run_command("validate", fifo, cwd=scratch)
+            self.assertEqual(1, done.returncode)
+            self.assertIn("not a regular file", done.stderr)
 
     def test_two_paths_are_a_usage_error(self):
         done = run_command("validate", "a", "b", cwd=".")

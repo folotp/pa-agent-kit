@@ -48,6 +48,7 @@ DEFAULTS = {
     "pilot": {"min_issues": 20},
 }
 KNOWN_KEYS = REQUIRED_KEYS + tuple(DEFAULTS)
+NESTED_DEFAULT_KEYS = ("approvals", "pilot")  # objects whose own keys have defaults
 
 # The refusals that carry their own explanation, because a person is likely to try them.
 REFUSED_VALUE_HELP = {
@@ -73,9 +74,10 @@ class _Checker:
     def __init__(self, data):
         self.data = data
         self.problems = []
-        self.area_labels = []       # exact labels declared by `areas`
+        self.area_labels = []       # labels declared by `areas`, lower-cased: GitHub compares names without case
         self.area_patterns = []     # compiled label_pattern regexes
         self.types = {}
+        self.levels = ()            # the priority levels this file maps to field options
 
     def refuse(self, where, message):
         self.problems.append("%s: %s" % (where, message))
@@ -131,7 +133,7 @@ class _Checker:
         return out
 
     def login(self, where, value):
-        if not isinstance(value, str) or not LOGIN.match(value):
+        if not isinstance(value, str) or not LOGIN.fullmatch(value):
             self.refuse(where, "expected a GitHub login")
             return None
         return value
@@ -233,6 +235,7 @@ class _Checker:
         if not isinstance(levels, dict) or not levels:
             self.refuse("priority.levels", "expected a non-empty object mapping levels to the field's options")
             return
+        self.levels = tuple(level for level in levels if level in vocabulary.PRIORITY_LEVEL_NAMES)
         for level, option in levels.items():
             if level not in vocabulary.PRIORITY_LEVEL_NAMES:
                 self.refuse("priority.levels.%s" % level, "unknown level; expected one of %s"
@@ -253,12 +256,12 @@ class _Checker:
                 self.area_label(where, area)
 
     def declare_area(self, where, label):
-        if label in vocabulary.HOLDS:
+        if label.lower() in vocabulary.HOLDS:
             self.refuse(where, "%r is a hold label, which triage manages itself" % label)
-        elif label in self.area_labels:
-            self.refuse(where, "area label %r is declared twice" % label)
+        elif label.lower() in self.area_labels:
+            self.refuse(where, "area label %r is declared twice (names are compared without case)" % label)
         else:
-            self.area_labels.append(label)
+            self.area_labels.append(label.lower())
 
     def area_label(self, where, area):
         self.mapping(where, area, ("label", "paths", "description"))
@@ -283,22 +286,26 @@ class _Checker:
                 self.refuse(where + ".label_pattern", "must contain {name} exactly once")
             else:
                 head, tail = pattern.split("{name}")
-                self.area_patterns.append(re.compile("^%s.+%s$" % (re.escape(head), re.escape(tail))))
+                self.area_patterns.append(re.compile("^%s.+%s$" % (re.escape(head), re.escape(tail)), re.IGNORECASE))
         if "from_directories" in area:
             self.text(where + ".from_directories", area["from_directories"], 200)
 
     def is_area_label(self, label):
-        return label in self.area_labels or any(p.match(label) for p in self.area_patterns)
+        return label.lower() in self.area_labels or any(p.match(label) for p in self.area_patterns)
 
     def legacy_labels(self, value):
         if not isinstance(value, dict):
             self.refuse("legacy_labels", "expected an object mapping each legacy label to its conversion")
             return
+        seen = set()
         for label, rule in value.items():
             where = "legacy_labels.%s" % label
             if self.text("legacy_labels key %r" % label, label) is None:
                 continue
-            if label in vocabulary.HOLDS or self.is_area_label(label):
+            if label.lower() in seen:
+                self.refuse(where, "declared twice (names are compared without case)")
+            seen.add(label.lower())
+            if label.lower() in vocabulary.HOLDS or self.is_area_label(label):
                 self.refuse(where, "this is a managed label; a legacy label must be one triage does not manage")
             body = self.mapping(where, rule, ("type", "priority", "area", "retire", "remove"))
             if body is None:
@@ -324,7 +331,8 @@ class _Checker:
             if not isinstance(target, str) or target not in self.types:
                 self.refuse(where, "expected one of the types this file declares")
         elif action == "priority":
-            self.choice(where, target, vocabulary.PRIORITY_LEVEL_NAMES)
+            if not isinstance(target, str) or target not in self.levels:
+                self.refuse(where, "expected one of the priority levels this file maps")
         elif not isinstance(target, str) or not self.is_area_label(target):
             self.refuse(where, "expected one of the area labels this file declares")
 
@@ -381,6 +389,8 @@ def check(data):
         raise ConfigError(checker.problems)
     merged = {key: json.loads(json.dumps(default)) for key, default in DEFAULTS.items()}
     merged.update(data)
+    for key in NESTED_DEFAULT_KEYS:  # a partial object keeps the defaults of the keys it leaves out
+        merged[key] = dict(DEFAULTS[key], **merged[key])
     return merged
 
 
@@ -409,10 +419,9 @@ def _git_environment():
     """The environment for a git call: without the repository-selecting variables a hook or a caller set.
 
     GIT_DIR, GIT_INDEX_FILE and the like would point git at another repository than `root`, so the
-    file would be read from the wrong place. Configuration that is not about location is kept.
+    file would be read from the wrong place. Every other variable, GIT_CONFIG_* included, is kept.
     """
-    return {k: v for k, v in os.environ.items()
-            if k not in GIT_LOCATION_VARIABLES and not k.startswith("GIT_CONFIG_")}
+    return {k: v for k, v in os.environ.items() if k not in GIT_LOCATION_VARIABLES}
 
 
 def _git(root, *args):
@@ -429,7 +438,8 @@ def default_branch(root):
     done = _git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     ref = done.stdout.decode("utf-8", "replace").strip()
     if done.returncode != 0 or not ref.startswith("origin/") or len(ref) <= len("origin/"):
-        raise ConfigError(["git: cannot determine origin's default branch; run `git remote set-head origin -a`"])
+        raise ConfigError(["git: cannot determine origin's default branch (refs/remotes/origin/HEAD is not set); "
+                           "run `git remote set-head origin -a`, or fetch with a checkout that records it"])
     return ref[len("origin/"):]
 
 
