@@ -4,14 +4,20 @@ on:
   # gets its pull_request run only after a maintainer approves it (see protected-main.md).
   workflow_dispatch:
   pull_request:
-  push:
-    branches: [main]
+  # No push trigger (#257): the main ruleset merges only an up-to-date branch whose PR run passed,
+  # by squash, so a push run would test the same tree again. The weekly run covers what that does
+  # not: a merge through PA's bypass, and drift in the runner image or the downloaded tools.
+  schedule:
+    - cron: "29 4 * * 2" # Tuesdays 04:29 UTC, off the other scheduled jobs
 permissions:
   contents: read
 jobs:
   validate:
     # Not the required context itself: `gate` below is, and it needs this job to succeed.
     name: Core checks
+    # Needs the filter for its prose-only verdict; when the filter fails, this job is skipped and
+    # the aggregate fails, since it requires both to succeed.
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -39,9 +45,12 @@ jobs:
         run: ./dev setup
 
       # Runs the unit tests, the marketplace validator, shellcheck and actionlint (harness.toml).
+      # On a prose-only PR the two unit-test suites say they were skipped and pass; every other
+      # check still runs (tools/workshop/prose_only.py, docs/protected-main.md).
       - name: ./dev ci
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROSE_ONLY_CHANGE: ${{ needs.changes.outputs.prose_only }}
         run: ./dev ci
 
   # A PR that changes files under plugins/<name>/ must bump that plugin's version: merging a
@@ -74,6 +83,7 @@ jobs:
     outputs:
       pa_toolkit: ${{ steps.filter.outputs.pa_toolkit }}
       organon: ${{ steps.filter.outputs.organon }}
+      prose_only: ${{ steps.filter.outputs.prose_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,7 +91,8 @@ jobs:
           fetch-depth: 0
       - id: filter
         env:
-          # Empty outside pull requests: pushes to main and manual runs check every plugin.
+          # Empty outside pull requests: scheduled and manual runs check every plugin and are never
+          # prose-only.
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
@@ -90,6 +101,12 @@ jobs:
           }
           if changed pa-toolkit; then echo "pa_toolkit=true" >> "$GITHUB_OUTPUT"; else echo "pa_toolkit=false" >> "$GITHUB_OUTPUT"; fi
           if changed organon; then echo "organon=true" >> "$GITHUB_OUTPUT"; else echo "organon=false" >> "$GITHUB_OUTPUT"; fi
+          # Exit 1 (not prose-only) and 2 (error) both run the full suites.
+          if [ -n "$BASE_SHA" ] && python3 -B tools/workshop/prose_only.py --base "$BASE_SHA"; then
+            echo "prose_only=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prose_only=false" >> "$GITHUB_OUTPUT"
+          fi
 
   # Organon's unit suite only. Its own `scripts/dev check` assumes the plugin is the repository
   # root and fails inside this monorepo, so it is not run here (docs/protected-main.md).

@@ -1,21 +1,20 @@
 name: Claude Code
 
+# GitHub cannot filter a trigger on the comment's text, so every event below starts a run and the
+# job's `if:` skips those without @claude. The review events (`pull_request_review`,
+# `pull_request_review_comment`) are not listed (#257): Codex's and claude-review's own reviews
+# fired them on every PR, each a skipped run in the PR's checks. Mention @claude in a PR
+# conversation comment (issue_comment) instead.
 on:
   issue_comment:
     types: [created]
-  pull_request_review_comment:
-    types: [created]
   issues:
     types: [opened, assigned]
-  pull_request_review:
-    types: [submitted]
 
 jobs:
   claude:
     if: |
       (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
       (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
     runs-on: ubuntu-latest
     permissions:

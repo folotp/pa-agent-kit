@@ -2,7 +2,9 @@ name: Claude Code Review
 
 on:
   pull_request:
-    types: [opened, synchronize, ready_for_review, reopened]
+    # Not on `synchronize` (#257): Codex already reviews every push, so a second LLM review of each
+    # follow-up commit repeats it. Ask for a later Claude review with an @claude comment (claude.yml).
+    types: [opened, ready_for_review, reopened]
     # Optional: Only run on specific file changes
     # paths:
     #   - "src/**/*.ts"

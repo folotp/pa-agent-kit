@@ -47,6 +47,44 @@ class ValidateWorkflowTest(unittest.TestCase):
         self.assertIn('all(. == "success" or . == "skipped")', gate)
 
 
+class RedundantRunsTest(unittest.TestCase):
+    """#257: no second run of the same tree, and the prose-only skip stays narrow."""
+
+    def setUp(self):
+        self.text = (WORKFLOWS / "validate.yml").read_text()
+        self.jobs = jobs(self.text)
+
+    def test_no_push_run_on_main_and_a_weekly_scheduled_run(self):
+        triggers = self.text.split("\npermissions:", 1)[0]
+        self.assertNotRegex(triggers, r"(?m)^  push:")
+        self.assertRegex(triggers, r"(?m)^  pull_request:$")
+        self.assertRegex(triggers, r"(?m)^  workflow_dispatch:$")
+        self.assertEqual(re.findall(r'- cron: "([^"]+)"', triggers), ["29 4 * * 2"])
+        others = [re.findall(r'- cron: "([^"]+)"', p.read_text()) for p in WORKFLOWS.glob("*.yml") if p.name != "validate.yml"]
+        self.assertNotIn("29 4 * * 2", [c for crons in others for c in crons])
+
+    def test_core_checks_take_the_prose_verdict_from_the_filter_only(self):
+        core = self.jobs["validate"]
+        self.assertRegex(core, r"(?m)^    needs: changes$")
+        self.assertIn("PROSE_ONLY_CHANGE: ${{ needs.changes.outputs.prose_only }}", core)
+        self.assertEqual(self.text.count("PROSE_ONLY_CHANGE"), 1)
+        changes = self.jobs["changes"]
+        self.assertIn("prose_only: ${{ steps.filter.outputs.prose_only }}", changes)
+        # Only a pull request with a base can be prose-only; any other exit runs the suites.
+        self.assertIn('[ -n "$BASE_SHA" ] && python3 -B tools/workshop/prose_only.py --base "$BASE_SHA"', changes)
+        self.assertIn('echo "prose_only=false"', changes)
+
+    def test_claude_review_runs_once_per_pr_not_on_every_push(self):
+        review = (WORKFLOWS / "claude-code-review.yml").read_text()
+        self.assertIn("types: [opened, ready_for_review, reopened]", review)
+        self.assertNotIn("synchronize", review.split("\njobs:", 1)[0].replace("on `synchronize`", ""))
+
+    def test_claude_mentions_do_not_listen_to_review_events(self):
+        triggers = (WORKFLOWS / "claude.yml").read_text().split("\njobs:", 1)[0]
+        self.assertNotRegex(triggers, r"(?m)^  pull_request_review(_comment)?:")
+        self.assertRegex(triggers, r"(?m)^  issue_comment:$")
+
+
 class AggregateRuleTest(unittest.TestCase):
     """Runs the aggregate's own jq rule, read from validate.yml, on the `needs` results
     GitHub would pass it: a failed or cancelled job must fail the required check.
