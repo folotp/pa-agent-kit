@@ -8,9 +8,6 @@ Same discovery as `python3 -B -m unittest discover -s <start-dir> -v`, split by 
 process, so the modules keep the import path and the isolation they have under plain discovery.
 The largest files start first, so the slowest modules do not end the run alone.
 
-PROSE_ONLY_CHANGE=true skips the suite and exits 0; only validate.yml sets it
-(docs/protected-main.md, 'Prose-only changes').
-
 Each module's output is printed whole when it finishes, never interleaved. Exit status: 0 when
 every module passed, 1 when any module failed or errored, or when no module was found (an empty
 run must not pass silently). Contract: the tests must not share fixed paths; each uses its own
@@ -39,10 +36,6 @@ def main() -> int:
     parser.add_argument("start", type=Path, help="directory to discover test_*.py modules in")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 2, help="modules run at once (default: CPU count)")
     args = parser.parse_args()
-
-    if os.environ.get("PROSE_ONLY_CHANGE") == "true":
-        print(f"run_tests: {args.start} skipped: the change is prose-only (tools/workshop/prose_only.py)")
-        return 0
 
     modules = sorted(args.start.glob("test_*.py"), key=lambda p: p.stat().st_size, reverse=True)
     if not modules:
