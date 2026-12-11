@@ -23,8 +23,8 @@ USAGE = "Usage: issue-triage explain [%s] | issue-triage validate [path]" % "|".
 def read_file(path):
     """The text of a configuration file given on the command line; ConfigError if it cannot be used."""
     try:
-        if not stat.S_ISREG(os.stat(path).st_mode):
-            raise config.ConfigError(["%s: not a regular file" % path])
+        if not stat.S_ISREG(os.lstat(path).st_mode):  # a link is refused, as `load` refuses a committed one
+            raise config.ConfigError(["%s: not a regular file (a link is not accepted)" % path])
         with open(path, "rb") as handle:
             raw = handle.read(config.MAX_CONFIG_BYTES + 1)
         if len(raw) > config.MAX_CONFIG_BYTES:

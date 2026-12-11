@@ -184,6 +184,12 @@ class RefusedConfigurationTest(unittest.TestCase):
         self.assertEqual(1, len(refusals(data)))
         self.assertEqual([], refusals(dict(minimal(), legacy_labels={"a": {"priority": "Low"}})))
 
+    def test_area_paths_differing_only_by_case_are_distinct_but_an_exact_repeat_is_not(self):
+        two = dict(minimal(), areas=[{"label": "area: api", "paths": ["src/API/", "src/api/"]}])
+        self.assertEqual([], refusals(two))
+        again = dict(minimal(), areas=[{"label": "area: api", "paths": ["src/api/", "src/api/"]}])
+        self.assertEqual(1, len(refusals(again)))
+
     def test_two_levels_cannot_share_one_priority_option(self):
         data = minimal()
         data["priority"]["levels"] = {"Urgent": "P1", "High": "p1", "Low": "P3"}
@@ -399,6 +405,16 @@ class ValidateCommandTest(unittest.TestCase):
             done = run_command("validate", fifo, cwd=scratch)
             self.assertEqual(1, done.returncode)
             self.assertIn("not a regular file", done.stderr)
+
+    def test_a_symlink_to_a_valid_file_is_refused_like_a_committed_link(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            real = self.write(scratch, minimal())
+            link = os.path.join(scratch, "link.json")
+            os.symlink(real, link)
+            done = run_command("validate", link, cwd=scratch)
+            self.assertEqual((1, ""), (done.returncode, done.stdout))
+            self.assertIn("not a regular file", done.stderr)
+            self.assertEqual(0, run_command("validate", real, cwd=scratch).returncode)
 
     def test_two_paths_are_a_usage_error(self):
         done = run_command("validate", "a", "b", cwd=".")

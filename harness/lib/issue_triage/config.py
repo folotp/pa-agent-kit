@@ -119,7 +119,9 @@ class _Checker:
                 self.refuse("%s.%s" % (where, key), "unknown key")
         return value
 
-    def string_list(self, where, value, item):
+    def string_list(self, where, value, item, fold_case=True):
+        """Items checked by `item`, in order. A repeat is refused: without case, unless `fold_case` is false
+        (paths, which git compares exactly)."""
         if not isinstance(value, list):
             self.refuse(where, "expected a list")
             return []
@@ -128,9 +130,10 @@ class _Checker:
             checked = item("%s[%d]" % (where, index), entry)
             if checked is None:
                 continue
-            if checked.lower() in seen:
+            key = checked.lower() if fold_case else checked
+            if key in seen:
                 self.refuse("%s[%d]" % (where, index), "duplicate of an earlier entry")
-            seen.add(checked.lower())
+            seen.add(key)
             out.append(checked)
         return out
 
@@ -281,7 +284,7 @@ class _Checker:
         if label is not None:
             self.declare_area(where + ".label", label)
         if "paths" in area:
-            self.string_list(where + ".paths", area["paths"], lambda w, v: self.text(w, v, 200))
+            self.string_list(where + ".paths", area["paths"], lambda w, v: self.text(w, v, 200), fold_case=False)
         if "description" in area:
             self.text(where + ".description", area["description"], 200)
 

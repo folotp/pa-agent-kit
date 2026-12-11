@@ -20,7 +20,8 @@ from . import limits
 Effective = namedtuple("Effective", "name value default status detail raw")
 
 INTEGER = re.compile(r"^[+-]?[0-9]+$")  # ASCII digits only: int() would also accept other scripts' digits
-MAX_RAW_CHARS = 64                       # a longer value cannot be a valid one; it is not echoed in full
+MAX_RAW_CHARS = 64                       # a longer value is not echoed in full in a report
+MAX_INTEGER_DIGITS = 18                  # more digits than any bound has: the sign alone decides the clamp
 
 
 def _shown(raw):
@@ -30,10 +31,14 @@ def _shown(raw):
 
 
 def _integer(variable, raw):
-    if not INTEGER.match(raw) or len(raw) > MAX_RAW_CHARS:
+    if not INTEGER.match(raw):
         return Effective(variable.name, variable.default, variable.default, "refused",
                          "%r is not a whole number; the default applies" % _shown(raw), raw)
-    number = int(raw)
+    digits = raw.lstrip("+-").lstrip("0") or "0"
+    if len(digits) > MAX_INTEGER_DIGITS:  # far beyond any bound: clamp by sign, without converting a huge number
+        number = -10 ** MAX_INTEGER_DIGITS if raw.startswith("-") else 10 ** MAX_INTEGER_DIGITS
+    else:
+        number = int(raw)
     if number < variable.low:
         return Effective(variable.name, variable.low, variable.default, "clamped",
                          "%d is below %d; clamped to %d" % (number, variable.low, variable.low), raw)

@@ -47,14 +47,20 @@ class DefaultsAndClampingTest(unittest.TestCase):
 
     @covers("AT-CC-07")
     def test_a_value_that_is_not_a_whole_number_is_refused_and_the_default_applies(self):
-        for raw in ("ten", "1.5", "1e2", "0x10", "٣", "--1", "5 5", "9" * 200):
+        for raw in ("ten", "1.5", "1e2", "0x10", "٣", "--1", "5 5", "9" * 200 + "x"):
             got = one("TRIAGE_STALE_PA_DAYS", raw)
             self.assertEqual((limits.VARIABLES[4].default, "refused"), (got.value, got.status), raw)
             self.assertLessEqual(len(got.detail), 160, raw)
 
     @covers("AT-CC-07")
-    def test_a_huge_number_is_clamped_not_overflowed(self):
-        self.assertEqual(365, one("TRIAGE_STALE_PA_DAYS", "9" * 60).value)
+    def test_a_huge_number_is_clamped_not_overflowed_or_defaulted(self):
+        for digits in (19, 60, 65, 100000):
+            self.assertEqual((365, "clamped"), tuple(one("TRIAGE_STALE_PA_DAYS", "9" * digits)[i] for i in (1, 3)))
+            self.assertEqual((1, "clamped"), tuple(one("TRIAGE_STALE_PA_DAYS", "-" + "9" * digits)[i] for i in (1, 3)))
+            self.assertEqual((0, "clamped"), tuple(one("TRIAGE_MODEL_RUNS_PER_DAY", "-" + "9" * digits)[i] for i in (1, 3)))
+        # leading zeros are not digits of the number: a long run of them still reads as the small number
+        self.assertEqual((5, "set"), tuple(one("TRIAGE_STALE_PA_DAYS", "0" * 100 + "5")[i] for i in (1, 3)))
+        self.assertEqual((0, "set"), tuple(one("TRIAGE_MODEL_RUNS_PER_DAY", "0" * 100)[i] for i in (1, 3)))
 
     @covers("AT-CC-07")
     def test_the_report_carries_the_default_and_the_bounds_the_guide_prints(self):
