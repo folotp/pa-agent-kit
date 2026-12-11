@@ -1,6 +1,6 @@
 # 0003 — Same behavior in every client and session kind
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-11
 - **Deciders:** PA (repository owner)
 - **Consulted:** Claude, author of this record
@@ -81,7 +81,7 @@ and this record holds the exceptions in one place.
 
 - The rule reaches every consumer with the next core sync, in every client.
 - Codex review flags a new local-only or client-only feature as P1.
-- Existing gaps are either justified here or tracked as bugs.
+- Each existing gap is either an approved exception here or an open issue.
 
 ### Negative consequences and accepted trade-offs
 
@@ -93,27 +93,36 @@ and this record holds the exceptions in one place.
 
 ## Exceptions
 
-**Pending PA's decision.** Each row was found while writing this record
-(2026-12-11). PA decides per row: *formalize* (keep it as an approved exception)
-or *bug* (open an issue and remove the row). The record becomes Accepted once
-every row is decided.
+PA decided each difference found while writing this record on 2026-12-11.
 
-| ID | Difference | Affects | Reason | What an agent does there instead | Decision |
+### Approved exceptions
+
+| ID | Difference | Affects | Reason | What an agent does there instead | Exit condition |
 |---|---|---|---|---|---|
-| X1 | Bot identities (`gh-token.sh <bot>`) and `github-read` need the App keys in the macOS Keychain | Cloud | Keys live only on the Mac | Nothing documented: the shared rule "commit, push and open PRs as your own bot identity" cannot be followed | Pending |
-| X2 | Owner token (`gh-token.sh owner`, `/dev-run-with-owner-token`, and the owner steps of `/dev-plugin-release`, `/dev-harness-release`, `/dev-repo-create`, `/dev-github-settings-fix-drift`) | Cloud | PA's attended Keychain prompt is the approval | Hand PA the exact terminal command | Pending |
-| X3 | Upstream publication (`upstream-publish`, `upstream-identity`) is refused | Cloud | PA's attended Keychain prompt is the approval | Preview and status only; PA publishes from a local session | Pending |
-| X4 | Release verbs, gate release and baseline recovery are denied by the guard | Cloud, and any mode that cannot prompt | Nobody answers a prompt there | Hand PA the `next:` command | Pending |
-| X5 | Abandoned-branch deletion is a permission prompt only in local Claude Code; denied elsewhere | Codex, Antigravity, cloud | Only Claude Code's Bash prompt is PA's own | PA runs the previewed command in a terminal | Pending |
-| X6 | Worktree rules name `~/Developer/Worktrees/<repo>/` and the macOS sandbox steps (`EnterWorktree`) | Cloud | Written for the Mac | Not specified for a cloud container | Pending |
-| X7 | Local checkout upkeep (`/dev-update-local-repo`, `./dev setup` writes in PA's terminal, merged-branch cleanup of local worktrees) | Cloud | A cloud container has no lasting checkout to maintain | Not applicable | Pending |
-| X8 | The cloud toolchain comes from a pasted copy of `scripts/cloud-env-setup.sh` | Cloud | The cloud environment's setup script lives outside the repository | A changed script must be pasted again by hand, or the copy goes stale | Pending |
-| X9 | No LSP tool | Cloud | Claude Code does not start plugin language servers in cloud sessions | `shellcheck`, the validators and `./dev ci` | Pending |
-| X10 | Harness review and workaround probes need macOS with the agent CLIs installed | Cloud | The probes drive the installed clients | PA runs `/dev-harness-review` locally | Pending |
-| X11 | Workshop subagents (`marketplace-consistency-checker`, `new-plugin-quality-reviewer`, `release-notes-drafter`) exist for Claude Code only | Codex, Antigravity | Written as Claude Code agent files | Do the checks by hand | Pending |
-| X12 | The Organon MCP server answers only while PA's Mac is on and Obsidian is open | Every session | The vault lives on the Mac | Report the connector unavailable | Pending |
-| X13 | `/organon-memory-audit` is Claude-only, and its `--scope=all` is local-only | Codex, Antigravity; cloud | Reads Claude Code memory stores | Narrower scope in the cloud; none in other clients | Pending |
-| X14 | pa-toolkit Amazon, Apple and Rogers skills need PA's linked computer (Apple Mail, a signed-in browser, the local archive folder) | Every session without the linked Mac | The data sources are on the Mac | Stop and report the missing source | Pending |
+| X7 | Local checkout upkeep (`/dev-update-local-repo`, `./dev setup` writes in PA's terminal, merged-branch cleanup of local worktrees) | Cloud | A cloud container has no lasting checkout to maintain | Nothing: the step does not apply there | None |
+| X9 | No LSP tool | Cloud | Claude Code does not start plugin language servers in cloud sessions | `shellcheck`, the repository's validators and `./dev ci` | A Claude Code release note announces cloud LSP support (see `docs/harness-core.md`, 'Cloud sessions') |
+| X10 | The harness review and its workaround probes need macOS with the agent CLIs installed | Cloud | The probes drive the installed clients | PA runs `/dev-harness-review` in a local session | The probes run without the installed clients |
+| X12 | The Organon MCP server answers only while PA's Mac is on and Obsidian is open | Every client and session kind | The vault lives on the Mac | Report the connector unavailable; never fall back to another copy of the vault | The vault is reachable without the Mac |
+| X13 | `/organon-memory-audit` audits Claude's memory and exists for Claude Code only | Codex, Antigravity | It reads Claude's memory stores by design | Nothing: the audit has no subject there | None. The narrower scope in cloud sessions is a bug, tracked in #56; a name that says Claude is requested in #76 |
+| X14 | The pa-toolkit Amazon, Apple and Rogers skills need PA's linked Mac (Apple Mail receipts, a signed-in browser, the invoice folder) | Every session without the linked Mac | The current data sources are reached through the Mac | Detect the missing source, stop and report it | The sources are reached without the Mac (mail and the invoice folder are in iCloud); PA expects this to improve |
+
+### Differences that are bugs or still open
+
+These are not exceptions: each stays a defect until its issue removes it, or until a later record approves it.
+
+| ID | Difference | Affects | Decision | Issue |
+|---|---|---|---|---|
+| X1 | Bot identities (`gh-token.sh <bot>`) and `github-read` need the App keys in the macOS Keychain, so a cloud session cannot act on GitHub as its bot | Cloud | Design flaw | #262 |
+| X2 | Owner-token operations (`/dev-run-with-owner-token`, and the owner steps of `/dev-plugin-release`, `/dev-harness-release`, `/dev-repo-create`, `/dev-github-settings-fix-drift`) need PA's Keychain prompt | Cloud | Look for a solution first; formalize only if none is found | #262 |
+| X3 | Upstream publication (`upstream-publish`, `upstream-identity`) is refused | Cloud | Bug | #265 |
+| X4 | The guard denies release verbs, gate release and baseline recovery, though PA can answer prompts in an interactive cloud session; unattended sessions have no way to ask PA later | Cloud | Bug: interactive cloud prompts and asynchronous approvals | #264 |
+| X5 | Abandoned-branch deletion is a prompt only in local Claude Code; PA runs it in a terminal elsewhere | Codex, Antigravity, cloud | To be determined with the follow-up queue | #264 |
+| X6 | Worktree rules name `~/Developer/Worktrees/<repo>/` and the macOS sandbox steps; cloud behavior is unspecified | Cloud | Bug | #227 |
+| X8 | The cloud toolchain comes from a hand-pasted copy of the setup script, which drifts from `scripts/cloud-env-setup.sh` | Cloud | Bug | #259 |
+| X11 | The workshop's three review agents exist for Claude Code only | Codex, Antigravity | Bug | #266 |
+
+A new exception, or a row moved from the second table to the first, is a
+decision: it needs PA's approval and a record that amends this one.
 
 ## Pros and cons of the options
 
