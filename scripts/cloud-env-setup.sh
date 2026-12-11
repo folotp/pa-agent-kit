@@ -9,6 +9,7 @@
 # Network:   downloads use GitHub releases (mise, then the tools in mise.lock). The Organon
 #            gate environment also needs PyPI, GitHub (a git dependency) and the tokenizer
 #            data host, so the environment's network access must allow them during setup.
+#            The LSP servers come from the npm registry, and shellcheck from the apt mirrors.
 #
 # Repository tools come from mise.lock via ./dev. Keep MISE_VERSION and MISE_SHA256
 # below in sync with .github/workflows/validate.yml, specs-bump.yml and mise-bump.yml
@@ -46,13 +47,17 @@ as_root() {
   fi
 }
 
-install_guard_jq() {
-  # The guard parses hook input before a repository command can run under mise.
-  command -v jq >/dev/null 2>&1 && return 0
+install_apt_packages() {
   command -v apt-get >/dev/null 2>&1 || return 1
   as_root apt-get update -qq &&
     as_root env DEBIAN_FRONTEND=noninteractive \
-      apt-get install -y -qq --no-install-recommends jq
+      apt-get install -y -qq --no-install-recommends "$@"
+}
+
+install_guard_jq() {
+  # The guard parses hook input before a repository command can run under mise.
+  command -v jq >/dev/null 2>&1 && return 0
+  install_apt_packages jq
 }
 
 install_mise() {
@@ -70,6 +75,29 @@ install_mise() {
   rc=$?
   rm -rf "$tmp"
   return "$rc"
+}
+
+# Language servers for the LSP plugins that .claude/settings.json enables. A plugin starts
+# its server by command name, so these are npm globals on the session PATH and not mise
+# tools, whose directories stay off the outer PATH on purpose (see run_dev). A person moves
+# the pins.
+LSP_NPM_PACKAGES=(
+  pyright@1.1.414
+  bash-language-server@5.8.1
+  yaml-language-server@2.0.0
+  vscode-langservers-extracted@4.10.0 # provides vscode-json-language-server
+)
+
+install_lsp_servers() {
+  if ! command -v npm >/dev/null 2>&1; then
+    printf 'npm not found: the cloud image needs Node.js for the LSP servers\n' >&2
+    return 1
+  fi
+  as_root env "PATH=$PATH" npm install -g --no-fund --no-audit "${LSP_NPM_PACKAGES[@]}" || return 1
+  # bash-language-server runs shellcheck for diagnostics. The distribution build is enough
+  # for editor feedback; the pinned one under mise still gates ./dev check and ./dev ci.
+  command -v shellcheck >/dev/null 2>&1 && return 0
+  install_apt_packages shellcheck
 }
 
 run_dev() {
@@ -102,6 +130,7 @@ else
 fi
 # The guard needs jq even when repository setup is deferred.
 step "guard jq" install_guard_jq
+step "LSP servers" install_lsp_servers
 
 if [ -n "${failures[*]:-}" ]; then
   printf '\nSetup finished with %d failed step(s): %s\n' \
