@@ -11,10 +11,14 @@ branch it cannot determine, and returns `None` only when the file is absent from
 This module makes no network call; it runs read-only git commands in the repository it is given.
 """
 
+import base64
+import binascii
 import json
 import os
 import re
 import subprocess
+
+from github_http import MAX_LOGIN_LENGTH, RequestFailed, is_login
 
 from . import vocabulary
 
@@ -39,9 +43,6 @@ DEFAULTS = {
 }
 KNOWN_KEYS = REQUIRED_KEYS + tuple(DEFAULTS)
 
-MAX_LOGIN_LENGTH = 39                # GitHub's limit, not counting a bot's "[bot]"
-# Alphanumeric runs joined by single hyphens: no leading, trailing or doubled hyphen. Used with fullmatch.
-LOGIN = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?:\[bot\])?")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -111,8 +112,7 @@ class _Checker:
         return out
 
     def login(self, where, value):
-        name = value[:-len("[bot]")] if isinstance(value, str) and value.endswith("[bot]") else value
-        if not isinstance(value, str) or not LOGIN.fullmatch(value) or len(name) > MAX_LOGIN_LENGTH:
+        if not is_login(value):
             self.refuse(where, "expected a GitHub login (letters, digits and single hyphens, at most %d characters)"
                         % MAX_LOGIN_LENGTH)
             return None
@@ -300,6 +300,43 @@ def default_branch(root):
         raise ConfigError(["git: cannot determine origin's default branch (refs/remotes/origin/HEAD is not set); "
                            "run `git remote set-head origin -a`, or fetch with a checkout that records it"])
     return ref[len("origin/"):]
+
+
+def load_remote(reader, repo):
+    """Read the configuration from `repo`'s default branch through a GitHub reader (`github_read.Reader`).
+
+    The same rules as `load`: None when the file is absent (triage inactive), ConfigError for a link, a
+    directory, an oversized or undecodable file, or a refused configuration. GitHub's contents API answers
+    a link to a regular file with the target's content, so the entry's type is read from the listing of
+    its directory first, and the file read must be that entry (same blob SHA).
+    """
+    directory, name = CONFIG_PATH.rsplit("/", 1)
+    try:
+        listing = reader.read("file", repo, path=directory)["items"]
+    except RequestFailed as exc:
+        if exc.status != 404:
+            raise
+        listing = []
+    if not isinstance(listing, list):
+        raise ConfigError(["%s: expected a directory" % directory])
+    entry = next((e for e in listing if isinstance(e, dict) and e.get("name") == name), None)
+    if entry is None:
+        # GitHub also answers 404 for a repository the token cannot see: only a readable repository proves
+        # that the file is absent.
+        reader.read("repository", repo)
+        return None
+    if entry.get("type") != "file":
+        raise ConfigError(["%s: expected a regular file, not a link or a directory" % CONFIG_PATH])
+    item = reader.read("file", repo, path=CONFIG_PATH)["items"]
+    if (not isinstance(item, dict) or item.get("type") != "file" or item.get("path") != CONFIG_PATH
+            or item.get("sha") != entry.get("sha")):
+        raise ConfigError(["%s: expected a regular file, not a link or a directory" % CONFIG_PATH])
+    if not isinstance(item.get("size"), int) or item["size"] > MAX_CONFIG_BYTES:
+        raise ConfigError(["%s: larger than %d bytes" % (CONFIG_PATH, MAX_CONFIG_BYTES)])
+    try:
+        return parse(base64.b64decode(item.get("content") or "").decode("utf-8"))
+    except (binascii.Error, UnicodeDecodeError):
+        raise ConfigError(["%s: not valid base64 or UTF-8" % CONFIG_PATH]) from None
 
 
 def load(root):

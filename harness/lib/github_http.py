@@ -44,6 +44,17 @@ class RequestFailed(Refusal):
         super().__init__(reason)
 
 
+MAX_LOGIN_LENGTH = 39  # GitHub's limit, not counting a bot's "[bot]"
+# Alphanumeric runs joined by single hyphens: no leading, trailing or doubled hyphen. Used with fullmatch.
+LOGIN = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?:\[bot\])?")
+
+
+def is_login(value):
+    """Whether `value` is a GitHub login (a bot's ends in `[bot]`), within GitHub's length limit."""
+    return (isinstance(value, str) and LOGIN.fullmatch(value) is not None
+            and len(value[:-len("[bot]")] if value.endswith("[bot]") else value) <= MAX_LOGIN_LENGTH)
+
+
 def repo_name(value):
     if not isinstance(value, str) or not REPO.fullmatch(value) or value.split("/")[1] in {".", ".."}:
         raise Refusal("Use a GitHub repository in OWNER/NAME form.")

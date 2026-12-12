@@ -1,0 +1,267 @@
+"""The evidence bundle of one issue: trust, provenance, the revision and the summary marker (ADR D3, D8, D10).
+
+`gather` reads one issue through a reader (`github_read.Reader`, or a recording in tests) and `build`
+turns those reads into the **bundle**: every item tagged with its provenance, the revision hash, the
+newest valid summary, the spoofed markers, the duplicate candidates and, for an outsider's issue, the stub
+summary. `build` is pure, so a recorded set of reads always gives the same bundle. Nothing here writes.
+
+Invariants (the trust boundary; tests prove each):
+
+- **Trust is by numeric ID** (D8). The owner is the repository's owning user; a machine identity is an
+  account whose numeric ID the configuration's logins resolve to, with `type == "Bot"`. Everyone else,
+  a collaborator with write access included, is an outsider. A missing or deleted account is an outsider.
+- **The marker** (D10) is `<!-- harness-triage:summary v1 rev=N -->`, alone on the first line of a
+  comment. A summary counts only from a machine identity. The newest valid one (highest comment ID) wins;
+  older ones are ignored, never folded in. Any other text that claims the marker, in the issue body or a
+  comment, is ignored and reported in `spoofed`.
+- **Triaged** (D3) means a valid summary whose JSON records the current revision and is not a stub.
+"""
+
+import json
+import os
+import re
+
+from github_http import RequestFailed, repo_name
+from github_read import Reader
+
+from . import scorer, text
+from .limits import CANDIDATE_ISSUES, CANDIDATE_PAGES
+from .sanitize import stub_summary
+from .vocabulary import MACHINE, MARKERS, OUTSIDER, OWNER
+
+BUNDLE_SCHEMA = 1
+
+# The vocabulary's marker with its `N` as a positive count (escaped first: `re.escape` leaves `N` alone).
+SUMMARY_MARKER = re.compile(re.escape(MARKERS["summary"]).replace("N", "([1-9][0-9]{0,8})", 1))
+# Anything that looks like it claims the marker. Over-reporting is harmless: validity is decided only by
+# SUMMARY_MARKER on the first line and the author's identity, never by this pattern.
+MARKER_CLAIM = re.compile(r"(?i)<!--\s*harness-triage|harness-triage\s*:\s*summary")
+SUMMARY_JSON = re.compile(r"```json\n(.*?)\n```", re.S)
+
+
+class EvidenceError(Exception):
+    """The evidence cannot be built: the subject is not an issue, or GitHub's answer is not usable."""
+
+
+class NoToken(Exception):
+    """No read token or no repository in the environment: the command must run through the token wrapper."""
+
+
+def run_reader(repo=None, environ=None):
+    """`(reader, repo)` for one evidence run: one reader, so one read budget (ADR D11).
+
+    The token is GH_TOKEN (set by `gh-token.sh <bot> --read-only --repo OWNER/NAME -- …`) or GITHUB_TOKEN
+    (Actions); the repository is `repo`, else the token's (HARNESS_BOT_REPO, GITHUB_REPOSITORY). Every
+    read carries the token from the first request, so a private repository costs one request per read.
+    Raises NoToken when either is missing, and github_http.Refusal for a malformed repository name.
+    """
+    environ = os.environ if environ is None else environ
+    token = environ.get("GH_TOKEN") or environ.get("GITHUB_TOKEN")
+    repo = repo or environ.get("HARNESS_BOT_REPO") or environ.get("GITHUB_REPOSITORY")
+    if not token or not repo:
+        raise NoToken()
+    return Reader(credential=lambda _owner: token, token_first=True), repo_name(repo)
+
+
+class Trust:
+    """Who is trusted in one repository (D8): the owner and the resolved machine identities, by numeric ID."""
+
+    def __init__(self, owner_id, machine_ids):
+        self.owner_id = owner_id
+        self.machine_ids = frozenset(machine_ids)
+
+    def of(self, user):
+        """The provenance of a GitHub user object: `owner`, `machine` or `outsider`."""
+        if not isinstance(user, dict) or type(user.get("id")) is not int:
+            return OUTSIDER
+        if user["id"] == self.owner_id and user.get("type") == "User":
+            return OWNER
+        if user["id"] in self.machine_ids and user.get("type") == "Bot":
+            return MACHINE
+        return OUTSIDER
+
+
+def person(user, trust):
+    """The identity of an author, as the bundle records it."""
+    user = user if isinstance(user, dict) else {}
+    return {"login": user.get("login"), "id": user.get("id"), "type": user.get("type"),
+            "provenance": trust.of(user)}
+
+
+def owner_of(repository):
+    """The numeric ID of the repository's owning user, or None for an organization (D3: unsupported)."""
+    owner = repository.get("owner") or {}
+    return owner.get("id") if owner.get("type") == "User" and type(owner.get("id")) is int else None
+
+
+def summary_data(body):
+    """The JSON of a summary's "Details for tools" block: a dict, or None when absent or unreadable."""
+    blocks = SUMMARY_JSON.findall(body)
+    if not blocks:
+        return None
+    try:
+        data = json.loads(blocks[-1])
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def classify_comment(comment, provenance):
+    """`("summary", rev)`, `("spoof", reason)` or `("comment", None)` for one comment (D10's marker rule)."""
+    body = comment.get("body") or ""
+    first = body.replace("\r\n", "\n").split("\n", 1)[0]
+    marker = SUMMARY_MARKER.fullmatch(first)
+    if marker and provenance == MACHINE:
+        return "summary", int(marker.group(1))
+    if marker:
+        return "spoof", "not from a machine identity"
+    if MARKER_CLAIM.search(body):
+        return "spoof", "the marker is not alone on the first line" if SUMMARY_MARKER.search(body) \
+            else "a malformed marker"
+    return "comment", None
+
+
+def resolve_identities(reader, repo, logins):
+    """`({login: id}, [unresolved logins])` for the configuration's machine identities.
+
+    A login resolves only to an account of type Bot with that exact login (case aside). One that GitHub does
+    not know (404) or that is not such a bot is left out of trust. Any other read failure propagates, so
+    the evidence is reported incomplete rather than built with fewer trusted authors.
+    """
+    resolved, unresolved = {}, []
+    for login in logins:
+        try:
+            user = reader.read("user", repo, login=login)["items"]
+        except RequestFailed as exc:  # no such account: the identity stays untrusted, the safe side
+            if exc.status != 404:
+                raise  # any other failure is incomplete evidence, never a silent loss of trust
+            user = None
+        if (isinstance(user, dict) and user.get("type") == "Bot" and type(user.get("id")) is int
+                and str(user.get("login", "")).casefold() == login.casefold()):
+            resolved[login] = user["id"]
+        else:
+            unresolved.append(login)
+    return resolved, unresolved
+
+
+def read_pages(reader, operation, repo, limit=None, enough=None, **options):
+    """Every item of a paged REST read, in order; `(items, complete)`.
+
+    Reading stops after `limit` pages, or once `enough(items)` is true. `complete` is False only when the
+    page limit stopped it with more pages left, so the caller can say the result was cut.
+    """
+    items, page, pages = [], 1, 0
+    while page is not None and not (enough and enough(items)):
+        if limit is not None and pages == limit:
+            return items, False
+        result = reader.read(operation, repo, page=page, **options)
+        if not isinstance(result.get("items"), list):
+            raise EvidenceError("GitHub did not return a list for %s" % operation)
+        items.extend(result["items"])
+        page, pages = result.get("next"), pages + 1
+    return items, True
+
+
+def is_issue(item):
+    """An issue of the `issues` listing, which also holds pull requests."""
+    return isinstance(item, dict) and not item.get("pull_request")
+
+
+def gather(reader, repo, number, configuration):
+    """Read everything the bundle needs for issue `number` of `repo`, through `reader`, and build it.
+
+    The author's provenance is settled first. For an outsider's issue (D8) only what versions its stub is
+    read: the comments, for the newest machine summary; neither its relationships nor the duplicate scan.
+    Each read spends the reader's budget (ADR D11); a refusal propagates to the caller.
+    """
+    reads = {
+        "repository": reader.read("repository", repo)["items"],
+        "issue": reader.read("issue", repo, number=number)["items"],
+    }
+    reads["identities"], reads["unresolved"] = resolve_identities(reader, repo, configuration["machine_identities"])
+    trust = Trust(owner_of(reads["repository"]), reads["identities"].values())
+    reads["comments"], _ = read_pages(reader, "issue-comments", repo, number=number)
+    if trust.of((reads["issue"] or {}).get("user")) == OUTSIDER:
+        reads["relationships"], reads["issues"], reads["scan_complete"] = None, [], True
+    else:
+        reads["relationships"] = reader.read("issue-relationships", repo, number=number)["items"]
+        reads["issues"], reads["scan_complete"] = read_pages(
+            reader, "issues", repo, limit=CANDIDATE_PAGES,
+            enough=lambda items: sum(map(is_issue, items)) >= CANDIDATE_ISSUES)
+    return build(repo, number, reads)
+
+
+def build(repo, number, reads):
+    """The bundle of issue `number` from the reads `gather` made. Pure: the same reads give the same bundle."""
+    issue = reads["issue"]
+    if not isinstance(issue, dict) or issue.get("number") != number:
+        raise EvidenceError("GitHub did not return issue #%d" % number)
+    if issue.get("pull_request"):
+        raise EvidenceError("#%d is a pull request, not an issue" % number)
+    trust = Trust(owner_of(reads["repository"]), reads["identities"].values())
+    title, body = issue.get("title") or "", issue.get("body") or ""
+    revision = text.revision(title, body)
+    author = person(issue.get("user"), trust)
+
+    comments, summaries, spoofed = [], [], []
+    if MARKER_CLAIM.search(body):
+        spoofed.append({"where": "body", "comment_id": None, "author": author,
+                        "reason": "an issue body never holds the summary"})
+    outsiders_issue = author["provenance"] == OUTSIDER
+    for raw in reads["comments"]:
+        entry = {"id": raw["id"], "author": person(raw.get("user"), trust), "created_at": raw.get("created_at"),
+                 "updated_at": raw.get("updated_at"), "body": raw.get("body") or ""}
+        role, detail = classify_comment(entry, entry["author"]["provenance"])
+        entry["role"] = role
+        if outsiders_issue and entry["author"]["provenance"] == OUTSIDER:
+            entry["body"] = None  # an outsider's issue: its untrusted comments are classified, never kept
+        comments.append(entry)
+        if role == "summary":
+            summaries.append(dict(entry, rev=detail))
+        elif role == "spoof":
+            spoofed.append({"where": "comment", "comment_id": entry["id"], "author": entry["author"],
+                            "reason": detail})
+
+    summary = None
+    if summaries:
+        newest = max(summaries, key=lambda entry: entry["id"])
+        summary = {"comment_id": newest["id"], "author": newest["author"], "rev": newest["rev"],
+                   "created_at": newest["created_at"], "updated_at": newest["updated_at"],
+                   "data": summary_data(newest["body"]),
+                   "ignored": sorted(entry["id"] for entry in summaries if entry is not newest)}
+    data = (summary or {}).get("data") or {}
+    triaged = bool(summary and data.get("revision") == revision and data.get("stub") is not True)
+
+    pool = [{"number": i["number"], "title": i.get("title") or "", "body": i.get("body") or "",
+             "state": i.get("state"), "provenance": trust.of(i.get("user"))}
+            for i in filter(is_issue, reads["issues"])][:CANDIDATE_ISSUES]
+    candidates = scorer.rank({"number": number, "title": title, "body": body}, pool)
+
+    incomplete = []
+    if not reads["scan_complete"]:
+        incomplete.append("duplicate candidates: %d pages held fewer than %d issues; only those were scored"
+                          % (CANDIDATE_PAGES, CANDIDATE_ISSUES))
+    return {
+        "schema": BUNDLE_SCHEMA,
+        "repo": repo,
+        "issue": {"number": number, "title": title, "body": body, "state": issue.get("state"),
+                  "state_reason": issue.get("state_reason"), "author": author,
+                  "created_at": issue.get("created_at"), "updated_at": issue.get("updated_at"),
+                  "labels": sorted(label.get("name") for label in issue.get("labels") or []
+                                   if isinstance(label, dict)),
+                  "assignees": sorted(a.get("login") for a in issue.get("assignees") or [] if isinstance(a, dict)),
+                  "type": (issue.get("type") or {}).get("name"),
+                  "sections": text.sections(body)},
+        "revision": revision,
+        "trust": {"owner_id": trust.owner_id, "machine_identities": reads["identities"],
+                  "unresolved_identities": reads["unresolved"]},
+        "comments": comments,
+        "summary": summary,
+        "triaged": triaged,
+        "spoofed": spoofed,
+        "relationships": reads["relationships"],
+        "candidates": candidates,
+        "stub_summary": (stub_summary(revision, (issue.get("created_at") or "")[:10], (summary or {}).get("rev", 0) + 1)
+                         if author["provenance"] == OUTSIDER else None),
+        "incomplete": incomplete,
+    }

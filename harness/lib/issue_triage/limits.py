@@ -10,7 +10,14 @@ DUPLICATE_DROP_BELOW = 0.35      # below: dropped
 DUPLICATE_JUDGE_AT = 0.6         # from 0.35 up to here: "possibly related" without a model; at or above: JUDGE
 SCORER_BODY_BYTES = 1024
 JUDGE_CANDIDATE_BYTES = 2048     # a candidate's body is cut here; a cut candidate can only be proposed
+CANDIDATE_ISSUES = 300           # the scorer reads the newest 300 issues, open or closed, pull requests not counted
+CANDIDATE_PAGES = 20             # at most this many pages of 30 for them, so a run of pull requests cannot spend the budget
 SUMMARY_VERSION = 1
+# The judgment projection (D16 §4) and the versions its `input_hash` covers (D16 §3). R3 binds the prompt
+# and rubric versions to the prompt files; any change to the projection's layout bumps its version.
+PROJECTION_VERSION = 1
+PROMPT_VERSION = 1
+RUBRIC_VERSION = 1
 
 # --- Engineering limits (D13): core constants, tuned by the backtest. `display` is the decision record's
 # wording, which the tests compare with the ADR table.

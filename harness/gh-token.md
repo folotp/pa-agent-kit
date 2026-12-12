@@ -319,8 +319,9 @@ next page, including for operations that do not paginate.
 ### Issue triage reads
 
 Issue triage ([ADR 0001](docs/adr/0001-issue-triage-and-state-machine.md), D11) reads
-through seven more operations. Each takes the issue `number` where the table names one, and
-nothing else widens the grant: the reader still sees one repository.
+through eight more operations. Each takes the issue `number` where the table names one, and
+nothing else widens the grant: the reader still sees one repository. `user` reads one public
+profile, outside any repository, so that triage trusts a machine identity by its numeric ID (D8).
 
 | Operation | Arguments | `items` |
 |---|---|---|
@@ -331,6 +332,7 @@ nothing else widens the grant: the reader still sees one repository.
 | `issue-fields` | optional `number` | `definitions` (name, `dataType`, `visibility`, `options` of a select field) and, with a number, `values` (`field`, `type`, `value`) |
 | `repo-variable` | `name` | One Actions variable, for the `TRIAGE_AUTONOMY` pause: GitHub's `name`, `value` and dates. A variable that is not set is `{"name", "value": null, "set": false}`, proven by a listing that succeeds; one the reader cannot read is a refusal, never "not set" (ADR 0001, D15) |
 | `planning-statuses` | optional `number` | `definitions` (`id`, `name`, `category`) and, with a number, that issue's `status` |
+| `user` | `login` | GitHub's public profile of one account, such as `owner-claude[bot]`: `login`, numeric `id` and `type` (`User` or `Bot`). A login is letters, digits and single hyphens, with an optional `[bot]` |
 
 **Timeline events.** The query asks only for these kinds: `LabeledEvent`,
 `UnlabeledEvent`, `IssueTypeAddedEvent`, `IssueTypeChangedEvent`, `IssueTypeRemovedEvent`,

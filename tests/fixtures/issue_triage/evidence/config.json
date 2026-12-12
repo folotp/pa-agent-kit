@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "machine_identities": ["folotp-claude[bot]", "folotp-codex[bot]"],
+  "types": {"Bug": "defect", "Feature": "change", "Task": "work"},
+  "priority": {"field": "Priority", "levels": {"Urgent": "Urgent", "High": "High", "Medium": "Medium", "Low": "Low"}},
+  "areas": [
+    {"label": "area: export", "description": "Exporting notes to other formats"},
+    {"label": "area: storage", "description": "Where and how notes are stored"}
+  ]
+}

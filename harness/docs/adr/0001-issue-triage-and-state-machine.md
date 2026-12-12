@@ -789,10 +789,13 @@ A human-set value is never changed automatically, except in these cases:
 
 The writer may change its own machine-set values.
 
-**The marker.** One is defined: `<!-- harness-triage:summary v1 rev=N -->`. A
-summary counts only from a machine identity (numeric ID, `user.type == Bot`).
-**The newest valid summary wins.** Anything else that claims the marker is
-ignored, never folded in, and reported as spoofed. The summary JSON holds
+**The marker.** One is defined: `<!-- harness-triage:summary v1 rev=N -->`,
+alone on the first line of a comment, where `N` is the summary's own count
+from 1. A summary counts only from a machine identity (numeric ID,
+`user.type == Bot`). **The newest valid summary wins**: the one with the
+highest comment ID, so an edit in place never reorders them. Anything else
+that claims the marker, a marker in the issue body included, is ignored,
+never folded in, and reported as spoofed (R2). The summary JSON holds
 everything else: provenance, directives, claims, releases, results, design
 artifacts and the split.
 
@@ -846,7 +849,7 @@ a comment plus the assignment (D3). The writer posts no notification comment.
   - **`take` and `migrate` always prompt.**
 - **No model runs locally.** A session runs the deterministic command and the
   shared issue skill, which calls the command (below).
-- **Reader operations** (seven; R1 built them, PA's record of 2026-12-12):
+- **Reader operations** (eight; R1 built seven, PA's record of 2026-12-12, and R2 added `user`):
   - `labels`;
   - `issue-timeline`;
   - `issue-relationships` (sub-issues, parent, blocked by, blocking,
@@ -857,6 +860,8 @@ a comment plus the assignment (D3). The writer posts no notification comment.
   - `issue-fields` (definitions and values);
   - `planning-statuses`;
   - `repo-variable` (one Actions variable: the `TRIAGE_AUTONOMY` pause, D15).
+  - `user` (one public profile: the numeric ID and type of a machine
+    identity that the configuration names by login, D8).
 
   Not reader operations: `issue-blockers` (`issue-relationships` carries the
   targets of `blocked_by`), `repo-settings` (the `repository` operation covers
@@ -1211,10 +1216,18 @@ separately. A checkbox tick does not change the hash.
   never close one (D7);
 - the configured areas.
 
-It is capped at 16 KB. The full bundle never reaches a model.
+It is capped at 16 KB of canonical JSON. When it is larger, the body is cut
+first, then the oldest comments are dropped, then the lowest-scoring
+candidates, then the longest section is cut; the projection lists what was
+cut (R2). A candidate by an outsider is left out, and an outsider's issue has
+no projection. "Since the last summary" means after the newest valid
+summary's comment. The full bundle never reaches a model.
 
 **5. The duplicate scorer** is token-set similarity on the normalized title
-and the first 1 KB of the body:
+and the first 1 KB of the body: the Jaccard index of their sets of letter and
+digit runs of two characters or more, case folded, with HTML comments and
+checkbox states ignored (R2). It scores the newest 300 issues, open or closed,
+with pull requests not counted, reading at most 20 pages:
 
 | Score | Treatment |
 |---|---|

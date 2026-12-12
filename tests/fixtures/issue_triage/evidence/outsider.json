@@ -1,0 +1,140 @@
+{
+ "bundle": {
+  "candidates": [],
+  "comments": [],
+  "incomplete": [],
+  "issue": {
+   "assignees": [],
+   "author": {
+    "id": 368354600,
+    "login": "pafjunk",
+    "provenance": "outsider",
+    "type": "User"
+   },
+   "body": "Test issue from an outsider.",
+   "created_at": "2026-12-12T21:13:40Z",
+   "labels": [],
+   "number": 36,
+   "sections": {},
+   "state": "open",
+   "state_reason": null,
+   "title": "triage-r2 fixture: outsider's issue",
+   "type": null,
+   "updated_at": "2026-12-12T21:13:40Z"
+  },
+  "relationships": null,
+  "repo": "folotp/test-repo",
+  "revision": "7a15a157a0f73b417606725c333f4db63ea4edd750082a5ac1d7c841ab8f631d",
+  "schema": 1,
+  "spoofed": [],
+  "stub_summary": "<!-- harness-triage:summary v1 rev=1 -->\n**YOUR MOVE: an outsider opened it, so triage did not read it and no agent will work on it**\nWhy: Outsider's issue. Triage does not read it, and no agent will work on it. Close it, or file your own issue from it.\nDo next: Close it, or file your own issue from it.\nSince: 2026-12-12\n\n<details><summary>Details for tools</summary>\n\n```json\n{\"reason\": \"untrusted-unreviewed\", \"revision\": \"7a15a157a0f73b417606725c333f4db63ea4edd750082a5ac1d7c841ab8f631d\", \"schema\": 1, \"state\": \"waiting-pa\", \"stub\": true}\n```\n</details>",
+  "summary": null,
+  "triaged": false,
+  "trust": {
+   "machine_identities": {
+    "folotp-claude[bot]": 356433820,
+    "folotp-codex[bot]": 356462494
+   },
+   "owner_id": 425038,
+   "unresolved_identities": []
+  }
+ },
+ "config": "config.json",
+ "for_model": {
+  "bytes": 0,
+  "input_hash": null,
+  "issue": 36,
+  "projection": null,
+  "skip": "outsider"
+ },
+ "number": 36,
+ "reads": [
+  {
+   "operation": "repository",
+   "options": {},
+   "repo": "folotp/test-repo",
+   "result": {
+    "items": {
+     "full_name": "folotp/test-repo",
+     "owner": {
+      "id": 425038,
+      "login": "folotp",
+      "type": "User"
+     }
+    },
+    "next": null
+   }
+  },
+  {
+   "operation": "issue",
+   "options": {
+    "number": 36
+   },
+   "repo": "folotp/test-repo",
+   "result": {
+    "items": {
+     "assignees": [],
+     "author_association": "COLLABORATOR",
+     "body": "Test issue from an outsider.",
+     "created_at": "2026-12-12T21:13:40Z",
+     "labels": [],
+     "number": 36,
+     "state": "open",
+     "state_reason": null,
+     "title": "triage-r2 fixture: outsider's issue",
+     "type": null,
+     "updated_at": "2026-12-12T21:13:40Z",
+     "user": {
+      "id": 368354600,
+      "login": "pafjunk",
+      "type": "User"
+     }
+    },
+    "next": null
+   }
+  },
+  {
+   "operation": "user",
+   "options": {
+    "login": "folotp-claude[bot]"
+   },
+   "repo": "folotp/test-repo",
+   "result": {
+    "items": {
+     "id": 356433820,
+     "login": "folotp-claude[bot]",
+     "type": "Bot"
+    },
+    "next": null
+   }
+  },
+  {
+   "operation": "user",
+   "options": {
+    "login": "folotp-codex[bot]"
+   },
+   "repo": "folotp/test-repo",
+   "result": {
+    "items": {
+     "id": 356462494,
+     "login": "folotp-codex[bot]",
+     "type": "Bot"
+    },
+    "next": null
+   }
+  },
+  {
+   "operation": "issue-comments",
+   "options": {
+    "number": 36,
+    "page": 1
+   },
+   "repo": "folotp/test-repo",
+   "result": {
+    "items": [],
+    "next": null
+   }
+  }
+ ],
+ "repo": "folotp/test-repo"
+}
