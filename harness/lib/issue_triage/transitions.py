@@ -5,7 +5,7 @@ the decision record's, word for word, so `issue-triage explain` prints what the 
 compare the two. A change to a row is an in-place update of the ADR and of this file, in one PR.
 
 The `from_state` and `to_state` cells name derived states in backticks, or a description of the event.
-Later sessions key their guards on `number`; the prose is the specification until they do.
+The writer (R4) and the work protocol (R5) key their guards on `number`; the prose is the specification until they do.
 """
 
 from collections import namedtuple

@@ -53,7 +53,7 @@ class DecisionRecordAgreementTest(unittest.TestCase):
         bands = support.adr_table("Score", "Treatment")
         self.assertEqual(["Below 0.35", "0.35 to 0.6", "0.6 or more"], [r[0] for r in bands])
         self.assertEqual((0.35, 0.6), (limits.DUPLICATE_DROP_BELOW, limits.DUPLICATE_JUDGE_AT))
-        
+
     def test_the_marker_is_the_one_the_adr_defines(self):
         for marker in vocabulary.MARKERS.values():
             self.assertIn("`%s`" % marker, support.adr_text())
@@ -62,7 +62,6 @@ class DecisionRecordAgreementTest(unittest.TestCase):
     def test_task_classes_are_core_constants(self):
         self.assertEqual([("CLASSIFY", "haiku", "low", 1), ("JUDGE", "sonnet", "medium", 1)],
                          [tuple(c) for c in vocabulary.TASK_CLASSES])
-        self.assertTrue({c.family for c in vocabulary.TASK_CLASSES} <= set(vocabulary.MODEL_FAMILIES))
 
 
 class InternalConsistencyTest(unittest.TestCase):
@@ -99,9 +98,9 @@ class InternalConsistencyTest(unittest.TestCase):
             literal = re.split(r"[:{]", headline)[0].rstrip()
             self.assertTrue(state.headline_start.startswith(literal), state.name)
 
-    def test_render_fills_fields(self):
+    def test_headline_templates_fill_their_fields(self):
         self.assertEqual("In progress: bot since 2026-12-11",
-                         phrases.render(phrases.HEADLINES, "in-progress", claimant="bot", date="2026-12-11"))
+                         phrases.HEADLINES["in-progress"].format(claimant="bot", date="2026-12-11"))
 
     def test_variable_defaults_are_levels_and_the_ladder_is_ordered(self):
         for v in limits.VARIABLES:

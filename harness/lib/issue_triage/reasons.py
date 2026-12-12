@@ -2,7 +2,7 @@
 
 Every `waiting-pa` state carries one code, recorded in the summary, with PA assigned. A code has a
 plain-language "Why" and the "Do next" act that resolves it (D4 row 4), so the headline and `queue owner`
-need no model and the summary never shows a code. English only. The order is the ADR's.
+need no model and the summary never shows a code. The order is the ADR's.
 """
 
 from collections import namedtuple

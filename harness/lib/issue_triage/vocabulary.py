@@ -111,4 +111,3 @@ TASK_CLASSES = (
     TaskClass("CLASSIFY", "haiku", "low", 1),
     TaskClass("JUDGE", "sonnet", "medium", 1),
 )
-MODEL_FAMILIES = ("haiku", "sonnet")

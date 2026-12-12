@@ -1,6 +1,6 @@
 """The fixed phrases of the summary and the stub, in English (ADR D10, D17).
 
-They cost no model. A template names its fields in braces; `render` fills them. No phrase shows a state
+They cost no model. A template names its fields in braces, for `str.format`. No phrase shows a state
 name, a reason code, a V#, a D# or a W# (the reason's own plain text stands in for the code). There is no
 notification phrase: PA's assignment is the notification (D10).
 """
@@ -32,8 +32,3 @@ SUMMARY_LABELS = {"why": "Why", "do_next": "Do next", "since": "Since", "propose
 # The stub of an outsider's issue (D8): no model, no untrusted text.
 STUB_SUMMARY = ("Outsider's issue. Triage does not read it, and no agent will work on it. "
                 "Close it, or file your own issue from it.")
-
-
-def render(templates, key, **fields):
-    """Fill the phrase `key` of `templates` (one of the tables above) with `fields`."""
-    return templates[key].format(**fields)

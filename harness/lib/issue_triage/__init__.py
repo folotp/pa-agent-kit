@@ -1,8 +1,8 @@
 """Policy constants of issue triage: the core's fixed vocabulary, as data (ADR 0001, D1 and D13).
 
 This package holds only constants and the functions that read, check or print them (`config` runs read-only
-git commands on a local clone). It makes no network call and writes nothing. The operator guide (`harness/issue-triage.md`) is normative for what a repository
-sees; `guide.compare` fails `./dev check` when the guide and these constants disagree.
+git commands on a local clone). It makes no network call and writes nothing. The operator guide
+(`harness/issue-triage.md`) is normative for what a repository sees; `guide.compare` fails `./dev check` when the guide and these constants disagree.
 
 Modules:
     vocabulary   states and precedence, statuses, deliverables, categories, rubric, Risk, autonomy, trust, the marker

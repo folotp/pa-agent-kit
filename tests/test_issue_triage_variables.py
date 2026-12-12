@@ -39,7 +39,7 @@ class EffectiveVariableTest(unittest.TestCase):
 
     @covers("AT-CC-07")
     def test_an_unknown_name_is_ignored_and_a_long_value_is_not_echoed_in_full(self):
-        self.assertEqual({NAME: "high"}, variables.effective_map({"TRIAGE_MODEL_JUDGE": "opus"}))
+        self.assertEqual({NAME: "high"}, variables.effective_map({"TRIAGE_UNKNOWN": "off"}))
         item = one("x" * 500)
         self.assertLess(len(item.detail), 200)
         self.assertEqual("?", variables.effective({NAME: "a\x00b"})[0].detail.split("'")[1][1])
