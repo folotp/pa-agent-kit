@@ -19,7 +19,7 @@ class EffectiveVariableTest(unittest.TestCase):
     def test_there_is_one_variable_and_it_defaults_to_high(self):
         self.assertEqual((NAME,), limits.VARIABLE_NAMES)
         self.assertEqual("high", limits.VARIABLES[0].default)
-        for raw in (None, "", "  "):
+        for raw in (None, ""):
             item = one(raw)
             self.assertEqual(("high", "default"), (item.value, item.status), raw)
 
@@ -32,7 +32,7 @@ class EffectiveVariableTest(unittest.TestCase):
 
     @covers("AT-CC-07")
     def test_anything_else_fails_closed_to_off(self):
-        for raw in ("sky-high", "3", "true", "opus", "off;high", "highest", 7, ["high"], True):
+        for raw in (" ", "\n\t", "sky-high", "3", "true", "opus", "off;high", "highest", 7, ["high"], True):
             item = one(raw)
             self.assertEqual(("off", "refused"), (item.value, item.status), raw)
             self.assertTrue(item.detail, raw)

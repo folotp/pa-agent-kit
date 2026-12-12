@@ -229,7 +229,7 @@ Variables, at **repository** level, or with the owner token through
 
 - The level in force is the **lower** of the configuration's `autonomy` and
   the variable. The variable never raises the ceiling.
-- Unset, it lowers nothing (`high`). A value outside the four levels is
+- Unset (or empty, as Actions reads an unset variable), it lowers nothing (`high`). A value outside the four levels is
   refused and the level becomes `off`: the pause fails closed. `adopt-check`
   prints the effective level and says why.
 - A loop that cannot read the variable does not start, and a machine

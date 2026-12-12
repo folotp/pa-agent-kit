@@ -1032,6 +1032,8 @@ can only lower the level the configuration allows.
 
 - The effective level is the lower of the ceiling and the variable. The
   default `high` lowers nothing.
+- An unset variable (absent, or the empty string that Actions gives an unset
+  one) lowers nothing; a value that is only whitespace is refused.
 - An unreadable variable is not an unset one: a loop that cannot read it does
   not start (D15).
 - A value outside the bounds is refused, and the level becomes `off`: the

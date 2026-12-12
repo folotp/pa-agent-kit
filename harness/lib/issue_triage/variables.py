@@ -32,8 +32,9 @@ def _shown(raw):
 def effective(values=None):
     """The effective variables (one), from `values` (name -> raw string or None).
 
-    A name that is not a triage variable is ignored. A missing, None or blank value is "default"; a value that
-    is not one of the levels, or not text, is "refused" and its value is `off`.
+    A name that is not a triage variable is ignored. A missing, None or empty value is "default" (an unset
+    Actions variable reads as an empty string). A value that is blank but not empty, is not one of the
+    levels, or is not text, is "refused" and its value is `off`.
     """
     values = values or {}
     result = []
@@ -42,7 +43,7 @@ def effective(values=None):
         if raw is not None and not isinstance(raw, str):
             result.append(Effective(variable.name, "off", variable.default, "refused",
                                     "expected text; the level is off", raw))
-        elif raw is None or not raw.strip():
+        elif raw is None or raw == "":  # GitHub expands an unset variable to ""; blank text is not unset
             result.append(Effective(variable.name, variable.default, variable.default, "default", "", raw))
         elif raw.strip().lower() in variable.choices:
             result.append(Effective(variable.name, raw.strip().lower(), variable.default, "set", "", raw))
