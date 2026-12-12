@@ -141,6 +141,36 @@
    }
   },
   {
+   "operation": "user",
+   "options": {
+    "login": "folotp-claude[bot]"
+   },
+   "repo": "folotp/test-repo",
+   "result": {
+    "items": {
+     "id": 356433820,
+     "login": "folotp-claude[bot]",
+     "type": "Bot"
+    },
+    "next": null
+   }
+  },
+  {
+   "operation": "user",
+   "options": {
+    "login": "folotp-codex[bot]"
+   },
+   "repo": "folotp/test-repo",
+   "result": {
+    "items": {
+     "id": 356462494,
+     "login": "folotp-codex[bot]",
+     "type": "Bot"
+    },
+    "next": null
+   }
+  },
+  {
    "operation": "issue-comments",
    "options": {
     "number": 32,
@@ -168,36 +198,6 @@
      "state": "OPEN",
      "sub_issues": [],
      "truncated": []
-    },
-    "next": null
-   }
-  },
-  {
-   "operation": "user",
-   "options": {
-    "login": "folotp-claude[bot]"
-   },
-   "repo": "folotp/test-repo",
-   "result": {
-    "items": {
-     "id": 356433820,
-     "login": "folotp-claude[bot]",
-     "type": "Bot"
-    },
-    "next": null
-   }
-  },
-  {
-   "operation": "user",
-   "options": {
-    "login": "folotp-codex[bot]"
-   },
-   "repo": "folotp/test-repo",
-   "result": {
-    "items": {
-     "id": 356462494,
-     "login": "folotp-codex[bot]",
-     "type": "Bot"
     },
     "next": null
    }

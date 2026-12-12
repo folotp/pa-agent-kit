@@ -170,19 +170,21 @@ def is_issue(item):
 def gather(reader, repo, number, configuration):
     """Read everything the bundle needs for issue `number` of `repo`, through `reader`, and build it.
 
+    The author's provenance is settled first. For an outsider's issue (D8) only what versions its stub is
+    read: the comments, for the newest machine summary; neither its relationships nor the duplicate scan.
     Each read spends the reader's budget (ADR D11); a refusal propagates to the caller.
     """
     reads = {
         "repository": reader.read("repository", repo)["items"],
         "issue": reader.read("issue", repo, number=number)["items"],
     }
-    reads["comments"], _ = read_pages(reader, "issue-comments", repo, number=number)
-    reads["relationships"] = reader.read("issue-relationships", repo, number=number)["items"]
     reads["identities"], reads["unresolved"] = resolve_identities(reader, repo, configuration["machine_identities"])
     trust = Trust(owner_of(reads["repository"]), reads["identities"].values())
+    reads["comments"], _ = read_pages(reader, "issue-comments", repo, number=number)
     if trust.of((reads["issue"] or {}).get("user")) == OUTSIDER:
-        reads["issues"], reads["scan_complete"] = [], True  # triage does not read an outsider's issue (D8)
+        reads["relationships"], reads["issues"], reads["scan_complete"] = None, [], True
     else:
+        reads["relationships"] = reader.read("issue-relationships", repo, number=number)["items"]
         reads["issues"], reads["scan_complete"] = read_pages(
             reader, "issues", repo, limit=CANDIDATE_PAGES,
             enough=lambda items: sum(map(is_issue, items)) >= CANDIDATE_ISSUES)
@@ -205,11 +207,14 @@ def build(repo, number, reads):
     if MARKER_CLAIM.search(body):
         spoofed.append({"where": "body", "comment_id": None, "author": author,
                         "reason": "an issue body never holds the summary"})
+    outsiders_issue = author["provenance"] == OUTSIDER
     for raw in reads["comments"]:
         entry = {"id": raw["id"], "author": person(raw.get("user"), trust), "created_at": raw.get("created_at"),
                  "updated_at": raw.get("updated_at"), "body": raw.get("body") or ""}
         role, detail = classify_comment(entry, entry["author"]["provenance"])
         entry["role"] = role
+        if outsiders_issue and entry["author"]["provenance"] == OUTSIDER:
+            entry["body"] = None  # an outsider's issue: its untrusted comments are classified, never kept
         comments.append(entry)
         if role == "summary":
             summaries.append(dict(entry, rev=detail))

@@ -17,6 +17,7 @@ GitHub: the reader has no write operation, and the token is read-only.
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -67,7 +68,8 @@ class Recorder:
 
 
 def main(args):
-    if len(args) not in (2, 3) or not args[1].isdigit():
+    # CASE names a file in FIXTURES and nothing else: no separator, no "..", no absolute path.
+    if len(args) not in (2, 3) or not args[1].isdigit() or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", args[0]):
         print(__doc__, file=sys.stderr)
         return 2
     case, number = args[0], int(args[1])

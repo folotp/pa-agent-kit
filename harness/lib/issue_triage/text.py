@@ -5,7 +5,7 @@ so they are deliberately small and exact:
 
 - `revision` is the SHA-256 of the normalized title and body (D3): whitespace, checkbox states and HTML
   comments do not change it;
-- `untick` makes a checkbox tick invisible to the `input_hash` (D16 §3);
+- `untick` makes a checkbox tick invisible to the `input_hash` (D16 §3), outside fenced code;
 - `sections` reads the creation contract's and the forms' headings (D7, D12) as evidence.
 """
 
@@ -28,9 +28,30 @@ def strip_comments(text):
     return HTML_COMMENT.sub("", text or "")
 
 
+def markdown_lines(text):
+    """Each line of `text` with whether it belongs to a fenced code block (its fence lines included).
+
+    A fence opens on three or more backticks or tildes and closes on a line of the same character, at
+    least as long, with nothing but spaces after it (CommonMark): "```html" inside a fence is code.
+    """
+    fence = None
+    for line in text.split("\n"):
+        opened = FENCE.match(line)
+        if fence:
+            if (opened and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence)
+                    and not line[opened.end():].strip()):
+                fence = None
+            yield line, True
+        elif opened:
+            fence = opened.group(1)
+            yield line, True
+        else:
+            yield line, False
+
+
 def untick(text):
-    """`text` with every task-list checkbox unticked."""
-    return CHECKBOX.sub(r"\1[ ]", text)
+    """`text` with every task-list checkbox unticked, outside fenced code (a `- [x]` in code is code)."""
+    return "\n".join(line if code else CHECKBOX.sub(r"\1[ ]", line) for line, code in markdown_lines(text))
 
 
 def normalize_text(text):
@@ -61,18 +82,9 @@ def sections(body):
     first. The first occurrence of a heading wins; a missing section is absent from the result.
     """
     names = {name.casefold(): name for name in CONTRACT_SECTIONS}
-    found, current, fence = {}, None, None
-    for line in strip_comments(body).replace("\r\n", "\n").split("\n"):
-        opened = FENCE.match(line)
-        if fence:
-            # A closing fence is the same character, at least as long, with nothing but spaces after it
-            # (CommonMark); "```html" inside a fence is code, not a closer.
-            if (opened and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence)
-                    and not line[opened.end():].strip()):
-                fence = None
-        elif opened:
-            fence = opened.group(1)
-        heading = None if fence or opened else HEADING.match(line)
+    found, current = {}, None
+    for line, code in markdown_lines(strip_comments(body).replace("\r\n", "\n")):
+        heading = None if code else HEADING.match(line)
         if heading and len(heading.group(1)) <= 3:
             name = names.get(heading.group(2).casefold()) if len(heading.group(1)) >= 2 else None
             current = name if name and name not in found else None

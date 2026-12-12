@@ -22,16 +22,7 @@
    "type": null,
    "updated_at": "2026-12-12T21:13:40Z"
   },
-  "relationships": {
-   "blocked_by": [],
-   "blocking": [],
-   "number": 36,
-   "parent": null,
-   "relates_to": [],
-   "state": "OPEN",
-   "sub_issues": [],
-   "truncated": []
-  },
+  "relationships": null,
   "repo": "folotp/test-repo",
   "revision": "7a15a157a0f73b417606725c333f4db63ea4edd750082a5ac1d7c841ab8f631d",
   "schema": 1,
@@ -103,38 +94,6 @@
    }
   },
   {
-   "operation": "issue-comments",
-   "options": {
-    "number": 36,
-    "page": 1
-   },
-   "repo": "folotp/test-repo",
-   "result": {
-    "items": [],
-    "next": null
-   }
-  },
-  {
-   "operation": "issue-relationships",
-   "options": {
-    "number": 36
-   },
-   "repo": "folotp/test-repo",
-   "result": {
-    "items": {
-     "blocked_by": [],
-     "blocking": [],
-     "number": 36,
-     "parent": null,
-     "relates_to": [],
-     "state": "OPEN",
-     "sub_issues": [],
-     "truncated": []
-    },
-    "next": null
-   }
-  },
-  {
    "operation": "user",
    "options": {
     "login": "folotp-claude[bot]"
@@ -161,6 +120,18 @@
      "login": "folotp-codex[bot]",
      "type": "Bot"
     },
+    "next": null
+   }
+  },
+  {
+   "operation": "issue-comments",
+   "options": {
+    "number": 36,
+    "page": 1
+   },
+   "repo": "folotp/test-repo",
+   "result": {
+    "items": [],
     "next": null
    }
   }
