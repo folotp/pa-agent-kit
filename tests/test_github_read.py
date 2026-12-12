@@ -286,6 +286,26 @@ class RepoVariableTest(unittest.TestCase):
             reader.read("repo-variable", REPO)
 
 
+class UserAndTokenTest(unittest.TestCase):
+    def test_the_user_operation_reads_one_profile_outside_the_repository_and_checks_the_login(self):
+        reader, fixture = reader_for({"login": "a[bot]", "id": 3, "type": "Bot"})
+        self.assertEqual(3, reader.read("user", REPO, login="a[bot]")["items"]["id"])
+        self.assertTrue(fixture.requests[0][3].startswith("/users/a%5Bbot%5D"), fixture.requests[0][3])
+        for login in ("a/b", "../x", "a b", "", "a" * 40, "-a", "a--b", None):
+            with self.assertRaises(Refusal, msg=login):
+                reader.read("user", REPO, login=login)
+        self.assertEqual(1, len(fixture.requests))
+
+    def test_token_first_sends_the_token_with_the_first_rest_request(self):
+        fixture = WebFixture()
+        fixture.responses = [Response(200, {"full_name": REPO})]
+        reader = Reader(GitHub(fixture.connect), lambda owner: "fixture-reader-only", token_first=True)
+        reader.read("repository", REPO)
+        self.assertEqual(1, len(fixture.requests))
+        self.assertIn("fixture-reader-only", json.dumps(fixture.requests[0], default=str))
+        self.assertEqual(149, reader.budget.reads)
+
+
 class ArgumentsTest(unittest.TestCase):
     def test_which_operations_need_a_number(self):
         for operation in ("issue-timeline", "issue-relationships", "issue-development"):

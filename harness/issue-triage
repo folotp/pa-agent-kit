@@ -1,23 +1,35 @@
 #!/usr/bin/python3 -IB
 """Issue triage command of the harness core (ADR 0001, D1).
 
-Operations so far, both read-only and offline:
-  explain [topic]     prints the core's tables;
+Operations so far, all read-only:
+  explain [topic]     prints the core's tables (offline);
   validate [path]     checks a configuration file (guide section 4.1): the file at `path`, or with no path
                       `.github/issue-triage.json` as it is on origin's default branch, which is where triage
-                      reads it. No file there means triage is inactive, which is not a failure.
+                      reads it. No file there means triage is inactive, which is not a failure (offline).
+  evidence <n> [--for-model] [--repo OWNER/NAME] [--config PATH]
+                      prints issue n's evidence bundle as JSON, or with --for-model the judgment projection
+                      and its input_hash (ADR D8, D10, D16). It reads GitHub with the token in GH_TOKEN (set by
+                      `gh-token.sh <bot> --read-only --repo OWNER/NAME -- ...`) or GITHUB_TOKEN (Actions), within
+                      one read budget, and writes nothing. The repository is --repo, else the token's
+                      (HARNESS_BOT_REPO, GITHUB_REPOSITORY). The configuration is the repository's
+                      `.github/issue-triage.json` on its default branch; --config PATH reads a local file
+                      instead, for inspection only (nothing is written, so it cannot widen a write).
 Exit status: 0 accepted (or inactive), 1 refused, 2 misuse. Later sessions add the other operations of
 harness/issue-triage.md.
 """
+import json
 import os
 import stat
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
-from issue_triage import config, explain
+from github_http import Refusal
+from issue_triage import config, evidence, explain, projection
 
-USAGE = "Usage: issue-triage explain [%s] | issue-triage validate [path]" % "|".join(explain.TOPICS)
+USAGE = ("Usage: issue-triage explain [%s] | issue-triage validate [path]\n"
+         "       issue-triage evidence <n> [--for-model] [--repo OWNER/NAME] [--config PATH]"
+         % "|".join(explain.TOPICS))
 
 
 def read_file(path):
@@ -58,9 +70,58 @@ def validate(args):
     return 0
 
 
+def parse_evidence_args(args):
+    """`(number, for_model, repo, config_path)`, or None for misuse."""
+    options = {"--repo": None, "--config": None}
+    number, for_model, rest = None, False, list(args)
+    while rest:
+        arg = rest.pop(0)
+        if arg == "--for-model" and not for_model:
+            for_model = True
+        elif arg in options and options[arg] is None and rest:
+            options[arg] = rest.pop(0)
+        elif arg.isdigit() and arg.isascii() and number is None and 0 < int(arg) < 2**31:
+            number = int(arg)
+        else:
+            return None
+    return (number, for_model, options["--repo"], options["--config"]) if number else None
+
+
+def evidence_command(args):
+    parsed = parse_evidence_args(args)
+    if parsed is None:
+        print(USAGE, file=sys.stderr)
+        return 2
+    number, for_model, repo, config_path = parsed
+    try:
+        reader, repo = evidence.run_reader(repo)
+        loaded = config.parse(read_file(config_path)) if config_path else config.load_remote(reader, repo)
+        if loaded is None:
+            print("inactive: %s is not on %s's default branch, so triage does not run there."
+                  % (config.CONFIG_PATH, repo))
+            return 0
+        bundle = evidence.gather(reader, repo, number, loaded)
+    except config.ConfigError as exc:
+        print("issue-triage: configuration refused: %s" % exc, file=sys.stderr)
+        return 1
+    except evidence.NoToken:
+        print("issue-triage: evidence needs a read-only token and its repository: run it as "
+              "`gh-token.sh <bot> --read-only --repo OWNER/NAME -- harness/issue-triage evidence %d`" % number,
+              file=sys.stderr)
+        return 1
+    except (Refusal, evidence.EvidenceError) as exc:
+        print("issue-triage: evidence incomplete: %s" % exc, file=sys.stderr)
+        return 1
+    result = projection.for_model(bundle, loaded["areas"]) if for_model else bundle
+    print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
+    return 0
+
+
 def main(args):
     if args and args[0] == "validate":
         return validate(args[1:])
+    if args and args[0] == "evidence":
+        return evidence_command(args[1:])
     if not args or args[0] != "explain" or len(args) > 2:
         print(USAGE, file=sys.stderr)
         return 2

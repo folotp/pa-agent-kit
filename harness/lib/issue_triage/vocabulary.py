@@ -87,6 +87,9 @@ PRIORITY_LEVEL_NAMES = tuple(p.name for p in PRIORITY_LEVELS)
 # --- Trust (D8): the owner and the machine identities of the configuration are trusted; everyone else
 # is an outsider, whatever their repository permission.
 TRUST_TIERS = ("trusted", "outsider")
+# The provenance of each evidence item (D8): who wrote it. The first two are trusted.
+OWNER, MACHINE, OUTSIDER = "owner", "machine", "outsider"
+TRUSTED = (OWNER, MACHINE)
 # `approve_untrusted` is reserved: nobody holds it in v1. A machine acceptor never holds `schedule`.
 CAPABILITIES = ("schedule", "accept_design", "accept_verification", "approve_untrusted")
 

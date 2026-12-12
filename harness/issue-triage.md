@@ -2,8 +2,8 @@
 
 > **Status: design, partly built**
 > ([#166](https://github.com/folotp/pa-agent-kit/issues/166)). This guide is
-> the contract the implementation must satisfy. Only `explain` and `validate`
-> exist so far; the other commands arrive with the sessions of the
+> the contract the implementation must satisfy. Only `explain`, `validate` and
+> `evidence` exist so far; the other commands arrive with the sessions of the
 > [implementation plan](https://github.com/folotp/pa-agent-kit/blob/main/harness/docs/issue-triage-implementation-plan.md).
 > It is not in `core.files` yet, so it does not sync. The implementation PR
 > lists it and replaces this notice. From then on, this guide is normative for
@@ -100,7 +100,11 @@ States are written with `-`. Precedence runs from the top of the table.
   event on the issue, `queue stale` or the weekly sweep finds it); it is never released on its own.
 - **A merged PR closes its issue.**
 - **Outsiders' issues** are not read and no agent works on them. Their summary
-  says "Close it, or file your own issue from it."
+  says "Close it, or file your own issue from it." An outsider is anyone but
+  you and the configured machine identities, recognised by numeric account ID:
+  a collaborator with write access is an outsider too. Only trusted text
+  reaches a model, and only a machine identity's summary counts; anything else
+  that imitates the summary's marker is ignored and reported.
 - **Blockers are native.** An ADR that must come first is a decision issue
   that blocks; an upstream problem on GitHub is a cross-repository
   `blocked_by` link; one outside GitHub is a local tracking issue that
@@ -128,7 +132,7 @@ States are written with `-`. Precedence runs from the top of the table.
 | `preview <n>` | Shows the plan and the state with evidence: "why is #n here?" (R3) | Nothing |
 | `queue [owner\|review\|implement\|triage\|stale] [--json] [--cost]` | Open issues by who acts next, with reasons (R3) | Nothing |
 | `lint <n>` | Checks an agent-created issue against the creation contract (R3) | Nothing |
-| `evidence <n> [--for-model]` | The evidence bundle and the judgment projection (R2) | Nothing |
+| `evidence <n> [--for-model] [--repo OWNER/NAME] [--config PATH]` | Prints the evidence bundle as JSON: every item tagged owner, machine or outsider, the revision, the newest valid summary and any spoofed marker, the duplicate candidates with their score, and an outsider's stub summary. `--for-model` prints the judgment projection instead, with its `input_hash` per task and why no model would run. It reads with a read-only token: `gh-token.sh <bot> --read-only --repo OWNER/NAME -- issue-triage evidence <n>`, or `GITHUB_TOKEN` in Actions. `--config` reads a local configuration for inspection | Nothing |
 | `apply <n>` | Triages one issue (R4) | According to `mode` (4.1) |
 | `claim <n>`, `release <n>` | Take or give back a ready issue (R5) | The linked branch, the summary, status |
 | `request-review <n> [--artifact <comment-url>]` | Send claimed work to review; finds the PR itself, or records a design comment (R5) | Status, summary |

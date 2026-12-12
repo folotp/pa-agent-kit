@@ -4,7 +4,7 @@ import re
 import subprocess
 from urllib.parse import quote
 
-from github_http import GitHub, Refusal, RequestFailed, node_id, number, repo_name
+from github_http import GitHub, Refusal, RequestFailed, is_login, node_id, number, repo_name
 
 PAGE = "pageInfo { hasNextPage endCursor }"
 CATEGORY = "id name slug description isAnswerable"
@@ -31,6 +31,9 @@ REST = {
     "issue-types": "/issue-types",
     "labels": "/labels",
     "file": "/contents/{path}",
+    # Not under the repository: one account's public profile, for the numeric ID and type of a machine
+    # identity that a triage configuration names by login (ADR 0001, D8). `repo` still selects the token.
+    "user": "/users/{login}",
 }
 REST_PAGED = {
     "issues", "issue-comments", "pulls", "pull-files", "pull-reviews",
@@ -304,6 +307,8 @@ def accepted_keys(operation):
         keys.add("review")
     if operation == "file":
         keys.add("path")
+    if operation == "user":
+        keys.add("login")
     if operation in {"search-issues", "search-discussions"}:
         keys.add("text")
     if operation == "discussions":
@@ -330,6 +335,12 @@ def file_path(path):
     if any(part in {"", ".", ".."} for part in path.split("/")) or "\\" in path:
         raise Refusal("Use a file path relative to the repository's default branch.")
     return quote(path, safe="/")
+
+
+def login_name(value):
+    if not is_login(value):
+        raise Refusal("Use a GitHub login: letters, digits and single hyphens, with an optional [bot].")
+    return quote(value, safe="")
 
 
 def search_text(repo, value):
@@ -375,14 +386,24 @@ class Metered:
 
 
 class Reader:
-    """One reading run, bounded by its `budget`."""
+    """One reading run, bounded by its `budget`.
 
-    def __init__(self, api=None, credential=lambda _owner: None, budget=None):
+    A REST read is first sent without a token, and with `credential`'s token only when GitHub refuses it,
+    which suits public repositories. With `token_first`, every read carries the token from the start: a
+    run that holds a token for one private repository (issue triage) then spends one request per read and
+    never depends on the anonymous rate limit.
+    """
+
+    def __init__(self, api=None, credential=lambda _owner: None, budget=None, token_first=False):
         self.budget = budget or Budget()
         self.api = Metered(api or GitHub(), self.budget)
         self.credential = credential
+        self.token_first = token_first
 
     def rest(self, path, repo, **kwargs):
+        token = self.credential(repo.partition("/")[0]) if self.token_first else None
+        if token:
+            return self.api.request(path, token=token, **kwargs)
         try:
             return self.api.request(path, **kwargs)
         except RequestFailed as exc:
@@ -465,7 +486,10 @@ class Reader:
                 values["path"] = file_path(options["path"])
             if operation == "repo-variable":
                 values["name"] = variable_name(options["name"])
-            path = "/repos/" + repo + REST[operation].format(**values)
+            prefix = "/repos/" + repo
+            if operation == "user":  # the one read outside any repository
+                values["login"], prefix = login_name(options["login"]), ""
+            path = prefix + REST[operation].format(**values)
             if operation == "pull-diff":
                 accept = "application/vnd.github.diff"
             if operation in {"issues", "pulls"}:
