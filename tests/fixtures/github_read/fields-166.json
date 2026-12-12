@@ -1,0 +1,102 @@
+{
+ "data": {
+  "repository": {
+   "hasDiscussionsEnabled": false,
+   "id": "R_kgDOSVHy1g",
+   "isPrivate": false,
+   "issue": {
+    "issueFieldValues": {
+     "nodes": [
+      {
+       "__typename": "IssueFieldSingleSelectValue",
+       "field": {
+        "name": "Priority"
+       },
+       "name": "Medium"
+      }
+     ],
+     "pageInfo": {
+      "endCursor": "MQ",
+      "hasNextPage": false
+     }
+    }
+   },
+   "issueFields": {
+    "nodes": [
+     {
+      "__typename": "IssueFieldSingleSelect",
+      "dataType": "SINGLE_SELECT",
+      "description": "Current importance level assigned to this issue",
+      "name": "Priority",
+      "options": [
+       {
+        "color": "PINK",
+        "description": null,
+        "name": "Urgent"
+       },
+       {
+        "color": "RED",
+        "description": null,
+        "name": "High"
+       },
+       {
+        "color": "YELLOW",
+        "description": null,
+        "name": "Medium"
+       },
+       {
+        "color": "GREEN",
+        "description": null,
+        "name": "Low"
+       }
+      ],
+      "visibility": "ALL"
+     },
+     {
+      "__typename": "IssueFieldDate",
+      "dataType": "DATE",
+      "description": "Date when work on issue will begin",
+      "name": "Start date",
+      "visibility": "RESTRICTED"
+     },
+     {
+      "__typename": "IssueFieldDate",
+      "dataType": "DATE",
+      "description": "Expected completion date for this issue",
+      "name": "Target date",
+      "visibility": "RESTRICTED"
+     },
+     {
+      "__typename": "IssueFieldSingleSelect",
+      "dataType": "SINGLE_SELECT",
+      "description": "Relative level of effort for completing this issue",
+      "name": "Effort",
+      "options": [
+       {
+        "color": "RED",
+        "description": null,
+        "name": "High"
+       },
+       {
+        "color": "YELLOW",
+        "description": null,
+        "name": "Medium"
+       },
+       {
+        "color": "GREEN",
+        "description": null,
+        "name": "Low"
+       }
+      ],
+      "visibility": "RESTRICTED"
+     }
+    ],
+    "pageInfo": {
+     "endCursor": "NA",
+     "hasNextPage": false
+    }
+   },
+   "nameWithOwner": "folotp/pa-agent-kit"
+  }
+ }
+}
