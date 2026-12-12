@@ -25,7 +25,7 @@ from github_http import RequestFailed, repo_name
 from github_read import Reader
 
 from . import scorer, text
-from .limits import CANDIDATE_PAGES
+from .limits import CANDIDATE_ISSUES, CANDIDATE_PAGES
 from .sanitize import stub_summary
 from .vocabulary import MACHINE, MARKERS, OUTSIDER, OWNER
 
@@ -144,11 +144,14 @@ def resolve_identities(reader, repo, logins):
     return resolved, unresolved
 
 
-def read_pages(reader, operation, repo, limit=None, **options):
-    """Every item of a paged REST read, in order; `(items, complete)` where `complete` is False when the
-    `limit` of pages stopped the reading."""
+def read_pages(reader, operation, repo, limit=None, enough=None, **options):
+    """Every item of a paged REST read, in order; `(items, complete)`.
+
+    Reading stops after `limit` pages, or once `enough(items)` is true. `complete` is False only when the
+    page limit stopped it with more pages left, so the caller can say the result was cut.
+    """
     items, page, pages = [], 1, 0
-    while page is not None:
+    while page is not None and not (enough and enough(items)):
         if limit is not None and pages == limit:
             return items, False
         result = reader.read(operation, repo, page=page, **options)
@@ -157,6 +160,11 @@ def read_pages(reader, operation, repo, limit=None, **options):
         items.extend(result["items"])
         page, pages = result.get("next"), pages + 1
     return items, True
+
+
+def is_issue(item):
+    """An issue of the `issues` listing, which also holds pull requests."""
+    return isinstance(item, dict) and not item.get("pull_request")
 
 
 def gather(reader, repo, number, configuration):
@@ -175,7 +183,9 @@ def gather(reader, repo, number, configuration):
     if trust.of((reads["issue"] or {}).get("user")) == OUTSIDER:
         reads["issues"], reads["scan_complete"] = [], True  # triage does not read an outsider's issue (D8)
     else:
-        reads["issues"], reads["scan_complete"] = read_pages(reader, "issues", repo, limit=CANDIDATE_PAGES)
+        reads["issues"], reads["scan_complete"] = read_pages(
+            reader, "issues", repo, limit=CANDIDATE_PAGES,
+            enough=lambda items: sum(map(is_issue, items)) >= CANDIDATE_ISSUES)
     return build(repo, number, reads)
 
 
@@ -219,12 +229,13 @@ def build(repo, number, reads):
 
     pool = [{"number": i["number"], "title": i.get("title") or "", "body": i.get("body") or "",
              "state": i.get("state"), "provenance": trust.of(i.get("user"))}
-            for i in reads["issues"] if isinstance(i, dict) and not i.get("pull_request")]
+            for i in filter(is_issue, reads["issues"])][:CANDIDATE_ISSUES]
     candidates = scorer.rank({"number": number, "title": title, "body": body}, pool)
 
     incomplete = []
     if not reads["scan_complete"]:
-        incomplete.append("duplicate candidates: only the newest %d pages of issues were scored" % CANDIDATE_PAGES)
+        incomplete.append("duplicate candidates: %d pages held fewer than %d issues; only those were scored"
+                          % (CANDIDATE_PAGES, CANDIDATE_ISSUES))
     return {
         "schema": BUNDLE_SCHEMA,
         "repo": repo,

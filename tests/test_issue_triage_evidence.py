@@ -17,7 +17,7 @@ from triage_ids import covers
 
 from github_http import RequestFailed
 from issue_triage import config, evidence, phrases, projection, sanitize, scorer, text
-from issue_triage.limits import JUDGE_CANDIDATE_BYTES, PROJECTION_MAX_BYTES
+from issue_triage.limits import CANDIDATE_ISSUES, CANDIDATE_PAGES, JUDGE_CANDIDATE_BYTES, PROJECTION_MAX_BYTES
 
 FIXTURES = support.ROOT / "tests" / "fixtures" / "issue_triage" / "evidence"
 REPO = "owner/repo"
@@ -118,39 +118,58 @@ class RemoteConfigTest(unittest.TestCase):
 
     TEXT = (FIXTURES / "config.json").read_text()
 
-    def reader(self, item=None, file_status=None, repository_status=None):
+    def reader(self, item=None, entry_type="file", listing_status=None, repository_status=None, sha="abc"):
         reads = []
+        listing = [{"name": "CODEOWNERS", "type": "file", "sha": "x"}]
+        if entry_type:
+            listing.append({"name": "issue-triage.json", "type": entry_type, "sha": sha})
 
         class Fake:
             def read(self, operation, repo, **options):
-                reads.append(operation)
-                status = file_status if operation == "file" else repository_status
-                if status:
-                    raise RequestFailed(status)
-                return {"items": item if operation == "file" else {"full_name": repo}, "next": None}
+                reads.append((operation, options.get("path")))
+                if operation == "repository":
+                    if repository_status:
+                        raise RequestFailed(repository_status)
+                    return {"items": {"full_name": repo}, "next": None}
+                if options["path"] == ".github":
+                    if listing_status:
+                        raise RequestFailed(listing_status)
+                    return {"items": listing, "next": None}
+                return {"items": item, "next": None}
 
         return Fake(), reads
 
     def item(self, **changes):
         raw = self.TEXT.encode("utf-8")
-        return dict({"type": "file", "path": config.CONFIG_PATH, "size": len(raw),
+        return dict({"type": "file", "path": config.CONFIG_PATH, "size": len(raw), "sha": "abc",
                      "content": base64.b64encode(raw).decode("ascii")}, **changes)
 
     def test_the_file_on_the_default_branch_is_checked_and_loaded(self):
-        reader, _ = self.reader(self.item())
+        reader, reads = self.reader(self.item())
         self.assertEqual(["folotp-claude[bot]", "folotp-codex[bot]"],
                          config.load_remote(reader, REPO)["machine_identities"])
+        self.assertEqual([("file", ".github"), ("file", config.CONFIG_PATH)], reads)
 
-    def test_a_404_means_inactive_only_when_the_repository_itself_is_readable(self):
-        reader, reads = self.reader(file_status=404)
-        self.assertIsNone(config.load_remote(reader, REPO))
-        self.assertEqual(["file", "repository"], reads)
-        reader, _ = self.reader(file_status=404, repository_status=404)
+    def test_absent_means_inactive_only_when_the_repository_itself_is_readable(self):
+        for kwargs in ({"entry_type": None}, {"listing_status": 404}):
+            reader, reads = self.reader(**kwargs)
+            self.assertIsNone(config.load_remote(reader, REPO), kwargs)
+            self.assertEqual("repository", reads[-1][0])
+        reader, _ = self.reader(listing_status=404, repository_status=404)
+        with self.assertRaises(RequestFailed):
+            config.load_remote(reader, REPO)
+        reader, _ = self.reader(listing_status=502)
         with self.assertRaises(RequestFailed):
             config.load_remote(reader, REPO)
 
-    def test_a_link_a_directory_an_oversized_or_undecodable_file_is_refused(self):
-        for item in (self.item(path="docs/other.json"), self.item(type="symlink"), self.item(type="dir"),
+    def test_a_link_is_refused_even_when_github_answers_with_its_targets_content(self):
+        for kwargs in ({"entry_type": "symlink"}, {"entry_type": "dir"}, {"sha": "other"}):
+            reader, reads = self.reader(self.item(), **kwargs)
+            with self.assertRaises(config.ConfigError, msg=kwargs):
+                config.load_remote(reader, REPO)
+
+    def test_an_oversized_or_undecodable_file_or_a_wrong_answer_is_refused(self):
+        for item in (self.item(path="docs/other.json"), self.item(type="dir"),
                      self.item(size=config.MAX_CONFIG_BYTES + 1), self.item(content="@@@"), [self.item()]):
             reader, _ = self.reader(item)
             with self.assertRaises(config.ConfigError, msg=item):
@@ -225,6 +244,11 @@ class RevisionTest(unittest.TestCase):
         self.assertEqual({"Scope": "Do it.\n```\n## Deliverable\nfake\n```", "Acceptance criteria": "- [ ] a",
                           "Deliverable": "implementation"}, text.sections(body))
 
+    def test_a_fence_closes_only_on_a_bare_fence_line(self):
+        body = "## Scope\nReal.\n````\n```html\n## Deliverable\nfake\n```  \n````\n## Deliverable\nimplementation\n"
+        self.assertEqual({"Scope": "Real.\n````\n```html\n## Deliverable\nfake\n```  \n````",
+                          "Deliverable": "implementation"}, text.sections(body))
+
     def test_cut_utf8_never_splits_a_character(self):
         self.assertEqual(("é", True), text.cut_utf8("éé", 3))
         self.assertEqual(("éé", False), text.cut_utf8("éé", 4))
@@ -254,6 +278,32 @@ class ScorerTest(unittest.TestCase):
         head = "alpha beta gamma delta " * 50
         self.assertEqual(scorer.tokens("t", head[:1024]), scorer.tokens("t", head[:1024] + " zeta" * 100))
         self.assertEqual(0.0, scorer.similarity(frozenset(), frozenset()))
+
+
+class CandidateScanTest(unittest.TestCase):
+    def test_the_scan_counts_issues_not_pull_requests_and_stops_at_its_page_cap(self):
+        class Pages:
+            def __init__(self, pull_requests_first):
+                self.pages = 0
+                self.pull_requests_first = pull_requests_first
+
+            def read(self, operation, repo, page, **options):
+                self.pages += 1
+                pr = page <= self.pull_requests_first
+                items = [dict(issue(number=page * 100 + i), **({"pull_request": {"url": "u"}} if pr else {}))
+                         for i in range(30)]
+                return {"items": items, "next": page + 1}
+
+        mostly_prs = Pages(pull_requests_first=4)
+        items, complete = evidence.read_pages(mostly_prs, "issues", REPO, limit=CANDIDATE_PAGES,
+                                              enough=lambda found: sum(map(evidence.is_issue, found)) >= CANDIDATE_ISSUES)
+        self.assertTrue(complete)
+        self.assertEqual(4 + CANDIDATE_ISSUES // 30, mostly_prs.pages)
+        self.assertEqual(CANDIDATE_ISSUES, sum(map(evidence.is_issue, items)))
+        only_prs = Pages(pull_requests_first=10 ** 6)
+        _, complete = evidence.read_pages(only_prs, "issues", REPO, limit=CANDIDATE_PAGES,
+                                          enough=lambda found: sum(map(evidence.is_issue, found)) >= CANDIDATE_ISSUES)
+        self.assertEqual((False, CANDIDATE_PAGES), (complete, only_prs.pages))
 
 
 class ProjectionTest(unittest.TestCase):
@@ -307,10 +357,14 @@ class ProjectionTest(unittest.TestCase):
         self.assertTrue(small["issue"]["body"])
         self.assertLessEqual(projection.size(small), PROJECTION_MAX_BYTES)
 
-    def test_a_projection_that_cannot_fit_is_refused(self):
-        with self.assertRaises(ValueError):
-            projection.fit({"issue": {"body": ""}, "comments": [], "candidates": [], "sections": {},
-                            "title": "x" * 100, "cut": []}, limit=10)
+    def test_areas_carry_only_their_name_and_meaning_and_too_many_are_refused_cleanly(self):
+        areas = [{"label": "area: core", "paths": ["src/"], "description": "Core"},
+                 {"label_pattern": "area: {name}", "from_directories": "plugins/*"}]
+        self.assertEqual([{"label": "area: core", "description": "Core"}, {"label_pattern": "area: {name}"}],
+                         projection.project(bundle(), areas)["areas"])
+        huge = [{"label": "area: %03d %s" % (i, "x" * 40), "description": "y" * 200} for i in range(100)]
+        with self.assertRaises(projection.ProjectionTooLarge):
+            projection.for_model(bundle(), huge)
 
     @covers("AT-CO-03")
     def test_the_input_hash_is_stable_ignores_ticks_and_an_unchanged_one_runs_no_model(self):

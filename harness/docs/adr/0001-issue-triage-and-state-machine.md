@@ -1226,7 +1226,8 @@ summary's comment. The full bundle never reaches a model.
 **5. The duplicate scorer** is token-set similarity on the normalized title
 and the first 1 KB of the body: the Jaccard index of their sets of letter and
 digit runs of two characters or more, case folded, with HTML comments and
-checkbox states ignored (R2). It scores the newest 300 issues, open or closed:
+checkbox states ignored (R2). It scores the newest 300 issues, open or closed,
+with pull requests not counted, reading at most 20 pages:
 
 | Score | Treatment |
 |---|---|

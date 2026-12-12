@@ -65,7 +65,10 @@ def sections(body):
     for line in strip_comments(body).replace("\r\n", "\n").split("\n"):
         opened = FENCE.match(line)
         if fence:
-            if opened and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence):
+            # A closing fence is the same character, at least as long, with nothing but spaces after it
+            # (CommonMark); "```html" inside a fence is code, not a closer.
+            if (opened and opened.group(1)[0] == fence[0] and len(opened.group(1)) >= len(fence)
+                    and not line[opened.end():].strip()):
                 fence = None
         elif opened:
             fence = opened.group(1)

@@ -112,7 +112,11 @@ def evidence_command(args):
     except (Refusal, evidence.EvidenceError) as exc:
         print("issue-triage: evidence incomplete: %s" % exc, file=sys.stderr)
         return 1
-    result = projection.for_model(bundle, loaded["areas"]) if for_model else bundle
+    try:
+        result = projection.for_model(bundle, loaded["areas"]) if for_model else bundle
+    except projection.ProjectionTooLarge as exc:
+        print("issue-triage: no projection: %s" % exc, file=sys.stderr)
+        return 1
     print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
     return 0
 

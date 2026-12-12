@@ -306,19 +306,30 @@ def load_remote(reader, repo):
     """Read the configuration from `repo`'s default branch through a GitHub reader (`github_read.Reader`).
 
     The same rules as `load`: None when the file is absent (triage inactive), ConfigError for a link, a
-    directory, an oversized or undecodable file, or a refused configuration.
+    directory, an oversized or undecodable file, or a refused configuration. GitHub's contents API answers
+    a link to a regular file with the target's content, so the entry's type is read from the listing of
+    its directory first, and the file read must be that entry (same blob SHA).
     """
+    directory, name = CONFIG_PATH.rsplit("/", 1)
     try:
-        item = reader.read("file", repo, path=CONFIG_PATH)["items"]
+        listing = reader.read("file", repo, path=directory)["items"]
     except RequestFailed as exc:
         if exc.status != 404:
             raise
+        listing = []
+    if not isinstance(listing, list):
+        raise ConfigError(["%s: expected a directory" % directory])
+    entry = next((e for e in listing if isinstance(e, dict) and e.get("name") == name), None)
+    if entry is None:
         # GitHub also answers 404 for a repository the token cannot see: only a readable repository proves
         # that the file is absent.
         reader.read("repository", repo)
         return None
-    # A link that GitHub resolved comes back as `type: file` with the target's path: refuse it, as `load` does.
-    if not isinstance(item, dict) or item.get("type") != "file" or item.get("path") != CONFIG_PATH:
+    if entry.get("type") != "file":
+        raise ConfigError(["%s: expected a regular file, not a link or a directory" % CONFIG_PATH])
+    item = reader.read("file", repo, path=CONFIG_PATH)["items"]
+    if (not isinstance(item, dict) or item.get("type") != "file" or item.get("path") != CONFIG_PATH
+            or item.get("sha") != entry.get("sha")):
         raise ConfigError(["%s: expected a regular file, not a link or a directory" % CONFIG_PATH])
     if not isinstance(item.get("size"), int) or item["size"] > MAX_CONFIG_BYTES:
         raise ConfigError(["%s: larger than %d bytes" % (CONFIG_PATH, MAX_CONFIG_BYTES)])

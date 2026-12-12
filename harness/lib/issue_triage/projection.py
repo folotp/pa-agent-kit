@@ -29,6 +29,12 @@ from .vocabulary import OUTSIDER, TRUSTED
 
 TASKS = tuple(task.name for task in vocabulary.TASK_CLASSES)
 CANDIDATE_SECTIONS = ("Scope", "Acceptance criteria")
+# What the model reads of an area: its name and meaning. Paths are matched by code, never by the model.
+AREA_KEYS = ("label", "label_pattern", "description")
+
+
+class ProjectionTooLarge(ValueError):
+    """The parts that are never cut (the title, the areas) do not fit the projection's cap."""
 
 
 def canonical(value):
@@ -70,7 +76,7 @@ def project(bundle, areas):
                      for c in bundle["comments"]
                      if c["role"] == "comment" and c["author"]["provenance"] in TRUSTED and c["id"] > since],
         "candidates": candidates,
-        "areas": areas,
+        "areas": [{key: area[key] for key in AREA_KEYS if key in area} for area in areas],
         "cut": [],
     }
     return fit(projection)
@@ -107,7 +113,8 @@ def fit(projection, limit=PROJECTION_MAX_BYTES):
             name = max(sections, key=lambda key: (len(sections[key].encode("utf-8")), key))
             sections[name], _ = text.cut_utf8(sections[name], len(sections[name].encode("utf-8")) - overflow - 16)
         else:
-            raise ValueError("the judgment projection cannot fit in %d bytes" % limit)
+            raise ProjectionTooLarge("the title and the configured areas alone exceed the judgment projection's "
+                                     "%d bytes; shorten the area descriptions or merge areas" % limit)
 
 
 def _untick_all(value):
