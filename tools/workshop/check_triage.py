@@ -34,9 +34,9 @@ ACCEPTANCE = Path("harness/docs/issue-triage-acceptance.md")
 GUIDE = Path("harness/issue-triage.md")
 TESTS = Path("tests")
 PENDING = TESTS / "triage_pending.py"
-SECTIONS = ("CC", "SN", "CL", "DR", "SM", "CD", "TR", "PA", "AC", "CO", "BA")  # the acceptance list's section codes
+SECTIONS = ("CC", "SN", "CL", "DR", "SM", "CD", "TR", "PA", "AC", "CO", "BA", "AU", "SK")  # the acceptance list's section codes
 ID = re.compile(r"^AT-(?:%s)-\d{2,3}$" % "|".join(SECTIONS))
-SESSION = re.compile(r"^S\d+\.\d+$")  # the plan owns which sessions exist
+SESSION = re.compile(r"^R\d+$")  # the plan owns which sessions exist
 TEST_GLOB = "test_issue_triage_*.py"
 
 
@@ -112,7 +112,7 @@ def pending_ids(root):
     for call in _calls(ast.parse(path.read_text(), str(path)), "pending"):
         args = _string_args(call)
         if len(args) != len(call.args) or not args or not SESSION.match(args[0]):
-            problems.append("%s:%d: pending() takes a session like S2.1, then ID strings" % (path.name, call.lineno))
+            problems.append("%s:%d: pending() takes a session like R4, then ID strings" % (path.name, call.lineno))
             continue
         for id_ in args[1:]:
             if id_ in found:
@@ -172,7 +172,7 @@ def main(argv=None):
     suffix = "" if options.no_tests else " passing"
     print("%-12s %d/%d acceptance IDs have a%s test" % ("triage", len(covered), total, suffix))
     print("%-12s pending by session: %s" % ("", ", ".join("%s %d" % (s, len(v)) for s, v in sorted(
-        by_session.items(), key=lambda kv: [int(n) for n in kv[0][1:].split(".")])) or "none"))
+        by_session.items(), key=lambda kv: int(kv[0][1:]))) or "none"))
     return 0
 
 

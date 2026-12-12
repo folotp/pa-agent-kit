@@ -25,9 +25,7 @@ def _reasons():
 
 
 def _phrases():
-    keys = list(phrases.HEADLINES["en"])
-    rows = [[key, phrases.HEADLINES["en"][key], phrases.HEADLINES["fr"][key]] for key in keys]
-    return tables.render(["Key", "English", "French"], rows)
+    return tables.render(["Key", "Headline"], [[key, text] for key, text in phrases.HEADLINES.items()])
 
 
 def _limits():

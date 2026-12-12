@@ -1,107 +1,67 @@
-"""The six `TRIAGE_*` repository variables: defaults, clamping and model families (ADR D13, guide 4.2)."""
+"""The effective value of `TRIAGE_AUTONOMY` (ADR 0001 D13 and D15, guide section 4.2)."""
 
 import unittest
 
-import triage_support as support  # noqa: F401  (puts harness/lib on sys.path)
+import triage_support  # noqa: F401  (puts harness/lib on the path)
 from triage_ids import covers
+from issue_triage import limits, variables
+from issue_triage.vocabulary import AUTONOMY_LEVELS
 
-from issue_triage import limits, tables, variables
-
-
-def one(name, raw):
-    return {v.name: v for v in variables.effective({name: raw})}[name]
+NAME = "TRIAGE_AUTONOMY"
 
 
-class DefaultsAndClampingTest(unittest.TestCase):
+def one(raw):
+    return variables.effective({NAME: raw})[0]
+
+
+class EffectiveVariableTest(unittest.TestCase):
     @covers("AT-CC-07")
-    def test_unset_uses_the_default_of_every_variable(self):
-        for values in (None, {}, {"TRIAGE_UNKNOWN": "5"}):
-            got = variables.effective(values)
-            self.assertEqual([v.name for v in limits.VARIABLES], [g.name for g in got])
-            self.assertEqual([v.default for v in limits.VARIABLES], [g.value for g in got])
-            self.assertEqual({"default"}, {g.status for g in got})
-
-    @covers("AT-CC-07")
-    def test_a_blank_or_missing_value_is_unset(self):
-        for raw in ("", "  ", None):
-            self.assertEqual("default", one("TRIAGE_STALE_PA_DAYS", raw).status, raw)
+    def test_there_is_one_variable_and_it_defaults_to_high(self):
+        self.assertEqual((NAME,), limits.VARIABLE_NAMES)
+        self.assertEqual("high", limits.VARIABLES[0].default)
+        for raw in (None, ""):
+            item = one(raw)
+            self.assertEqual(("high", "default"), (item.value, item.status), raw)
 
     @covers("AT-CC-07")
-    def test_a_value_that_is_not_text_is_refused_not_silently_dropped(self):
-        got = one("TRIAGE_STALE_PA_DAYS", 500)
-        self.assertEqual((14, "refused"), (got.value, got.status))
+    def test_each_level_is_accepted_ignoring_case_and_space(self):
+        for level in AUTONOMY_LEVELS:
+            for raw in (level, level.upper(), "  %s\n" % level.title()):
+                item = one(raw)
+                self.assertEqual((level, "set"), (item.value, item.status), raw)
 
     @covers("AT-CC-07")
-    def test_an_integer_out_of_bounds_is_clamped_to_the_nearest_bound(self):
-        for variable in (v for v in limits.VARIABLES if v.choices is None):
-            below, above = one(variable.name, str(variable.low - 1000)), one(variable.name, str(variable.high + 1000))
-            self.assertEqual((variable.low, "clamped"), (below.value, below.status), variable.name)
-            self.assertEqual((variable.high, "clamped"), (above.value, above.status), variable.name)
+    def test_anything_else_fails_closed_to_off(self):
+        for raw in (" ", "\n\t", "sky-high", "3", "true", "opus", "off;high", "highest", 7, ["high"], True):
+            item = one(raw)
+            self.assertEqual(("off", "refused"), (item.value, item.status), raw)
+            self.assertTrue(item.detail, raw)
 
     @covers("AT-CC-07")
-    def test_the_bounds_themselves_and_surrounding_spaces_are_accepted_as_given(self):
-        for variable in (v for v in limits.VARIABLES if v.choices is None):
-            for number in (variable.low, variable.default, variable.high):
-                got = one(variable.name, " %d " % number)
-                self.assertEqual((number, "set"), (got.value, got.status), variable.name)
+    def test_an_unknown_name_is_ignored_and_a_long_value_is_not_echoed_in_full(self):
+        self.assertEqual({NAME: "high"}, variables.effective_map({"TRIAGE_UNKNOWN": "off"}))
+        item = one("x" * 500)
+        self.assertLess(len(item.detail), 200)
+        self.assertEqual("?", variables.effective({NAME: "a\x00b"})[0].detail.split("'")[1][1])
 
     @covers("AT-CC-07")
-    def test_a_value_that_is_not_a_whole_number_is_refused_and_the_default_applies(self):
-        for raw in ("ten", "1.5", "1e2", "0x10", "٣", "--1", "5 5", "9" * 200 + "x"):
-            got = one("TRIAGE_STALE_PA_DAYS", raw)
-            self.assertEqual((limits.VARIABLES[4].default, "refused"), (got.value, got.status), raw)
-            self.assertLessEqual(len(got.detail), 160, raw)
+    def test_the_level_in_force_is_the_lower_of_the_ceiling_and_the_variable(self):
+        cases = [
+            ("medium", None, "medium"),      # unset lowers nothing
+            ("medium", "low", "low"),
+            ("medium", "high", "medium"),    # the variable never raises the ceiling
+            ("high", "off", "off"),
+            ("off", "high", "off"),
+            ("low", "bad value", "off"),     # a refused value fails closed
+        ]
+        for ceiling, raw, want in cases:
+            self.assertEqual(want, variables.effective_level(ceiling, {NAME: raw}), (ceiling, raw))
 
     @covers("AT-CC-07")
-    def test_a_huge_number_is_clamped_not_overflowed_or_defaulted(self):
-        for digits in (19, 60, 65, 100000):
-            self.assertEqual((365, "clamped"), tuple(one("TRIAGE_STALE_PA_DAYS", "9" * digits)[i] for i in (1, 3)))
-            self.assertEqual((1, "clamped"), tuple(one("TRIAGE_STALE_PA_DAYS", "-" + "9" * digits)[i] for i in (1, 3)))
-            self.assertEqual((0, "clamped"), tuple(one("TRIAGE_MODEL_RUNS_PER_DAY", "-" + "9" * digits)[i] for i in (1, 3)))
-        # leading zeros are not digits of the number: a long run of them still reads as the small number
-        self.assertEqual((5, "set"), tuple(one("TRIAGE_STALE_PA_DAYS", "0" * 100 + "5")[i] for i in (1, 3)))
-        self.assertEqual((0, "set"), tuple(one("TRIAGE_MODEL_RUNS_PER_DAY", "0" * 100)[i] for i in (1, 3)))
-
-    @covers("AT-CC-07")
-    def test_the_report_carries_the_default_and_the_bounds_the_guide_prints(self):
-        for variable in limits.VARIABLES:
-            got = one(variable.name, None)
-            self.assertEqual(variable.default, got.default)
-        _, rows = tables.find_table(support.GUIDE.read_text(), list(limits.VARIABLE_COLUMNS))
-        self.assertEqual([limits.bounds_text(v) for v in limits.VARIABLES], [r[3] for r in rows])
-
-
-class ModelFamilyTest(unittest.TestCase):
-    @covers("AT-CC-08")
-    def test_a_family_name_is_accepted_in_any_case(self):
-        for name in ("TRIAGE_MODEL_CLASSIFY", "TRIAGE_MODEL_JUDGE"):
-            for raw, family in (("haiku", "haiku"), ("Sonnet", "sonnet"), (" SONNET ", "sonnet")):
-                got = one(name, raw)
-                self.assertEqual((family, "set"), (got.value, got.status), (name, raw))
-
-    @covers("AT-CC-08")
-    def test_opus_fable_and_versioned_ids_are_refused_and_the_default_family_applies(self):
-        defaults = {"TRIAGE_MODEL_CLASSIFY": "haiku", "TRIAGE_MODEL_JUDGE": "sonnet"}
-        for name, default in defaults.items():
-            for raw in ("opus", "fable", "claude-sonnet-5-5", "claude-haiku-5-5", "sonnet-5.5", "haiku\nopus",
-                        "sonnet,opus", "claude-opus-5-5", "x" * 500):
-                got = one(name, raw)
-                self.assertEqual((default, "refused"), (got.value, got.status), (name, raw))
-                self.assertIn("model family", got.detail)
-                self.assertLessEqual(len(got.detail), 160, raw)
-
-    @covers("AT-CC-08")
-    def test_the_families_the_variables_allow_are_the_only_ones_the_core_names(self):
-        self.assertEqual(("haiku", "sonnet"), limits.VARIABLES[2].choices)
-        self.assertEqual(limits.VARIABLES[2].choices, limits.VARIABLES[3].choices)
-
-
-class EffectiveMapTest(unittest.TestCase):
-    def test_the_map_holds_the_six_values(self):
-        got = variables.effective_map({"TRIAGE_MODEL_RUNS_PER_DAY": "0", "TRIAGE_MODEL_JUDGE": "opus"})
-        self.assertEqual(6, len(got))
-        self.assertEqual(0, got["TRIAGE_MODEL_RUNS_PER_DAY"])
-        self.assertEqual("sonnet", got["TRIAGE_MODEL_JUDGE"])
+    def test_an_unreadable_variable_or_an_unknown_ceiling_is_off(self):
+        self.assertEqual("off", variables.effective_level("high", {NAME: "high"}, unreadable=True))
+        self.assertEqual("off", variables.effective_level("max", {NAME: "high"}))
+        self.assertEqual("off", variables.effective_level(None, {NAME: "high"}))
 
 
 if __name__ == "__main__":
