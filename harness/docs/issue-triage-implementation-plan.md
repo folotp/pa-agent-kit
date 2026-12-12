@@ -253,11 +253,11 @@ configuration, variables, `explain`), and the command `harness/issue-triage` wit
 
 **R1 (#233). Reader.** Sonnet 5.5, `high`. About 600 lines.
 
-- The nine operations of ADR D11 in `harness/lib/github_read.py`: `labels`,
-  `issue-timeline`, `issue-relationships`, `issue-blockers` (the targets of
+- The seven operations of ADR D11 in `harness/lib/github_read.py`: `labels`,
+  `issue-timeline`, `issue-relationships` (its targets include those of
   `blocked_by` links, in this repository or another), `issue-development`,
-  `issue-fields`, `planning-statuses`, `repo-settings`, `pr-readiness`; paging and
-  the read budget (150 reads, 10 searches).
+  `issue-fields`, `planning-statuses`, `repo-variable`; paging and the read budget
+  (150 reads, 10 searches). `pr-readiness` belongs to #218.
 - Tests on recorded responses; a live smoke run of each operation on
   `folotp/test-repo` (read-only), including a cross-repository `blocked_by` target.
 - Probes recorded in the ADR's "Verify" table where the reads answer them: V5 (read
@@ -470,7 +470,7 @@ command of its profile (2.5).
 ```
 /goal Issue #233 is done per its "Done when" list, proven in a ready PR with live read outputs from folotp/test-repo, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session R1 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R1). Add the nine reader operations of ADR D11 to harness/lib/github_read.py (labels, issue-timeline, issue-relationships, issue-blockers, issue-development, issue-fields, planning-statuses, repo-settings, pr-readiness) with the read budget, tested on recorded responses under tests/fixtures/issue_triage/. Then run each operation live on folotp/test-repo through ./harness/github-read claude (read-only), including a cross-repository blocked_by target, and record what V5, V7, V12 and V30 learn in the ADR's "Verify" table. Any GraphQL field that GitHub does not return as documented is a finding (plan §1.2). Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
+Implement session R1 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R1). Add the seven reader operations of ADR D11 to harness/lib/github_read.py (labels, issue-timeline, issue-relationships, issue-development, issue-fields, planning-statuses, repo-variable) with the read budget, tested on recorded responses under tests/fixtures/issue_triage/. Then run each operation live on folotp/test-repo through ./harness/github-read claude (read-only), including a cross-repository blocked_by target, and record what V5, V7, V12 and V30 learn in the ADR's "Verify" table. Any GraphQL field that GitHub does not return as documented is a finding (plan §1.2). Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
 ```
 
 ### R2 (#234)
