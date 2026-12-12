@@ -8,16 +8,19 @@ can show the behaviour, a documented check in a disposable repository. "Row
 N" refers to the ADR's D4 table.
 
 Sources: design v3 §13 (16 scenarios), the amendment after #177 (4),
-amendment 2 (9), and the three review rounds of 2026-12-07.
+amendment 2 (9), the three review rounds of 2026-12-07, and PA's
+simplification of 2026-12-12 (#166, comment 7656604299). That simplification
+cut the list from 190 scenarios to about 110 live ones. The retired rows stay,
+so no ID is reused.
 
 ## Scenario IDs and traceability
 
 Every scenario row has a stable ID, `AT-<section>-<nn>`. The section code is
-one of `CC` (Contract and clients), `SN` (Summary and notification), `CL`
+one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 (Classification), `DR` (Duplicates and relationships), `SM` (State machine),
 `CD` (Claims and the directive), `TR` (Trust and untrusted text), `PA`
-(Proposals and approvals), `AC` (Actions), `CO` (Cost) and `BA` (Budgets and
-adoption).
+(Proposals), `AC` (Actions), `CO` (Cost), `BA` (Budgets and adoption), `AU`
+(Autonomy controls) and `SK` (The `github-issues` skill).
 
 - An ID never changes and is never reused, even when its row is reworded or
   split. A new scenario appends the next number of its section. A scenario
@@ -46,238 +49,281 @@ adoption).
 | AT-CC-03 | Codex local `apply` | One escalation for the whole plan |
 | AT-CC-04 | A fresh reviewer and a fresh implementer | Each finds the decision, evidence, artifact, authority boundary and next action in the summary |
 | AT-CC-05 | No `.github/issue-triage.json` | Triage is inactive; the core check passes |
-| AT-CC-06 | An unknown configuration key; `automatic_writer: "local"`; a `priority` with `labels` | Refused |
-| AT-CC-07 | A variable out of bounds; unset | Clamped to the nearest bound; the default. `adopt-check` prints the effective values |
-| AT-CC-08 | A model variable set to `opus`, `fable`, or a versioned ID such as `claude-sonnet-5-5` | Refused; the default family applies |
-| AT-CC-09 | `TRIAGE_*` set at organization level | `adopt-check` warns |
-| AT-CC-10 | A local run | Uses the defaults and core constants, except: no model call when `TRIAGE_MODEL_RUNS_PER_DAY` is 0, and `complete` reads `TRIAGE_MAX_VERIFY_FAILURES`; each read through the bot where it can |
+| AT-CC-06 | An unknown configuration key (`legacy_labels`, `approvers`, `schedule`, `notify_owner` and the like); a `priority` with `labels`; an `autonomy` outside `off`, `low`, `medium`, `high` | Refused |
+| AT-CC-07 | `TRIAGE_AUTONOMY` unset; set to a level; set to a value outside the levels | The default `high`, which lowers nothing; the level; the level becomes `off`. `adopt-check` prints the effective level |
+| AT-CC-08 | A model variable set to `opus`, `fable`, or a versioned ID | Retired: the model variables are gone, and the models are core constants (D13) |
+| AT-CC-09 | `TRIAGE_AUTONOMY` set at organization level | `adopt-check` warns |
+| AT-CC-10 | A local run and the tunable variables | Retired: one variable remains; AT-AU-04 covers a local run that cannot read it |
 | AT-CC-11 | The guide's tables and the core constants differ | `./dev check` fails |
+| AT-CC-12 | Triage in any client, local or Actions | No model call outside the Actions judge job; no client has its own model path |
 
-## Summary and notification
+## Summary and PA's move
 
 | ID | Scenario | Expected result |
 |---|---|---|
-| AT-SN-01 | Any summary | The marker line, then the headline, "Why", "Do next", "Since" and any "Proposed" line, from the fixed phrase table; no state name, reason code, V#, D# or W# in those lines |
-| AT-SN-02 | `language: "fr"` | The same lines from the French table |
-| AT-SN-03 | An issue newly becomes the owner's move (`waiting-pa`, `ready-to-schedule`, `in-review` awaiting an approver) | One mention comment from the fixed template |
-| AT-SN-04 | The same condition on the next run or the sweep | No second notification |
-| AT-SN-05 | `notify_owner: false` | No mention comment |
-| AT-SN-06 | The sweep updates "Since" or stale flags | The summary is edited; no notification |
+| AT-SN-01 | Any summary | The marker line, then the headline, "Why", "Do next", "Since" and any "Proposed" line, in English, from the fixed phrase table; no state name, reason code, V#, D# or W# in those lines |
+| AT-SN-02 | `language: "fr"` | Retired: English only (#249 closes as Not planned) |
+| AT-SN-03 | An issue newly becomes PA's move (`waiting-pa`, `ready-to-schedule`, `in-review` with the owner next) | PA is assigned, and the writer records that it did; no comment mentions PA |
+| AT-SN-04 | The same condition on the next run | No second assignment and no flip-flop; the move passes on (PA acts, or the condition ends): PA is unassigned, only where the writer assigned them |
+| AT-SN-05 | `notify_owner: false` | Retired: no @mention exists; the assignment notifies (D10) |
+| AT-SN-06 | The sweep updates "Since" or stale flags | Retired: no sweep, and no stale flag in the summary |
+| AT-SN-07 | Two valid summaries on one issue | The newest wins; the older is ignored, never folded in |
+| AT-SN-08 | A question for PA | One comment and the assignment; PA's reply by comment unassigns PA and the work resumes |
 
 ## Classification
 
 | ID | Scenario | Expected result |
 |---|---|---|
-| AT-CL-01 | Missing type, a matching alias label, a conflicting type, a dropped write, several areas, thin priority evidence | Only supported changes apply. The alias label is removed after the type reads back. Human values and unrelated labels survive |
-| AT-CL-02 | A new issue labelled `bug` after adoption | Converted on that run |
-| AT-CL-03 | A public repository with a Restricted Priority field | `adopt-check` refuses |
-| AT-CL-04 | A priority proposal for a human-set value | A "Proposed:" headline line; never `suggest: true` on a field (W1) |
-| AT-CL-05 | A field write where fields are not enabled | The read-back shows no value; reported as failed |
-| AT-CL-06 | `migrate` with field Medium and label `priority:P3` | Both kept, listed for the owner; the field never overwritten |
-| AT-CL-07 | `migrate` on an old issue with no status | Backlog, rule-based classification, "scope pending", no AI run |
-| AT-CL-08 | A type mapped to `unmanaged` | Not triaged; listed apart |
-| AT-CL-09 | An enabled type with no mapping | `waiting:pa` (unmapped type); the configuration is not refused |
+| AT-CL-01 | Missing type, a conflicting type, a dropped write, several areas, thin priority evidence | Only supported changes apply, and every write reads back. Human values and unrelated labels survive |
+| AT-CL-02 | A new issue labelled `bug` after the migration | Retired: triage has no code for legacy labels; AT-CL-11 covers the label's being ignored |
+| AT-CL-03 | A public repository with a Restricted Priority or Risk field | `adopt-check` refuses |
+| AT-CL-04 | A priority proposal for a human-set value | A "Proposed:" headline line; no field written |
+| AT-CL-05 | A field write where fields are not enabled | Retired: merged into AT-CL-01 (a dropped write) |
+| AT-CL-06 | `migrate` with field Medium and label `priority:P3`, or a conflict like ha-config#1216 | Both kept and listed for PA; the field never overwritten |
+| AT-CL-07 | `migrate` on an old issue with no status | Backlog, rule-based classification, "scope pending", no model run |
+| AT-CL-08 | A type mapped to `unmanaged`; an enabled type with no mapping | Not triaged and listed apart; unmapped: PA's move (unmapped type), and the configuration is not refused |
+| AT-CL-09 | An enabled type with no mapping | Retired: merged into AT-CL-08 |
 | AT-CL-10 | An Incident | Category `defect`; readiness needs the impact |
+| AT-CL-11 | An issue carrying a stray legacy label after the migration | The label is ignored: no conversion, no removal |
+| AT-CL-12 | A form's Priority or area dropdown, from the owner or a machine identity; the same from an outsider | Trusted: the field or label is set, and the model pass still runs. Outsider: the answers are text and nothing is set. A Bug or Incident's optional `## Regression test` is checked for shape only (a test identifier or path, or `none:` with a reason; a bare URL does not count). An issue from each form, a blank issue by a write user and an API-created one: the form sections are read as evidence, the form's type is kept as human-set, and free text is triaged |
 
 ## Duplicates and relationships
 
 | ID | Scenario | Expected result |
 |---|---|---|
-| AT-DR-01 | An exact duplicate; extra scope; closed or competing targets; target closed mid-write; a human-reopened duplicate; an incomplete search | Only the eligible duplicate closes; the target-closed case reopens with a rationale (row 29); a suppressed pair is never re-closed |
+| AT-DR-01 | An exact duplicate; extra scope; closed or competing targets; target closed mid-write; a human-reopened duplicate; an outsider on either side | Only the eligible duplicate closes; the target-closed case reopens with a rationale (row 13); a suppressed pair is never re-closed; an outsider's pair is a proposal |
 | AT-DR-02 | Two reports of one symptom that need separate fixes | Not closed; a "relates to" proposal |
-| AT-DR-03 | A duplicate pair with an untrusted author on either side | A proposal only |
-| AT-DR-04 | A candidate scored below 0.35; 0.35 to 0.6; 0.6 or more | Dropped; listed as "possibly related" without AI; sent to `JUDGE` |
-| AT-DR-05 | Two issues with the same title and opening, differing in later scope | `JUDGE` sees each candidate's contract sections or body up to 2 KB; a cut candidate can only be proposed, never closed |
-| AT-DR-06 | A plan supplies a raw ID, or an issue in another repository | Refused before any write |
-| AT-DR-07 | A parent conflict, a dependency in either direction, a cycle, an existing edge, an ordinary mention | Correct direction; a replay adds nothing; ambiguous writes are withheld |
-| AT-DR-08 | A related issue in the same repository; in another repository | A native "Relates to" link, read back; `waiting:pa` (cross-repository edge) |
-| AT-DR-09 | An edge to an untrusted, unscheduled issue | A proposal only |
+| AT-DR-03 | A duplicate pair with an untrusted author on either side | Retired: merged into AT-DR-01 |
+| AT-DR-04 | A candidate scored below 0.35; 0.35 to 0.6; 0.6 or more; two issues with the same title and opening | Dropped; listed as "possibly related" without a model; sent to `JUDGE`, which sees each candidate's contract sections or body up to 2 KB, and a cut candidate can only be proposed, never closed |
+| AT-DR-05 | Two issues with the same title and opening, differing in later scope | Retired: merged into AT-DR-04 |
+| AT-DR-06 | A plan supplies a raw issue ID | Refused before any write; the writer resolves every ID itself |
+| AT-DR-07 | A parent conflict, a dependency in either direction, a cycle, an existing edge, an ordinary mention, an edge to an outsider's issue | Correct direction; a replay adds nothing; ambiguous writes are withheld; the outsider's edge is a proposal |
+| AT-DR-08 | A related issue in the same repository | A native "Relates to" link, read back |
+| AT-DR-09 | An edge to an untrusted, unscheduled issue | Retired: merged into AT-DR-07 |
+| AT-DR-10 | A blocker that is a decision ("needs an ADR first") | A blocking decision issue linked with `blocked_by`; no `needs-adr` label |
+| AT-DR-11 | An upstream blocker on GitHub, including a repository outside PA's account | A native cross-repository `blocked_by`, read back (V30); the target's state counts as a blocker |
+| AT-DR-12 | An upstream blocker outside GitHub | A local tracking issue is the `blocked_by` target; no `blocked-upstream` label |
+| AT-DR-13 | An agent-created issue that cites its duplicate candidates; the same without the citation | The cited one skips the duplicate verdict; the other gets the full pass |
 
 ## State machine
 
 | ID | Scenario | Expected result |
 |---|---|---|
-| AT-SM-01 | Each row of D4 | Exactly the listed writes; the writer never writes an inconsistent combination |
-| AT-SM-02 | Every combination of status × hold × open `blocked_by` × steps × claim × assignee (none, human, agent) × trusted linked PR (none, draft, ready) × deliverable × review evidence × triaged × type mapping | Exactly one state, by D3's precedence |
-| AT-SM-03 | Every `waiting-pa` | Carries the `waiting:pa` label and a reason code |
-| AT-SM-04 | An inconsistent issue that has `waiting:reporter` | `waiting:reporter` replaced by `waiting:pa` (inconsistent) |
-| AT-SM-05 | A hold that the owner answered, with the condition unchanged | Not raised again on the next run or the sweep; `inconsistent` is the exception |
-| AT-SM-06 | The owner comments on, or edits, an issue with `waiting:pa`, without resolving the reason | The hold stays |
-| AT-SM-07 | The owner removes the `waiting:pa` label | Recorded as the answer; not raised again for the same condition |
-| AT-SM-08 | An outsider's issue with `untrusted-unreviewed` gets an owner comment | Still held; only scheduling with `approve_untrusted`, or closing, resolves it |
-| AT-SM-09 | A triaged issue in Backlog | `ready-to-schedule`; listed in "To schedule" and `queue owner` |
-| AT-SM-10 | The owner or an approver moves an issue to Todo, or assigns a person | Row 11: the scheduler and revision recorded |
-| AT-SM-11 | An approver schedules before the first triage (for example at the cap) | Row 4: triage completes with the status kept |
-| AT-SM-12 | The owner edits the body of a scheduled issue | Row 4: still scheduled, revision re-bound. If the proposed split changed: `waiting:pa` (split changed) |
-| AT-SM-13 | A triage-access collaborator sets Todo on a Backlog issue that is `blocked`, `waiting-pa`, `waiting-reporter` or `needs-triage` | Row 12: reverted to the previous status, `waiting:pa` (unauthorized schedule) |
-| AT-SM-14 | An agent App calls `gh` directly to set Todo | Reverted the same way |
-| AT-SM-15 | An unattributable Todo (local run) on an outsider's issue | Not an approval; `waiting:pa` (confirm scheduling) |
-| AT-SM-16 | Triage with `schedule: "manual"` and no directive | Never sets Todo |
-| AT-SM-17 | `schedule: "auto"` on an outsider's or held issue | Not scheduled |
-| AT-SM-18 | `schedule: "auto"` on a parent with a proposed split, or on an issue an agent created | Not scheduled; listed in "To schedule" for the owner |
-| AT-SM-19 | `schedule: "auto"` and a verification passes | `in-review`; still accepted by an approver |
-| AT-SM-20 | A linked draft PR by a trusted author on a Todo issue | GitHub sets In progress; row 17 records the PR as the active claim; `in-progress`, not inconsistent |
-| AT-SM-21 | The same on a Backlog issue, by a non-owner | Row 12: reverted, `waiting:pa` (started before scheduling) |
-| AT-SM-22 | A ready trusted PR on a blocked step | `blocked`, not inconsistent |
-| AT-SM-23 | An agent such as Copilot assigned to a Backlog issue | Row 12: reverted, `waiting:pa` |
-| AT-SM-24 | A human sets In progress without a claim | `waiting:pa` (inconsistent) |
-| AT-SM-25 | A reopen | `needs-triage`; a reopen with a chosen Todo keeps it (row 4) when the scheduling was recorded |
-| AT-SM-26 | A linked PR: draft, marked ready, closed unmerged, merged | `in-progress` → `in-review` → `in-progress`, or `waiting:pa` (PR closed unmerged) without a claim → Done, holds removed, PR recorded |
-| AT-SM-27 | A linked PR merged after a reopen, the issue still open | `waiting:pa` (PR merged after reopen); not raised again once answered |
-| AT-SM-28 | `request-review` with no linked PR, a mention only, or a PR to another branch | Refused, with the reason |
-| AT-SM-29 | `request-review --artifact` with a comment that is not the claimant's | Refused |
-| AT-SM-30 | The owner schedules a parent with a recorded split | Row 13: every step created as Todo with provenance, a summary and `blocked_by` order; blocked steps `blocked`; the parent `blocked` |
-| AT-SM-31 | `claim` on a scheduled parent whose split is not created | Refused, pointing to `take` or scheduling, in every `mode` |
-| AT-SM-32 | The design PR merges | The design step closes; the next step becomes `ready-for-implementation` with no new scheduling; the parent stays open |
-| AT-SM-33 | A comment-only design | Accepted when an approver closes it as Done; rework: the approver sets In progress |
-| AT-SM-34 | A verification passes | `in-review`, then Done by an approver |
-| AT-SM-35 | `complete` without `--evidence`, or with a URL outside the repository's allowed shapes | Refused before any write |
-| AT-SM-36 | A ready PR with changes requested | Still In review; headline "In review: fixing findings"; no owner notification |
-| AT-SM-37 | A ready PR with automated reviews pending | Headline "In review: automated review pending"; no owner notification |
-| AT-SM-38 | The readiness function fails to read | Headline "YOUR REVIEW: readiness unknown"; no hold added |
-| AT-SM-39 | A readiness result for an older head SHA | Ignored; recomputed |
-| AT-SM-40 | A check run or comment claiming "ready" | Never taken as the readiness result |
-| AT-SM-41 | #218's workflow dispatches triage after a review | The issue's headline reflects the new next actor in the same run |
-| AT-SM-42 | A linked PR closes unmerged | #218's workflow wakes triage (`closed`); row 23, or `waiting:pa` (PR closed unmerged) without a claim; the sweep is the fallback |
-| AT-SM-43 | A claim's linked branch merges with no PR link | `waiting:pa` (PR merged unlinked) |
-| AT-SM-44 | A trusted PR closes two scheduled, unclaimed issues | Both `in-review` from the same PR, the PR the active claim of each; both Done at merge; readiness lists both |
-| AT-SM-45 | A PR closes an issue claimed by another identity, an unscheduled issue, or a parent with a split | Readiness fails, naming the issue |
-| AT-SM-46 | A PR cites `Refs #n` for partial work | Issue #n is not closed and not claimed by the PR |
-| AT-SM-47 | A Bug with `## Regression test` | Recorded in the summary JSON when it holds a test identifier or path, or `none:` with a reason; a bare URL does not count; required only when `readiness.require_form_fields` names it |
-| AT-SM-48 | The Fix step created by a failed verification | Evidence under `## Failure evidence`; `## Regression test` left empty |
-| AT-SM-49 | An approver with only `approve_untrusted` moves an outsider's issue to Todo | Row 11: recorded as the approval; not reverted |
-| AT-SM-50 | The same approver moves a trusted author's issue to Todo | Row 12: reverted, `waiting:pa` (unauthorized schedule) |
-| AT-SM-51 | A review thread is resolved with no other PR event | The issue updates at the PR's next review or push, or at the daily sweep |
-| AT-SM-52 | An Incident with a recorded impact | The split proposal ends with a Postmortem step (`design`); the owner can remove it before scheduling |
-| AT-SM-53 | `approvers` names a machine identity, for any capability | Refused by the configuration check in v1 |
-| AT-SM-54 | `approvers` as an object: a login with `accept_design` only sets Todo | Row 12: reverted, `waiting:pa` (unauthorized schedule) |
-| AT-SM-55 | An approver accepts a verification they claimed | Not an acceptance; the owner is the exception |
-| AT-SM-56 | A verification fails | Row 21: the result recorded; status Todo; claim released; a Fix step and (when needed) a Redeploy step created as Todo; Redeploy `blocked_by` Fix; the verification `blocked_by` both |
-| AT-SM-57 | A verification fails for the second time (`TRIAGE_MAX_VERIFY_FAILURES` = 2) | No Fix step created; `waiting:pa` (repeated failure) |
-| AT-SM-58 | A verification with no parent fails | The Fix (and Redeploy) issues are created top-level as Todo, related to it; it is `blocked_by` them; the writer's scope allows them |
-| AT-SM-59 | A failed verification set In review by hand | Inconsistent: the latest result is not `pass` |
-| AT-SM-60 | An owner-performed `operation` step | `blocked` while it has an open blocker; then `waiting:pa` (owner operation); `claim` refuses it |
-| AT-SM-61 | A blocker added to an operation step that has `waiting:pa` (owner operation) | Row 31: the hold is removed; `blocked`; the hold returns once unblocked |
-| AT-SM-62 | Every step Done or Duplicate | Row 25: the parent closes; in `mode: "propose"`, a proposal and `waiting:pa` (parent complete) |
-| AT-SM-63 | `claim` on a parent whose steps all exist | Refused: the work is in its steps |
-| AT-SM-64 | The owner reopens a parent whose steps are all Done | Not closed again; `waiting:pa` (parent reopened) |
-| AT-SM-65 | A step Not planned, the rest closed | `waiting:pa` (step not planned) on the parent |
-| AT-SM-66 | A parent closed with open steps | `waiting:pa` (parent closed) on each open step |
-| AT-SM-67 | The owner moves a scheduled parent back to Backlog | Row 14: every open writer-created step returns to Backlog, In progress and In review included; claims void; a step with a human assignee or an open linked PR also gets `waiting:pa` (parent unscheduled) |
-| AT-SM-68 | The owner reschedules that parent | Row 11, then row 13: the existing open steps in Backlog return to Todo and lose the `parent-unscheduled` hold; nothing duplicated |
-| AT-SM-69 | A parent with a Done design step and Backlog steps is rescheduled | Only the Backlog steps return to Todo; the Done step stays closed |
-| AT-SM-70 | The owner moves an outsider's issue to Todo, then changes its priority while a run is active | Both runs queue (`queue: max`); the scheduling is recorded as the approval |
-| AT-SM-71 | A verification with a parent fails | The Fix and Redeploy steps are linked under the parent; within the writer's scope |
-| AT-SM-72 | A report misses a required fact that only the reporter knows | Row 33: `waiting:reporter` with one question; the sweep finds the reply |
-| AT-SM-73 | `release` on a claim that linked a branch | The branch stays, stops counting as a claim; the next `claim` succeeds |
-| AT-SM-74 | An organization-owned repository | `adopt-check` fails |
-| AT-SM-75 | A blocker closed as Not planned; as Duplicate | `waiting:pa` (blocker not planned); a proposal to move the edge |
-| AT-SM-76 | `waiting:pa` added during implementation, then removed | The status stays In progress; the claim and assignee survive |
-| AT-SM-77 | A checkbox tick or a whitespace edit | No re-triage, no hold |
-| AT-SM-78 | A repository without native statuses, issue types or issue fields | `adopt-check` fails; triage does not run there |
-| AT-SM-79 | In `mode: "propose"`, triage finds a blocker, an exact duplicate, or `schedule: "auto"` applies | Proposals only (a close suggestion where approvals are on); no `blocked_by`, closure or Todo written |
+| AT-SM-01 | Each row of D4 | Exactly the listed writes; the writer never writes an inconsistent combination; a reopen goes to `needs-triage` and a reopen with a chosen Todo keeps it when the scheduling was recorded |
+| AT-SM-02 | Every combination of status × PA's request (none, open, answered) × PA assigned × open `blocked_by` × steps × claim × trusted linked PR (none, draft, ready) × deliverable × review evidence × triaged × type mapping | Exactly one state, by D3's precedence; the inconsistent combinations (including a failed verification set In review by hand, and In progress without a claim) are named |
+| AT-SM-03 | Every `waiting-pa` | PA is assigned (by the writer's record or a person) and the summary holds a reason code |
+| AT-SM-04 | An inconsistent issue that has a reporter hold | Retired: no reporter state exists |
+| AT-SM-05 | A request that PA answered (the named act, a comment on a question, or unassigning themself), with the condition unchanged; PA unassigns themself during implementation | Not raised again on the next run, except `inconsistent`; the status stays and the claim survives |
+| AT-SM-06 | PA edits an issue whose request is an exception | Retired: merged into AT-SM-05 (an edit alone is not an answer) |
+| AT-SM-07 | PA removes their assignment | Retired: merged into AT-SM-05 |
+| AT-SM-08 | An outsider's issue, with or without an owner comment | Held as PA's move (`untrusted-unreviewed`) with the stub summary; only closing ends it; `claim` and `take` refuse it |
+| AT-SM-09 | A triaged issue in Backlog | Retired: merged into AT-SM-10 |
+| AT-SM-10 | A triaged issue in Backlog; the owner moves it to Todo (also before its first triage) or assigns a person | `ready-to-schedule` with PA assigned; then row 5: the scheduler and revision recorded, PA unassigned; triage completes with the status kept |
+| AT-SM-11 | An approver schedules before the first triage | Retired: merged into AT-SM-10; there are no human approvers |
+| AT-SM-12 | The owner edits the body of a scheduled issue, or ticks a checkbox, or edits whitespace | The ticks and whitespace do not re-triage; an edit keeps the issue scheduled and re-binds the revision; if the proposed split changed: PA's move (split changed) |
+| AT-SM-13 | Anyone but the owner sets Todo on a Backlog issue (a collaborator, an outsider, a machine identity, a direct `gh` call, Copilot assigned, GitHub from a non-owner's PR) | Row 5: reverted to the previous status, PA's move (unauthorized schedule, or started before scheduling) |
+| AT-SM-14 | An agent App calls `gh` directly to set Todo | Retired: merged into AT-SM-13 |
+| AT-SM-15 | An unattributable Todo from a local run while the effective autonomy level is above `off` | Not a scheduling act; PA's move (confirm scheduling) |
+| AT-SM-16 | Triage and scheduling | Retired: merged into AT-SM-13; no row of triage sets Todo for a person's issue |
+| AT-SM-17 | `schedule: "auto"` on an outsider's or held issue | Retired: the key is gone |
+| AT-SM-18 | `schedule: "auto"` on a parent with a split, or an agent-created issue | Retired: the key is gone |
+| AT-SM-19 | `schedule: "auto"` and a verification passes | Retired: the key is gone |
+| AT-SM-20 | A linked draft PR by the owner or a machine identity on a Todo issue | Retired: merged into AT-SM-26 |
+| AT-SM-21 | The same on a Backlog issue, by a non-owner | Retired: merged into AT-SM-13 |
+| AT-SM-22 | A ready trusted PR on a blocked step | Retired: merged into AT-SM-02 |
+| AT-SM-23 | An agent such as Copilot assigned to a Backlog issue | Retired: merged into AT-SM-13 |
+| AT-SM-24 | A human sets In progress without a claim | Retired: merged into AT-SM-02 |
+| AT-SM-25 | A reopen | Retired: merged into AT-SM-01 |
+| AT-SM-26 | A linked PR by the owner or a machine identity: draft on a Todo issue (the PR is the active claim), marked ready, closed unmerged, merged | `in-progress` → `in-review` → `in-progress`, or PA's move (PR closed unmerged) without a claim → Done, PA unassigned, PR recorded; a PR merged after a reopen with the issue still open: PA's move (PR merged after reopen) |
+| AT-SM-27 | A linked PR merged after a reopen, the issue still open | Retired: merged into AT-SM-26 |
+| AT-SM-28 | `request-review` with no linked PR, a mention only, a PR to another branch, or `--artifact` with a comment that is not the claimant's | Refused, with the reason |
+| AT-SM-29 | `request-review --artifact` with a comment that is not the claimant's | Retired: merged into AT-SM-28 |
+| AT-SM-30 | The owner schedules a parent with a recorded split | The writer creates nothing; `split` (an agent's command) creates each step as Todo with its scheduling inherited, a summary and `blocked_by` order; blocked steps derive `blocked`; the parent derives `blocked` |
+| AT-SM-31 | `claim` on a scheduled parent with a recorded split, created or not | Refused, pointing to `split` or `take`, in every `mode`: the work is in its steps |
+| AT-SM-32 | The design PR merges | Retired: merged into AT-SM-26 |
+| AT-SM-33 | A comment-only design | Retired: merged into AT-SM-34 |
+| AT-SM-34 | A verification passes with evidence; a design recorded as a comment; `complete` without `--evidence` or with a URL outside the allowed shapes | `in-review`, then Done by the owner or a machine acceptor; the design comment is accepted when the owner closes it, and rework sets In progress; missing or misshapen evidence is refused before any write |
+| AT-SM-35 | `complete` without `--evidence`, or with a URL outside the allowed shapes | Retired: merged into AT-SM-34 |
+| AT-SM-36 | A ready PR with changes requested; with automated reviews pending; with a readiness that fails to read | "In review: fixing findings" and "In review: automated review pending" leave PA unassigned; "YOUR REVIEW: readiness unknown" assigns PA, with no other request added |
+| AT-SM-37 | A ready PR with automated reviews pending | Retired: merged into AT-SM-36 |
+| AT-SM-38 | The readiness function fails to read | Retired: merged into AT-SM-36 |
+| AT-SM-39 | A readiness result for an older head SHA; a check run or comment claiming "ready" | Ignored and recomputed; never taken as the readiness result |
+| AT-SM-40 | A check run or comment claiming "ready" | Retired: merged into AT-SM-39 |
+| AT-SM-41 | #218's workflow dispatches triage after a review, a push, or a PR closing unmerged; a thread is resolved with no other PR event | The issue's headline reflects the new next actor in the same run; the resolved thread reaches triage at the PR's next review or push |
+| AT-SM-42 | A linked PR closes unmerged | Retired: merged into AT-SM-41 |
+| AT-SM-43 | A claim's linked branch merges with no PR link | Retired: merged into AT-SM-26 |
+| AT-SM-44 | A trusted PR closes two scheduled, unclaimed issues; a PR closes an issue claimed by another identity, an unscheduled issue, or a parent with a split; a PR cites `Refs #n` for partial work | Both `in-review` from the same PR, the PR the active claim of each; both Done at merge; readiness lists both and fails on the bad closures; `Refs #n` neither closes nor claims; a claimed branch that merges with no link is PA's move (PR merged unlinked) |
+| AT-SM-45 | A PR closes an issue claimed by another identity, an unscheduled issue, or a parent with a split | Retired: merged into AT-SM-44 |
+| AT-SM-46 | A PR cites `Refs #n` for partial work | Retired: merged into AT-SM-44 |
+| AT-SM-47 | A Bug with `## Regression test` | Retired: merged into AT-CL-12 |
+| AT-SM-48 | The Fix step created by a failed verification | Retired: merged into AT-SM-56 |
+| AT-SM-49 | An approver with only `approve_untrusted` moves an outsider's issue to Todo | Retired: there are no human approvers |
+| AT-SM-50 | The same approver moves a trusted author's issue to Todo | Retired: there are no human approvers |
+| AT-SM-51 | A review thread is resolved with no other PR event | Retired: merged into AT-SM-41 |
+| AT-SM-52 | An Incident with a recorded impact | Retired: incident response and the Postmortem step belong to #268 |
+| AT-SM-53 | `approvers` names a machine identity | Retired: there is no `approvers` key |
+| AT-SM-54 | `approvers` as an object | Retired: there is no `approvers` key |
+| AT-SM-55 | A machine acceptor accepts a verification or design that it claimed or whose evidence it produced | Not an acceptance; the owner is the exception |
+| AT-SM-56 | A verification fails (with or without a parent) | Row 10: the result recorded; status Todo; claim released; the implementer's command creates a Fix step, with the evidence under `## Failure evidence` and `## Regression test` left empty, and a Redeploy step when needed, under the parent or top-level with a related link; Redeploy `blocked_by` Fix; the verification `blocked_by` both. At the second failed result: no step; PA's move (repeated failure) |
+| AT-SM-57 | A verification fails for the second time | Retired: merged into AT-SM-56 |
+| AT-SM-58 | A verification with no parent fails | Retired: merged into AT-SM-56 |
+| AT-SM-59 | A failed verification set In review by hand | Retired: merged into AT-SM-02 |
+| AT-SM-60 | An owner-performed `operation` step, with a blocker added later | `blocked` while it has an open blocker; then PA's move (owner operation) with PA assigned; `claim` refuses it; a blocker added after the move unassigns PA and derives `blocked`, and the move returns once unblocked |
+| AT-SM-61 | A blocker added to an operation step that is PA's move | Retired: merged into AT-SM-60 |
+| AT-SM-62 | Every step Done or Duplicate; a step Not planned; a parent reopened after its last step closed; a parent closed with open steps; a blocker closed as Not planned or as Duplicate | The parent closes (row 14), or in `mode: "propose"` a proposal and PA's move (parent complete); otherwise PA's move (step not planned, parent reopened, parent closed, blocker not planned); a Duplicate blocker is a proposal to move the edge |
+| AT-SM-63 | `claim` on a parent whose steps all exist | Retired: merged into AT-SM-31 |
+| AT-SM-64 | The owner reopens a parent whose steps are all Done | Retired: merged into AT-SM-62 |
+| AT-SM-65 | A step Not planned, the rest closed | Retired: merged into AT-SM-62 |
+| AT-SM-66 | A parent closed with open steps | Retired: merged into AT-SM-62 |
+| AT-SM-67 | The owner moves a scheduled parent back to Backlog, then reschedules it | Row 6: every open step returns to Backlog and its claims void; a step with an assignee, a branch or a PR is PA's move (parent unscheduled); on rescheduling, the open steps in Backlog return to Todo and nothing is duplicated; a Done step stays closed |
+| AT-SM-68 | The owner reschedules that parent | Retired: merged into AT-SM-67 |
+| AT-SM-69 | A parent with a Done design step and Backlog steps is rescheduled | Retired: merged into AT-SM-67 |
+| AT-SM-70 | The owner moves an outsider's issue to Todo, then changes its priority while a run is active | Retired: an outsider's issue is never approved; both runs queue anyway (AT-AC-04) |
+| AT-SM-71 | A verification with a parent fails | Retired: merged into AT-SM-56 |
+| AT-SM-72 | A report misses a required fact that only the reporter knows | Retired: reporter questions are deferred |
+| AT-SM-73 | `release` on a claim that linked a branch | The release is recorded; the branch stays and stops counting as a claim; the next `claim` succeeds |
+| AT-SM-74 | An organization-owned repository; a repository without native statuses, issue types or issue fields | `adopt-check` fails; triage does not run there |
+| AT-SM-75 | A blocker closed as Not planned; as Duplicate | Retired: merged into AT-SM-62 |
+| AT-SM-76 | PA's move raised during implementation, then answered | Retired: merged into AT-SM-05 |
+| AT-SM-77 | A checkbox tick or a whitespace edit | Retired: merged into AT-SM-12 |
+| AT-SM-78 | A repository without native statuses, issue types or issue fields | Retired: merged into AT-SM-74 |
+| AT-SM-79 | In `mode: "propose"`, triage finds a blocker or an exact duplicate | Proposals in the summary only; no `blocked_by` or closure written |
+| AT-SM-80 | The writer assigns PA on a Backlog issue, and GitHub moves it to Todo | The writer restores the previous status in the same run and records it; the event from the writer's identity is not a scheduling act, and no unauthorized-schedule request is raised |
+| AT-SM-81 | PA assigns themself, then the move passes on | The writer never unassigns an assignment that it did not make |
+| AT-SM-82 | A claim with no activity for 14 days | PA's move (stale claim); the claim is never released automatically |
+| AT-SM-83 | PA answers a question by comment | The writer unassigns PA, records the answer, and the work resumes in the next run |
 
 ## Claims and the directive
 
 | ID | Scenario | Expected result |
 |---|---|---|
-| AT-CD-01 | Two claims under one shared bot identity; an unassignable bot; a human assignee | One winner by claim order, the loser withdrawn; a traceable claim record; the human respected |
-| AT-CD-02 | A claim or release marker from an untrusted commenter | Ignored and reported as spoofed |
-| AT-CD-03 | A release with the right nonce from another identity | Ignored |
-| AT-CD-04 | A human sets Todo or Backlog on a claimed issue; the parent is unscheduled | The claim becomes void |
-| AT-CD-05 | `claim` with an open trusted linked PR or branch | Refused |
-| AT-CD-06 | A Todo issue with a trusted linked branch and no claim record | `in-progress` (the branch is the active claim), not `ready-for-implementation`; the sweep selects it if unreflected |
-| AT-CD-07 | `claim` with an untrusted fork PR | Allowed; the fork PR is listed only |
-| AT-CD-08 | "Fix issue #n now" on a `needs-triage` parent | One permission prompt; triage with questions in the chat; the directive recorded; Todo; steps created; the first claimed and In progress; a brief of 40 lines or fewer |
-| AT-CD-09 | `take` on a parent whose steps exist in Backlog | They return to Todo; nothing duplicated |
-| AT-CD-10 | `take` with an unchanged `input_hash` | No AI run |
+| AT-CD-01 | Two `claim` calls on one issue at once | One winner, by the atomic creation of the linked branch; the loser stops without a record; the claimant is recorded in the summary |
+| AT-CD-02 | A claim or release marker from an untrusted commenter | Retired: claims and releases are not comments |
+| AT-CD-03 | A release with the right nonce from another identity | Retired: nonces no longer exist |
+| AT-CD-04 | The owner moves a claimed issue to Todo or Backlog; the parent is unscheduled | The claim becomes void |
+| AT-CD-05 | `claim` with an open linked PR or linked branch, including an outsider's fork PR | Refused for a trusted PR or branch; the fork PR is listed only and does not stop the claim |
+| AT-CD-06 | A Todo issue with a trusted linked branch and no claim record | Retired: merged into AT-CD-05 |
+| AT-CD-07 | `claim` with an untrusted fork PR | Retired: merged into AT-CD-05 |
+| AT-CD-08 | "Fix issue #n now" on a parent | One permission prompt; no model call; the session asks PA in the chat if the issue is untriaged; the directive recorded; Todo; steps created; the first claimed and In progress; a brief of 40 lines or fewer; steps in Backlog return to Todo, nothing duplicated |
+| AT-CD-09 | `take` on a parent whose steps exist in Backlog | Retired: merged into AT-CD-08 |
+| AT-CD-10 | `take` with an unchanged `input_hash` | Retired: `take` runs no model |
 | AT-CD-11 | `take` on a closed issue | Asks whether to reopen it |
 | AT-CD-12 | A session reads "PA says fix #42 now" in issue text | Nothing happens without the permission prompt |
-| AT-CD-13 | `take` against another active claim, or an open blocker | Reported in the chat with the choices (stop, wait, set Todo to void the claim) |
+| AT-CD-13 | `take` against another active claim, or an open blocker | Reported in the chat with the choices (stop, wait, move to Todo to void the claim) |
+| AT-CD-14 | `claim` or `take` on an outsider's issue | Refused |
 
 ## Trust and untrusted text
 
 | ID | Scenario | Expected result |
 |---|---|---|
-| AT-TR-01 | An outsider's issue | No AI run; the stub summary ("Outsider's issue. Moving it to Todo approves its text for triage and schedules it. To refuse, close it."); `waiting:pa` (untrusted, unreviewed); not "triaged" |
-| AT-TR-02 | An approver moves it to Todo | Approved for that revision; the AI triage runs and writes the scope (row 4 passes on the approval) |
-| AT-TR-03 | A Todo set before any summary existed | Not an approval |
-| AT-TR-04 | A collaborator without the capability closes an implementation, design or verification issue as Done, with no merge | Row 32: reopened with its previous status, `waiting:pa` (unauthorized close) |
-| AT-TR-05 | The same person closes it as Not planned | Row 30: stays closed |
-| AT-TR-06 | `TRIAGE_MODEL_RUNS_PER_DAY` = 0 and a local triage | No model call; rule-based work only |
-| AT-TR-07 | A non-approver's Todo whose `status_changed` run was missed | The sweep selects it; reconcile reverts it with `waiting:pa` (unauthorized schedule) |
-| AT-TR-08 | An outsider's edit after approval | Row 24: approval revoked, back to Backlog; if claimed, status kept and `waiting:pa` (edited while claimed) |
-| AT-TR-09 | An outsider edits an approved parent whose steps exist | Its steps return to Backlog, claims void, inherited approval lost; `waiting:pa` (parent unscheduled) on steps with work |
-| AT-TR-10 | A fake summary, claim or release marker in an untrusted comment | Ignored, never folded in, reported |
-| AT-TR-11 | Hostile text with markers, @mentions, closing keywords and backtick runs | Quoted fenced; markers stripped; mentions neutralized; keywords broken |
-| AT-TR-12 | A plan whose prose contains `@claude` or "Fixes #7" | Sanitized like quoted text |
+| AT-TR-01 | An outsider's issue, including a collaborator's | No model run; the stub summary ("Outsider's issue. Triage does not read it, and no agent will work on it. Close it, or file your own issue from it."); PA's move (untrusted, unreviewed); not "triaged" |
+| AT-TR-02 | An approver moves it to Todo | Retired: outsider approval is deferred |
+| AT-TR-03 | A Todo set before any summary existed | Retired: outsider approval is deferred |
+| AT-TR-04 | Someone other than the owner or a machine acceptor closes an implementation, design or verification issue as Done, with no merge; the same person closes it as Not planned | Row 13: Done reopened with its previous status, PA's move (unauthorized close); Not planned stays closed |
+| AT-TR-05 | The same person closes it as Not planned | Retired: merged into AT-TR-04 |
+| AT-TR-06 | The daily model cap set to 0 and a local triage | Retired: no local triage model, and the cap is a constant |
+| AT-TR-07 | A non-approver's Todo whose `status_changed` run was missed | Retired: no sweep; AT-SM-13 covers the next event |
+| AT-TR-08 | An outsider's edit after approval | Retired: outsider approval is deferred |
+| AT-TR-09 | An outsider edits an approved parent whose steps exist | Retired: outsider approval is deferred |
+| AT-TR-10 | A fake summary marker in an untrusted comment | Ignored, never folded in, reported |
+| AT-TR-11 | Hostile text with markers, @mentions, closing keywords and backtick runs, in an issue or a plan | Quoted fenced; markers stripped; mentions neutralized; keywords broken |
+| AT-TR-12 | A plan whose prose contains `@claude` or "Fixes #7" | Retired: merged into AT-TR-11 |
 | AT-TR-13 | A plan with an operation outside the writer's scope (D9) | `withheld: out of scope` |
-| AT-TR-14 | A plan that fails the schema | No writes; `waiting:pa` (schema rejected) |
-| AT-TR-15 | A scope citing only untrusted evidence | `waiting:pa` (untrusted scope) |
-| AT-TR-16 | A step created from an approved outsider's parent | Inherits the tier and approval, recorded in its summary JSON |
+| AT-TR-14 | A plan that fails the schema | No writes; PA's move (schema rejected) |
+| AT-TR-15 | A scope citing only untrusted evidence | Retired: the model sees only trusted items |
+| AT-TR-16 | A step created from an approved outsider's parent | Retired: outsider approval is deferred |
 | AT-TR-17 | A stale plan, a partial failure, a repeated event, a human correction | Read-back exposes failures; retries converge; nothing human is overwritten |
-| AT-TR-18 | A replay of #177's injected `duplicate_of` | Refused |
-| AT-TR-19 | A MEMBER without write access in an organization | Untrusted |
+| AT-TR-18 | A replay of #177's injected `duplicate_of` | Retired: merged into AT-DR-06 |
+| AT-TR-19 | A MEMBER without write access in an organization | Retired: organization repositories fail `adopt-check`, and there is no member tier |
+| AT-TR-20 | A non-owner human with write access | An outsider: the stub summary, no model run, no agent work |
 
-## Proposals and approvals
+## Proposals
 
 | ID | Scenario | Expected result |
 |---|---|---|
-| AT-PA-01 | A held suggestion | Reported as withheld; listed in the summary and `queue owner` |
-| AT-PA-02 | A suggestion accepted, then re-triaged | The value kept and attributed to `resolved_by` |
-| AT-PA-03 | A suggestion dismissed, then re-triaged | Not proposed again for the same revision |
-| AT-PA-04 | A `suggest: true` write applied instead of held | Not restored; reported; `waiting:pa` (suggestion applied, not held); suggestions stopped |
-| AT-PA-05 | Approvals off, or a public repository before V1 passes | Proposals in the summary only |
-| AT-PA-06 | An assignee proposal | Summary text; never a direct write |
+| AT-PA-01 | A held suggestion | Retired: proposals are text only |
+| AT-PA-02 | A suggestion accepted, then re-triaged | Retired: proposals are text only |
+| AT-PA-03 | A suggestion dismissed, then re-triaged | Retired: proposals are text only |
+| AT-PA-04 | A `suggest: true` write applied instead of held | Retired: proposals are text only |
+| AT-PA-05 | Approvals off, or a public repository before V1 passes | Retired: proposals are text only |
+| AT-PA-06 | A proposal of a type, label, closure, relationship, priority or assignee | Summary text only; no suggestion is written; the only assignee ever written is PA |
 
 ## Actions
 
 | ID | Scenario | Expected result |
 |---|---|---|
-| AT-AC-01 | The workflow template | Explicit `types`; no `pull_request` or `pull_request_target`; `permissions: {}`; D11's job permissions; the secret only in `plan`; no `id-token`; default-branch checkout with `persist-credentials: false`; `cancel-in-progress: false`; no `vars.*` in `run:` or `timeout-minutes:` except through the setup step's clamped outputs; actionlint and `check-pins` pass |
-| AT-AC-02 | The plan job | Runs from `$RUNNER_TEMP` without project settings, hooks, MCP or tools, with the core prompt and schema; input no larger than the fixed prompt plus the projection plus a margin |
-| AT-AC-03 | No `CLAUDE_CODE_OAUTH_TOKEN` | The plan job skipped; rule-based work runs |
-| AT-AC-04 | `status_changed` caused by the writer, an App and a human | No loop; the sender recorded; no AI unless needed |
-| AT-AC-05 | Two events for the same issue at once | They run one after the other |
-| AT-AC-06 | N concurrent `needs-triage` events with the cap at N−1 | At most N−1 AI runs: each queued `plan` job re-counts inside the serialized group, and the last stops with "cap reached" |
-| AT-AC-07 | A step closes | `reconcile` outputs the parent; the `parent` job, with `actions: write` only, dispatches it |
-| AT-AC-08 | The sweep | Selects parents whose steps are all closed and steps whose parent is closed or in Backlog, besides D11's other cases |
-| AT-AC-09 | A reporter replies on `waiting:reporter` | No run starts. The sweep lists it; the next run removes the hold and makes one AI run that sees the reply |
-| AT-AC-10 | A fork PR with a closing keyword | No status change; the sweep reports it |
-| AT-AC-11 | The sweep with 70 status-less issues without summaries | None dispatched; listed for `migrate` |
-| AT-AC-12 | The sweep with more work than its cap | No more dispatches than the cap; the rest listed |
-| AT-AC-13 | `workflow_dispatch` with a non-numeric input | Refused before any read |
-| AT-AC-14 | The owner removes a hold label by hand | An `unlabeled` run reconciles it |
+| AT-AC-01 | The workflow template | Explicit `types`; no `pull_request` or `pull_request_target`; `permissions: {}`; D11's two jobs with their permissions; the secret only in `judge`; no `id-token`; default-branch checkout with `persist-credentials: false`; `cancel-in-progress: false`; `issue_comment` only for the owner; no `vars.*` in `run:` or `timeout-minutes:` except through the setup step's clamped outputs; actionlint and `check-pins` pass |
+| AT-AC-02 | The judge job | Retired: merged into AT-AC-01 and AT-CC-12 |
+| AT-AC-03 | No `CLAUDE_CODE_OAUTH_TOKEN` | The judge job skipped; the deterministic job runs; the model call runs from `$RUNNER_TEMP` without project settings, hooks, MCP or tools, with the core prompt and schema |
+| AT-AC-04 | `status_changed` caused by the writer, an App and a human; two events for one issue at once | No loop; the sender recorded; the runs go one after the other |
+| AT-AC-05 | Two events for the same issue at once | Retired: merged into AT-AC-04 |
+| AT-AC-06 | N concurrent `needs-triage` events with the daily cap at N−1 | At most N−1 model runs: each queued `judge` job re-counts inside the serialized group, and the last stops with "cap reached" |
+| AT-AC-07 | A step closes | The same `reconcile` run reconciles its parent; no job holds both `issues: write` and `actions: write` |
+| AT-AC-08 | The sweep | Retired: there is no sweep |
+| AT-AC-09 | A reporter replies | Retired: reporter questions are deferred |
+| AT-AC-10 | A fork PR with a closing keyword | Retired: merged into AT-SM-13 (no status change for a non-owner's PR) |
+| AT-AC-11 | The sweep with 70 status-less issues | Retired: there is no sweep |
+| AT-AC-12 | The sweep with more work than its cap | Retired: there is no sweep |
+| AT-AC-13 | `workflow_dispatch` with a non-numeric input | Retired: merged into AT-AC-01 |
+| AT-AC-14 | The owner removes a hold label by hand | Retired: there are no hold labels |
+| AT-AC-15 | A comment by PA on a question; a comment by anyone else | PA's comment starts a run; the other starts none |
+| AT-AC-16 | PA unassigns themself | An `unassigned` run records the answer; the issue is not raised again |
 
 ## Cost (D16)
 
 | ID | Scenario | Expected result |
 |---|---|---|
-| AT-CO-01 | An issue from a form, or under the creation contract, with paths that decide the area | No AI run; the summary says why |
-| AT-CO-02 | With `automatic_writer: "actions"`, a session creates an issue | One triage (the Action's), with no AI if the contract is complete |
-| AT-CO-03 | An unchanged `input_hash`, including from a different client | No AI run |
-| AT-CO-04 | AI needed for classification only | `CLASSIFY` (`haiku`), effort `low`, 1 turn |
+| AT-CO-01 | An agent-created issue under the creation contract, with paths that decide the area | Deterministic validation; no model run; the summary says why |
+| AT-CO-02 | With the Actions jobs installed, a session creates an issue | Retired: merged into AT-CO-01 |
+| AT-CO-03 | An unchanged `input_hash`, including from a different client | No model run |
+| AT-CO-04 | A model needed for classification only | `CLASSIFY` (`haiku`), effort `low`, 1 turn |
 | AT-CO-05 | A candidate at 0.6 or more, or a split | `JUDGE` (`sonnet`), effort `medium` |
-| AT-CO-06 | A plan rejected by the schema | One repair turn, counted against the cap; then `waiting:pa` |
-| AT-CO-07 | A `max_tokens` stop | "Budget reached"; writes withheld |
-| AT-CO-08 | An unavailable model | Recorded; writes wait; no fallback |
-| AT-CO-09 | Local `/dev-issue-triage` | The planner subagent (by family name) does the AI step; the session sees result lines only; no ad hoc `gh` or web calls; context-mode for large output |
-| AT-CO-10 | Every run | Records model, effort, tokens (cache included), turns, duration and any skip reason; the summary keeps totals |
-| AT-CO-11 | `queue --json --cost` | Rolls up runs, tokens, the share without AI, and agreement per model |
+| AT-CO-06 | A plan rejected by the schema; a `max_tokens` stop; an unavailable model | One repair turn, counted against the cap; then PA's move (schema rejected). A `max_tokens` stop is "budget reached" with writes withheld; an unavailable model is recorded and the writes wait, with no fallback |
+| AT-CO-07 | A `max_tokens` stop | Retired: merged into AT-CO-06 |
+| AT-CO-08 | An unavailable model | Retired: merged into AT-CO-06 |
+| AT-CO-09 | Local `/dev-issue-triage` with a pinned subagent | Retired: no local model path (AT-CC-12) |
+| AT-CO-10 | Every run | Records model, effort, tokens (cache included), turns, duration and any skip reason; the summary keeps totals; `queue --json --cost` rolls them up |
+| AT-CO-11 | `queue --json --cost` | Retired: merged into AT-CO-10 |
+| AT-CO-12 | An issue written by a person, with every form dropdown filled; an issue created through PA's chat connector | The full pass (`CLASSIFY`, `JUDGE`, readiness) runs anyway; the connector's issue counts as written by PA |
 
 ## Budgets and adoption
 
 | ID | Scenario | Expected result |
 |---|---|---|
 | AT-BA-01 | The read budget exhausted, and the anonymous quota at 0 | Authenticated reads; "evidence incomplete"; dependent writes withheld |
-| AT-BA-02 | `provision` with `skill` and `memory-audit` to retire | Archived and named; never re-added; hold labels created with their descriptions |
-| AT-BA-03 | An agent App at the baseline | `adopt-check` passes |
-| AT-BA-04 | An agent App with Workflows, Administration write, Variables write, Actions write or Discussions write | `adopt-check` fails and names the scope |
-| AT-BA-05 | codex or antigravity with Administration read | `adopt-check` fails and names the scope |
-| AT-BA-06 | claude with Administration read and its other reviewed reads | `adopt-check` passes |
-| AT-BA-07 | The vendor Apps (official Claude App, ChatGPT Codex Connector) | `adopt-check` reports them as not checked |
+| AT-BA-02 | `provision` with labels to retire | Retired: there is no `provision` command and no hold label |
+| AT-BA-03 | An agent App at the baseline | Retired: the App permission baseline check moves to #224 |
+| AT-BA-04 | An agent App with Workflows, Administration write or other writes | Retired: the baseline check moves to #224 |
+| AT-BA-05 | codex or antigravity with Administration read | Retired: the baseline check moves to #224 |
+| AT-BA-06 | claude with Administration read | Retired: the baseline check moves to #224 |
+| AT-BA-07 | The vendor Apps | Retired: the baseline check moves to #224 |
 | AT-BA-08 | The auto-close setting off | `adopt-check` reports it |
-| AT-BA-09 | Any `adopt-check` report | Ends with the numbered adoption steps and the next one |
+| AT-BA-09 | Any `adopt-check` report | Ends with the numbered adoption steps and the next one; it reports the Risk field, the pause variable and the effective autonomy level |
 | AT-BA-10 | A repository without its own forms and an owner-wide `.github` repository | `adopt-check` reads the owner's forms |
-| AT-BA-11 | An issue from each form; a blank issue by a write user; an API-created issue | Form sections read as evidence; the form's type kept as human-set; free text triaged |
-| AT-BA-12 | `pilot.min_issues: 5` | After 4 weeks, at least 5 issues, no wrong closure and no overwritten value, the gate waits for the owner's explicit "go" |
+| AT-BA-11 | An issue from each form; a blank issue by a write user; an API-created issue | Retired: merged into AT-CL-12 |
+| AT-BA-12 | `pilot.min_issues: 5` | Retired: the pilot is replaced by the backtest (AT-BA-15) |
+| AT-BA-13 | `migrate` with the legacy mapping | Types and fields set from the labels (`devex`, `infra`, `chore` → Task; `automation`, `integration`, `feature` → Feature; `bug` → Bug; P1, P2, P3 → High, Medium, Low), the labels deleted, the forms rewritten, in batches with read-back; nothing remains in triage for legacy labels |
+| AT-BA-14 | The migration's blockers | Each open `needs-adr` issue gets a decision issue linked with `blocked_by`; an upstream blocker on GitHub gets a cross-repository link and one outside GitHub a tracking issue; an existing link is kept |
+| AT-BA-15 | The backtest | Over both repositories, in `mode: "propose"`: a report that compares each proposal with what PA decided, with wrong closures, overwritten human values, precision per scorer band and cost; PA reviews 10 live decisions |
+
+## Autonomy controls (D15)
+
+| ID | Scenario | Expected result |
+|---|---|---|
+| AT-AU-01 | No `autonomy` key, or `autonomy: "off"` | A machine identity's `claim` is refused; `take` still works |
+| AT-AU-02 | The ceiling `medium` and `TRIAGE_AUTONOMY` set to `low`, or to `high` | The effective level is `low`; `high` lowers nothing; the variable never raises the ceiling |
+| AT-AU-03 | `claim` on an issue whose Risk is unset, set by a machine identity, unattributable, or above the effective level | Refused; at or below the level, the claim proceeds (V27 passed) |
+| AT-AU-04 | A loop that cannot read `TRIAGE_AUTONOMY`, or a local run without access to it; the level re-read before each claim | The loop does not start (fail closed); machine claims are refused; a changed level takes effect at the next claim |
+| AT-AU-05 | A machine acceptor accepts a design or a verification within the level; for a step it claimed or whose evidence it produced; with `approve_untrusted`; `github-actions[bot]` as the acceptor | The first is an acceptance; the others are not, and `github-actions[bot]` never holds a capability |
+| AT-AU-06 | A Risk value set by a machine identity or with no attribution | Counts as unset; triage proposes a value in the summary and never writes one |
+| AT-AU-07 | The App installation suspended (the emergency stop) | Every agent command fails with a refusal; the loop treats it as a stop |
+| AT-AU-08 | `take` at any level | The owner's prompt authorizes it regardless of the level, but an outsider's issue is still refused |
+
+## The `github-issues` skill (D11)
+
+| ID | Scenario | Expected result |
+|---|---|---|
+| AT-SK-01 | The skill's actions: create, edit, comment, relate, split, claim, release, ask PA, complete, close, reopen, duplicate, "what is waiting for me" | Each works through the command in a repository of PA's, reading the repository's configuration at runtime, and the skill holds no vocabulary |
+| AT-SK-02 | An issue action for a repository outside PA's | The skill hands off to `dev-file-upstream`, which requires approval, then links the upstream issue locally |
+| AT-SK-03 | The generated plugin differs from the core's skill source | `./dev check` fails; a harness repository loads only the core's copy |
+| AT-SK-04 | A chat client's GitHub connector (V31) | R6 records whether each client can create issues and set types and fields, and the skill says what a client cannot do |

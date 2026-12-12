@@ -19,12 +19,12 @@ class ExplainCommandTest(unittest.TestCase):
         self.assertTrue(os.access(support.COMMAND, os.X_OK))
         self.assertEqual("#!/usr/bin/python3 -IB", support.COMMAND.read_text().split("\n")[0])
 
-    def test_explain_prints_the_33_rows_identical_to_the_adr_d4_table(self):
+    def test_explain_prints_the_14_rows_identical_to_the_adr_d4_table(self):
         done = run("explain")
         self.assertEqual((0, ""), (done.returncode, done.stderr))
         header, rows = tables.find_table(done.stdout, ["#", "From", "To", "Actor", "Writes", "Guard"])
         self.assertEqual(support.adr_table("#", "From", "To", "Actor", "Writes", "Guard"), rows)
-        self.assertEqual(33, len(rows))
+        self.assertEqual(14, len(rows))
         self.assertEqual(list(transitions.COLUMNS), header)
 
     def test_explain_names_the_five_actors_before_the_table(self):

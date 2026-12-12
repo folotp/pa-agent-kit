@@ -2,7 +2,7 @@
 
 - **Status:** Proposed. This record is a work in progress, and it is edited in
   place until triage reaches production (PA, 2026-12-07). It becomes
-  Accepted only when the full implementation is complete (session S8.2 of
+  Accepted only when the full implementation is complete (session R10 of
   the [implementation plan](../issue-triage-implementation-plan.md)). Until
   then, every change to a decision is an update of this record, never a
   supersession (PA, 2026-12-10). It replaces the
@@ -12,7 +12,8 @@
   [`docs/adr/README.md`](../../../docs/adr/README.md) ("Append-only
   convention"). Numbers 0002 and 0003 are retired. Their text stays in git
   history and on #166.
-- **Date:** 2026-12-07
+- **Date:** 2026-12-07, simplified in place on 2026-12-12 (Appendix A, rows
+  62 to 86)
 - **Deciders:** PA (repository owner)
 - **Consulted:** Codex, author of the first design; Claude, author of the
   revised designs, the spikes #177 and #187, the field probes and this record;
@@ -20,33 +21,49 @@
 
 ## Summary
 
-Triage prepares issues, and the owner decides what gets implemented.
+Triage prepares issues, and the owner decides what gets implemented. Agents
+implement what the owner scheduled, within a ceiling the owner sets.
 
+- **Principles.**
+  - Deterministic code wherever a rule gives the right answer; a model
+    wherever judgment improves the result.
+  - All model judgment runs in GitHub Actions, the same for every client.
+    Sessions run only the deterministic command and the shared issue skill.
+  - Skills come before agents, and an agent never carries policy.
+  - Autonomy is in v1 (D15). Features for outside contributors are deferred
+    unless autonomy needs them.
 - **Fixed writer.** A deterministic writer classifies each issue (native type,
   the Priority field, area labels) and records its relationships and its
   state. A model is used only where judgment is needed, in one small bounded
-  call (D16).
-- **State.** It lives in native GitHub data: the status, two hold labels,
-  "blocked by" links and sub-issues. From these, triage derives one of ten
+  call in Actions (D16).
+- **State.** It lives in native GitHub data: the status, the assignee, "blocked
+  by" links, sub-issues and fields. From these, triage derives one of nine
   states, and each state names who acts next (D3).
+- **The assignee means "it's PA's move".** The writer assigns PA when the move
+  becomes PA's and unassigns PA when it passes on. The assignment is also the
+  notification (D10). PA's whole queue is `assignee:@me`.
 - **Summary comment.** Each issue has one comment that opens with a plain
   headline: who acts next, and what to do.
-- **Scheduling.** Triaged issues wait in Backlog. The owner or an approver
-  moves an issue to Todo, which schedules it. For an outsider's issue, the
-  same move is the approval.
+- **Scheduling.** Triaged issues wait in Backlog. The owner moves an issue to
+  Todo, which schedules it.
 - **"Fix issue #n now"**, said to a session, runs every step after one
   permission prompt (D6).
 - **Multi-step work** is a parent issue with sub-issues: design, implement,
-  deploy, verify, fix. Each PR closes its own sub-issue, and the parent closes
-  when every step is done (D5).
+  deploy, verify, fix. Agents create the steps through the command. Each PR
+  closes its own sub-issue, and the parent closes when every step is done (D5).
+- **Autonomy.** The Risk field, three stop levels and machine acceptors are v1
+  features (D15). Merging, incidents and deployment belong to
+  [#268](https://github.com/folotp/pa-agent-kit/issues/268).
 
-The owner's four actions, and where each one happens:
+The owner's actions, and where each one happens:
 
 | Action | Where |
 |---|---|
+| See what waits for me | The saved view `assignee:@me` |
 | Schedule (Todo) | The issue's status, or a board card |
 | "Fix #n now" | A session |
 | Apply a proposed priority | The issue sidebar |
+| Answer a question | A comment on the issue |
 | Read the headline | The summary comment |
 
 Tables meant for operators (commands, configuration keys, variables, the
@@ -70,21 +87,22 @@ Map of the decisions:
 | Forms, views and Projects | D12 |
 | Configuration | D13 |
 | Adoption | D14 |
-| Out of scope | D15 |
+| Autonomy and what is out of scope | D15 |
 | Cost | D16 |
+| Connection points | D17 |
 
 ## Context and problem statement
 
 PA wants one issue-triage capability for every repository that uses the
 harness core ([#166](https://github.com/folotp/pa-agent-kit/issues/166)),
-from Claude Code, Codex and Antigravity, on demand and from a GitHub Action.
-It has to:
+from Claude Code, Codex and Antigravity, and from a GitHub Action. It has to:
 
 - validate or assign the type, priority and areas;
 - close exact duplicates;
 - record relationships;
 - keep a state machine that separates what waits for PA from what an agent
   can implement, with PA in control of the queue;
+- support autonomous agents that implement low-risk work within a ceiling;
 - share one core across `pa-agent-kit` (public), `ha-config` and
   `network-config` (private, Free plan), and unknown consumers, while each
   repository can extend it.
@@ -96,21 +114,18 @@ The design was built on #166 in steps:
 - PA's decisions (Appendix A);
 - spikes #177 and #187;
 - live probes;
-- a three-round panel review.
+- a three-round panel review;
+- the simplification of 2026-12-12 (Appendix A, rows 62 to 86).
 
-Seven facts changed it after the former records:
+Facts that shaped it:
 
 1. **Issue fields became available for personal accounts** (2026-11-11). PA
    created GitHub's defaults: Priority (Urgent, High, Medium, Low), Effort,
    Start date and Target date.
 2. **Field visibility.** A Restricted field is hidden from the agent Apps on
-   a public repository.
-   - PA made Priority Public on 2026-12-07, and the bot now reads #166's
-     value (Medium).
-   - On ha-config#1232 the field says Medium, while its label says
-     `priority:P3`.
-3. **Spike #177.** Native approvals hold suggested changes on a Free private
-   user repository. gh-aw is rejected.
+   a public repository. PA made Priority Public on 2026-12-07, and the bot now
+   reads #166's value (Medium).
+3. **Spike #177.** gh-aw is rejected.
 4. **Spike #187.** The agent Apps cannot write, or list, a user-owned
    Project.
 5. **v3 §14 probes** (2026-12-04): used in D3, D6, D7 and D10.
@@ -125,9 +140,10 @@ Seven facts changed it after the former records:
      REST with a numeric `field_id` and the option name. Other fields stay
      untouched, and `delete: true` clears a value.
    - The timeline records `issue_field_added` and `issue_field_removed`.
-   - **A field suggestion is dropped silently,** although GitHub documents
-     `add_field`. A type suggestion was held in the same repository. This is
-     workaround W1.
+8. **The legacy labels did not work as state** (2026-12-12). In ha-config,
+   none of its 20 `blocked-upstream` issues ever had the label removed, all 7
+   closed ones still carry it, and none links to its upstream. Native links
+   and fields replace them (D3, D14).
 
 ## Decision drivers
 
@@ -135,7 +151,7 @@ Seven facts changed it after the former records:
   reason not to.
 - **The owner controls the implementation queue.**
 - **Low cognitive load.** Nobody should have to remember how triage works.
-  - GitHub itself says what to do: the headline, label descriptions, status
+  - GitHub itself says what to do: the headline, the assignee queue, status
     descriptions and saved views.
   - Names are plain.
 - **One shared vocabulary and a clear next actor.**
@@ -143,12 +159,12 @@ Seven facts changed it after the former records:
 - **Public repositories.** Untrusted text never widens what the writer may
   do, never becomes anyone's instructions, and never triggers unbounded model
   runs.
-- **A fixed core, configured at the edges.** The tunable limits change
-  without a PR.
+- **A fixed core, configured at the edges.**
 - **Cost of every execution.**
   - Native features first, deterministic code second, AI only for judgment.
-  - The cheapest suitable model, a bounded and scripted call, and the tools
-    the step needs.
+  - The cheapest suitable model, a bounded and scripted call, and no tools.
+- **The same behaviour in every client and session kind.** Model judgment is
+  not local, so no client has a different path (AGENTS.md).
 - **No new credentials** (PA, 2026-12-08). GitHub access uses only:
   - the existing `folotp-claude` App, locally through `gh-token.sh`;
   - the official Claude App, through Claude Code workflows, existing or new:
@@ -156,7 +172,7 @@ Seven facts changed it after the former records:
     share the existing `CLAUDE_CODE_OAUTH_TOKEN` secret;
   - the `GITHUB_TOKEN` that GitHub issues to each Actions job and revokes at
     its end, which nobody creates or stores. The triage workflow's
-    deterministic jobs write with it, as `github-actions[bot]`.
+    deterministic job writes with it, as `github-actions[bot]`.
 
   The **owner token** serves only steps that are already attended: owner
   operations (`/dev-run-with-owner-token`, one prompt each) where an API
@@ -165,13 +181,10 @@ Seven facts changed it after the former records:
   - Issues have no conditional write.
   - Relationship writes take the numeric REST `id`, not the number.
   - Some writes are dropped silently: an unenabled field, an unassignable
-    assignee, a type set without push access, a field suggestion.
-  - API label writes create missing labels.
-  - GitHub changes statuses on its own.
+    assignee, a type set without push access.
+  - GitHub changes statuses on its own (D3).
   - REST search ignores `field.` and refuses `status:`.
   - Free private repositories do not enforce rulesets.
-  - Public repositories' scheduled workflows stop after 60 idle days.
-  - A Free-plan Project allows one auto-add workflow.
 - **Harness and credential limits.**
   - Core scripts use the Python 3.9 standard library.
   - Codex needs one approval per wrapped command.
@@ -183,17 +196,17 @@ Seven facts changed it after the former records:
 
 | Choice | Options | Chosen |
 |---|---|---|
-| Phase | (a) eight `state:` labels; (b) labels mirrored to statuses; (c) **native status, native relationships, two hold labels**; (d) native only | c |
-| Who schedules | (a) triage; (b) triage with veto; (c) **the owner and approvers, with an opt-in `schedule: auto`** | c |
-| Multi-step work | (a) one issue; (b) always split; (c) **split when needed** | c |
+| Phase | (a) eight `state:` labels; (b) labels mirrored to statuses; (c) **native status, assignee, relationships and fields**; (d) native only, no assignee | c |
+| Who schedules | (a) triage; (b) triage with veto; (c) **the owner** | c |
+| Multi-step work | (a) one issue; (b) always split; (c) **split when needed, by agents** | c |
 | Priority | (a) labels; (b) **the owner's Priority field, default options**; (c) the field renamed P0–P3 | b |
-| Holds | (a) **labels**; (b) a field | a |
+| PA's move | (a) labels; (b) a field; (c) **the assignee** | c |
 | Areas | (a) **labels**; (b) a field | a |
-| Proposals | (a) text only; (b) **native suggestions where GitHub holds them, text otherwise**; (c) gh-aw; (d) gh-aw plus the writer | b |
+| Proposals | (a) **text only**; (b) native suggestions; (c) gh-aw | a |
 | Review states | (a) one per deliverable; (b) **one `in-review` state, the deliverable says what is reviewed** | b |
-| Limits | (a) the configuration file; (b) all in variables; (c) **six tunable variables, other knobs as core constants** | c |
-| Triggers | (a) issue events plus a `pull_request` fan-out; (b) **issue events plus a daily sweep** | b |
-| Model location | (a) the session's model, a direct API call; (b) **subagents pinned by family name locally; Claude Code print mode in Actions** | b |
+| Claims | (a) comment records with a settle delay; (b) **the atomic creation of the issue's linked branch** | b |
+| Triggers | (a) issue events plus a `pull_request` fan-out; (b) issue events plus a daily sweep; (c) **issue events, the owner's comments and #218's dispatch** | c |
+| Where judgment runs | (a) the session's model; (b) pinned local subagents; (c) **Actions only** | c |
 | Extension | (a) **fixed core, configured edges**; (b) pluggable states | a |
 
 ## Decision outcome
@@ -202,29 +215,33 @@ Seven facts changed it after the former records:
 
 | Part | Owner | Path | Synced |
 |---|---|---|---|
-| Policy constants: states, holds, transitions, categories, rubric, trust, reason codes, headline phrases, thresholds, engineering limits | Core | `harness/lib/issue_triage/` | Yes |
+| Policy constants: states, transitions, categories, rubric, trust, reason codes, headline phrases, thresholds, engineering limits | Core | `harness/lib/issue_triage/` | Yes |
 | Fixed command | Core | `harness/issue-triage` (`#!/usr/bin/python3 -IB`) | Yes |
 | Reader operations | Core | `harness/lib/github_read.py` | Yes |
-| Skill `/dev-issue-triage` and the planner subagents (generated from the core prompt and schema) | Core | `harness/skills/dev-issue-triage/` | Yes |
+| The shared issue skill `github-issues`, and `dev-file-upstream` | Core | `harness/skills/` | Yes |
+| The generated PA Marketplace plugin that packages those two skills | Workshop | `plugins/` (built, never hand-edited) | Marketplace |
 | Plan prompt and plan schema (versioned, byte-stable) | Core | `harness/lib/issue_triage/` | Yes |
 | Operator and extension guide (normative: cheat sheet, commands, configuration, variables) | Core | [`harness/issue-triage.md`](../../issue-triage.md) | Yes, from the implementation PR |
 | Starter workflow, configuration, issue forms, creation contract | Core | `harness/templates/` | Yes (templates) |
 | This record; the acceptance list | Workshop | `harness/docs/` | No |
 | Triage's tests (D17) | Workshop | `tests/test_issue_triage_*.py`, run by `./dev ci` | No |
-| Configuration; tunable limits | Repository | `.github/issue-triage.json`; Actions variables `TRIAGE_*` | No |
+| Configuration; the pause variable | Repository | `.github/issue-triage.json`; the Actions variable `TRIAGE_AUTONOMY` | No |
 | Installed workflow; forms | Repository, or the owner's public `.github` repository for forms | `.github/` | No |
 
-- The implementation PR:
-  - adds the core paths to `harness/core.files`;
-  - updates `docs/harness-core.md` ("Core or workshop") and
+- The implementation PRs:
+  - add the core paths to `harness/core.files`;
+  - update `docs/harness-core.md` ("Core or workshop") and
     `docs/protected-main.md` (the area source);
-  - makes `./dev check` compare the guide's tables with the core constants,
+  - make `./dev check` compare the guide's tables with the core constants,
     which also drive `explain`.
 - The implementation must satisfy
   [`harness/docs/issue-triage-acceptance.md`](../issue-triage-acceptance.md).
   Its documentation includes examples and recovery steps.
 - No `.github/issue-triage.json` means triage is inactive, and the check
   passes.
+- The plugin is generated from the core's skills by a build step.
+  `./dev check` fails when a copy drifts from its source. A harness repository
+  loads the core's copy only and never a second one (D11).
 
 ### D2. Vocabulary: types, priority and areas
 
@@ -238,16 +255,17 @@ category:
 | `work` | Chores, maintenance, migrations, investigations | A scope | Task |
 | `unmanaged` | Not triaged here | None | none |
 
-- PA adds the native type **Incident** with the owner token.
+- PA adds the native type **Incident** with the owner token. Incident
+  response itself belongs to #268 (D15).
 - Classification follows design v1:
   - by the requested outcome;
   - a type only when the evidence supports exactly one;
   - conflicting evidence flagged;
   - every type write read back.
 - An enabled type with no mapping does not refuse the configuration. Its
-  issues get `waiting:pa` (reason `unmapped-type`), and `adopt-check` warns.
-- Legacy type labels are converted on every run, and in batches by
-  `migrate`.
+  issues become PA's move (reason `unmapped-type`), and `adopt-check` warns.
+- Triage has no code for the legacy type labels. The migration converts them
+  once (D14).
 
 **Priority.** It is always the owner's single-select field **Priority**, with
 GitHub's default options (PA, 2026-12-07). A label-based priority is not part
@@ -261,16 +279,19 @@ of the design. The design v1 rubric becomes the option descriptions:
 | Low | P3 | When capacity permits: limited impact, flexible timing, or a good workaround |
 
 - Triage sets a missing priority only on clear evidence. It never changes a
-  human-set one; instead it proposes the change in the headline (W1).
+  human-set one; instead it proposes the change in the headline (D9).
 - Managed fields are **Public** in a public repository. `adopt-check`
   requires `visibility: ALL` there.
 - The writer:
   - resolves field and option IDs itself;
   - writes one field at a time through `setIssueFieldValue`;
   - never calls `PUT` and never POSTs an empty array;
-  - never sends a field suggestion (W1);
   - reads every write back.
 - Triage does not touch Effort, Start date or Target date.
+
+**Risk** is a second owner's single-select field, with the options Low,
+Medium and High. It exists for autonomy (D15). Only a value the owner set
+counts. Triage proposes a value in the summary and never writes one.
 
 **Areas** are per-repository labels, configured with path prefixes or
 directory patterns. Areas also label PRs, and fields are owner-wide, so a
@@ -296,40 +317,57 @@ schedule, accept and receive notifications.
 `adopt-check` fails without them, and triage stays inactive there. No
 fallback is designed or built for repositories without them.
 
-**Holds and blockers.**
+**PA's move and blockers.**
 
-- **Hold:** at most one of `waiting:pa` (the owner must act) and
-  `waiting:reporter`. Every `waiting-pa` state carries the label, with a
-  **reason code** from the core's table (see "Reason codes" below), so
-  saved searches find it.
-- **Open blocker:** an open `blocked_by` issue. A parent with open
-  sub-issues derives `blocked` as well.
+- **The assignee means "it's PA's move."** The writer assigns PA when the move
+  becomes PA's, and unassigns PA when it passes on, but only where it made the
+  assignment: the summary records that it did. An assignment that a person
+  made is never undone by the writer. This holds in three places: a question
+  or an exception (state `waiting-pa`), an issue to schedule
+  (`ready-to-schedule`), and a review (`in-review`, with the owner as next
+  actor).
+- **No hold labels.** The reason of a `waiting-pa` move is a **reason code**
+  from the core's table (see "Reason codes" below), recorded in the summary.
+  The headline and the "Why" line say it in plain words.
+- **PA's answer** is the act the reason names; or a comment, for a question; or
+  PA unassigning themself, which means "seen, leave it". The writer records
+  the answer, so the same condition is not raised again.
+- **A question for PA** is a comment plus the assignment. PA's reply by comment
+  unassigns PA and lets the work resume (row 4).
+- **Open blocker:** an open native `blocked_by` issue, in this or another
+  repository. A parent with open sub-issues derives `blocked` as well. These
+  native links are the only blockers: no label stands for one (D7).
 - **Triaged:** a valid summary for the current **revision**. The revision is
   the SHA-256 of the normalized title and body: whitespace, checkbox state
   and HTML comments are ignored. The deterministic stub summary of an
-  untrusted, unapproved issue (D8) does not count as triaged.
+  outsider's issue (D8) does not count as triaged.
 
 **Scheduling.** An issue is scheduled when its status is Todo or later. A
 scheduling act is recorded only when it comes from one of these:
 
-- the owner or an approver with `schedule` (D8), through the status or a board card;
-- GitHub, when such an approver assigns someone;
+- the owner, through the status or a board card;
+- GitHub, when the owner assigns someone;
 - a directive (`take`);
-- the writer: for sub-issues it creates under a scheduled parent (D5); when
-  it returns an already scheduled issue to Todo (`release`, a failed
-  verification); or under `schedule: auto` for a trusted, unheld,
-  triaged issue with a human at its origin and no proposed split (row 5).
+- an agent creating the steps of a parent the owner scheduled (D5): they
+  inherit the parent's scheduling;
+- an agent returning an already scheduled issue to Todo (`release`, a failed
+  verification).
 
-Attribution:
+Attribution stays as the guard for autonomy:
 
 - In Actions, the actor is the `status_changed` sender or the `assigned`
   actor.
-- Locally, an unexplained Todo counts as the owner's on a trusted author's
-  issue. This is a documented residual risk. It is never an approval of an
-  untrusted author's issue, and it no longer holds once any autonomy level
-  above `off` is enabled (D15).
-- A Todo or later set by anyone else is reverted by the writer to its
-  previous status, with `waiting:pa` (`unauthorized-schedule`).
+- Locally, an unexplained Todo counts as the owner's only while the effective
+  autonomy level is `off` (D15). Above `off`, it does not: row 5 reverts it
+  and asks for confirmation (`confirm-scheduling`).
+- A Todo or later set by anyone else, a machine identity included, is reverted
+  by the writer to its previous status, and the move becomes PA's
+  (`unauthorized-schedule`).
+- **The writer's own assignment of PA** moves a Backlog issue to Todo, because
+  GitHub does that when a person is assigned (table below). The writer
+  restores the previous status in the same run and records it. A
+  `status_changed` event from the writer's identity that matches that record
+  is not a scheduling act.
 
 **Derived states.** Exactly one applies: the first rule that matches.
 
@@ -337,16 +375,16 @@ Attribution:
 |---|---|---|---|
 | 1 | `closed` | Closed | CLOSED: <reason> |
 | 2 | `unmanaged` | The type maps to `unmanaged` | Not triaged here |
-| 3 | `waiting-pa` | `waiting:pa` | YOUR MOVE: <reason in plain words> |
+| 3 | `waiting-pa` | The summary records an open request to PA, and PA is assigned | YOUR MOVE: <reason in plain words> |
 | 4 | `needs-triage` | Not triaged for the current revision, reopened since the last run, or inconsistent | Triage is pending |
-| 5 | `waiting-reporter` | `waiting:reporter` | Waiting for the reporter: <question> |
-| 6 | `blocked` | An open blocker, or open sub-issues | Waiting for: #a, #b (<n> of <m> done) |
-| 7 | `ready-to-schedule` | Backlog | YOUR MOVE: schedule it, or close it |
-| 8 | `ready-for-implementation` | Todo, no active claim, no assignee | Scheduled: nobody has started |
-| 9 | `in-progress` | Todo or In progress, with an active claim or any assignee | In progress: <claimant> since <date> |
-| 10 | `in-review` | In review, with the review evidence for its deliverable | By next actor (D17): YOUR REVIEW: <what> (#PR, design or result); or "In review: fixing findings"; or "In review: automated review pending" |
+| 5 | `blocked` | An open blocker, or open sub-issues | Waiting for: #a, #b (<n> of <m> done) |
+| 6 | `ready-to-schedule` | Backlog | YOUR MOVE: schedule it, or close it |
+| 7 | `ready-for-implementation` | Todo, no active claim | Scheduled: nobody has started |
+| 8 | `in-progress` | Todo or In progress, with an active claim | In progress: <claimant> since <date> |
+| 9 | `in-review` | In review, with the review evidence for its deliverable | By next actor (D17): YOUR REVIEW: <what> (#PR, design or result); or "In review: fixing findings"; or "In review: automated review pending" |
 
-The headline phrases are fixed core constants, and they need no model.
+The headline phrases are fixed core constants, in English, and they need no
+model.
 
 **Review evidence** by deliverable:
 
@@ -354,30 +392,28 @@ The headline phrases are fixed core constants, and they need no model.
 |---|---|
 | `design` | An open, ready design PR, or the design comment recorded by `request-review --artifact` |
 | `implementation` | An open, ready, linked PR |
-| `verification` | The **latest** result recorded in the summary is `pass` |
-| `operation` | Not reviewed: an owner-performed operation gets `waiting:pa` (`owner-operation`) once it is scheduled and has no open blocker; while blocked it derives `blocked` |
+| `verification` | The **latest** result recorded for it is `pass` |
+| `operation` | Not reviewed: an owner-performed operation is PA's move (`owner-operation`) once it is scheduled and has no open blocker; while blocked it derives `blocked` |
 
 **Inconsistent combinations.** The writer never creates these, and a run
 names each one:
 
 - In progress with an open blocker;
-- In progress with no claim and no assignee;
+- In progress with no active claim;
 - In review without the review evidence for its deliverable;
-- both holds;
-- `waiting:reporter` on a status other than Backlog;
-- a hold on a closed issue.
+- a closed issue still assigned to PA by the writer's record.
 
 Each is resolved by D4: reconcile fixes what needs no judgment, and the rest
-gets `waiting:pa` (`inconsistent`).
+becomes PA's move (`inconsistent`).
 
 **Deliverables.** Every triaged issue has one:
 
 | Deliverable | Ends when |
 |---|---|
-| `design` | Its PR merges, or an approver closes it after accepting the design comment |
+| `design` | Its PR merges, or the owner or a machine acceptor closes it after accepting the design comment |
 | `implementation` | Its PR merges |
-| `operation` | A deployment or a tag push. In v1 the owner performs it and closes it as Done, and the closure is its record. A later performer other than the owner ends it with an evidenced record, like a verification (D15). A version-bump PR is an `implementation` |
-| `verification` | `complete --result pass`, accepted by an approver |
+| `operation` | A deployment or a tag push. In v1 the owner performs it and closes it as Done, and the closure is its record. A machine performer belongs to #268. A version-bump PR is an `implementation` |
+| `verification` | `complete --result pass`, accepted by the owner or a machine acceptor |
 
 **Verification evidence.** The guide recommends Claude Code's built-in
 `/verify` skill to whoever claims a `verification` step, where the repository
@@ -399,25 +435,24 @@ They happen only when the PR author or the assigner may set statuses.
 | An assignment while a ready PR is linked | → In review |
 | A reopen | Backlog, unless the reopener chose a status |
 
-Work that GitHub starts this way on an unscheduled issue is reverted, with
-`waiting:pa` (`started-before-scheduling`). An untrusted PR author changes no
-status, and the sweep reports such PRs. Every other human status change is
-kept and reassessed. A conflict gets `waiting:pa` (`conflict`).
+Work that GitHub starts this way on an unscheduled issue is reverted, and the
+move becomes PA's (`started-before-scheduling`). Every other human status
+change by the owner is kept and reassessed. A conflict becomes PA's move
+(`conflict`).
 
 **Reason codes.** A core table with one plain-language line per code, and the
-act or condition that resolves it (row 9). It is used in the headline, by
-`queue owner`, and to avoid re-raising an answered hold:
+act or condition that resolves it (row 4). It is used in the headline, by
+`queue owner`, and to avoid re-raising an answered request:
 
-- `unmapped-type`, `owner-operation`, `inconsistent`, `conflict`;
+- `unmapped-type`, `owner-operation`, `inconsistent`, `conflict`, `question`;
 - `unauthorized-schedule`, `unauthorized-close`, `started-before-scheduling`,
   `confirm-scheduling`;
-- `untrusted-unreviewed`, `untrusted-scope`, `schema-rejected`;
+- `untrusted-unreviewed`, `schema-rejected`;
 - `pr-merged-after-reopen`, `pr-closed-unmerged`;
 - `step-not-planned`, `parent-closed`, `parent-reopened`, `parent-unscheduled`,
   `parent-complete`;
 - `blocker-not-planned`, `edited-while-claimed`, `split-changed`;
-- `suggestion-applied-not-held`, `cross-repository-edge`;
-- `stale-claim`, `stale-hold`, `repeated-failure`, `pr-merged-unlinked`.
+- `stale-claim`, `repeated-failure`, `pr-merged-unlinked`.
 
 ### D4. Transitions
 
@@ -426,8 +461,9 @@ Actors:
 - **T:** triage (reconcile or a plan);
 - **I:** an implementer (`claim`, `release`, `request-review`, `complete`,
   `take`);
-- **O:** the owner or an approver holding the capability the row needs (D8): `schedule` for scheduling rows (or `approve_untrusted` on an outsider's issue), `accept_design` or `accept_verification` for row 22;
-- **H:** another human;
+- **O:** the owner, or a machine acceptor holding the capability the row needs
+  (D8): `accept_design` or `accept_verification` for row 11;
+- **H:** another human, or a machine identity acting outside its role;
 - **G:** GitHub.
 
 `explain` prints this table for the synced version. Scheduling rows are keyed
@@ -435,46 +471,26 @@ on the **status change and its actor**, from any open state. The other rows
 are keyed on the derived state.
 
 The Writes column is what `mode: apply` writes. In `mode: propose`, a T write
-that needs judgment becomes a proposal (D9): summary text, or a native
-suggestion where approvals are on. Rows 5, 6, 7 and 25 are such writes. Holds,
-the initial Backlog, D3's reverts, rows 13 and 14 (the consequences of an
-owner's act) and the I rows write in either mode.
+that needs judgment becomes a proposal (D9): summary text. Row 2's model plan
+is such a write. Rows that undo an unauthorized act (rows 5 and 13), PA's
+assignment and the I rows write in either mode.
 
 | # | From | To | Actor | Writes | Guard |
 |---|---|---|---|---|---|
 | 1 | new or reopened | `needs-triage` | G | Backlog, or the chosen status | None |
-| 2 | any open | `waiting-pa` | T or I | Add `waiting:pa`, with a reason code; remove `waiting:reporter` if present, so one hold remains (the summary keeps the reporter's open question); nothing else | A reason in the table applies, and the summary records no owner answer to the same condition with unchanged evidence (`inconsistent` is exempt) |
-| 3 | `needs-triage`, status none or Backlog | `ready-to-schedule` | T | Backlog; full summary, including the split proposal | Readiness evidence; repository guards. Migrated issues: "scope pending" |
-| 4 | `needs-triage`, status Todo or later | its derived state | T | Summary only, status kept; re-bind the analyzed revision | The scheduling was recorded (D3); a trusted author, or an approver's approval bound to this revision (D8). `waiting:pa` (`split-changed`) when the proposed split changed |
-| 5 | `needs-triage` or `ready-to-schedule` | `ready-for-implementation` | T | Todo (`mode: propose`: a proposal) | `schedule: auto`; trusted author, and a human at the issue's provenance root (an agent-created issue never schedules itself); no proposed split (the owner schedules a parent, then row 13 runs); no hold; triaged |
-| 6 | `needs-triage` | `blocked` | T or I | A `blocked_by` link (`mode: propose`, T: a proposal) | The blocker is an issue |
-| 7 | `needs-triage` | `closed` (Duplicate) | T | Duplicate with `duplicate_issue_id` (`mode: propose`: a close suggestion where approvals are on, V17, else a proposal) | D7 |
-| 8 | `waiting-reporter` | `needs-triage` | T | Remove the label | The reporter replied or edited after the question |
-| 9 | `waiting-pa` | its derived state | T | Remove the label if still present; record the answer | The reason is resolved: the act its reason code names (for example scheduling with `approve_untrusted` for `untrusted-unreviewed`, a type mapping for `unmapped-type`) or its condition no longer holds; or the owner removed the label, an explicit "seen, leave it". A comment or an edit alone is not an answer |
-| 10 | `blocked` | its derived state | T | None | Every blocker closed as Done (Not planned: row 2, `blocker-not-planned`; Duplicate: a proposal to move the edge) |
-| 11 | status none or Backlog | status Todo or later | O, or G by O's assignment | Record the scheduler and the revision; on a parent with a split, row 13 follows | The revision equals the analyzed one |
-| 12 | status none or Backlog | status Todo or later | H, G by someone without `schedule`, or G from a non-owner's PR | Revert to the previous status; row 2 (`unauthorized-schedule` or `started-before-scheduling`) | — |
-| 13 | a scheduled parent with a recorded split | `blocked` | T, or I `take` | Create each step from the parent's summary: marker, summary, status Todo, sub-issue link, `blocked_by` order. Existing open writer-created steps in Backlog return to Todo instead, and lose a `parent-unscheduled` hold; closed steps are left alone. Deterministic, no model | Scheduled by O or a directive; revision unchanged; no active claim on the parent |
-| 14 | status Todo or later | Backlog | O | Record it. The writer returns every open writer-created step (Todo, In progress or In review) to Backlog, and their claims become void (D6). A step with a human assignee or an open linked PR also gets row 2 (`parent-unscheduled`), so the owner decides what happens to that work | Unscheduling |
-| 15 | any open, not closed | `in-progress` | I `take` | Directive record, Todo, row 13 if needed, a claim, In progress | The owner's directive after a permission prompt (D6) |
-| 16 | `ready-for-implementation` | `in-progress` | I `claim` | Claim record; In progress; a linked branch where possible | D6 |
-| 17 | `ready-for-implementation` | `in-progress` or `in-review` | G (a linked PR by a trusted author or machine identity), then T | T records the PR as an active claim | Scheduled |
-| 18 | `in-progress` | `ready-for-implementation` | I `release` | Release record, naming the claim's linked branch, which then stops counting as a claim (D6); Todo | None |
-| 19 | `in-progress` | `in-review` | I `request-review [--artifact <url>]`, or G (a PR or design PR marked ready), then T | In review; the summary links the evidence | An active claim and the review evidence |
-| 20 | `in-progress` (verification) | `in-review`, or `closed` (Done) | I `complete --result pass --evidence <url>` | Result in the summary; In review. Under `schedule: auto`, still In review: a verification is always accepted by an approver | An active claim |
-| 21 | `in-progress` (verification) | `blocked` | I `complete --result fail --evidence <url>` | Result in the summary; status Todo; claim released. The writer creates a "Fix" Bug step and, when the repository needs one, a "Redeploy" `operation` step under the parent, both Todo. A verification without a parent gets them as top-level issues, Todo, linked as related. The redeploy step is `blocked_by` the fix; the verification is `blocked_by` both | An active claim; evidenced failure (PA, 2026-12-07). The summary counts this verification's failed results: at `TRIAGE_MAX_VERIFY_FAILURES` (default 2), no step is created and row 2 applies (`repeated-failure`) |
-| 22 | `in-review` | `closed` (Done) | O (closes), or G (merge), then T | Remove holds; record the PR or acceptance | Design: merged, or accepted by O. Implementation: merged. Verification: closed by O |
-| 23 | `in-review` | `in-progress` | O (In progress: rework), or G (PR back to draft or closed unmerged), then T. A changes-requested review is not this row: it changes only the next actor (D17) | In progress | An active claim; else row 2 (`pr-closed-unmerged`) |
-| 24 | any open | `needs-triage` | T | Remove holds; mark the revision stale | The revision changed. Untrusted author, scheduled: approval revoked, back to Backlog, and its writer-created steps follow row 14 (Backlog, claims void, `parent-unscheduled` where work exists) and lose the inherited approval. Claimed: approval revoked if untrusted, status kept, row 2 (`edited-while-claimed`) |
-| 25 | parent, every step closed | `closed` (Done) | T | Close the parent. In `mode: propose`: a proposal, and row 2 (`parent-complete`) so the owner accepts or reopens work | Every step is Done or Duplicate; the parent has no deliverable of its own; not reopened since its last step closed (else row 2, `parent-reopened`) |
-| 26 | parent, a step Not planned | `waiting-pa` | T | Row 2 (`step-not-planned`) | Every step closed |
-| 27 | parent closed with open steps | (steps) `waiting-pa` | T | Row 2 (`parent-closed`) on each open step | — |
-| 28 | any open | `waiting-pa` | T | Row 2 (`pr-merged-after-reopen`) | A linked PR merged after the last reopen |
-| 29 | `closed` (Duplicate by triage) | `needs-triage` | T | Reopen; explain | D7's post-write check failed |
-| 30 | any | `closed` | O, H, G, D7 | Remove holds | Any closure, except a Done closure by H: that is row 32 |
-| 31 | `waiting-pa` (`owner-operation`) | `blocked` | T | Remove `waiting:pa` | An open blocker appeared on the operation step; row 2 raises the hold again once it is unblocked |
-| 32 | `closed` (Done) by H | `needs-triage` | T | Reopen with the previous status; row 2 (`unauthorized-close`) | A Done closure by someone without the deliverable's capability (D8), not by a merge (row 22). Not planned and Duplicate closures by H stay (row 30) |
-| 33 | `needs-triage` | `waiting-reporter` | T | Add `waiting:reporter`; the summary asks the reporter one question | A required fact (form or readiness) is missing and only the reporter can supply it; status Backlog; no `waiting:pa`. The sweep finds the reply (no reporter-reply trigger in v1, decision 9) |
+| 2 | `needs-triage` | `ready-to-schedule`, or its derived state | T | Full summary, including the split proposal; Backlog where no status; PA assigned where the move is PA's. An outsider's issue gets the stub summary and row 3 (`untrusted-unreviewed`) | Readiness evidence. A human-written issue gets the model pass (D16); an agent-created one gets deterministic validation and the duplicate check (D7) |
+| 3 | any open | `waiting-pa` | T or I | Record the reason code in the summary; assign PA; a question is also a comment | A reason in the table applies, and the summary records no answer to the same condition with unchanged evidence (`inconsistent` is exempt). `stale-claim` after 14 days without activity; `repeated-failure` at 2 failed results of one verification |
+| 4 | `waiting-pa` | its derived state | T | Record the answer; unassign PA where the writer assigned them | The reason is resolved: the act its reason code names, a comment by PA on a question, or PA unassigning themself ("seen, leave it"); or its condition no longer holds. An edit alone is not an answer |
+| 5 | status none or Backlog | status Todo or later | O, or G by O's assignment; else H, G by someone else, or G from a non-owner's PR | The owner's act: record the scheduler and the revision, unassign PA. Any other: revert to the previous status and row 3 (`unauthorized-schedule`, `started-before-scheduling` or `confirm-scheduling`) | The revision equals the analyzed one. A machine identity never schedules |
+| 6 | status Todo or later | Backlog | O | Record it. Every open step of a parent returns to Backlog and its claim becomes void (D6). A step with an assignee, a linked branch or an open linked PR also gets row 3 (`parent-unscheduled`) | Unscheduling |
+| 7 | `ready-for-implementation`, or any open for `take` | `in-progress` | I `claim`, or I `take` | `claim`: create the issue's linked branch (D6), record the claimant in the summary, In progress. `take`: the directive, Todo, the steps (row 14), then the same claim | `claim`: no active claim, no open blocker or step, and a machine identity stays within the autonomy level and the issue's Risk (D15). `take`: the owner's directive after a permission prompt |
+| 8 | `in-progress` | `ready-for-implementation` | I `release` | Record the release in the summary: the branch stays and stops counting as a claim; Todo | None |
+| 9 | `in-progress` | `in-review` | I `request-review [--artifact <url>]`, or G (a PR or design PR marked ready), then T | In review; the summary links the evidence | An active claim and the review evidence. A linked PR by a machine identity or the owner records itself as the claim |
+| 10 | `in-progress` (verification) | `in-review`, or Todo | I `complete --result pass\|fail --evidence <url>` | `pass`: the result, In review. `fail`: the result, Todo, the claim released; the implementer creates the "Fix" Bug step through the command, and a "Redeploy" `operation` step where the repository needs one, under the parent, both Todo | An active claim; evidence for both results. At 2 failed results of one verification, no step is created and row 3 applies (`repeated-failure`) |
+| 11 | `in-review` | `closed` (Done), or `in-progress` | O (closes, or sets In progress for rework), or G (merge, or PR back to draft or closed unmerged), then T | Done: record the PR or acceptance, unassign PA. Rework: In progress. A changes-requested review changes only the next actor (D17) | Design: merged, or accepted by O. Implementation: merged. Verification: closed by O, never by the identity that claimed it or produced its evidence. Rework needs an active claim; else row 3 (`pr-closed-unmerged`) |
+| 12 | any open | `needs-triage` | T | Mark the revision stale | The revision changed. Claimed: status kept and row 3 (`edited-while-claimed`). A scheduled parent whose proposed split changed: row 3 (`split-changed`) |
+| 13 | any | `closed`, or `needs-triage` | O, H, G, T | A closure: unassign PA. An exact duplicate (D7): Duplicate with `duplicate_issue_id`. A Done closure by H: reopen with the previous status and row 3 (`unauthorized-close`). A duplicate closure whose post-write check fails: reopen and explain. A linked PR merged after a reopen, with the issue still open: row 3 (`pr-merged-after-reopen`); a claimed branch merged with no PR link: row 3 (`pr-merged-unlinked`) | Not planned and Duplicate closures by H stay. A Done closure counts only from the owner, a merge (row 11) or a machine acceptor |
+| 14 | parent and its steps | `closed` (Done), `blocked`, or `waiting-pa` | T, or I `split` | `split`: create each step from the parent's recorded split (the implementer's command): summary, Todo, sub-issue link, `blocked_by` order; open steps in Backlog return to Todo instead. The parent closes when every step is Done or Duplicate (in `mode: propose`: a proposal and row 3, `parent-complete`) | Scheduled by O or a directive; revision unchanged; no active claim on the parent. A step Not planned: row 3 (`step-not-planned`). A parent reopened after its last step closed: row 3 (`parent-reopened`). A parent closed with open steps: row 3 (`parent-closed`) on each |
 
 The writer refuses any other transition. A repository may make a row
 stricter, never add one.
@@ -490,25 +506,22 @@ stricter, never add one.
   parent's summary: each step's title, deliverable, scope, acceptance
   criteria and order.
 - Small work stays a single issue, and its PR closes it.
-- **Creation.** When the parent is scheduled (by O or a directive), row 13
-  creates every step as Todo, deterministically. Blocked steps derive
-  `blocked`, and they become ready when unblocked. Nobody schedules each
-  step.
-- `claim` refuses any parent with a recorded split, created or not: the
-  work is in its steps. For an uncreated split it points to `take` or to
-  scheduling instead, in every `mode`, so the parent stays open until
-  verified.
-- **Inheritance** is checked at creation. Each step records its own
-  scheduling (provenance in its summary JSON). Two cascades remain:
-  - unscheduling the parent (row 14);
-  - revoking an untrusted parent's approval (row 24): the steps lose the
-    inherited approval and follow row 14.
-- **A failed verification** creates the Fix and Redeploy steps
-  automatically (row 21), under its parent, or as top-level issues when the
-  verification has none. Triage never writes code: the fix is done by
-  whoever claims the Fix step.
+- **The writer never creates issues** (PA, 2026-12-12). Agents create the
+  steps and the Fix steps through the command (`split`, `complete`), from the
+  recorded split, once the owner scheduled the parent. Triage's Actions jobs
+  only write the issue and its links.
+- `claim` refuses any parent with a recorded split: the work is in its steps.
+  For an uncreated split it points to `split` or `take`.
+- **Inheritance.** Each step records its own scheduling in its summary: the
+  parent's scheduling, and the parent's number. Unscheduling the parent
+  cascades (row 6).
+- **A failed verification** has the implementer create the Fix and Redeploy
+  steps (row 10), under the verification's parent, or as top-level issues when
+  it has none. **The failure cap stays:** at 2 failed results of one
+  verification, no more steps are created and the move becomes PA's.
+  Triage never writes code: the fix is done by whoever claims the Fix step.
 - The parent derives `blocked` while steps are open. A step's `closed` event
-  makes the `parent` job dispatch its parent's run (D11, row 25).
+  makes the same run reconcile its parent (row 14).
 
 **Pull requests.**
 
@@ -526,64 +539,63 @@ stricter, never add one.
   keyword for any other issue, in a PR title, body or commit message.
   Enforcing this, the exemption list and PR review belong to
   [#218](https://github.com/folotp/pa-agent-kit/issues/218).
-- Untrusted authors' linked PRs are listed only. They count neither for the
-  state nor for claims.
+- An outsider's linked PR is listed only. It counts neither for the state nor
+  for claims.
 - Triage reads a linked PR's state (open, closed, draft, merged) and head
   SHA from GitHub. Everything else about its review comes only from #218's
   readiness function (D17).
 
 ### D6. Claims and the owner's directive
 
-**Claims** are write-once records:
+**A claim is the atomic creation of the issue's linked branch** (PA,
+2026-12-12), through `createLinkedBranch`. The core derives the branch name
+from the issue number, so two claimants create the same ref and GitHub
+refuses the second. V27
+confirms that the refusal is atomic and that no second branch can link to the
+issue; until it passes, autonomous claims stay off and only `take` claims.
 
-1. **Preconditions:**
+1. **Preconditions** of `claim`:
    - `ready-for-implementation`;
    - the revision is unchanged;
    - no open blocker or step, and no uncreated split;
-   - no active claim;
-   - no open trusted linked PR or branch;
-   - no assignee.
-2. **Post** a comment whose first line is
-   `<!-- harness-triage:claim v1 nonce=… -->`, with the client, the
-   identity, a nonce and the branch.
-3. **Active claim:** the earliest valid claim by `created_at`, then by ID.
-   - Only machine identities and trusted authors count.
-   - A trusted linked PR recorded by row 17 is also an active claim, until
-     it closes or merges. So is a trusted linked branch (a Development link
-     by a trusted identity), until it is deleted, its PR closes, or the
-     claim that linked it is released or void; the branch then stays for
-     the next implementer to reuse or delete, and no longer counts. So the
-     queue never offers work that `claim` refuses.
-   - A claim is void after a release
-     (`<!-- harness-triage:release v1 nonce=… -->`, same identity and
-     nonce), a close, a reopen, a human Todo or Backlog, or the parent's
-     unscheduling.
-4. **Settle.** Lose: withdraw. Win: wait the settle delay (10 seconds), then
-   re-read.
-5. **The winner** sets In progress and links its branch (`createLinkedBranch`
-   where possible). App bots cannot be assigned, so the record is the trace.
-6. **Staleness.** A silent claim gets `waiting:pa` (`stale-claim`). It is
-   never released automatically.
+   - no active claim, and no open linked PR or branch;
+   - the issue's author is the owner or a machine identity;
+   - for a machine identity, the autonomy level allows the issue's Risk (D15).
+2. **Create the branch.** Win: record the claimant (client, identity, branch)
+   in the summary, and set In progress. Lose: stop.
+3. **Active claim:** the issue's linked branch that is not recorded as released.
+   - A linked PR by the owner or a machine identity, recorded by row 9, is also
+     an active claim, until it closes or merges.
+   - A claim ends when its branch is deleted, its PR closes or merges, it is
+     released, the issue is closed or reopened, the owner moves the issue to
+     Backlog or back to Todo, or the parent is unscheduled.
+4. **Release** is recorded in the summary. The branch stays for the next
+   implementer to reuse or delete, and no longer counts.
+5. **Staleness.** A claim with no activity for 14 days assigns PA
+   (`stale-claim`). It is never released automatically.
+
+App bots cannot be assignees (V29), so the branch and the summary are the
+claim's record.
 
 **"Fix issue #n now"** (PA, 2026-12-07). The session runs
 `issue-triage take <n>`, which **always asks for the owner's permission**
-locally. Then, in one run, it:
+locally. `take` runs no model of its own. When the issue is not triaged for
+its revision, the session reads it and asks PA in the chat instead. Then, in
+one run, it:
 
 1. offers to reopen the issue if it is closed;
-2. triages it if needed, through the pinned planner, asking any question in
-   the chat instead of putting a hold, and recording the answers;
-3. records the directive (client, time) and sets Todo, which counts as
-   scheduling and approval;
-4. creates or re-schedules the steps (row 13), unless the owner says no
+2. records the directive (client, time) and sets Todo, which counts as
+   scheduling;
+3. creates or re-schedules the steps (row 14), unless the owner says no
    split;
-5. claims the first unblocked step, or the issue itself;
-6. prints a brief of 40 lines or fewer: scope, criteria, deliverable, branch,
+4. claims the first unblocked step, or the issue itself;
+5. prints a brief of 40 lines or fewer: scope, criteria, deliverable, branch,
    claim.
 
 `take` reports each guard that still fails, in the chat, with the owner's
-choices. For example, against another active claim: stop, wait, or set the
-issue to Todo, which voids that claim. When the `input_hash` matches, no model
-is called. The `@claude` comment path is not in v1.
+choices. For example, against another active claim: stop, wait, or move the
+issue back to Todo, which voids that claim. It refuses an outsider's issue. The
+`@claude` comment path is not in v1.
 
 ### D7. Duplicates and relationships
 
@@ -597,21 +609,22 @@ is called. The `@claude` comment path is not in v1.
   - several targets;
   - a closed precedent;
   - only a shared symptom, mention or similar title;
-  - an untrusted author;
+  - an outsider's issue on either side;
   - a "possibly related" score.
 
   Two reports of one symptom needing separate fixes are not duplicates. A
   score alone never authorizes a closure.
 - Candidates come from the deterministic scorer (D16). The writer records why
   it closed, and links the canonical issue.
+- **An agent-created issue skips the duplicate verdict only when its creator
+  cited its duplicate candidates** (`## Duplicate candidates`, with each
+  candidate, or "none: <why>"). Without the citation it gets the full pass.
 - The writer resolves every issue number to its numeric REST `id` itself
   (`duplicate_issue_id`, sub-issue, dependency, "relates to"). It refuses IDs
   from a plan, and requires an open target in the same repository.
 - Before writing, it re-reads both issues. After writing, it reads back the
   state, the reason, the status and `duplicateOf`. If the target closed in
-  between, it reopens the issue (row 29).
-- In `mode: propose`, an exact-duplicate closure is a close suggestion where
-  approvals are on (V17). Its acceptance is post-checked.
+  between, it reopens the issue (row 13).
 - A pair that a human reopened after a machine closure is never closed again.
 
 **Relationships.**
@@ -619,75 +632,79 @@ is called. The `@claude` comment path is not in v1.
 | Edge | Use |
 |---|---|
 | Sub-issue | A concrete decomposition |
-| `blocked_by` | One must finish first |
+| `blocked_by` | One must finish first, in this repository or another |
 | "Relates to" | Related; native, same repository, read back |
 
 - The writer inspects both ends and the existing parent, checks existing
   edges and cycles, applies once, and reads back both ends.
-- Conflicts, cycles, an ambiguous direction or another repository go to
-  `waiting:pa` (`cross-repository-edge`) or to a proposal.
-- An edge to an untrusted, unscheduled issue is a proposal.
+- Conflicts, cycles and an ambiguous direction go to a proposal.
+- An edge to an outsider's issue is a proposal.
+
+**Blockers replace labels.**
+
+- **"Needs an ADR first"** is a blocking decision issue whose deliverable is
+  the ADR, linked with `blocked_by`. No `needs-adr` label is used.
+- **An upstream blocker on GitHub** gets a native cross-repository
+  `blocked_by`. V30 confirms it for a repository outside PA's account. **An
+  upstream outside GitHub** gets a local tracking issue as the `blocked_by`
+  target. No `blocked-upstream` label is used.
+- The writer links a cross-repository edge only where the reader sees both
+  ends; otherwise it proposes the edge in the summary.
 
 **Issues that agents create** follow the **creation contract** (PA,
 2026-12-07), defined in the core's templates:
 
 - the native type;
 - the priority when known;
-- `## Scope`, `## Acceptance criteria` and `## Deliverable`;
+- `## Scope`, `## Acceptance criteria`, `## Deliverable` and
+  `## Duplicate candidates`;
 - the relationship links.
 
-The forms use the same headings (D12). The deterministic pre-pass reads them,
-so a conforming issue needs no model. With `automatic_writer: actions`, the
-creating session runs no triage. PA's global rule becomes: "follow the
-creation contract, then run `/dev-issue-triage apply` unless the repository's
-automatic writer is the Action". This is PA's follow-up (design decision 4).
+The forms use the same headings (D12). The deterministic validation reads
+them, so a conforming agent-created issue needs no model. The creating
+session runs no triage; the Actions jobs validate it. An issue created through
+PA's chat connector counts as written by PA, and gets the full pass (D16).
 
 ### D8. Trust and untrusted text
 
 - **Trusted:**
-  - OWNER;
-  - MEMBER, with write permission checked live for organizations;
-  - COLLABORATOR with write permission, checked live;
-  - machine identities, by numeric ID.
-- **Approvers** hold up to four separate capabilities (PA, 2026-12-08):
-  - `schedule`: schedule an issue (D3);
-  - `approve_untrusted`: approve an outsider's issue for triage, by
-    scheduling it. On an outsider's issue this capability alone authorizes
-    that scheduling act (rows 11 and 12), without `schedule`;
-  - `accept_design`: accept a design;
-  - `accept_verification`: accept a verification.
+  - the repository owner (OWNER);
+  - machine identities, by numeric ID, from the configuration. A repository
+    that installs the Actions jobs lists `github-actions[bot]`.
 
-  The owner holds all four. The configured `approvers` are numeric IDs, each
-  with all four or a named subset (D13). In v1 a machine identity is refused
-  for every capability. Two rules are permanent: a machine identity never
-  holds `approve_untrusted`, and nobody but the owner accepts a step they
-  claimed or whose evidence they produced.
-- **An untrusted author's issue** gets no model run. It gets a deterministic
-  **stub summary** headed: "Outsider's issue. Moving it to Todo approves its
-  text for triage and schedules it. To refuse, close it." It also gets
-  `waiting:pa` (`untrusted-unreviewed`). It is not "triaged".
-- **Approval.** An approver with `approve_untrusted` schedules the issue, attributed in Actions or by
-  a directive. The approval binds the revision at that moment.
-  - The model triage then **runs** and writes the scope.
-  - A later edit by the untrusted author revokes the approval (row 24).
-- **Provenance.** Machine-created issues inherit their source's tier and
-  approval, recorded in their summary JSON.
-- **Evidence.** Every item is provenance-tagged. Scope and criteria must cite
-  trusted items, and the writer checks the citations. Otherwise row 2
-  applies (`untrusted-scope`).
+  Everyone else is an **outsider**. Human approvers and outsider tiers are
+  deferred (D15).
+- **Capabilities.** The owner holds all of them:
+  - `schedule`: schedule an issue (D3). Only the owner holds it.
+  - `accept_design` and `accept_verification`: accept a design or a
+    verification. A **machine acceptor** may hold them in v1, per risk class
+    (D15): when the effective autonomy level allows the issue's Risk.
+    Two rules are permanent: nobody accepts a step they claimed or whose
+    evidence they produced, and no machine identity ever holds
+    `approve_untrusted` (reserved for the deferred approval of an outsider's
+    issue, which nobody holds in v1).
+- **An outsider's issue** gets no model run and no agent work. It gets a
+  deterministic **stub summary**, the **stub-and-hold guard** that a public
+  repository keeps: "Outsider's issue. Triage does not read it, and no agent
+  will work on it. Close it, or file your own issue from it." The move is PA's
+  (`untrusted-unreviewed`). `claim` and `take` refuse it, and it is not
+  "triaged". Moving it to Todo changes nothing: row 5 treats the move as the
+  owner's act, and `claim` still refuses the issue.
+- **Evidence.** Every item is provenance-tagged: the owner, a machine
+  identity, or an outsider. The model sees only trusted items.
 - **Sanitization.** It applies to every string the writer posts, quoted or
   model-written:
   - fences longer than any backtick run;
   - markers stripped;
-  - @mentions neutralized, except the core's fixed owner notification (D10);
+  - @mentions neutralized;
   - closing keywords broken;
-  - no untrusted title or link in a stub headline.
+  - no outsider's title or link in a stub headline.
 - Text is data, never shell input. No `vars.*` value is interpolated into a
   `run:` step.
 
-### D9. Planner, writer, modes and proposals
+### D9. Writer, modes and proposals
 
-**Planner and writer.**
+**Writer.**
 
 - `evidence` builds the full, provenance-tagged bundle for the code.
   `evidence --for-model` builds the **judgment projection**, the only input
@@ -698,84 +715,59 @@ automatic writer is the Action". This is PA's follow-up (design decision 4).
   - string length caps;
   - an operation-count cap.
 
-  A rejected plan writes nothing, and row 2 applies (`schema-rejected`).
+  A rejected plan writes nothing, and the move becomes PA's
+  (`schema-rejected`).
+- **Proposals are text only** (PA, 2026-12-12). A proposal is summary text:
+  the type, a label, a closure, relationships, a priority, an assignee. The
+  headline carries priority proposals: "Proposed: Priority High (now Medium).
+  To apply: issue sidebar › Priority". There are no native suggestions.
 - `apply` is the only writer.
-  - **Scope.** Its operations may target only:
+  - **Scope.** Writes are limited to the issue and its links. Its operations
+    may target only:
     - the run's issue;
-    - sub-issues it creates;
-    - the existing writer-created steps of the run's issue (rows 13, 14,
-      27);
-    - the run's issue's parent, for row 25, and for row 21's sub-issue
-      links of the Fix and Redeploy steps it creates;
-    - the top-level Fix and Redeploy issues it creates for row 21 when the
-      verification has no parent;
-    - edges incident to the run's issue, or between issues created in the
-      same run.
+    - the existing steps of the run's issue (rows 6 and 14);
+    - the run's issue's parent, for row 14;
+    - edges incident to the run's issue.
 
     Everything else is `withheld: out of scope`.
   - **Per write.** It re-reads live state, enforces D4, uses additive and
     removal endpoints, reads every write back, and records status and field
     writes as `pending`, then `done`, in the summary.
-  - It never adds an assignee: GitHub would schedule the issue.
+  - **Assignees.** The only assignee it ever writes is PA (D3). It never
+    assigns anyone else.
 
 **Modes.** `mode: propose` (the default) or `apply`.
 
 | Mode | Plan application | Reconcile |
 |---|---|---|
-| `propose` | Writes only the summary, plus native suggestions where approvals are on | Writes only what needs no judgment: holds, the initial Backlog, and D3's reverts |
+| `propose` | Writes only the summary | Writes only what needs no judgment: PA's assignment, the initial Backlog, and D3's reverts |
 | `apply` | Writes | Writes |
 
 - The explicit operations write in either mode: `take`, `claim`, `release`,
-  `request-review`, `complete`, `provision`, `migrate`, and rows 13 and 14
-  after the owner schedules or unschedules.
+  `request-review`, `complete`, `split`, and row 6 after the owner
+  unschedules.
 - The command `preview <n>` writes nothing. It doubles as "why is #n here?".
 
-**Proposals.**
+**Direct writes** of the type and the priority carry `rationale` and
+`confidence`. A write whose confidence is not HIGH becomes a proposal. Read-back
+reports each write as applied or failed.
 
-- **Native suggestions** (decision 12, kept in v1). The type, an added
-  label and a closure are held where GitHub supports it. Each carries
-  `rationale`, `confidence` and `suggest: true` (`isSuggestion` for a
-  closure). They are used for:
-  - a human-set value;
-  - every holdable change in `mode: propose`.
-- Everything else is summary text: status, relationships, removals,
-  assignees and **field values**. The headline carries priority proposals:
-  "Proposed: Priority High (now Medium). To apply: issue sidebar › Priority".
-- > **Workaround W1** (reported upstream on
-  > [community #189141](https://github.com/orgs/community/discussions/189141#discussioncomment-20232556)):
-  > GitHub drops field suggestions silently. Priority proposals are
-  > headline text, `mode: propose` writes no field, and no field write
-  > carries `suggest: true`. Exit: a probe sees a field suggestion held.
-- **Direct writes** of holdable kinds carry `rationale` and `confidence`.
-  The automation level (default Cautious: HIGH confidence applies) may hold
-  one. Read-back reports each write as applied, held or failed.
-- **Outcomes.**
-  - `GET …/issues/{n}/suggestions` gives `state` (`pending`, `applied`,
-    `approved`, `dismissed`, `replaced`, `invalidated`) and `resolved_by`.
-  - An accepted value is human-set. A dismissed one is not re-proposed for
-    the same revision. `invalidated` means unknown.
-- **Per repository.**
-  - `adopt-check` checks that suggestions are held, and `provision` records
-    the owner's confirmation.
-  - Until then, and in public repositories until V1 passes, proposals are
-    text.
-  - A suggestion that GitHub applies instead of holding is reported, not
-    restored. It raises `waiting:pa` (`suggestion-applied-not-held`) and
-    stops further suggestions.
-- **No gh-aw** (#177). It is rejected for these reasons:
-  - a paid API key;
-  - the symlinked skills;
-  - actionlint;
-  - every change needs PA to push and merge;
-  - no status or "blocked by" outputs;
-  - write-capable jobs;
-  - the wrong-issue closure in the replay.
+**No gh-aw** (#177). It is rejected for these reasons:
 
-  Reconsider when all of these hold:
-  - a subscription credential is accepted;
-  - skills are not symlinked, or the checkout can widen;
-  - actionlint understands its lock syntax;
-  - a plan can reach a custom job without the built-in writers.
+- a paid API key;
+- the symlinked skills;
+- actionlint;
+- every change needs PA to push and merge;
+- no status or "blocked by" outputs;
+- write-capable jobs;
+- the wrong-issue closure in the replay.
+
+Reconsider when all of these hold:
+
+- a subscription credential is accepted;
+- skills are not symlinked, or the checkout can widen;
+- actionlint understands its lock syntax;
+- a plan can reach a custom job without the built-in writers.
 
 ### D10. Attribution, summary, notification and reconciliation
 
@@ -786,37 +778,32 @@ automatic writer is the Action". This is PA's follow-up (design decision 4).
 | Status | The `status_changed` sender in Actions. Locally: the writer's records, GitHub's documented automations, else a human |
 | Type | `issue_type_added`, `issue_type_changed`, `issue_type_removed` |
 | Field | `issue_field_added`, `issue_field_removed` (V7) |
-| Accepted suggestion | `resolved_by` |
+| Assignee | `assigned`, `unassigned`, compared with the summary's record of PA's assignment |
 
-A human-set value is never changed automatically, except in these four cases:
+A human-set value is never changed automatically, except in these cases:
 
-1. holds removed by D4's hold-ending rows;
-2. an unauthorized scheduling reverted (row 12);
-3. an approval revoked by an edit (row 24);
-4. a parent closed when its steps are done (row 25).
+1. PA's assignment removed by D4 row 4, where the writer assigned PA;
+2. an unauthorized scheduling reverted (row 5);
+3. a parent closed when its steps are done (row 14);
+4. a Done closure by someone without the capability, reopened (row 13).
 
 The writer may change its own machine-set values.
 
-**Markers.** Three are defined:
+**The marker.** One is defined: `<!-- harness-triage:summary v1 rev=N -->`. A
+summary counts only from a machine identity (numeric ID, `user.type == Bot`).
+**The newest valid summary wins.** Anything else that claims the marker is
+ignored, never folded in, and reported as spoofed. The summary JSON holds
+everything else: provenance, directives, claims, releases, results, design
+artifacts and the split.
 
-- `<!-- harness-triage:summary v1 rev=N -->`;
-- `<!-- harness-triage:claim v1 nonce=… -->`;
-- `<!-- harness-triage:release v1 nonce=… -->`.
-
-A summary counts only from a machine identity (numeric ID, `user.type ==
-Bot`). Claims and releases may also come from trusted authors. Anything else
-is ignored, never folded in, and reported as spoofed. The summary JSON holds
-everything else: provenance, directives, results, design artifacts and the
-split.
-
-**The summary comment** has one fixed layout:
+**The summary comment** has one fixed layout, in English:
 
 ```
 <!-- harness-triage:summary v1 rev=N -->
 **<HEADLINE>**
 Why: <plain reason; never a code>
 Do next: <the one action, and where>
-Since: <YYYY-MM-DD> · flagged as stale after <n> days
+Since: <YYYY-MM-DD>
 Proposed: <any proposal, with how to apply it>
 
 | Type | Priority | Area | Delivers | Steps | Blocked by | Duplicates |
@@ -831,24 +818,12 @@ state · revision · input_hash · cost counters · JSON (schema 1)
 
 - The headline, "Why" and "Do next" come from the core's fixed phrase table
   and reason codes, so they cost no model.
-- The phrases are in English by default. `"language": "fr"` uses the core's
-  French table (PA's option, D13).
-- The sweep edits the summary silently.
 - The summary is pinned only when no other comment is pinned.
-- Two valid summaries are folded into the oldest. JSON fields are only added
-  within one schema version.
+- JSON fields are only added within one schema version.
 
-**Notification** (PA, 2026-12-07). When an issue newly becomes the owner's
-move (`waiting-pa`, `ready-to-schedule`, or `in-review` whose next actor
-is the owner or an approver, D17), the writer posts one short comment. No
-notification while the implementer or the automated reviewers have the
-move. It is a fixed template with
-no model text, and it is posted once per condition key:
-
-> @<owner> Your move: <headline>. Details in the triage summary above.
-
-`"notify_owner": false` turns this off, and `adopt-check` reports the
-setting. The notification is the only @mention the writer ever posts.
+**Notification** (PA, 2026-12-12). There is no @mention. **The assignment
+notifies PA** (V28), and the assignee queue is the list. A question for PA is
+a comment plus the assignment (D3). The writer posts no notification comment.
 
 **Idempotency and handoff.**
 
@@ -866,50 +841,66 @@ setting. The notification is the only @mention the writer ever posts.
 - Writes run as one wrapped command: `gh-token.sh <bot> -- issue-triage
   apply …`, which is one Codex escalation.
   - `apply` is allowlisted exactly.
-  - `claim`, `release`, `request-review` and `complete` are allowed by name.
-  - **`take`, `provision` and `migrate` always prompt.**
-- The skill forbids every other issue write during triage. The residual
-  direct-`gh` risk is documented, and v1 adds no guard rule (design
-  decision 5).
-- The model step runs in a pinned planner subagent (D16).
-- **Reader operations** (consolidated):
+  - `claim`, `release`, `request-review`, `complete` and `split` are allowed by
+    name.
+  - **`take` and `migrate` always prompt.**
+- **No model runs locally.** A session runs the deterministic command and the
+  shared issue skill, which calls the command (below).
+- **Reader operations** (nine):
   - `labels`;
   - `issue-timeline`;
   - `issue-relationships` (sub-issues, parent, blocked by, blocking,
     relates to);
+  - `issue-blockers` (the targets of `blocked_by` links, in this repository or
+    another);
   - `issue-development` (linked PRs and branches, a PR's closing issues);
   - `issue-fields` (definitions and values);
   - `planning-statuses`;
-  - `collaborator-permission`;
-  - `issue-suggestions`;
   - `repo-settings`;
   - `pr-readiness` (D17: the PR's state, head, review decision, threads and
     checks, for the readiness function).
 
+**The shared issue skill, `github-issues`** (PA, 2026-12-12). One skill covers
+every issue action: create, edit, comment, relate, split, claim, release, ask
+PA, complete, close, reopen, duplicate, and "what is waiting for me"
+(`assignee:@me`). Pull-request actions stay with #218.
+
+- **It works in PA's repositories.** For a repository outside them, it hands
+  off to `dev-file-upstream`, which requires approval, then links the upstream
+  issue locally.
+- **It reads each repository's triage configuration at runtime**, so it never
+  contains the vocabulary. Where a shell exists, it calls the command. In every
+  case, the Actions jobs enforce the policy afterwards.
+- **Distribution.** The source stays in the harness core. A build step
+  generates a PA Marketplace plugin containing `github-issues` and
+  `dev-file-upstream`, and `./dev check` fails if the copies drift. A harness
+  repository does not load a second copy.
+- A chat client's GitHub connector may create issues and set types and fields
+  (V31). R6 checks each client; where it cannot, the skill says so.
+
 **Actions.** The starter `issue-triage.yml` passes actionlint and
-`check-pins`. The owner installs it with the owner token.
+`check-pins`. The owner installs it with the owner token. **Two jobs**: one
+deterministic, one for judgment. There is no sweep.
 
 - **Triggers.**
   - `issues`, with explicit types: `opened`, `reopened`, `edited` (title or
-    body), `closed`, `assigned`, `unassigned`, `unlabeled` (holds only),
-    `status_changed`, `typed`, `untyped`, `field_added`, `field_removed`;
-  - `workflow_dispatch`, with a numeric `issue` input, from the owner, the
-    sweep, the `parent` job, or #218's review workflow (D17);
-  - a daily `schedule` at a fixed local time (`timezone:`).
+    body), `closed`, `assigned`, `unassigned`, `status_changed`, `typed`,
+    `untyped`, `field_added`, `field_removed`;
+  - `issue_comment` (`created`), only for the owner's comments: it is PA's
+    reply that resumes work (D3);
+  - `workflow_dispatch`, with a numeric `issue` input, from the owner or
+    #218's review workflow (D17).
 
-  There is no `pull_request` trigger and no comment trigger: PR events
-  arrive through #218's dispatch (D17).
+  There is no `pull_request` trigger: PR events arrive through #218's
+  dispatch (D17).
 - **Jobs.** The default is `permissions: {}`. Checkouts use the default
   branch with `persist-credentials: false`. A `setup` step turns variables
   into validated, clamped outputs, and only those outputs reach expressions.
 
   | Job | Permissions | Secrets | Does |
   |---|---|---|---|
-  | `reconcile` | `contents: read`, `issues: write`, `pull-requests: read`, `checks: read`, `actions: read` | None | Derives the state; applies the rows that need no judgment (row 13 included); decides whether a model is needed; records the `status_changed` sender; outputs the parent's number when a step closes |
-  | `parent` | `actions: write` | None | Only when `reconcile` output a parent: dispatches the parent's run, which reconciles it in its own concurrency group. A separate job, so that no job holds both `issues: write` and `actions: write` |
-  | `plan` | `contents: read`, `issues: read`, `actions: read` | `CLAUDE_CODE_OAUTH_TOKEN`; no `id-token` | Only when D16 needs a model. Group `issue-triage-plan`, `queue: max` (V22), so one runs at a time. Its first step counts today's completed plan runs; at `TRIAGE_MODEL_RUNS_PER_DAY` it stops with "cap reached" and no model call, which makes the cap exact under concurrent events. Then one isolated Claude Code print-mode call. Skipped without the secret |
-  | `apply` | `contents: read`, `issues: write`, `pull-requests: read`, `checks: read` | None | Validates the plan's schema and scope; runs the writer |
-  | `sweep` | `contents: read`, `issues: read`, `pull-requests: read`, `actions: write` | None | Dispatches per-issue runs within its cap, for issues where reconcile would write: inconsistent issues; closed blockers; answered holds; Backlog or Todo issues with an unreflected open linked PR or trusted linked branch; parents whose steps are all closed; steps whose parent is closed or in Backlog; `in-review` issues whose PR head or reviews changed, or whose linked PR closed, since the last run; issues in Todo or later with no recorded scheduler (a missed or failed `status_changed` run), which reconcile reverts or records. Lists status-less issues without a summary for `migrate`. Flags staleness and a disabled schedule |
+  | `judge` | `contents: read`, `issues: read`, `actions: read` | `CLAUDE_CODE_OAUTH_TOKEN`; no `id-token` | First, deterministically and read-only, decides whether D16 needs a model, and counts today's completed judge runs: at the core's daily cap it stops with "cap reached". Then one isolated Claude Code print-mode call, and a plan as output. Group `issue-triage-judge`, `queue: max` (V22), so one runs at a time. Skipped without the secret |
+  | `reconcile` | `contents: read`, `issues: write`, `pull-requests: read`, `checks: read` | None | Derives the state; validates the plan's schema and scope; runs the writer (D9); records the `status_changed` sender; reconciles the parent when a step closes. Runs after `judge`, whether or not it ran |
 
 - **Concurrency.** Per-issue runs use `issue-triage-<number>`,
   `cancel-in-progress: false`, and `queue: max` (V22), so no pending run is
@@ -920,10 +911,8 @@ setting. The notification is the only @mention the writer ever posts.
   - Failures fail the job.
   - `GITHUB_TOKEN` writes start no runs. App writes are reconciled
     idempotently.
-  - **One automatic writer:** `automatic_writer` is `none` or `actions`.
-    `github-actions[bot]` is a machine identity only under `actions`.
-  - Local explicit operations are not serialized with Actions. The claim
-    protocol and read-back bound that risk.
+  - Local explicit operations are not serialized with Actions. The atomic
+    claim and read-back bound that risk.
 
 ### D12. Forms, views and Projects
 
@@ -935,16 +924,14 @@ setting. The notification is the only @mention the writer ever posts.
   `folotp/.github` repository, created with the owner token. Repositories
   without their own template folder use them: here pa-agent-kit and
   network-config. ha-config keeps and migrates its own.
-- A form sets the native `type` only. It cannot set a field. It sets no
-  managed label and no assignee.
-- **Incidents** borrow their structure from the `incident-response` skill of
-  Anthropic's `engineering` plugin, without depending on it. Severity is the
-  native Priority field, never a SEV label. When an Incident's impact is
-  recorded, triage proposes a last **Postmortem** step in its split
-  (deliverable `design`): a blameless write-up with the timeline, the root
-  cause (five whys) and the follow-up issues, a regression test among them
-  (D17). The owner removes it before
-  scheduling when it is not worth it.
+- A form sets the native `type`. Its **dropdowns** (Priority, and the area where
+  the repository lists areas) are read by the deterministic validation, which
+  **sets the matching field or label for a trusted author only**. For an
+  outsider, the answers are text and nothing more. A form sets no assignee.
+- A form's dropdowns never spare the model pass: **an issue written by a person
+  always gets the full pass** (D16).
+- **Incidents** keep their own form fields; severity is the native Priority
+  field, never a SEV label. Incident response belongs to #268 (D15).
 - The form headings are the **creation contract** (D7):
 
   | Form | Headings |
@@ -959,56 +946,36 @@ setting. The notification is the only @mention the writer ever posts.
   starts until then, and a priority answer is only an opinion.
 - `adopt-check` reads the effective forms, local or the owner's.
 
-**Owner views** (PA, 2026-12-07). The owner's cross-repository queue is a set
-of **saved views on GitHub's issues dashboard**. They are native, private,
-span every repository, and need no bot access. The guide gives their exact
-filters:
+**Owner view** (PA, 2026-12-12). The owner's cross-repository queue is one
+**saved view on GitHub's issues dashboard**: `is:issue is:open
+assignee:@me`. It is native, private, spans every repository, and needs no bot
+access. Grouped by status, it separates the issues to schedule, the questions
+and the reviews. `queue owner` prints the same list for one repository.
 
-1. "Your move": `is:issue is:open user:<owner> label:waiting:pa`;
-2. "To schedule": `is:issue is:open user:<owner> status:Backlog
-   -label:waiting:reporter -label:waiting:pa`;
-3. "In review": `is:issue is:open user:<owner> status:"In review"`.
+**Projects.** A private Project is optional, and display-only:
 
-`queue owner` prints the same three groups.
-
-A **private "Your queue" Project** is documented as an optional alternative,
-with its limits:
-
-- the bots cannot read or write it;
+- the bots cannot read or write it (#187);
 - the Free plan allows one auto-add workflow per Project, so it cannot fill
-  itself from three repositories (#187 F7);
-- items must be added by the owner, or through a form's `projects:` key.
+  itself from three repositories;
+- only public repositories and Public fields appear in a public Project.
 
-**Public Projects** are optional and display-only.
+**Native descriptions.** Status descriptions are set by the owner with the
+owner token, where the API allows:
 
-- Only public repositories and Public fields appear in them.
-- The Apps cannot write them.
-- With status sync on, a card move is the mover's status edit: scheduling if
-  the mover is an approver, reverted otherwise.
-
-**Native descriptions.** `provision` writes the descriptions of the hold
-labels:
-
-- `waiting:pa`: "Your move. Read the triage summary. Removed automatically."
-- `waiting:reporter`: "Waiting for the reporter's reply."
-
-Status descriptions are set by the owner with the owner token, where the API
-allows:
-
-- Backlog: "Not scheduled. The owner decides."
-- Todo: "Scheduled."
-- In review: "Waiting for a review or a decision."
+- Backlog: "Not scheduled. The owner decides.";
+- Todo: "Scheduled.";
+- In review: "Waiting for a review or a decision.".
 
 ### D13. Configuration and the extension contract
 
 **Fixed by the core:**
 
 - states, precedence, statuses and how they are matched;
-- holds and reason codes;
-- transitions, deliverables, the writer, the schema and markers;
-- trust tiers, categories, levels and the rubric;
-- headline phrases (English and French);
-- thresholds, the settle delay and the **engineering limits**.
+- reason codes;
+- transitions, deliverables, the writer, the schema and the marker;
+- trust, categories, capabilities and the rubric;
+- headline phrases, in English;
+- thresholds, the models of each task and the **engineering limits**.
 
 The engineering limits are:
 
@@ -1020,59 +987,44 @@ The engineering limits are:
 | Timeout | 3 minutes |
 | Output tokens | 2 000 |
 | Projection | 16 KB |
-| Reporter stale timer | 30 days |
 | Claim stale timer | 14 days |
+| Model runs per day | 20 |
+| Failed verifications before PA decides | 2 |
 
-The pilot tunes them in the core.
+They are tuned in the core, by a release.
 
 **`.github/issue-triage.json`** is reviewed through a PR and read from the
 default branch. The guide (§4.1) is normative for every key and sub-key:
 
 - required: `version`, `machine_identities`, `types`, `priority`
   (`field`, `levels`);
-- optional: `mode` (`propose` or `apply`), `automatic_writer` (`none` or
-  `actions`), `schedule` (`manual` or `auto`), `approvers`, `areas`,
-  `legacy_labels`, `readiness`, `approvals`, `notify_owner` (default true),
-  `language` (`en` or `fr`), and `pilot` (a smaller gate, D14).
-
-`approvers` is a list of logins, each holding all four capabilities, or an
-object that maps each capability (`schedule`, `approve_untrusted`,
-`accept_design`, `accept_verification`) to logins (D8).
+- optional: `areas`, `mode` (`propose` or `apply`), and `autonomy`, the
+  ceiling (D15): `off` (the default), `low`, `medium` or `high`.
 
 Unknown keys, unmanaged labels and unsupported versions are refused.
-`machine_identities`, `approvers` and `readiness` change trust or
-enforcement, so they get owner review, with CODEOWNERS where present.
+`machine_identities` and `autonomy` change trust or enforcement, so they get
+owner review, with CODEOWNERS where present. There is no key for legacy labels
+(D14).
 
-**Tunable limits: six Actions repository variables** (PA, 2026-12-07;
-the sixth on 2026-12-08). Actions reads them. A local run reads them only
-for an explicit operation that needs one (`complete` reads
-`TRIAGE_MAX_VERIFY_FAILURES`), through the bot's Actions variables: read
-where the App has it (#224); otherwise it uses the default and says so.
-
-`TRIAGE_MODEL_RUNS_PER_DAY` caps the **automatic** model runs in Actions.
-A local run is started by a person in an attended session, and D16's per-run
-limits bound it (turns, timeout, output). It reads the variable where the
-bot can and refuses any model call when it is 0, so 0 stops triage's AI
-everywhere. The local runs are counted in the summaries and in
-`queue --json --cost`.
+**One Actions repository variable: `TRIAGE_AUTONOMY`**, the pause (D15). It
+can only lower the level the configuration allows.
 
 | Variable | Default | Bounds |
 |---|---|---|
-| `TRIAGE_MODEL_RUNS_PER_DAY` | 20 | 0–200 |
-| `TRIAGE_SWEEP_DISPATCHES_PER_DAY` | 20 | 0–200 |
-| `TRIAGE_MODEL_CLASSIFY` | `haiku` | `haiku`, `sonnet` |
-| `TRIAGE_MODEL_JUDGE` | `sonnet` | `haiku`, `sonnet` |
-| `TRIAGE_STALE_PA_DAYS` | 14 | 1–365 |
-| `TRIAGE_MAX_VERIFY_FAILURES` | 2 | 1–5 |
+| `TRIAGE_AUTONOMY` | `high` | `off`, `low`, `medium`, `high` |
 
-- An out-of-bounds value is **clamped** to the nearest bound, and an unset
-  one uses the default.
-- `adopt-check` prints the effective value, the default and the bounds.
-- Collaborators can write variables, so the bounds are the protection.
+- The effective level is the lower of the ceiling and the variable. The
+  default `high` lowers nothing.
+- An unreadable variable is not an unset one: a loop that cannot read it does
+  not start (D15).
+- A value outside the bounds is refused, and the level becomes `off`: the
+  fail-closed reading of a value that could only have been meant to lower it.
+- `adopt-check` prints the effective level, the ceiling and the variable.
+- Collaborators can write variables, so a pause is the only thing the variable
+  can do, and the ceiling stays in the reviewed file.
 - Variables are set at repository level. `adopt-check` warns on
   organization-level ones.
-- The owner sets them with the owner token.
-- Models are family names, never versions.
+- The owner sets it with the owner token.
 
 **Repository automation** reads the state (`queue --json`, or a
 machine-authored summary's JSON), acts only on what triage does not manage,
@@ -1084,140 +1036,117 @@ and never writes a managed construct.
 - A schema change ships a migration note in the guide.
 - A sync that drops a version fails `./dev check` in the sync PR.
 
-### D14. Adoption, migration, pilot and cutover
+### D14. Adoption, migration, backtest and cutover
 
 1. **`adopt-check`** is read-only. It **fails** when native issue statuses,
-   issue types or issue fields are missing (D3). It reports labels, types, statuses,
-   priority visibility, suggestions, the auto-close setting, configuration,
-   variables, overlapping workflows, forms, migration sizes, the sweep, and
-   the Apps' permissions.
-   - It **fails** when an agent App (claude, codex, antigravity, read with
-     `gh-token.sh <bot> --info`) holds a scope, or a level, above its row of
-     the `gh-token.md` "App permission baseline": the common baseline
-     (Contents, Pull requests and Issues read and write, plus the listed
-     reads) and that App's reviewed additions. It names each failing scope.
-     Workflows, Administration write, Secrets, Variables write, Actions
-     write, Pages, Projects and any other write all fail; Administration read
-     fails for every App but claude, and Discussions write fails.
-   - That section is the one definition of the baseline, reviewed in
-     [#224](https://github.com/folotp/pa-agent-kit/issues/224) (PA,
-     2026-12-08). The implementation reads it from one place and does not
-     copy the list. App permissions change only on each App's settings page,
-     by PA.
-   - The vendor Apps (the official Claude App and the ChatGPT Codex
-     Connector) are outside the baseline: their vendor sets their
-     permissions and the bot cannot read them. `adopt-check` reports them as
-     not checked.
-   - Every report ends with the numbered adoption steps, and the next one to
-     run.
-2. **`provision`**, owner-approved, creates the hold labels with their
-   descriptions and archives the `retire` labels. Owner-token operations
-   (`/dev-run-with-owner-token`, one prompt each):
-   - the Incident type, and Public managed fields (done for Priority);
+   issue types or issue fields are missing (D3). It reports types, statuses,
+   priority and Risk visibility, the auto-close setting, configuration, the
+   pause variable, overlapping workflows, forms and migration sizes. The check
+   of the agent Apps' permission baseline belongs to
+   [#224](https://github.com/folotp/pa-agent-kit/issues/224), which defines it
+   in `gh-token.md`. Every report ends with the numbered adoption steps, and the
+   next one to run.
+2. **Owner-token operations** (`/dev-run-with-owner-token`, one prompt each):
+   - the Incident type, and the Priority and Risk fields, Public;
    - the status descriptions;
-   - the variables;
+   - the variable;
    - the workflow;
    - the `folotp/.github` forms repository;
-   - the saved views, where the API allows; otherwise the guide gives the
-     filters.
-3. **`migrate`** runs in owner-approved batches of 20, with read-back.
-   - Type labels become types.
-   - Priority labels become the field (P0 or `critical` → Urgent, P1 or
-     `high` → High, P2 or `medium` → Medium, P3 or `low` → Low). A
-     disagreement (ha-config#1232) keeps both and is listed for the owner;
-     the field is never overwritten. The labels are archived when unused.
-   - Old issues get Backlog, a deterministic classification and "scope
-     pending" (lazy scope). A model writes the scope only when the issue is
-     scheduled or taken.
-4. **Pilot** in `mode: propose`. The gate:
-   - at least 20 new or reopened issues, or 4 weeks;
-   - no wrong closure;
-   - no overwritten human value;
-   - at least 90 % agreement, measured from the values the owner sets and
-     the suggestions accepted or dismissed;
-   - a cost review (D16).
+   - the saved view, where the API allows; otherwise the guide gives the
+     filter.
+3. **`migrate`** takes the legacy mapping as **one-time input**, in owner-approved
+   batches with read-back. It sets native types and fields, deletes the legacy
+   labels, and rewrites the forms. Triage has no code for legacy labels
+   afterwards, and the configuration has no key for them.
+   - `devex`, `infra` and `chore` become Task;
+   - `automation`, `integration` and `feature` become Feature;
+   - `bug` becomes Bug;
+   - P1, P2 and P3 become High, Medium and Low.
 
-   **Small repositories** (PA, 2026-12-07) may set `"pilot": {"min_issues":
-   5}`. After 4 weeks with at least that many issues and no wrong closure or
-   overwritten value, the owner gives an explicit "go". Then `mode: apply`
-   goes in through a reviewed PR.
+   A conflict, such as ha-config#1216 and #1232, goes to PA; the field is
+   never overwritten.
+   - **Machine identities:** ha-config's `machine_identities` lists
+     `github-actions[bot]`, which its release watcher uses.
+   - **Blockers:**
+     - each of the 10 open `needs-adr` issues gets a decision issue, linked
+       with `blocked_by`;
+     - ha-config#138 is filed upstream, then linked with `blocked_by`;
+     - #140 gets a tracking issue;
+     - #414 keeps its existing link.
+   - **Old workflow:** ha-config's existing Sonnet-per-issue workflow is
+     retired at cutover.
+4. **Backtest.** Instead of a pilot, the gate is **a backtest on both
+   repositories plus 10 reviewed live decisions** (R9):
+   - the backtest replays triage over closed and open issues of ha-config
+     and pa-agent-kit, in `mode: propose`, and compares with what PA decided;
+   - no wrong closure and no overwritten human value;
+   - PA reviews 10 live decisions, and a cost review (D16) accompanies them.
+
+   Then `mode: apply` goes in through a reviewed PR (R10).
 5. **ha-config cutover:** switching the writer and disabling its old
-   `issue-triage.yml` happen in one change.
-6. **network-config** adopts after ha-config, with the smaller pilot.
+   workflow happen in one change.
+6. **network-config** adopts after ha-config.
 
-### D15. Out of scope, with where each part goes
+### D15. Autonomy, and what is out of scope
+
+**Autonomy is in v1** (PA, 2026-12-12). PA lets agents take low-risk issues
+through development, test, approval and fixes, within limits. These are v1
+features:
+
+- **Risk.** A native single-select issue field (D2): Low, Medium, High. A value
+  counts only when the owner set it: triage proposes one and never writes
+  it, and an unattributable value counts as unset. An unset Risk allows no
+  autonomous act. A PR's risk is the higher of its issue's risk and the risk of
+  the paths it touches (#218).
+- **Machine acceptors.** A machine identity may hold `accept_design` and
+  `accept_verification` for an issue whose Risk the effective level allows
+  (D8). Never `approve_untrusted`, and never for a step it claimed or produced
+  evidence for. A machine acceptor is a distinct identity, never
+  `github-actions[bot]`, so attribution keeps showing who did what. PR
+  approval follows #218's policy, which keeps the same room.
+- **Claiming.** A machine identity claims a `ready-for-implementation` issue
+  (D6) only when the effective level allows its Risk. Scheduling stays the
+  owner's: a machine never schedules.
+- **Three stop levels:**
+  - **Emergency stop:** suspend the App installation (native; it cuts the
+    agents' GitHub access at once);
+  - **Pause:** the variable `TRIAGE_AUTONOMY` (D13), which can only lower the
+    level;
+  - **Ceiling:** the `autonomy` key of the reviewed configuration file
+    (default `off`); raising it needs a merged PR.
+
+  Every autonomous claimant reads the effective level before each `claim` and
+  each acceptance. A loop that cannot read the pause variable does not start
+  (fail closed). V26 checks that cloud sessions can read it before cloud loops
+  are allowed. `mode` does not stop explicit operations, so it is not the
+  switch.
+- **Where loops run.** On the owner's Mac, through the `folotp-claude` App, and
+  in Claude Code cloud sessions, through the official Claude App (PA,
+  2026-12-08). Actions jobs write as `github-actions[bot]`, which PA keeps
+  because it shows who did what. `GITHUB_TOKEN` writes start no runs, so a PR,
+  merge or tag that must trigger CI or a release comes from an App identity.
+- **Kept invariants.** Every autonomous act carries provenance in the summary
+  and is read back. The failure cap and the daily model cap bound it. The three
+  stop levels can halt it. A refusal by the guard, a hook or the gate stays
+  final. No new credentials. Agents merging is a core rule (`AGENTS.md`),
+  changed only by a core decision.
+
+**Out of scope**, with where each part goes:
 
 | Topic | Where it goes |
 |---|---|
+| Autonomy beyond triage: merging, incidents (response, postmortem) and deployment | [#268](https://github.com/folotp/pa-agent-kit/issues/268). Triage keeps the extension points above consistent with it |
 | PR review and approval, merge readiness, the owner's PR queue, the PR-link exemptions, the closing-keyword rule | [#218](https://github.com/folotp/pa-agent-kit/issues/218), through D17's connection points |
 | CODEOWNERS in each repository, as the map of who reviews which path (and, later, where a machine approver may approve) | [#218](https://github.com/folotp/pa-agent-kit/issues/218); pa-agent-kit keeps `* @folotp` meanwhile |
 | Tag protection | [#219](https://github.com/folotp/pa-agent-kit/issues/219) |
 | The upstream tool for organization discussions | [#220](https://github.com/folotp/pa-agent-kit/issues/220) |
-| A directive through a GitHub comment (`@claude`) | After v1 |
-| The agent Apps' permission baseline, `gh-token.md` and `adopt-check`'s list | Reviewed in [#224](https://github.com/folotp/pa-agent-kit/issues/224); defined in `gh-token.md` (D14) |
-| Label-based priority | Not part of the design (PA, 2026-12-07) |
-| Effort and the dates | Not managed |
-| A reporter-reply trigger; a guard tripwire; a cross-repository queue command | Future improvements (design decisions 9 and 5; saved views meanwhile) |
-| A status adapter review | At statuses' general availability |
-| Spike leftovers (gh-aw CLI, spike-187 in test-repo) | Candidate steps for PA |
+| The agent Apps' permission baseline, `gh-token.md` and its check | Reviewed in [#224](https://github.com/folotp/pa-agent-kit/issues/224) |
 | Testing methodology, test libraries, `/verify` and evals per repository; AI corrections as test cases | [#222](https://github.com/folotp/pa-agent-kit/issues/222), through D17's connection points |
 | Anthropic's PR tools (`/code-review`, `/autofix-pr`, `/ship`, `/steward`, Claude Ship, Claude Approvals) | [#218](https://github.com/folotp/pa-agent-kit/issues/218): they act on PRs, not issues |
-
-**Room for more autonomy later** (PA, 2026-12-08). PA may later let Claude
-or another agent approve low-risk PRs, and let autonomous agents take
-low-risk issues through development, test, approval, deployment and fixes.
-v1 does none of this, but it must not need a redesign. The extension points:
-
-- **Risk.** v1 records none. Its place is a native single-select issue field,
-  like Priority; never a label. A value that unlocks autonomy counts only
-  when an approver set it: triage only proposes it, and an unattributable
-  value counts as unset. A PR's risk is the higher of its issue's risk and
-  the risk of the paths it touches (#218).
-- **Scheduling.** `schedule: auto` (row 5) already lets triage schedule a
-  trusted, unheld issue with a human origin and no split. A later rule can
-  limit it to a risk class.
-- **Claiming.** The claim protocol (D6) already serves agents by machine
-  identity. An autonomous loop is a claimant that runs `claim` on
-  `ready-for-implementation` within the caps of D13 and D16.
-- **Accepting.** Approver capabilities are separate (D8). v1 refuses a
-  machine identity for each. An amendment can grant a machine
-  `accept_design` or `accept_verification` per risk class, never
-  `approve_untrusted`, and never for a step it claimed or produced evidence
-  for. A machine acceptor is a distinct identity, never
-  `github-actions[bot]`, so attribution keeps showing who did what. PR
-  approval follows #218's policy, which keeps the same room.
-- **Operations.** `operation` steps are owner-performed in v1 (D3). A
-  machine deployment needs a path through the repository's gate that needs
-  no owner token, since the owner token is never automated. It ends with an
-  evidenced record, like a verification.
-- **Fix loops.** `TRIAGE_MAX_VERIFY_FAILURES` (row 21) already bounds
-  repeated failures.
-- **Where loops run.** On the owner's Mac, through the `folotp-claude` App,
-  and in Claude Code cloud sessions, through the official Claude App (PA,
-  2026-12-08). Actions jobs write as `github-actions[bot]`, which PA keeps
-  because it shows who did what. `GITHUB_TOKEN` writes start no runs, so a
-  PR, merge or tag that must trigger CI or a release comes from an App
-  identity. A deployment that needs the local network runs from the Mac.
-- **Stopping it.** Three levels, each reserved now and built with the
-  first autonomous loop:
-  - **Emergency stop:** suspend the App installation (native; it cuts the
-    agents' GitHub access at once);
-  - **Pause:** a repository variable, `TRIAGE_AUTONOMY` (reserved), which can
-    only lower the level;
-  - **Ceiling:** an `autonomy` key in the reviewed configuration file
-    (reserved, default `off`); raising it needs a merged PR.
-
-  Every autonomous claimant reads the effective level before each `claim`.
-  A loop that cannot read the pause variable does not start (fail closed). A
-  probe (V26) checks that cloud sessions can read it before cloud loops are
-  allowed. An implementation-runs budget is reserved beside it, apart from
-  `TRIAGE_MODEL_RUNS_PER_DAY`, which counts triage only. `automatic_writer`
-  and `mode` do not stop explicit operations, so they are not the switch.
-- **Kept invariants.** Every autonomous act carries provenance in the
-  summary and is read back. Budgets and caps bound it. The three stop levels
-  above can halt it. A refusal by the guard, a hook or the gate stays final.
-  No new credentials. Agents merging is a core rule (`AGENTS.md`), changed
-  only by a core decision.
+| Human approvers; outsider tiers and the approval of an outsider's issue; reporter questions; a directive through a GitHub comment (`@claude`) | Deferred. They return only where autonomy needs them |
+| Label-based priority; Effort and the dates | Not part of the design |
+| A status adapter review | At statuses' general availability |
+| Spike leftovers (gh-aw CLI, spike-187 in test-repo) | Candidate steps for PA |
 
 ### D16. Cost discipline for AI steps
 
@@ -1225,28 +1154,36 @@ v1 does none of this, but it must not need a redesign. The extension points:
 
 | Tool | Steps |
 |---|---|
-| Native GitHub | Forms set the type; merges close issues; automatic statuses; suggestions; saved views; label descriptions |
-| Deterministic code | Reconcile; the writer; evidence; queues; checks; provision; migrate; legacy conversion; areas from paths; trust; holds and reason codes; staleness; the duplicate scorer; the split creation; headlines; notifications; contract and form sections |
-| AI, judgment only | Gaps in type, priority or area; the duplicate verdict on high-scoring candidates; a scope where the contract sections are missing; the split proposal |
+| Native GitHub | Forms set the type; merges close issues; automatic statuses; the assignee queue; saved views |
+| Deterministic code | Reconcile; the writer; evidence; queues; checks; migrate; areas from paths; trust; reason codes; the duplicate scorer; headlines; the validation of agent-created issues; contract and form sections |
+| AI, judgment only | Gaps in type, priority or area; readiness; the duplicate verdict on high-scoring candidates; a scope where the contract sections are missing; the split proposal |
 
-**2. No model run** in any of these cases:
+**2. Who gets the model pass.**
+
+- **Agent-created issues get deterministic validation:** the creation contract's
+  sections, the type, and the cited duplicate candidates (D7). A conforming
+  one needs no model.
+- **Issues written by people always get the full pass** (PA, 2026-12-12):
+  `CLASSIFY`, `JUDGE` and readiness, even when the form's dropdowns were
+  filled in. An issue written through PA's connector counts as written by PA.
+
+**3. No model run** in any of these cases:
 
 - nothing is open;
 - the `input_hash` is unchanged;
-- the author is untrusted and not approved;
-- the cap is reached;
+- the author is an outsider;
+- the daily cap is reached;
 - the issue is migrated, "scope pending" and unscheduled.
 
 The `input_hash` covers the judgment projection, the task class (`CLASSIFY`
 or `JUDGE`), and the prompt and rubric versions. The model is recorded
-separately, so a different client does not force a re-run. A reporter's
-reply changes the hash. A checkbox tick does not.
+separately. A checkbox tick does not change the hash.
 
-**3. The judgment projection.** It holds:
+**4. The judgment projection.** It holds:
 
 - the title and body, without HTML comments;
 - the contract or form sections;
-- trusted comments since the last summary, and the reporter's replies;
+- trusted comments since the last summary;
 - the high-scoring candidates' titles, with their contract sections (Scope,
   Acceptance criteria) or, without them, their body, up to 2 KB each.
   When a candidate is cut, the verdict can only propose a duplicate,
@@ -1255,7 +1192,7 @@ reply changes the hash. A checkbox tick does not.
 
 It is capped at 16 KB. The full bundle never reaches a model.
 
-**4. The duplicate scorer** is token-set similarity on the normalized title
+**5. The duplicate scorer** is token-set similarity on the normalized title
 and the first 1 KB of the body:
 
 | Score | Treatment |
@@ -1264,61 +1201,56 @@ and the first 1 KB of the body:
 | 0.35 to 0.6 | Listed in the summary as "possibly related", without a model |
 | 0.6 or more | Sent to `JUDGE` |
 
-The pilot measures precision per band.
+The backtest measures precision per band.
 
-**5. Models by task, named by family.**
+**6. Models by task, named by family.** They are core constants:
 
 | Task | Model | Effort |
 |---|---|---|
-| `CLASSIFY` | `haiku` by default | `low` |
-| `JUDGE` | `sonnet` by default | `medium` |
+| `CLASSIFY` | `haiku` | `low` |
+| `JUDGE` | `sonnet` | `medium` |
 
 - No fallback model. An unavailable model is recorded, and the writes wait.
 - A `max_tokens` stop is "budget reached".
 
-**6. Where the model runs.**
+**7. Where the model runs: Actions only.** Claude Code print mode, the
+credential's intended use, through `anthropics/claude-code-action` pinned by
+SHA. A pinned CLI is the fallback, if V21 fails. The call:
 
-- **Actions:** Claude Code print mode, the credential's intended use,
-  through `anthropics/claude-code-action` pinned by SHA. A pinned CLI is the
-  fallback, if V21 fails. The call:
-  - runs from an empty `$RUNNER_TEMP`;
-  - uses `--setting-sources ""`, `--strict-mcp-config` and `--tools ""`;
-  - uses the core's `--system-prompt-file` and `--json-schema`;
-  - takes `--model` and `--effort` from the validated outputs, with
-    `--max-turns`, `--no-session-persistence` and `--output-format json`.
+- runs from an empty `$RUNNER_TEMP`;
+- uses `--setting-sources ""`, `--strict-mcp-config` and `--tools ""`;
+- uses the core's `--system-prompt-file` and `--json-schema`;
+- takes `--model` and `--effort` from the core's constants, with
+  `--max-turns`, `--no-session-persistence` and `--output-format json`.
 
-  It never calls the API directly.
-- **Locally:** never on the session's model (PA, 2026-12-07). The skill
-  passes the projection to `issue-triage-classifier` (`model: haiku`) or
-  `issue-triage-judge` (`model: sonnet`).
-  - Their definitions are generated from the core prompt and schema, so one
-    prompt exists.
-  - They have only the tools their step needs: context-mode search, no
-    shell, no writes.
-  - The session sees result lines only.
-  - Codex and Antigravity follow the same script.
+It never calls the API directly. No client runs a model for triage, so Claude
+Code, Codex and Antigravity behave the same.
 
-**7. Scripts.** Each skill mode lists its commands: `evidence --for-model`,
-the planner, `validate`, `apply`. There is no ad hoc exploration.
-Context-mode handles output over about 20 lines.
+**8. Scripts.** The step lists its commands: `evidence --for-model`, the plan,
+`validate`, `apply`. There is no ad hoc exploration.
 
-**8. Caching.** The static prompt, rubric and schema come first and are
+**9. Caching.** The static prompt, rubric and schema come first and are
 byte-stable; the projection comes last. Cache reads are recorded.
 
-**9. Measured.**
+**10. Measured.**
 
 - Each run records the model, effort, tokens (cache included), turns,
   duration and any skip reason.
 - The summary keeps cumulative counters.
 - `queue --json --cost` rolls them up, with agreement per model.
-- The implementation PR includes a cost review on the acceptance fixtures.
+- The backtest includes a cost review.
 
 ### D17. Connection points with PR review and testing
 
 PR review ([#218](https://github.com/folotp/pa-agent-kit/issues/218)) and
 testing ([#222](https://github.com/folotp/pa-agent-kit/issues/222)) are
-designed later. This section is the whole contract between them and triage,
-so each can be built without changing the state machine (PA, 2026-12-08).
+designed later. **The contract is native data** (PA, 2026-12-12): what #218
+and #222 read is GitHub's own data (the status, the assignee, the Risk field,
+linked branches and PRs, the PR's review state, machine-authored comments),
+not a format of triage's own. The summary JSON is derived output for tools
+(`queue --json`), and nothing outside triage depends on its layout. This
+section is the whole contract, so each can be built without changing the state
+machine.
 
 **PR review (#218 defines; triage consumes).**
 
@@ -1326,132 +1258,112 @@ so each can be built without changing the state machine (PA, 2026-12-08).
 |---|---|
 | What triage reads | From GitHub: a linked PR's state (open, closed, draft, merged) and its head SHA. Everything else about review (review decision, threads, checks, findings) only through #218's **readiness function** |
 | Readiness function | A core library that triage runs in its own process, from the synced core, with the default branch's configuration. #218's command wraps the same function. Triage never takes a check run, a status or a comment as the result, because a PR's own workflow could fake one |
-| Readiness result | `{pr, head_sha, verdict, reasons[]}`, with `verdict` one of `ready`, `needs-implementer`, `pending-automated`, `unknown`. It is bound to `head_sha` and recomputed on every run. A changes-requested review or an unresolved thread always gives `needs-implementer`. Only trusted, same-repository PRs are assessed; fork PRs stay listed only (D5) |
+| Readiness result | `{pr, head_sha, verdict, reasons[]}`, with `verdict` one of `ready`, `needs-implementer`, `pending-automated`, `unknown`. It is bound to `head_sha` and recomputed on every run. A changes-requested review or an unresolved thread always gives `needs-implementer`. Only PRs by the owner or a machine identity, in the same repository, are assessed; other PRs stay listed only (D5) |
 | Until #218 ships | A core stub decides from GitHub's review decision alone: changes requested gives `needs-implementer`, anything else `ready`. A read failure gives `unknown` |
-| Next actor | Inside `in-review`, `next_actor` is `owner`, `approver`, `implementer`, `automated-reviewer` or `none`; `machine-approver` is reserved (D15). `ready`, a design comment and a verification name the owner or an approver; `needs-implementer` names the implementer; `pending-automated` names the automated reviewers. `unknown` names the owner, with "readiness unknown" (PA, 2026-12-08): it errs toward the owner's attention, never toward autonomy, and adds no hold |
-| Headlines | `owner` or `approver`: "YOUR REVIEW: <what> (#PR)"; `implementer`: "In review: fixing findings (#PR)"; `automated-reviewer`: "In review: automated review pending (#PR)"; `unknown`: "YOUR REVIEW: readiness unknown (#PR)". Fixed phrases, no model |
-| Rework | A changes-requested review leaves the status In review (GitHub keeps a ready PR there) and changes only `next_actor`. Row 23 stays for a PR back to draft, closed unmerged, or the owner's rework |
-| Wake-up | #218's own workflow dispatches `issue-triage.yml` with the linked issue's number after a review or a PR change (PA, 2026-12-08). Its dispatch job holds `actions: write` only, uses `GITHUB_TOKEN` (V14), and runs on Actions-supported events for same-repository PRs: `pull_request_review` (`submitted`, `dismissed`) and `pull_request` (`synchronize`, `ready_for_review`, `converted_to_draft`, `closed`); never on `pull_request_target`. A resolved thread has no Actions trigger (`pull_request_review_thread` is a webhook event only), so it reaches triage at the PR's next review or push, or at the daily sweep; no webhook receiver is added. Triage itself keeps no `pull_request` trigger (decision 28) |
-| Link rule | #218 is the authority for the closing-keyword rule and its exemptions (D5 points to it). A PR may close several managed issues (PA, 2026-12-08). Its readiness check lists every issue the PR closes, and fails a non-exempt PR that closes none, or that closes an issue that is not scheduled, is claimed by another identity, or is a parent with a split. "Fully delivered" is the author's declaration in the PR body; partial work uses `Refs #n`. Each closed issue derives its own state from the same PR, which is the active claim of each (row 17). Triage adds `waiting:pa` (`pr-merged-unlinked`) when a claim's linked branch merges with no link |
-| Risk | The summary JSON reserves `risk: {value, set_by, attributable}`, null in v1. #218 reads it and applies "higher of the issue's risk and the paths' risk"; a PR with no linked issue takes the highest risk unless it is exempt |
-| Separation of duties | The summary JSON exposes `claim.identity`. #218's policy applies D8's rule to PRs: no approval by the claimant or by the identity that pushed the head |
+| Next actor | Inside `in-review`, `next_actor` is `owner`, `implementer`, `automated-reviewer`, `machine-approver` or `none`. `ready`, a design comment and a verification name the owner, or a machine approver where D15 allows; `needs-implementer` names the implementer; `pending-automated` names the automated reviewers. `unknown` names the owner, with "readiness unknown" (PA, 2026-12-08): it errs toward the owner's attention, never toward autonomy |
+| Headlines | `owner`: "YOUR REVIEW: <what> (#PR)"; `implementer`: "In review: fixing findings (#PR)"; `automated-reviewer`: "In review: automated review pending (#PR)"; `unknown`: "YOUR REVIEW: readiness unknown (#PR)". Fixed phrases, no model. The owner as next actor is also PA's assignment (D3) |
+| Rework | A changes-requested review leaves the status In review (GitHub keeps a ready PR there) and changes only `next_actor`. Row 11 stays for a PR back to draft, closed unmerged, or the owner's rework |
+| Wake-up | #218's own workflow dispatches `issue-triage.yml` with the linked issue's number after a review or a PR change (PA, 2026-12-08). Its dispatch job holds `actions: write` only, uses `GITHUB_TOKEN` (V14), and runs on Actions-supported events for same-repository PRs: `pull_request_review` (`submitted`, `dismissed`) and `pull_request` (`synchronize`, `ready_for_review`, `converted_to_draft`, `closed`); never on `pull_request_target`. A resolved thread has no Actions trigger, so it reaches triage at the PR's next review or push; no webhook receiver is added |
+| Link rule | #218 is the authority for the closing-keyword rule and its exemptions (D5 points to it). A PR may close several managed issues (PA, 2026-12-08). Its readiness check lists every issue the PR closes, and fails a non-exempt PR that closes none, or that closes an issue that is not scheduled, is claimed by another identity, or is a parent with a split. "Fully delivered" is the author's declaration in the PR body; partial work uses `Refs #n`. Each closed issue derives its own state from the same PR, which is the active claim of each (row 9). Triage makes the move PA's (`pr-merged-unlinked`) when a claimed branch merges with no link |
+| Risk | The native Risk field (D2, D15). #218 reads it and applies "higher of the issue's risk and the paths' risk"; a PR with no linked issue takes the highest risk unless it is exempt |
+| Separation of duties | The claimant is the identity the summary records. #218's policy applies D8's rule to PRs: no approval by the claimant or by the identity that pushed the head |
 
 **Testing (#222 defines how to test; triage records).**
 
 | Connection | Contract |
 |---|---|
-| Verification evidence | `complete <n> --result pass\|fail --evidence <url>…`, evidence required for both (PA, 2026-12-08): a CI run, a PR, a comment or a committed `/verify` recipe path. Triage checks the URL's shape and repository, never the content. The summary JSON records `results[]: {result, at, by, evidence[], tests[]}`; #222 defines the `tests[]` identifiers |
-| Regression test slot | Bug and Incident forms, and the creation contract, gain an optional `## Regression test` heading: a test identifier or path, or "none: <why>". Triage checks its shape only: a test identifier or path, or a line starting `none:` with a reason; a bare URL does not count. A repository makes it required through `readiness.require_form_fields`. The writer's Fix step body (row 21) puts the failed result's evidence under `## Failure evidence` and leaves `## Regression test` empty for the implementer; the Postmortem step lists a regression test among its follow-ups |
-| Acceptance criteria | Criteria are a Markdown list. The summary JSON stores `criteria[]: {id: "AC<n>", text}`; IDs never renumber, and new items append. A test cites `<repo>#<issue>/AC<n>` |
+| Verification evidence | `complete <n> --result pass\|fail --evidence <url>…`, evidence required for both (PA, 2026-12-08): a CI run, a PR, a comment or a committed `/verify` recipe path. Triage checks the URL's shape and repository, never the content. The command records each result as a machine-authored comment on the verification issue, and the summary counts them; #222 defines the test identifiers |
+| Regression test slot | Bug and Incident forms, and the creation contract, gain an optional `## Regression test` heading: a test identifier or path, or "none: <why>". Triage checks its shape only: a test identifier or path, or a line starting `none:` with a reason; a bare URL does not count. The Fix step body (row 10) puts the failed result's evidence under `## Failure evidence` and leaves `## Regression test` empty for the implementer |
+| Acceptance criteria | Criteria are a Markdown list. The summary stores each as `AC<n>`; IDs never renumber, and new items append. A test cites `<repo>#<issue>/AC<n>` |
 | AI corrections | A correction of an agent is not an issue: it goes straight into #222's test library (PA, 2026-12-08). Triage has no path for it |
 | Triage's own tests | Offline unit, replay and state-enumeration tests live in `tests/test_issue_triage_*.py` and run in `./dev ci`; the fast subset also runs in `./dev check`. Live checks run by hand against the disposable test repository, outside CI. Each scenario of the acceptance list gets a stable ID with its test, and `./dev check` fails on an ID without a test or a test that cites an unknown ID |
 | Model quality | Writer and `apply` tests replay recorded plans, with no model. A model run over the classification fixtures happens only when the prompt, rubric or plan schema version changes; the owner starts it, and D16's counters report it |
 | Test selection | `areas.paths` is already a path-to-component map; #222 reuses it for "run only relevant tests" or says why not |
 | `/verify` | The recommendation (D3) follows #222's outcome; the core depends only on the evidence shape |
 
-### Workarounds
-
-| ID | Shapes | Upstream | Exit |
-|---|---|---|---|
-| W1 | D2, D9: no field suggestions; priority proposals in the headline; no field writes in `mode: propose` | [Reported](https://github.com/orgs/community/discussions/189141#discussioncomment-20232556) on community #189141 (PA, 2026-12-08) | A probe sees a held field suggestion. The implementation adds an entry and a probe to `docs/workaround-register.md` |
-
 ### Verify before relying on it
+
+Probe numbers are never reused; a number that is missing was retired.
 
 | # | Check | Result or fallback |
 |---|---|---|
-| V0 | v3 §14 probes | **Done** |
-| V1 | A public user repository holds a `suggest: true` write | Text-only proposals in public repositories |
-| V2 | A repository without approvals: held, refused or applied | D9's failure path |
-| V3 | Suggestion outcomes | **Done**: `state`, `resolved_by`, `confidence`. Open: does a close invalidate suggestions? |
-| V4 | A `GITHUB_TOKEN` suggestion is held like an App's | Text in Actions |
 | V5 | Apps read and write fields | **Done** (Claude App). Open: `GITHUB_TOKEN`; fallback: reported, done locally |
-| V6 | A field suggestion is held | **Done: no** (W1); re-checked at each harness review |
 | V7 | The event for a changed field value (community: events may collapse) | Unattributable values are human-set |
 | V8, V9 | Field definitions and visibility readable; per-field writes | **Done** |
 | V10 | A form `type` on a user repository, with the author as actor | Triage proposes the type |
-| V11 | The automatic statuses and the `status_changed` sender | **Documented.** Probe the sender per row; until then, no approval without attribution |
+| V11 | The automatic statuses and the `status_changed` sender, including the status after the writer's own assignment of PA | **Documented.** Probe the sender per row; until then, no scheduling without attribution |
 | V12 | Manual links and the Apps' PRs in `closedByPullRequestsReferences`; `state_reason` on merge | Manual links documented; fallback: timeline events |
-| V13 | `createLinkedBranch` with the App tokens | The closing keyword |
+| V13 | `createLinkedBranch` with the App tokens | A claim cannot be made; only `take` through a PR link |
 | V14 | A `GITHUB_TOKEN` dispatch starts a run | **Documented** |
 | V15 | The auto-close setting is on | `adopt-check` |
-| V16 | The reader can list suggestions (triage access) | `queue owner` notes the gap |
-| V17 | A close suggestion carries the duplicate target | Text in `mode: propose` |
-| V19 | The automation level is readable | The owner confirms at provisioning |
-| V20 | Adding an archived label: error or drop | Check `archived_at` first |
 | V21 | `claude-code-action` runs with D16's flags from `$RUNNER_TEMP`, with no tools, in one turn | A pinned CLI |
-| V22 | `queue: max` keeps every pending plan run | The reconcile count plus a margin |
+| V22 | `queue: max` keeps every pending run | The reconcile count plus a margin |
 | V23 | `GITHUB_TOKEN` with `contents: read` sets the type | Read-back failure; set locally |
-| V24 | `typed`, `untyped` and `status_changed` fire for `GITHUB_TOKEN` and App writes | The sweep |
+| V24 | `typed`, `untyped`, `status_changed` and `assigned` fire for `GITHUB_TOKEN` and App writes | Runs from #218's dispatch and the owner's comments |
 | V25 | Status descriptions and saved views can be set by API | The owner sets them in the UI; the guide gives the text |
 | V26 | A Claude Code cloud session reads a repository variable through the official Claude App | Cloud loops stay off |
+| V27 | **An atomic linked-branch claim:** two concurrent `createLinkedBranch` calls for one issue and one branch name give exactly one winner, and no second branch links to the issue | Autonomous claims stay off; `take` claims alone, one prompt at a time |
+| V28 | **A bot's assignment notifies PA:** the assignment of the owner by an App or by `GITHUB_TOKEN` reaches the owner's notifications | PA reads the assignee queue; a notification channel is a new decision for PA |
+| V29 | **App bots cannot be assignees:** assigning an App identity is refused or dropped | The branch and the summary stay the claim's record |
+| V30 | **A cross-repository `blocked_by` to a repository outside PA's account:** the link can be written and read back | A local tracking issue is the `blocked_by` target |
+| V31 | **A chat client's GitHub connector can create issues and set types and fields:** in each client PA uses | The skill says what the client cannot do, and hands the creation to a session |
 
 ### How the sub-issues' findings were used
 
 | Source | Finding | Where used |
 |---|---|---|
-| #177 Q1 | Approvals hold type, label, close and assignee writes | D9 (assignees as text: D3) |
-| #177 Q1 | Intent fields on field input | Probed and dropped: W1 |
-| #177 Q1 | GraphQL omits `confidence`; `has:suggestions` returns all | D9: the REST list |
-| #177 Q1 | Public repositories excluded | Stale; V1 |
-| #177 | Close may discard suggestions | V3 |
 | #177 Q2–Q4, Q6 | gh-aw costs, incompatibilities, operations | D9 |
 | #177 Q5, security notes | Injected `duplicate_of`; closing keyword in quoted text | D7, D5, D8, D9 |
-| #177 / #183 | Extra App scopes | D14: `adopt-check` fails; PA trims them |
+| #177 / #183 | Extra App scopes | D14: #224 owns the baseline; PA trims them |
 | #187 F1–F6, F8, F10, F13 | Apps cannot write or list user Projects | D12 |
-| #187 Q2 | App user token not tested | Not needed |
 | #187 Q3, F9 | Auto-add, close → Done | D12 |
-| #187 Q4 | Form `projects:` | D12: write access needed |
-| #187 F7 | One auto-add on Free | D12: saved views instead of a private Project |
-| #187 F11 | Group by type, status, repository; slice by label | D12, D3 |
+| #187 F7 | One auto-add on Free | D12: a saved view instead of a private Project |
 | #187 F12 | Restricted fields not in public Projects | D2, D12 |
-| #187 constraints 5, 6 | No Type in a Project's fields; the organization route | D12 |
-| #187 | Status sync direction | D12: two-way, documented |
 
 ## Positive consequences
 
-- The owner acts in four places: a status, a sentence, the sidebar and a
-  headline. GitHub tells them what to do.
+- The owner acts in a few places: a status, a comment, the sidebar and the
+  assignee queue. GitHub tells them what to do.
 - State, relationships and priority are native and visible.
 - Multi-step work stays open until verified, with one scheduling act.
 - Untrusted text cannot forge records, steer other issues, or start work.
-- Most runs cost no model tokens. The rest make one small, isolated call on
-  the cheapest suitable model.
+- Most runs cost no model tokens. The rest make one small, isolated call in
+  Actions on the cheapest suitable model.
+- Autonomous agents work within a ceiling the owner controls, and three stop
+  levels halt them.
 - Consumers get a stable contract and normative tables in one place.
 
 ## Negative consequences and accepted trade-offs
 
-- **Several public previews**: statuses, forms, approvals and boards.
-- **Priority proposals are applied by hand** (W1).
-- **Work waits for an approver** unless `schedule: auto`.
-- **More issues for multi-step work**, and failed verifications add steps
-  automatically.
+- **Several public previews**: statuses, forms and boards.
+- **Priority proposals are applied by hand.**
+- **Work waits for the owner**: nobody else schedules.
+- **More issues for multi-step work**, and failed verifications add steps.
 - **Public fields expose priority** on public repositories.
 - **Derived state**, so inconsistencies are reported, not prevented.
 - **Attribution is partial locally.**
-- **Claims rely on comment ordering.**
+- **The claim depends on GitHub's atomic ref creation** (V27).
 - **Local runs are less isolated than Actions, and not serialized with it.**
-- **Replies wait** for a run or the sweep.
-- **Forms drift per repository.**
-- **More writes in `mode: propose`** than design v3 had: holds, Backlog,
-  suggestions and notifications.
+- **No sweep**: a missed event is caught at the issue's next event, and a stale
+  claim at `queue stale` or the next run.
+- **An outsider's issue is held and ignored** until the owner files their own.
 - **Engineering limits change only through a core release.**
 
 ## Pros and cons of the options
 
 ### Phase representation
 
-- **Chosen:** native status, relationships and two holds. It is native, and
-  it needs few labels.
+- **Chosen:** native status, assignee, relationships and fields. It is native,
+  and it needs no label.
 - **Rejected:**
   - `state:` labels, which contradict the status;
   - mirrored labels, which make two sources of truth;
-  - native-only holds, which hide the queue.
+  - native-only with no assignee, which hides the queue.
 
-### Scheduling by approvers, with an opt-in `schedule: auto`
+### Scheduling by the owner
 
-- **Pro:** control. The same act approves outsiders' issues.
-- **Con:** work waits. `auto` adds one row (row 5) and never accepts a
-  verification.
+- **Pro:** control, and the guard that autonomy depends on.
+- **Con:** work waits for one person.
 
 ### One review state
 
@@ -1459,29 +1371,24 @@ so each can be built without changing the state machine (PA, 2026-12-08).
   headline names what is reviewed.
 - **Con:** `queue review` must group by deliverable.
 
-### Six tunable variables, other limits in the core
+### One variable, the rest in the core
 
-- **Pro:** what the owner tunes stays tunable without a PR. Local runs read
-  only the one variable an explicit operation needs.
+- **Pro:** nothing a collaborator can write widens anything: the variable only
+  lowers.
 - **Con:** engineering knobs change through a core release.
 
-### Saved views for the owner's queue
+### The assignee queue
 
-- **Pro:** native, private, across repositories, no bot access needed.
-- **Con:** set once by the owner. A private Project cannot fill itself on the
-  Free plan.
+- **Pro:** native, private, across repositories, no bot access needed, and the
+  assignment notifies.
+- **Con:** GitHub's assignment automation touches the status (D3), which the
+  writer undoes.
 
-### Pinned planner subagents and print mode
+### Model judgment in Actions only
 
-- **Pro:** the cheapest suitable model, isolated, and within the
-  credential's intended use.
-- **Con:** two launchers. Mitigation: one prompt and schema generate both.
-
-### Native suggestions from the fixed writer
-
-- **Pro:** one-click decisions.
-- **Con:** two places to look, and an accepted suggestion bypasses the
-  pre-write check.
+- **Pro:** the same for every client; the cheapest suitable model, isolated, and
+  within the credential's intended use.
+- **Con:** no local triage when Actions is unavailable.
 
 ## Review
 
@@ -1498,31 +1405,34 @@ so each can be built without changing the state machine (PA, 2026-12-08).
 | 3 | PA-simulation reviewer | Sonnet | Low cognitive load, self-explanation |
 
 Round 3 also re-ran a deterministic model of D3: 0 gaps over every
-combination of status, hold, blocker, sub-issues, claim, assignee, linked PR,
-deliverable, triage and type mapping. Every finding is applied in place or
-decided by PA (Appendix A).
+combination of its inputs. The 2026-12-12 simplification changed the inputs,
+so session R3 re-runs the enumeration (acceptance AT-SM-02). Every finding is
+applied in place or decided by PA (Appendix A).
 
 ## Appendix A. PA's decisions on #166
+
+A decision marked "Superseded" is kept as history; the row that replaces it says
+what holds now.
 
 | # | Date | Decision |
 |---|---|---|
 | 1 | 2026-12-04 | Native statuses replace `state:` labels; native first unless there is a good reason |
-| 1a | 2026-12-04 | Native status, native "blocked by", two hold labels |
+| 1a | 2026-12-04 | Native status, native "blocked by". Superseded in part by 63: no hold labels |
 | 2 | 2026-12-04 | Model triage for trusted authors only |
 | 3 | 2026-12-04 | Reviewer acceptance suffices for a design |
 | 4 | 2026-12-04 | The global relationship rule points to triage once it is adopted |
 | 5 | 2026-12-04 | No guard tripwire in v1 |
 | 6 | 2026-12-04 | Queues cover the current repository |
-| 7 | 2026-12-04 | Stale timers 30, 14 and 14 days; flagged, never acted on |
+| 7 | 2026-12-04 | Stale timers. Superseded by 65: only the claim timer, 14 days, remains |
 | 8 | 2026-12-04 | A disposable test repository |
-| 9 | 2026-12-04, confirmed 2026-12-05 | No reporter-reply trigger in v1 |
+| 9 | 2026-12-04, confirmed 2026-12-05 | No reporter-reply trigger in v1. Superseded by 63: no reporter state |
 | 10 | 2026-12-04 | Retire `skill` and `memory-audit` |
-| 11 | 2026-12-04 | Pilot exit: 20 issues or 4 weeks, no wrong closure, no overwritten value, at least 90 % agreement |
-| 12 | 2026-12-05 | Native issue approvals, from the fixed writer, per repository once verified (kept in v1, 2026-12-07) |
+| 11 | 2026-12-04 | Pilot exit. Superseded by 79: a backtest plus 10 reviewed live decisions |
+| 12 | 2026-12-05 | Native issue approvals. Superseded by 71: proposals are text only |
 | 13 | 2026-12-05 | No gh-aw |
 | 14 | 2026-12-07 | Priority is the native field, with default options |
 | 15 | 2026-12-07 | Managed fields are Public; Priority made Public |
-| 16 | 2026-12-07 | Holds stay labels |
+| 16 | 2026-12-07 | Holds stay labels. Superseded by 63 |
 | 17 | 2026-12-07 | Effort and the dates are not managed |
 | 18 | 2026-12-07 | Merged PRs close their issue, everywhere |
 | 19 | 2026-12-07 | PR review goes to #218; tag protection to #219 |
@@ -1531,35 +1441,35 @@ decided by PA (Appendix A).
 | 22 | 2026-12-07 | Types Bug, Feature, Task, plus a new Incident |
 | 23 | 2026-12-07 | One ADR, edited in place until production |
 | 24 | 2026-12-07 | Parent with sub-issues when needed |
-| 25 | 2026-12-07 | The owner schedules; `schedule: auto` as an opt-in (kept in v1) |
+| 25 | 2026-12-07 | The owner schedules. The opt-in `schedule: auto` is superseded by 63 |
 | 26 | 2026-12-07 | "Fix #n now" runs every step |
-| 27 | 2026-12-07 | Tunable limits are repository variables |
-| 28 | 2026-12-07 | "Relates to"; retire means archive; no `pull_request` fan-out |
-| 29 | 2026-12-07 | Field-suggestion defect reported upstream; workaround marked |
+| 27 | 2026-12-07 | Tunable limits are repository variables. Superseded by 76: one variable |
+| 28 | 2026-12-07 | "Relates to"; retire means archive; no `pull_request` fan-out. Retire means archive is superseded by 77 |
+| 29 | 2026-12-07 | Field-suggestion defect reported upstream. Superseded by 71: no suggestions |
 | 30 | 2026-12-07 | Cost discipline (D16) |
 | 31 | 2026-12-07 | Issue forms: yes |
-| 32 | 2026-12-07 | Local AI in subagents pinned by family name; tools per step |
+| 32 | 2026-12-07 | Local AI in pinned subagents. Superseded by 62: all judgment runs in Actions |
 | 33 | 2026-12-07 | Issue creation contract |
 | 34 | 2026-12-07 | Lazy scope for the migrated backlog |
-| 35 | 2026-12-07 | Only the owner and approvers schedule; unattributed scheduling is no approval |
+| 35 | 2026-12-07 | Only the owner schedules; unattributed scheduling is no approval |
 | 36 | 2026-12-07 | `take` always prompts; the comment path after v1 |
-| 37 | 2026-12-07 | Steps created as Todo; the parent closes when its steps are Done or Duplicate |
+| 37 | 2026-12-07 | Steps created as Todo; the parent closes when its steps are Done or Duplicate. Who creates them is superseded by 64 |
 | 38 | 2026-12-07 | Trim the App scopes; the `folotp/.github` forms repository; owner token for owner operations |
 | 39 | 2026-12-07 | Label-based priority removed from the design: always the native field |
-| 40 | 2026-12-07 | Five tunable variables; the other limits are core constants |
-| 41 | 2026-12-07 | A failed verification creates the Fix and Redeploy steps automatically |
+| 40 | 2026-12-07 | Five tunable variables. Superseded by 76 |
+| 41 | 2026-12-07 | A failed verification creates the Fix and Redeploy steps. Who creates them is superseded by 64 |
 | 42 | 2026-12-07 | An owner's edit keeps the issue scheduled; the owner is asked only if the split changed |
-| 43 | 2026-12-07 | An outsider's issue: one move with a stub summary that explains it |
-| 44 | 2026-12-07 | A smaller pilot for small repositories; the owner's queue as saved views (a private Project optional); a notification when it becomes the owner's move |
-| 45 | 2026-12-08 | No new credentials: the `folotp-claude` App, the official Claude App (through Claude Code workflows, existing or new) and the per-run `GITHUB_TOKEN`; the owner token only in attended steps |
+| 43 | 2026-12-07 | An outsider's issue: one move with a stub summary. Superseded by 69: stub and hold only |
+| 44 | 2026-12-07 | A smaller pilot; the owner's queue as saved views; a notification. Superseded by 79, 74 and 70 |
+| 45 | 2026-12-08 | No new credentials: the `folotp-claude` App, the official Claude App and the per-run `GITHUB_TOKEN`; the owner token only in attended steps |
 | 46 | 2026-12-08 | Recommend `/verify` for verification evidence, without a dependency |
-| 47 | 2026-12-08 | Incident form and Postmortem step inspired by the `engineering` plugin's `incident-response`, without a dependency |
-| 48 | 2026-12-08 | Keep room for autonomous approval and delivery of low-risk work later; Anthropic's PR tools go to #218 |
+| 47 | 2026-12-08 | Incident form inspired by the `engineering` plugin. The Postmortem step is superseded by 80: incidents go to #268 |
+| 48 | 2026-12-08 | Keep room for autonomous approval and delivery of low-risk work. Made v1 features by 80 |
 | 49 | 2026-12-08 | Actions writes stay `github-actions[bot]`: it shows who did what |
-| 50 | 2026-12-08 | Approver capabilities split now (schedule, approve untrusted, accept design, accept verification); humans only in v1 |
-| 51 | 2026-12-08 | `TRIAGE_MAX_VERIFY_FAILURES`, default 2, bounds 1–5: a sixth variable |
-| 52 | 2026-12-08 | `schedule: auto` skips issues with a proposed split and agent-originated issues; the owner schedules those |
-| 53 | 2026-12-08 | Autonomous loops later on the Mac and in cloud sessions; three stop levels (suspend the App, a pause variable, a configuration ceiling), fail closed |
+| 50 | 2026-12-08 | Approver capabilities split (schedule, approve untrusted, accept design, accept verification). Human approvers are deferred by 69 |
+| 51 | 2026-12-08 | `TRIAGE_MAX_VERIFY_FAILURES`, default 2. Superseded by 76: a core constant, still 2 |
+| 52 | 2026-12-08 | `schedule: auto` skips issues with a proposed split. Superseded by 63 |
+| 53 | 2026-12-08 | Autonomous loops later on the Mac and in cloud sessions; three stop levels, fail closed. Made v1 features by 80 |
 | 54 | 2026-12-08 | D17 connection points with #218 and #222; #218's workflow may wake triage for the linked issue |
 | 55 | 2026-12-08 | Unknown readiness shows the owner, "readiness unknown", with no hold |
 | 56 | 2026-12-08 | `complete` requires evidence for pass and fail |
@@ -1568,6 +1478,31 @@ decided by PA (Appendix A).
 | 59 | 2026-12-08 | CODEOWNERS for each repository is decided in #218 |
 | 60 | 2026-12-08 | Native statuses, types and fields are required; nothing is built for repositories without them |
 | 61 | 2026-12-08 | v1 supports user-owned repositories only; an organization-owned one fails `adopt-check` |
+| 62 | 2026-12-12 | Principles: deterministic code where a rule gives the right answer and a model where judgment improves it; **all model judgment runs in GitHub Actions**, the same for every client; no local launcher and no pinned subagents; skills before agents, and an agent never carries policy (D11, D16) |
+| 63 | 2026-12-12 | D3 simplified: **the assignee means "it's PA's move"**, assigned and unassigned by the writer only where it made the assignment. No hold labels and no reporter state; the reason code lives in the summary; native blockers only; scheduling attribution stays as the guard for autonomy; no `schedule: auto` |
+| 64 | 2026-12-12 | D4 simplified to 14 rows for the work protocol. D5: the writer never creates issues; agents create splits and Fix steps through the command; the failure cap stays |
+| 65 | 2026-12-12 | D6: a claim is the atomic creation of the issue's linked branch (V27), replacing nonce comments and the settle delay; a stale claim assigns PA; `take` stays and always prompts |
+| 66 | 2026-12-12 | D7 kept. An agent-created issue skips the duplicate verdict only when its creator cited its duplicate candidates |
+| 67 | 2026-12-12 | Blockers replace labels: "needs an ADR first" is a blocking decision issue; an upstream blocker on GitHub is a native cross-repository `blocked_by` (V30), and one outside GitHub gets a local tracking issue. ha-config's `blocked-upstream` was never maintained |
+| 68 | 2026-12-12 | D1, D2 and D12 kept. D12: forms gain dropdowns, and they set fields for trusted authors only |
+| 69 | 2026-12-12 | D8 simplified to the owner plus machine identities. Machine acceptor capabilities are in v1, per risk class, never `approve_untrusted`, never for a step the machine claimed or produced evidence for. Human approvers and outsider tiers are deferred; a public repository keeps the stub-and-hold guard |
+| 70 | 2026-12-12 | D10: the newest summary wins; English only (#249 closes as Not planned); no @mention, since the assignment notifies PA (V28); a question for PA is a comment plus an assignment, and PA's reply unassigns PA |
+| 71 | 2026-12-12 | D9: proposals are text only; writes are limited to the issue and its links; the field-suggestion workaround W1 is retired |
+| 72 | 2026-12-12 | D11: two Actions jobs, one deterministic and one for judgment; no sweep |
+| 73 | 2026-12-12 | The shared issue skill `github-issues`: one skill for every issue action, working in PA's repositories and handing off to `dev-file-upstream` elsewhere; it reads each repository's configuration at runtime; the source stays in the core and a build step generates a PA Marketplace plugin, with `./dev check` failing on drift. R6 checks each chat client's GitHub connector (V31) |
+| 74 | 2026-12-12 | D12: the owner's queue is the saved view `assignee:@me` |
+| 75 | 2026-12-12 | D13: the keys are `version`, `machine_identities`, `types`, `priority`, `areas`, `mode` and `autonomy`; no `legacy_labels` key |
+| 76 | 2026-12-12 | D13: one variable, `TRIAGE_AUTONOMY` (the pause). The model families, the daily cap, the stale timer and the failure cap are core constants |
+| 77 | 2026-12-12 | D14: the migration takes the legacy mapping as one-time input, sets native types and fields, deletes the labels and rewrites the forms; triage has no code for legacy labels afterwards. The check of the App permission baseline moves to #224 |
+| 78 | 2026-12-12 | D14, the legacy mapping: `devex`, `infra` and `chore` become Task; `automation`, `integration` and `feature` become Feature; `bug` becomes Bug; P1, P2 and P3 become High, Medium and Low; conflicts go to PA. ha-config's machine identities include `github-actions[bot]`; the 10 `needs-adr` issues get decision issues; ha-config#138 is filed upstream, #140 gets a tracking issue, #414 keeps its link; ha-config's old workflow is retired at cutover |
+| 79 | 2026-12-12 | D14: **a backtest on both repositories plus 10 reviewed live decisions** replaces the 4-week pilot |
+| 80 | 2026-12-12 | D15: the extension points become v1 features: the Risk field, the three stop levels and machine acceptors. Merging, incidents and deployment move to #268, which this issue blocks |
+| 81 | 2026-12-12 | D16: agent-created issues get deterministic validation; issues written by people always get the full model pass, even when the form's dropdowns were filled in; an issue written through PA's connector counts as written by PA |
+| 82 | 2026-12-12 | D17: the contract is native data |
+| 83 | 2026-12-12 | The sessions: R0 to R10 replace S0 to S8.2, with the models, efforts and dependencies of the implementation plan |
+| 84 | 2026-12-12 | New probes: V27 (atomic linked-branch claim), V28 (a bot's assignment notifies PA), V29 (App bots cannot be assignees), V30 (a cross-repository `blocked_by` outside PA's account), V31 (a chat client's connector creates issues and sets types and fields) |
+| 85 | 2026-12-12 | Autonomy beyond triage belongs to #268; triage only keeps its extension points consistent with it |
+| 86 | 2026-12-12 | The estimates: about 6,500 lines remain, out of about 9,700; about 110 acceptance scenarios, out of 190; 11 sessions instead of 14 plus a pilot |
 
 ## Links
 
@@ -1575,7 +1510,8 @@ decided by PA (Appendix A).
   [v3](https://github.com/folotp/pa-agent-kit/issues/166#issuecomment-7420323289),
   [amendment after #177](https://github.com/folotp/pa-agent-kit/issues/166#issuecomment-7442853943),
   [amendment 2](https://github.com/folotp/pa-agent-kit/issues/166#issuecomment-7445063011),
-  [§14 probes](https://github.com/folotp/pa-agent-kit/issues/166#issuecomment-7427702190)
+  [§14 probes](https://github.com/folotp/pa-agent-kit/issues/166#issuecomment-7427702190),
+  [the simplification of 2026-12-12](https://github.com/folotp/pa-agent-kit/issues/166#issuecomment-7656604299)
 - [#177](https://github.com/folotp/pa-agent-kit/issues/177),
   [#187](https://github.com/folotp/pa-agent-kit/issues/187),
   [#189](https://github.com/folotp/pa-agent-kit/issues/189),
@@ -1583,7 +1519,8 @@ decided by PA (Appendix A).
   [#219](https://github.com/folotp/pa-agent-kit/issues/219),
   [#220](https://github.com/folotp/pa-agent-kit/issues/220),
   [#222](https://github.com/folotp/pa-agent-kit/issues/222),
-  [#224](https://github.com/folotp/pa-agent-kit/issues/224)
+  [#224](https://github.com/folotp/pa-agent-kit/issues/224),
+  [#268](https://github.com/folotp/pa-agent-kit/issues/268)
 - [`harness/issue-triage.md`](../../issue-triage.md),
   [`harness/docs/issue-triage-acceptance.md`](../issue-triage-acceptance.md),
   [`harness/docs/issue-triage-implementation-plan.md`](../issue-triage-implementation-plan.md)
@@ -1592,7 +1529,6 @@ decided by PA (Appendix A).
   - [status webhooks](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/issue-status-webhooks-and-workflows)
   - [issue fields](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/managing-issue-fields)
   - [field values REST](https://docs.github.com/en/rest/issues/issue-field-values)
-  - [approvals](https://docs.github.com/en/copilot/concepts/agent-capabilities/agent-powered-workflows-and-operations/about-automation-rationale-and-approvals)
   - [issue forms](https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-issue-forms)
   - [default community health files](https://docs.github.com/en/communities/setting-up-your-project-for-healthy-contributions/creating-a-default-community-health-file)
   - [workflow events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#issues)

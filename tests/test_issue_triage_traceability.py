@@ -43,8 +43,8 @@ class TraceabilityTest(unittest.TestCase):
     def test_every_id_covered_or_pending_passes_and_is_counted(self):
         problems, covered, by_session, total = self.check(
             rows=["AT-CC-01", "AT-CC-02", "AT-CC-03"], covered=["AT-CC-01"],
-            pending=[("S2.1", ["AT-CC-02"]), ("S1.2", ["AT-CC-03"])])
-        self.assertEqual(([], ["AT-CC-01"], {"S2.1": ["AT-CC-02"], "S1.2": ["AT-CC-03"]}, 3),
+            pending=[("R2", ["AT-CC-02"]), ("R1", ["AT-CC-03"])])
+        self.assertEqual(([], ["AT-CC-01"], {"R2": ["AT-CC-02"], "R1": ["AT-CC-03"]}, 3),
                          (problems, covered, by_session, total))
 
     def test_an_id_with_no_test_and_no_pending_entry_fails(self):
@@ -56,12 +56,12 @@ class TraceabilityTest(unittest.TestCase):
         self.assertEqual(["test_issue_triage_a.py cites AT-CC-99, which is not an acceptance ID"], problems)
 
     def test_a_pending_entry_for_an_unknown_id_fails(self):
-        problems, *_ = self.check(rows=["AT-CC-01"], covered=["AT-CC-01"], pending=[("S2.1", ["AT-CC-77"])])
+        problems, *_ = self.check(rows=["AT-CC-01"], covered=["AT-CC-01"], pending=[("R2", ["AT-CC-77"])])
         self.assertEqual(["triage_pending.py: pending AT-CC-77 is not an acceptance ID"], problems)
 
     def test_an_id_that_is_covered_and_still_pending_fails(self):
-        problems, *_ = self.check(rows=["AT-CC-01"], covered=["AT-CC-01"], pending=[("S2.1", ["AT-CC-01"])])
-        self.assertEqual(["AT-CC-01 is covered by test_issue_triage_a.py and still pending for S2.1"], problems)
+        problems, *_ = self.check(rows=["AT-CC-01"], covered=["AT-CC-01"], pending=[("R2", ["AT-CC-01"])])
+        self.assertEqual(["AT-CC-01 is covered by test_issue_triage_a.py and still pending for R2"], problems)
 
     def test_a_duplicate_or_malformed_id_fails(self):
         problems, *_ = self.check(rows=["AT-CC-01", "AT-CC-01", "at-cc-2"], covered=["AT-CC-01"])
@@ -75,10 +75,10 @@ class TraceabilityTest(unittest.TestCase):
 
     def test_a_bad_pending_call_fails(self):
         problems, *_ = self.check(rows=["AT-CC-01"], covered=["AT-CC-01"], pending=[("soon", ["AT-CC-01"])])
-        self.assertTrue(any("pending() takes a session like S2.1" in p for p in problems), problems)
+        self.assertTrue(any("pending() takes a session like R4" in p for p in problems), problems)
 
     def test_the_same_id_pending_in_two_sessions_fails(self):
-        problems, *_ = self.check(rows=["AT-CC-01"], pending=[("S2.1", ["AT-CC-01"]), ("S3.1", ["AT-CC-01"])])
+        problems, *_ = self.check(rows=["AT-CC-01"], pending=[("R2", ["AT-CC-01"]), ("R3", ["AT-CC-01"])])
         self.assertEqual(["triage_pending.py:3: AT-CC-01 is pending twice"], problems)
 
     def test_covers_with_a_computed_argument_fails(self):
@@ -112,14 +112,14 @@ class RepositoryTest(unittest.TestCase):
     def test_the_repository_passes_its_own_traceability_check(self):
         problems, covered, by_session, total = check_triage.traceability(support.ROOT)
         self.assertEqual([], problems)
-        self.assertGreaterEqual(total, 190)
+        self.assertGreaterEqual(total, 110)
         self.assertEqual(total, len(covered) + sum(len(v) for v in by_session.values()))
 
     def test_every_pending_session_is_a_session_of_the_plan(self):
         plan = (support.HARNESS / "docs" / "issue-triage-implementation-plan.md").read_text()
         _, _, by_session, _ = check_triage.traceability(support.ROOT)
         for session in by_session:
-            self.assertIn("**%s (" % session, plan, session)
+            self.assertRegex(plan, r"\*\*%s[ .(]" % session, session)
 
     def test_the_summary_lines_report_counts_and_sessions(self):
         out = io.StringIO()
@@ -128,7 +128,7 @@ class RepositoryTest(unittest.TestCase):
         self.assertRegex(out.getvalue(), r"\d+/\d+ acceptance IDs have a test")
         _, _, by_session, _ = check_triage.traceability(support.ROOT)
         if by_session:  # the line is printed only while a session still has scenarios to prove
-            self.assertRegex(out.getvalue(), r"pending by session: S\d\.\d \d+")
+            self.assertRegex(out.getvalue(), r"pending by session: R\d+ \d+")
 
 
 if __name__ == "__main__":

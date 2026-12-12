@@ -1,4 +1,4 @@
-"""Loading and checking `.github/issue-triage.json` (ADR 0001 D13, guide section 4.1).
+"""Loading and checking `.github/issue-triage.json` (ADR 0001 D13 and D15, guide section 4.1).
 
 The file holds a repository's structural choices. It is read from the default branch of `origin`, never
 from the working tree, so a change reaches triage only through a reviewed PR. No file means triage is
@@ -22,39 +22,22 @@ SUPPORTED_VERSIONS = (1,)
 CONFIG_PATH = ".github/issue-triage.json"
 MAX_CONFIG_BYTES = 64 * 1024          # a configuration larger than this is not a configuration
 GIT_TIMEOUT_SECONDS = 20
-PILOT_MIN_ISSUES_BOUNDS = (1, 20)
 MAX_LABEL_LENGTH = 50                 # GitHub's limit for a label name
 GIT_LOCATION_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
                           "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_PREFIX")
 
 MODES = ("propose", "apply")
-WRITERS = ("none", "actions")
-SCHEDULES = ("manual", "auto")
-LANGUAGES = ("en", "fr")
 
-# Every key the file may hold, with the default that applies when an optional key is absent.
+# Every key the file may hold, with the default that applies when an optional key is absent. `autonomy` is
+# the ceiling of what a machine identity may do on its own (D15); `off` allows nothing, and the
+# `TRIAGE_AUTONOMY` variable can only lower it.
 REQUIRED_KEYS = ("version", "machine_identities", "types", "priority")
 DEFAULTS = {
     "mode": "propose",
-    "automatic_writer": "none",
-    "schedule": "manual",
-    "approvers": [],
     "areas": [],
-    "legacy_labels": {},
-    "readiness": {},
-    "approvals": {"enabled": False},
-    "notify_owner": True,
-    "language": "en",
-    "pilot": {"min_issues": 20},
+    "autonomy": "off",
 }
 KNOWN_KEYS = REQUIRED_KEYS + tuple(DEFAULTS)
-NESTED_DEFAULT_KEYS = ("approvals", "pilot")  # objects whose own keys have defaults
-
-# The refusals that carry their own explanation, because a person is likely to try them.
-REFUSED_VALUE_HELP = {
-    ("automatic_writer", "local"): 'the automatic writer is "none" or "actions"; a local run is attended and '
-                                   'is never the automatic writer (D13)',
-}
 
 MAX_LOGIN_LENGTH = 39                # GitHub's limit, not counting a bot's "[bot]"
 # Alphanumeric runs joined by single hyphens: no leading, trailing or doubled hyphen. Used with fullmatch.
@@ -77,9 +60,6 @@ class _Checker:
         self.data = data
         self.problems = []
         self.area_labels = []       # labels declared by `areas`, lower-cased: GitHub compares names without case
-        self.area_patterns = []     # compiled label_pattern regexes
-        self.types = {}
-        self.levels = ()            # the priority levels this file maps to field options
 
     def refuse(self, where, message):
         self.problems.append("%s: %s" % (where, message))
@@ -98,14 +78,7 @@ class _Checker:
 
     def choice(self, where, value, allowed):
         if not isinstance(value, str) or value not in allowed:
-            hint = REFUSED_VALUE_HELP.get((where, value)) if isinstance(value, str) else None
-            self.refuse(where, hint or "expected one of %s" % ", ".join('"%s"' % a for a in allowed))
-            return None
-        return value
-
-    def flag(self, where, value):
-        if not isinstance(value, bool):
-            self.refuse(where, "expected true or false")
+            self.refuse(where, "expected one of %s" % ", ".join('"%s"' % a for a in allowed))
             return None
         return value
 
@@ -161,33 +134,16 @@ class _Checker:
             self.version(data["version"])
         if "mode" in data:
             self.choice("mode", data["mode"], MODES)
-        if "automatic_writer" in data:
-            self.choice("automatic_writer", data["automatic_writer"], WRITERS)
-        if "schedule" in data:
-            self.choice("schedule", data["schedule"], SCHEDULES)
-        machines = self.machine_identities(data["machine_identities"]) if "machine_identities" in data else []
-        if "approvers" in data:
-            self.approvers(data["approvers"], machines)
+        if "machine_identities" in data:
+            self.machine_identities(data["machine_identities"])
         if "types" in data:
             self.types_section(data["types"])
         if "priority" in data:
             self.priority(data["priority"])
         if "areas" in data:
             self.areas(data["areas"])
-        if "legacy_labels" in data:
-            self.legacy_labels(data["legacy_labels"])
-        if "readiness" in data:
-            self.readiness(data["readiness"])
-        if "approvals" in data:
-            body = self.mapping("approvals", data["approvals"], ("enabled",))
-            if body is not None and "enabled" in body:
-                self.flag("approvals.enabled", body["enabled"])
-        if "notify_owner" in data:
-            self.flag("notify_owner", data["notify_owner"])
-        if "language" in data:
-            self.choice("language", data["language"], LANGUAGES)
-        if "pilot" in data:
-            self.pilot(data["pilot"])
+        if "autonomy" in data:
+            self.choice("autonomy", data["autonomy"], vocabulary.AUTONOMY_LEVELS)
 
     def version(self, value):
         if isinstance(value, bool) or not isinstance(value, int):
@@ -201,19 +157,6 @@ class _Checker:
         for index, login in enumerate(logins):
             if not login.endswith("[bot]"):
                 self.refuse("machine_identities[%d]" % index, "expected a bot login ending in [bot]")
-        return [login.lower() for login in logins]
-
-    def approvers(self, value, machines):
-        capabilities = vocabulary.CAPABILITIES
-        if isinstance(value, dict):
-            body = self.mapping("approvers", value, capabilities)
-            groups = [("approvers.%s" % cap, body[cap]) for cap in capabilities if body and cap in body]
-        else:
-            groups = [("approvers", value)]
-        for where, group in groups:
-            for index, login in enumerate(self.string_list(where, group, self.login)):
-                if login.endswith("[bot]") or login.lower() in machines:
-                    self.refuse("%s[%d]" % (where, index), "a machine identity cannot be an approver in version 1")
 
     def types_section(self, value):
         if not isinstance(value, dict) or not value:
@@ -222,7 +165,6 @@ class _Checker:
         for name, category in value.items():
             if self.text("types key %r" % name, name) is not None:
                 self.choice("types.%s" % name, category, vocabulary.CATEGORY_NAMES)
-                self.types[name] = category
 
     def priority(self, value):
         if isinstance(value, dict) and "labels" in value:
@@ -242,7 +184,6 @@ class _Checker:
         if not isinstance(levels, dict) or not levels:
             self.refuse("priority.levels", "expected a non-empty object mapping levels to the field's options")
             return
-        self.levels = tuple(level for level in levels if level in vocabulary.PRIORITY_LEVEL_NAMES)
         options = {}
         for level, option in levels.items():
             if level not in vocabulary.PRIORITY_LEVEL_NAMES:
@@ -269,9 +210,7 @@ class _Checker:
                 self.area_label(where, area)
 
     def declare_area(self, where, label):
-        if label.lower() in vocabulary.HOLDS:
-            self.refuse(where, "%r is a hold label, which triage manages itself" % label)
-        elif label.lower() in self.area_labels:
+        if label.lower() in self.area_labels:
             self.refuse(where, "area label %r is declared twice (names are compared without case)" % label)
         else:
             self.area_labels.append(label.lower())
@@ -294,106 +233,10 @@ class _Checker:
             if key not in area:
                 self.refuse("%s.%s" % (where, key), "required key is missing")
         pattern = self.text(where + ".label_pattern", area["label_pattern"]) if "label_pattern" in area else None
-        if pattern is not None:
-            if pattern.count("{name}") != 1:
-                self.refuse(where + ".label_pattern", "must contain {name} exactly once")
-            else:
-                head, tail = pattern.split("{name}")
-                rule = re.compile("%s.+%s" % (re.escape(head), re.escape(tail)), re.IGNORECASE)
-                for hold in vocabulary.HOLDS:  # `waiting:{name}` would label a `pa` directory as a hold
-                    if rule.fullmatch(hold):
-                        self.refuse(where + ".label_pattern", "can produce the hold label %r, which triage "
-                                    "manages itself" % hold)
-                self.area_patterns.append(rule)
+        if pattern is not None and pattern.count("{name}") != 1:
+            self.refuse(where + ".label_pattern", "must contain {name} exactly once")
         if "from_directories" in area:
             self.text(where + ".from_directories", area["from_directories"], 200)
-
-    def is_area_label(self, label):
-        return label.lower() in self.area_labels or any(p.fullmatch(label) for p in self.area_patterns)
-
-    def legacy_labels(self, value):
-        if not isinstance(value, dict):
-            self.refuse("legacy_labels", "expected an object mapping each legacy label to its conversion")
-            return
-        seen = set()
-        for label, rule in value.items():
-            where = "legacy_labels.%s" % label
-            if self.text("legacy_labels key %r" % label, label) is None:
-                continue
-            if label.lower() in seen:
-                self.refuse(where, "declared twice (names are compared without case)")
-            seen.add(label.lower())
-            if label.lower() in vocabulary.HOLDS or self.is_area_label(label):
-                self.refuse(where, "this is a managed label; a legacy label must be one triage does not manage")
-            body = self.mapping(where, rule, ("type", "priority", "area", "retire", "remove"))
-            if body is None:
-                continue
-            actions = [key for key in ("type", "priority", "area", "retire") if key in body]
-            if len(actions) != 1:
-                self.refuse(where, "expected exactly one of type, priority, area or retire")
-                continue
-            action = actions[0]
-            if action == "retire":
-                if body["retire"] is not True:
-                    self.refuse(where + ".retire", "expected true")
-                if "remove" in body:
-                    self.refuse(where + ".remove", "retire archives the label; remove does not apply")
-                continue
-            self.legacy_target(where, action, body[action])
-            if "remove" in body:
-                self.flag(where + ".remove", body["remove"])
-
-    def legacy_target(self, where, action, target):
-        where = "%s.%s" % (where, action)
-        if action == "type":
-            if not isinstance(target, str) or target not in self.types:
-                self.refuse(where, "expected one of the types this file declares")
-        elif action == "priority":
-            if not isinstance(target, str) or target not in self.levels:
-                self.refuse(where, "expected one of the priority levels this file maps")
-        elif not isinstance(target, str) or not self.is_area_label(target):
-            self.refuse(where, "expected one of the area labels this file declares")
-
-    def readiness(self, value):
-        body = self.mapping("readiness", value, ("design_required", "require_form_fields", "require_priority"))
-        if body is None:
-            return
-        if "design_required" in body:
-            design = self.mapping("readiness.design_required", body["design_required"], ("types", "areas"))
-            if design is not None:
-                if "types" in design:
-                    for index, name in enumerate(self.string_list("readiness.design_required.types",
-                                                                  design["types"], self.text)):
-                        if name not in self.types:
-                            self.refuse("readiness.design_required.types[%d]" % index,
-                                        "%r is not a type this file declares" % name)
-                if "areas" in design:
-                    for index, label in enumerate(self.string_list("readiness.design_required.areas",
-                                                                   design["areas"], self.text)):
-                        if not self.is_area_label(label):
-                            self.refuse("readiness.design_required.areas[%d]" % index,
-                                        "%r is not an area label this file declares" % label)
-        if "require_form_fields" in body:
-            fields = body["require_form_fields"]
-            if not isinstance(fields, dict):
-                self.refuse("readiness.require_form_fields", "expected an object mapping a type to headings")
-            else:
-                for name, headings in fields.items():
-                    where = "readiness.require_form_fields.%s" % name
-                    if name not in self.types:
-                        self.refuse(where, "%r is not a type this file declares" % name)
-                    self.string_list(where, headings, lambda w, v: self.text(w, v, 200))
-        if "require_priority" in body:
-            self.flag("readiness.require_priority", body["require_priority"])
-
-    def pilot(self, value):
-        body = self.mapping("pilot", value, ("min_issues",))
-        if body is None or "min_issues" not in body:
-            return
-        low, high = PILOT_MIN_ISSUES_BOUNDS
-        number = body["min_issues"]
-        if isinstance(number, bool) or not isinstance(number, int) or not low <= number <= high:
-            self.refuse("pilot.min_issues", "expected an integer from %d to %d" % (low, high))
 
 
 def check(data):
@@ -407,8 +250,6 @@ def check(data):
         raise ConfigError(checker.problems)
     merged = {key: json.loads(json.dumps(default)) for key, default in DEFAULTS.items()}
     merged.update(data)
-    for key in NESTED_DEFAULT_KEYS:  # a partial object keeps the defaults of the keys it leaves out
-        merged[key] = dict(DEFAULTS[key], **merged[key])
     return merged
 
 
