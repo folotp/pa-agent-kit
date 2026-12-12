@@ -47,14 +47,14 @@ PA kept it without one.
 | Level | Scopes (`--info` names) |
 |---|---|
 | Read and write | Contents (`contents`), Pull requests (`pull_requests`), Issues (`issues`) |
-| Read | Metadata (`metadata`), Actions (`actions`), Checks (`checks`), Commit statuses (`statuses`), Dependabot alerts (`vulnerability_alerts`), Code scanning alerts (`security_events`), Code quality (`code_quality`) |
+| Read | Metadata (`metadata`), Actions (`actions`), Actions variables (`actions_variables`; every App since PA's change of 2026-12-12), Checks (`checks`), Commit statuses (`statuses`), Dependabot alerts (`vulnerability_alerts`), Code scanning alerts (`security_events`), Code quality (`code_quality`) |
 
 ### Additions per App
 
 | App | Scope | Level | Reason |
 |---|---|---|---|
 | claude | `administration` | read | Kept by PA on 2026-12-08. Read as the bot: branch protection and ruleset details for the merge-readiness check ([#218](https://github.com/folotp/pa-agent-kit/issues/218)); the repository settings `adopt-check` reports (harness ADR 0001, D14); the settings read-back of `tools/new-repo` without the owner token |
-| claude | `actions_variables`, `agent_tasks`, `agent_variables`, `artifact_metadata`, `attestations`, `codespaces`, `codespaces_lifecycle_admin`, `codespaces_metadata`, `copilot_agent_settings`, `deployments`, `discussions`, `license_compliance_alerts`, `merge_queues`, `packages`, `repository_custom_properties`, `repository_hooks`, `repository_license_policy` | read | Kept by PA on 2026-12-08, with no operation using them yet. All read; none writes |
+| claude | `agent_tasks`, `agent_variables`, `artifact_metadata`, `attestations`, `codespaces`, `codespaces_lifecycle_admin`, `codespaces_metadata`, `copilot_agent_settings`, `deployments`, `discussions`, `license_compliance_alerts`, `merge_queues`, `packages`, `repository_custom_properties`, `repository_hooks`, `repository_license_policy` | read | Kept by PA on 2026-12-08, with no operation using them yet. All read; none writes |
 | codex | `discussions` | read | Set by PA on 2026-12-08 (it was write, with no use on PA's repositories). Upstream discussion posts use the attended owner credential, not the App |
 | antigravity | — | — | The common baseline only |
 
@@ -319,7 +319,7 @@ next page, including for operations that do not paginate.
 ### Issue triage reads
 
 Issue triage ([ADR 0001](docs/adr/0001-issue-triage-and-state-machine.md), D11) reads
-through six more operations. Each takes the issue `number` where the table names one, and
+through seven more operations. Each takes the issue `number` where the table names one, and
 nothing else widens the grant: the reader still sees one repository.
 
 | Operation | Arguments | `items` |
@@ -329,6 +329,7 @@ nothing else widens the grant: the reader still sees one repository.
 | `issue-relationships` | `number` | `parent`, `sub_issues`, `blocked_by`, `blocking`, `relates_to`, `truncated`, and the issue's `number` and `state` |
 | `issue-development` | `number` | An issue: `linked_branches` (`name`, `oid`) and `pull_requests` that close it. A pull request: `merged`, `draft`, `head` and `closing_issues` |
 | `issue-fields` | optional `number` | `definitions` (name, `dataType`, `visibility`, `options` of a select field) and, with a number, `values` (`field`, `type`, `value`) |
+| `repo-variable` | `name` | One Actions variable, for the `TRIAGE_AUTONOMY` pause: GitHub's `name`, `value` and dates. A variable that is not set is `{"name", "value": null, "set": false}`, proven by a listing that succeeds; one the reader cannot read is a refusal, never "not set" (ADR 0001, D15) |
 | `planning-statuses` | optional `number` | `definitions` (`id`, `name`, `category`) and, with a number, that issue's `status` |
 
 **Timeline events.** The query asks only for these kinds: `LabeledEvent`,
@@ -375,14 +376,6 @@ evidence as incomplete.
 
 **Not built.**
 
-- `repo-variable` (one Actions variable, for the `TRIAGE_AUTONOMY` pause). Reading a variable
-  needs the `actions_variables` read scope. In the
-  [baseline](#app-permission-baseline) only the claude App holds it, as a kept addition with
-  no operation using it. Codex and Antigravity do not hold it, so one operation would behave
-  differently by client, which AGENTS.md forbids without PA's approved exception. No scope was
-  widened. Decision for PA: add `actions_variables` read to the other two Apps, or approve an
-  exception. Recorded on #233 for R5 and [#224](https://github.com/folotp/pa-agent-kit/issues/224).
-  A workflow reads the pause as `vars.TRIAGE_AUTONOMY`, which needs no grant.
 - `pr-readiness` (#218), `collaborator-permission` (the issue's `author_association` is
   enough), `issue-suggestions` (W1 is retired) and `repo-settings` (the `repository`
   operation covers it).

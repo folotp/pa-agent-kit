@@ -254,6 +254,38 @@ class FieldsAndStatusesTest(unittest.TestCase):
         self.assertNotIn("status", result["items"])
 
 
+class RepoVariableTest(unittest.TestCase):
+    VARIABLE = {"name": "TRIAGE_AUTONOMY", "value": "low", "created_at": "2026-12-12T00:00:00Z"}
+
+    def test_one_variable_comes_back_with_its_value(self):
+        reader, fixture = reader_for(self.VARIABLE)
+        result = reader.read("repo-variable", REPO, name="TRIAGE_AUTONOMY")
+        self.assertEqual(self.VARIABLE, result["items"])
+        self.assertIn("/repos/folotp/pa-agent-kit/actions/variables/TRIAGE_AUTONOMY", fixture.requests[0][3])
+
+    def test_the_anonymous_try_is_refused_with_401_and_the_app_token_reads_it(self):
+        reader, fixture = reader_for(Response(401, {"message": "Requires authentication"}), self.VARIABLE)
+        self.assertEqual("low", reader.read("repo-variable", REPO, name="TRIAGE_AUTONOMY")["items"]["value"])
+        self.assertEqual(2, len(fixture.requests))
+
+    def test_a_variable_that_is_not_set_is_told_apart_from_one_the_reader_cannot_read(self):
+        gone = lambda: Response(404, {"message": "Not Found"})  # noqa: E731  anonymous try, then the App token
+        reader, _ = reader_for(gone(), gone(), gone(), {"variables": [], "total_count": 0})
+        self.assertEqual({"name": "TRIAGE_AUTONOMY", "value": None, "set": False},
+                         reader.read("repo-variable", REPO, name="TRIAGE_AUTONOMY")["items"])
+        no = lambda: Response(403, {"message": "Resource not accessible by integration"})  # noqa: E731
+        with self.assertRaises(Refusal):
+            reader_for(gone(), gone(), no(), no())[0].read("repo-variable", REPO, name="TRIAGE_AUTONOMY")
+
+    def test_the_name_is_validated_and_required(self):
+        reader, _ = reader_for(self.VARIABLE)
+        for bad in ("../x", "a b", "", "9X", "A" * 101, 5):
+            with self.assertRaises(Refusal):
+                reader.read("repo-variable", REPO, name=bad)
+        with self.assertRaisesRegex(Refusal, "Missing read argument: name"):
+            reader.read("repo-variable", REPO)
+
+
 class ArgumentsTest(unittest.TestCase):
     def test_which_operations_need_a_number(self):
         for operation in ("issue-timeline", "issue-relationships", "issue-development"):
@@ -288,9 +320,9 @@ class ArgumentsTest(unittest.TestCase):
 
     def test_triage_adds_only_the_operations_the_record_names(self):
         added = {"labels", "issue-timeline", "issue-relationships", "issue-development", "issue-fields",
-                 "planning-statuses"}
+                 "planning-statuses", "repo-variable"}
         self.assertLessEqual(added, set(OPERATIONS))
-        for refused in ("pr-readiness", "collaborator-permission", "issue-suggestions", "repo-settings", "repo-variable"):
+        for refused in ("pr-readiness", "collaborator-permission", "issue-suggestions", "repo-settings"):
             self.assertNotIn(refused, OPERATIONS)
 
     def test_every_new_query_only_reads(self):

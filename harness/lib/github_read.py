@@ -16,6 +16,7 @@ DISCUSSION = (
 REPOSITORY = "id nameWithOwner isPrivate hasDiscussionsEnabled"
 
 REST = {
+    "repo-variable": "/actions/variables/{name}",
     "repository": "",
     "issues": "/issues",
     "issue": "/issues/{number}",
@@ -297,6 +298,8 @@ def accepted_keys(operation):
     if ("{number}" in REST.get(operation, "") or operation in {"discussion", "discussion-comments"}
             or operation in ISSUE_OPERATIONS | GRAPHQL_OF_ISSUE.keys()):
         keys.add("number")
+    if operation == "repo-variable":
+        keys.add("name")
     if operation == "pull-review-comments":
         keys.add("review")
     if operation == "file":
@@ -313,6 +316,12 @@ def accepted_keys(operation):
 def bounded(value, maximum, label):
     if not isinstance(value, str) or not 1 <= len(value) <= maximum or any(ord(c) < 32 for c in value):
         raise Refusal(f"Invalid {label}.")
+    return value
+
+
+def variable_name(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,99}", value):
+        raise Refusal("Use an Actions variable name: letters, digits and underscores.")
     return value
 
 
@@ -377,7 +386,7 @@ class Reader:
         try:
             return self.api.request(path, **kwargs)
         except RequestFailed as exc:
-            if exc.status not in {403, 404} or exc.headers.get("x-ratelimit-remaining") == "0":
+            if exc.status not in {401, 403, 404} or exc.headers.get("x-ratelimit-remaining") == "0":
                 raise
             token = self.credential(repo.partition("/")[0])
             if not token:
@@ -454,14 +463,30 @@ class Reader:
                 values["review"] = review
             if operation == "file":
                 values["path"] = file_path(options["path"])
+            if operation == "repo-variable":
+                values["name"] = variable_name(options["name"])
             path = "/repos/" + repo + REST[operation].format(**values)
             if operation == "pull-diff":
                 accept = "application/vnd.github.diff"
             if operation in {"issues", "pulls"}:
                 parameters.update(state="all", sort="created", direction="desc")
-        result, headers = self.rest(path, repo, parameters=parameters, accept=accept)
+        try:
+            result, headers = self.rest(path, repo, parameters=parameters, accept=accept)
+        except RequestFailed as exc:
+            if operation != "repo-variable" or exc.status != 404:
+                raise
+            return self.unset_variable(repo, values["name"])
         more = bool(re.search(r';\s*rel="next"', headers.get("link", "")))
         return {"items": result, "next": page + 1 if more else None}
+
+    def unset_variable(self, repo, name):
+        """A variable that does not exist, told apart from one the App cannot read.
+
+        GitHub answers 404 for both. Listing the variables succeeds only with the read scope, so a
+        successful list proves the 404 meant "not set"; a failed list stays the refusal it is.
+        """
+        self.rest(f"/repos/{repo}/actions/variables", repo, parameters={"per_page": 1})
+        return {"items": {"name": name, "value": None, "set": False}, "next": None}
 
     def read_graphql(self, operation, repo, options):
         owner, name = repo.split("/")
