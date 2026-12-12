@@ -149,6 +149,8 @@ UNREADABLE = {"ref": None, "state": None, "readable": False}
 
 def link_ref(node):
     """An issue reference the reader could see: `owner/repo#number`, state and `readable: true`."""
+    if node.get("readable") is False:  # already marked by `mark_unreadable`
+        return dict(UNREADABLE)
     return {"ref": f"{node['repository']['nameWithOwner']}#{node['number']}", "state": node["state"], "readable": True}
 
 
@@ -227,6 +229,28 @@ def shape_planning_statuses(repository):
     return shaped
 
 
+def mark_unreadable(data, errors):
+    """Put an `UNREADABLE` entry where GitHub nulled out a target it hid, so a hidden one never reads as absent.
+
+    A `NOT_FOUND` or `FORBIDDEN` error carries the path of the node it hid: an issue's parent, one
+    entry of a list, or the source of a cross-reference. An error without a path leaves the data as sent.
+    """
+    for error in errors:
+        path = error.get("path") or []
+        node = data
+        for key in path[:-1]:
+            try:
+                node = node[key]
+            except (KeyError, IndexError, TypeError):
+                break
+        else:
+            try:
+                if path and node[path[-1]] is None:
+                    node[path[-1]] = dict(UNREADABLE)
+            except (KeyError, IndexError, TypeError):
+                pass
+
+
 # The operations whose result is rebuilt into a documented shape, rather than returned as GitHub sent it.
 SHAPES = {
     "issue-relationships": shape_relationships,
@@ -237,7 +261,7 @@ SHAPES = {
 # Operations that take an optional `number` and then add that issue's own values to the repository's.
 GRAPHQL_OF_ISSUE = {"issue-fields": ISSUE_FIELDS_OF_ISSUE, "planning-statuses": PLANNING_STATUSES_OF_ISSUE}
 # A target in a repository the token cannot read makes GitHub answer with an error beside the data.
-PARTIAL_OK = {"issue-relationships", "issue-development"}
+PARTIAL_OK = {"issue-relationships", "issue-development", "issue-timeline"}
 GRAPHQL = {
     "issue-timeline": (TIMELINE, ("repository", "issue", "timelineItems")),
     "issue-relationships": (RELATIONSHIPS, ("repository", "issue")),
@@ -371,7 +395,10 @@ class Reader:
             isinstance(error, dict) and error.get("type") in {"NOT_FOUND", "FORBIDDEN"} for error in errors)
         if errors and not hidden_only:
             raise Refusal("GitHub refused the GraphQL read. Check the reader's access and rate limit.")
-        return descend(payload, ("data",))
+        data = descend(payload, ("data",))
+        if errors:
+            mark_unreadable(data, errors)
+        return data
 
     def read(self, operation, repo, **options):
         repo = repo_name(repo)

@@ -347,8 +347,10 @@ either.
 the grant cannot read is never dropped and never an error: it is
 `{"ref": null, "state": null, "readable": false}`. The reader finds it two ways: GitHub returns
 a null node (with a `NOT_FOUND` or `FORBIDDEN` error beside the readable data, which this
-operation and `issue-development` tolerate), or the relationship's own total counts more targets
-than the list returns. `parent` is `null` when the issue has none. A list longer than 100 names
+operation, `issue-development` and `issue-timeline` tolerate), or the relationship's own total counts more targets
+than the list returns. `parent` is `null` when the issue has none, and the unreadable entry when GitHub hid it. A
+`CrossReferencedEvent` whose `source` is hidden keeps its place in the timeline, with that
+entry as its `source`. A list longer than 100 names
 itself in `truncated`, and the shortfall is then not padded with unreadable entries. Reading a
 cross-repository target is not widened here; [#267](https://github.com/folotp/pa-agent-kit/issues/267)
 owns that.

@@ -91,6 +91,14 @@ class RelationshipsTest(unittest.TestCase):
         self.assertEqual([{"ref": "folotp/pa-agent-kit#268", "state": "OPEN", "readable": True}, hidden], items["blocking"])
         self.assertEqual("folotp/pa-agent-kit#177", items["sub_issues"][0]["ref"])
 
+    def test_a_hidden_parent_is_unreadable_not_absent(self):
+        payload = recorded("relationships-233")
+        payload["data"]["repository"]["issue"]["parent"] = None  # the node GitHub nulls out
+        payload["errors"] = [{"type": "FORBIDDEN", "path": ["repository", "issue", "parent"]}]
+        items = reader_for(payload)[0].read("issue-relationships", REPO, number=233)["items"]
+        self.assertEqual(UNREADABLE, items["parent"])
+        self.assertEqual("folotp/pa-agent-kit#231", items["blocked_by"][0]["ref"])
+
     def test_a_target_the_total_counts_but_the_list_omits_is_unreadable(self):
         payload = recorded("relationships-233")
         payload["data"]["repository"]["issue"]["issueDependenciesSummary"]["totalBlockedBy"] = 3
@@ -145,6 +153,19 @@ class TimelineTest(unittest.TestCase):
         for kind in ("LABELED_EVENT", "ISSUE_TYPE_ADDED_EVENT", "ISSUE_FIELD_ADDED_EVENT", "ISSUE_FIELD_REMOVED_EVENT",
                      "ASSIGNED_EVENT", "UNASSIGNED_EVENT", "CLOSED_EVENT", "REOPENED_EVENT", "CROSS_REFERENCED_EVENT"):
             self.assertIn(kind, query)
+
+    def test_a_hidden_cross_reference_source_keeps_the_event_and_the_other_events(self):
+        payload = recorded("timeline-166")
+        nodes = payload["data"]["repository"]["issue"]["timelineItems"]["nodes"]
+        index = next(i for i, event in enumerate(nodes) if event["__typename"] == "CrossReferencedEvent")
+        nodes[index]["source"] = None  # a source in a repository the App cannot read
+        payload["errors"] = [{"type": "NOT_FOUND",
+                              "path": ["repository", "issue", "timelineItems", "nodes", index, "source"]}]
+        result = reader_for(payload)[0].read("issue-timeline", REPO, number=166)
+        events = result["items"]
+        self.assertEqual(UNREADABLE, events[index]["source"])
+        self.assertEqual("CrossReferencedEvent", events[index]["__typename"])
+        self.assertEqual(len(nodes), len(events))
 
     def test_paging_follows_the_cursor(self):
         payload = recorded("timeline-166")
