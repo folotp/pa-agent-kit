@@ -316,6 +316,75 @@ When `next` has a value, repeat the request with that value as `page` for REST
 (an integer) or `cursor` for GraphQL (a string). A `null` value means there is no
 next page, including for operations that do not paginate.
 
+### Issue triage reads
+
+Issue triage ([ADR 0001](docs/adr/0001-issue-triage-and-state-machine.md), D11) reads
+through six more operations. Each takes the issue `number` where the table names one, and
+nothing else widens the grant: the reader still sees one repository.
+
+| Operation | Arguments | `items` |
+|---|---|---|
+| `labels` | `page` | GitHub's REST label objects: `name`, `description`, `color`, `archived_at` |
+| `issue-timeline` | `number`, `cursor` | Events, oldest first, 50 a page. Each has `__typename`, `createdAt`, `actor.login` and the event's own fields (below) |
+| `issue-relationships` | `number` | `parent`, `sub_issues`, `blocked_by`, `blocking`, `relates_to`, `truncated`, and the issue's `number` and `state` |
+| `issue-development` | `number` | An issue: `linked_branches` (`name`, `oid`) and `pull_requests` that close it. A pull request: `merged`, `draft`, `head` and `closing_issues` |
+| `issue-fields` | optional `number` | `definitions` (name, `dataType`, `visibility`, `options` of a select field) and, with a number, `values` (`field`, `type`, `value`) |
+| `planning-statuses` | optional `number` | `definitions` (`id`, `name`, `category`) and, with a number, that issue's `status` |
+
+**Timeline events.** The query asks only for these kinds: `LabeledEvent`,
+`UnlabeledEvent`, `IssueTypeAddedEvent`, `IssueTypeChangedEvent`, `IssueTypeRemovedEvent`,
+`IssueFieldAddedEvent`, `IssueFieldChangedEvent`, `IssueFieldRemovedEvent`,
+`ProjectV2ItemStatusChangedEvent`, `AssignedEvent`, `UnassignedEvent`, `ClosedEvent`,
+`ReopenedEvent` and `CrossReferencedEvent`. A field event carries the field's name and the
+value or option names it set, replaced (`previousValue`, `newValue`) or removed. GitHub's REST
+timeline does not carry them, which is why this operation reads GraphQL. A native issue status
+has no timeline event in the GraphQL schema (checked 2026-12-12): read the value with
+`planning-statuses` and compare it between reads. `relates_to` edges have no GraphQL event
+either.
+
+**Relationship targets.** Every target is `{"ref": "owner/repo#number", "state": "OPEN",
+"readable": true}`, including a target in another repository that the reader can see. A target
+the grant cannot read is never dropped and never an error: it is
+`{"ref": null, "state": null, "readable": false}`. The reader finds it two ways: GitHub returns
+a null node (with a `NOT_FOUND` or `FORBIDDEN` error beside the readable data, which this
+operation and `issue-development` tolerate), or the relationship's own total counts more targets
+than the list returns. `parent` is `null` when the issue has none. A list longer than 100 names
+itself in `truncated`, and the shortfall is then not padded with unreadable entries. Reading a
+cross-repository target is not widened here; [#267](https://github.com/folotp/pa-agent-kit/issues/267)
+owns that.
+
+**Planning statuses are a preview API.** The reader sends no preview header: the query was
+accepted with the ordinary GraphQL call on 2026-12-12. A status definition is `{"id", "name",
+"category": {"key", "name", "state", "stateReason"}}`. The category's `state`
+(`OPEN` or `CLOSED`) and `stateReason` say whether choosing that status closes the issue.
+
+**Claims.** A claim is the issue's linked branch (D6): read it from `linked_branches` of
+`issue-development`.
+
+**Read budget.** One run may make 150 requests, of which 10 may be searches
+(ADR 0001, engineering limits; `READS_PER_RUN` and `SEARCHES_PER_RUN` in
+`harness/lib/github_read.py`). A `Reader` counts every request its transport sends, including
+the retry with the App token. Each `github-read` command is a new process with a new
+`Reader`, so the command line does not carry a count from one call to the next: the budget
+binds a caller that holds one `Reader` across its run (the evidence step of R2 and the
+Actions jobs). A session that makes its own calls keeps its own count. A request past the budget is refused
+before it is sent, with "The read budget of this run is spent", and the caller reports its
+evidence as incomplete.
+
+**Not built.**
+
+- `repo-variable` (one Actions variable, for the `TRIAGE_AUTONOMY` pause). Reading a variable
+  needs the `actions_variables` read scope. In the
+  [baseline](#app-permission-baseline) only the claude App holds it, as a kept addition with
+  no operation using it. Codex and Antigravity do not hold it, so one operation would behave
+  differently by client, which AGENTS.md forbids without PA's approved exception. No scope was
+  widened. Decision for PA: add `actions_variables` read to the other two Apps, or approve an
+  exception. Recorded on #233 for R5 and [#224](https://github.com/folotp/pa-agent-kit/issues/224).
+  A workflow reads the pause as `vars.TRIAGE_AUTONOMY`, which needs no grant.
+- `pr-readiness` (#218), `collaborator-permission` (the issue's `author_association` is
+  enough), `issue-suggestions` (W1 is retired) and `repo-settings` (the `repository`
+  operation covers it).
+
 GitHub can cap search results and omit inaccessible objects.
 For duplicates, narrow searches by state, author or dates. The client never follows response
 links as URLs. Repository-file operations use the default branch. The signed-out GitHub

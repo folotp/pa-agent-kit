@@ -28,12 +28,16 @@ REST = {
     "pull-review-comments": "/pulls/{number}/reviews/{review}/comments",
     "pull-comments": "/pulls/{number}/comments",
     "issue-types": "/issue-types",
+    "labels": "/labels",
     "file": "/contents/{path}",
 }
 REST_PAGED = {
     "issues", "issue-comments", "pulls", "pull-files", "pull-reviews",
-    "pull-review-comments", "pull-comments", "issue-types", "search-issues",
+    "pull-review-comments", "pull-comments", "issue-types", "labels", "search-issues",
 }
+# One run may spend this many requests (ADR 0001, "engineering limits"); a search also counts as a read.
+READS_PER_RUN = 150
+SEARCHES_PER_RUN = 10
 
 
 def repo_query(declarations, selection):
@@ -69,7 +73,177 @@ DISCUSSION_SEARCH = (
     "query($text:String!,$after:String) { search(type:DISCUSSION,query:$text,first:20,after:$after) "
     f"{{ nodes {{ ... on Discussion {{ {DISCUSSION} repository {{ {REPOSITORY} }} }} }} {PAGE} }} }}"
 )
+
+# Issue triage reads (ADR 0001, D11). Shapes are normalized below, after the queries.
+ISSUE_REF = "number state repository { nameWithOwner }"
+ACTOR = "createdAt actor { login }"
+TIMELINE_EVENTS = (
+    "LABELED_EVENT", "UNLABELED_EVENT", "ISSUE_TYPE_ADDED_EVENT", "ISSUE_TYPE_CHANGED_EVENT",
+    "ISSUE_TYPE_REMOVED_EVENT", "ISSUE_FIELD_ADDED_EVENT", "ISSUE_FIELD_CHANGED_EVENT",
+    "ISSUE_FIELD_REMOVED_EVENT", "PROJECT_V2_ITEM_STATUS_CHANGED_EVENT", "ASSIGNED_EVENT",
+    "UNASSIGNED_EVENT", "CLOSED_EVENT", "REOPENED_EVENT", "CROSS_REFERENCED_EVENT",
+)
+FIELD_NAME = "issueField { ... on IssueFieldCommon { name } }"
+OPTION_NAMES = "{ name }"
+TIMELINE = repo_query(
+    ",$number:Int!,$after:String",
+    "issue(number:$number) { timelineItems(first:50,after:$after,itemTypes:[" + ",".join(TIMELINE_EVENTS) + "]) "
+    "{ nodes { __typename "
+    f"... on LabeledEvent {{ {ACTOR} label {{ name }} }} "
+    f"... on UnlabeledEvent {{ {ACTOR} label {{ name }} }} "
+    f"... on IssueTypeAddedEvent {{ {ACTOR} issueType {{ name }} }} "
+    f"... on IssueTypeChangedEvent {{ {ACTOR} issueType {{ name }} prevIssueType {{ name }} }} "
+    f"... on IssueTypeRemovedEvent {{ {ACTOR} }} "
+    f"... on IssueFieldAddedEvent {{ {ACTOR} {FIELD_NAME} value options {OPTION_NAMES} }} "
+    f"... on IssueFieldChangedEvent {{ {ACTOR} {FIELD_NAME} previousValue newValue "
+    f"previousOptions {OPTION_NAMES} newOptions {OPTION_NAMES} }} "
+    f"... on IssueFieldRemovedEvent {{ {ACTOR} {FIELD_NAME} options {OPTION_NAMES} }} "
+    f"... on ProjectV2ItemStatusChangedEvent {{ {ACTOR} previousStatus status wasAutomated }} "
+    f"... on AssignedEvent {{ {ACTOR} assignee {{ ... on User {{ login }} ... on Bot {{ login }} }} }} "
+    f"... on UnassignedEvent {{ {ACTOR} assignee {{ ... on User {{ login }} ... on Bot {{ login }} }} }} "
+    f"... on ClosedEvent {{ {ACTOR} stateReason }} "
+    f"... on ReopenedEvent {{ {ACTOR} stateReason }} "
+    f"... on CrossReferencedEvent {{ {ACTOR} isCrossRepository willCloseTarget "
+    f"source {{ __typename ... on Issue {{ {ISSUE_REF} }} ... on PullRequest {{ {ISSUE_REF} }} }} }} "
+    f"}} {PAGE} }} }}",
+)
+LINKS = "nodes { " + ISSUE_REF + " } " + PAGE
+RELATIONSHIPS = repo_query(
+    ",$number:Int!",
+    f"issue(number:$number) {{ number state parent {{ {ISSUE_REF} }} "
+    f"subIssuesSummary {{ total }} subIssues(first:100) {{ {LINKS} }} "
+    f"issueDependenciesSummary {{ totalBlockedBy totalBlocking }} "
+    f"blockedBy(first:100) {{ {LINKS} }} blocking(first:100) {{ {LINKS} }} "
+    f"relatesTo(first:100) {{ totalCount {LINKS} }} }}",
+)
+DEVELOPMENT = repo_query(
+    ",$number:Int!",
+    "issueOrPullRequest(number:$number) { __typename "
+    f"... on Issue {{ {ISSUE_REF} linkedBranches(first:50) {{ nodes {{ ref {{ name target {{ oid }} }} }} {PAGE} }} "
+    "closedByPullRequestsReferences(first:50,includeClosedPrs:true) "
+    f"{{ nodes {{ {ISSUE_REF} merged isDraft headRefName }} {PAGE} }} }} "
+    f"... on PullRequest {{ {ISSUE_REF} merged isDraft headRefName "
+    f"closingIssuesReferences(first:50) {{ {LINKS} }} }} }}",
+)
+FIELD_DEFINITIONS = (
+    "issueFields(first:100) { nodes { __typename ... on IssueFieldCommon { name dataType description visibility } "
+    "... on IssueFieldSingleSelect { options { name description color } } "
+    f"... on IssueFieldMultiSelect {{ options {{ name description color }} }} }} {PAGE} }}"
+)
+FIELD_VALUES = (
+    "issue(number:$number) { issueFieldValues(first:50) { nodes { __typename "
+    "... on IssueFieldValueCommon { field { ... on IssueFieldCommon { name } } } "
+    "... on IssueFieldTextValue { text: value } ... on IssueFieldNumberValue { number: value } "
+    "... on IssueFieldDateValue { date: value } ... on IssueFieldSingleSelectValue { name } "
+    f"... on IssueFieldMultiSelectValue {{ options {{ name }} }} }} {PAGE} }} }}"
+)
+ISSUE_FIELDS = repo_query("", FIELD_DEFINITIONS)
+ISSUE_FIELDS_OF_ISSUE = repo_query(",$number:Int!", FIELD_DEFINITIONS + " " + FIELD_VALUES)
+STATUS = "id name category { key name state stateReason }"
+PLANNING_DEFINITIONS = f"planningStatuses(first:100) {{ nodes {{ {STATUS} }} {PAGE} }}"
+PLANNING_STATUSES = repo_query("", PLANNING_DEFINITIONS)
+PLANNING_STATUSES_OF_ISSUE = repo_query(
+    ",$number:Int!", PLANNING_DEFINITIONS + f" issue(number:$number) {{ status {{ {STATUS} }} }}")
+UNREADABLE = {"ref": None, "state": None, "readable": False}
+
+
+def link_ref(node):
+    """An issue reference the reader could see: `owner/repo#number`, state and `readable: true`."""
+    return {"ref": f"{node['repository']['nameWithOwner']}#{node['number']}", "state": node["state"], "readable": True}
+
+
+def link_targets(connection, total):
+    """The targets of one relationship, with an explicit unreadable entry for each one GitHub hid.
+
+    A target in a repository the token cannot read comes back as a null node, or not at all. The
+    relationship's own total still counts it, so every missing node becomes `UNREADABLE`.
+    """
+    nodes = connection["nodes"]
+    items = [link_ref(node) if node else dict(UNREADABLE) for node in nodes]
+    if not connection["pageInfo"]["hasNextPage"]:
+        items += [dict(UNREADABLE) for _ in range(total - len(nodes))]
+    return items
+
+
+def shape_relationships(issue):
+    totals = issue["issueDependenciesSummary"]
+    relations = {
+        "sub_issues": (issue["subIssues"], issue["subIssuesSummary"]["total"]),
+        "blocked_by": (issue["blockedBy"], totals["totalBlockedBy"]),
+        "blocking": (issue["blocking"], totals["totalBlocking"]),
+        "relates_to": (issue["relatesTo"], issue["relatesTo"]["totalCount"]),
+    }
+    shaped = {name: link_targets(*pair) for name, pair in relations.items()}
+    shaped["parent"] = link_ref(issue["parent"]) if issue["parent"] else None
+    shaped["number"], shaped["state"] = issue["number"], issue["state"]
+    shaped["truncated"] = sorted(name for name, (connection, _) in relations.items()
+                                 if connection["pageInfo"]["hasNextPage"])
+    return shaped
+
+
+def shape_development(subject):
+    shaped = {"kind": subject["__typename"], "ref": link_ref(subject)["ref"], "state": subject["state"]}
+    if subject["__typename"] == "PullRequest":
+        shaped.update(merged=subject["merged"], draft=subject["isDraft"], head=subject["headRefName"],
+                      closing_issues=[link_ref(node) if node else dict(UNREADABLE)
+                                      for node in subject["closingIssuesReferences"]["nodes"]],
+                      truncated=subject["closingIssuesReferences"]["pageInfo"]["hasNextPage"])
+        return shaped
+    branches, pulls = subject["linkedBranches"], subject["closedByPullRequestsReferences"]
+    shaped["linked_branches"] = [{"name": node["ref"]["name"], "oid": node["ref"]["target"]["oid"]}
+                                 for node in branches["nodes"] if node["ref"]]
+    shaped["pull_requests"] = [{**link_ref(node), "merged": node["merged"], "draft": node["isDraft"],
+                                "head": node["headRefName"]} for node in pulls["nodes"]]
+    shaped["truncated"] = branches["pageInfo"]["hasNextPage"] or pulls["pageInfo"]["hasNextPage"]
+    return shaped
+
+
+VALUE_KEYS = {"IssueFieldTextValue": "text", "IssueFieldNumberValue": "number", "IssueFieldDateValue": "date",
+              "IssueFieldSingleSelectValue": "name"}
+
+
+def field_value(node):
+    if node["__typename"] == "IssueFieldMultiSelectValue":
+        return [option["name"] for option in node["options"]]
+    return node[VALUE_KEYS[node["__typename"]]]
+
+
+def shape_issue_fields(repository):
+    definitions = repository["issueFields"]
+    shaped = {"definitions": definitions["nodes"], "values": None, "truncated": definitions["pageInfo"]["hasNextPage"]}
+    if "issue" in repository:
+        values = descend(repository, ("issue", "issueFieldValues"))
+        shaped["values"] = [{"field": node["field"]["name"], "type": node["__typename"], "value": field_value(node)}
+                            for node in values["nodes"]]
+        shaped["truncated"] = shaped["truncated"] or values["pageInfo"]["hasNextPage"]
+    return shaped
+
+
+def shape_planning_statuses(repository):
+    definitions = repository["planningStatuses"]
+    shaped = {"definitions": definitions["nodes"], "truncated": definitions["pageInfo"]["hasNextPage"]}
+    if "issue" in repository:
+        shaped["status"] = descend(repository, ("issue",)).get("status")
+    return shaped
+
+
+# The operations whose result is rebuilt into a documented shape, rather than returned as GitHub sent it.
+SHAPES = {
+    "issue-relationships": shape_relationships,
+    "issue-development": shape_development,
+    "issue-fields": shape_issue_fields,
+    "planning-statuses": shape_planning_statuses,
+}
+# Operations that take an optional `number` and then add that issue's own values to the repository's.
+GRAPHQL_OF_ISSUE = {"issue-fields": ISSUE_FIELDS_OF_ISSUE, "planning-statuses": PLANNING_STATUSES_OF_ISSUE}
+# A target in a repository the token cannot read makes GitHub answer with an error beside the data.
+PARTIAL_OK = {"issue-relationships", "issue-development"}
 GRAPHQL = {
+    "issue-timeline": (TIMELINE, ("repository", "issue", "timelineItems")),
+    "issue-relationships": (RELATIONSHIPS, ("repository", "issue")),
+    "issue-development": (DEVELOPMENT, ("repository", "issueOrPullRequest")),
+    "issue-fields": (ISSUE_FIELDS, ("repository",)),
+    "planning-statuses": (PLANNING_STATUSES, ("repository",)),
     "categories": (CATEGORIES, ("repository", "discussionCategories")),
     "discussions": (DISCUSSIONS, ("repository", "discussions")),
     "discussion": (DISCUSSION_ITEM, ("repository", "discussion")),
@@ -78,8 +252,16 @@ GRAPHQL = {
     "discussion-replies": (DISCUSSION_REPLIES, ("node", "replies")),
     "search-discussions": (DISCUSSION_SEARCH, ("search",)),
 }
-GQL_PAGED = {"categories", "discussions", "discussion-comments", "discussion-replies", "search-discussions"}
+GQL_PAGED = {"categories", "discussions", "discussion-comments", "discussion-replies", "search-discussions",
+             "issue-timeline"}
+ISSUE_OPERATIONS = {"issue-timeline", "issue-relationships", "issue-development"}
 WEB_PAGES = {"issue-chooser": "/issues/new/choose", "discussion-chooser": "/discussions/new/choose"}
+
+
+def required_keys(operation):
+    """The accepted arguments an operation cannot run without."""
+    optional = {"page", "cursor", "category"} | ({"number"} if operation in GRAPHQL_OF_ISSUE else set())
+    return accepted_keys(operation) - optional
 
 
 def accepted_keys(operation):
@@ -88,7 +270,8 @@ def accepted_keys(operation):
         keys.add("page")
     if operation in GQL_PAGED:
         keys.add("cursor")
-    if "{number}" in REST.get(operation, "") or operation in {"discussion", "discussion-comments"}:
+    if ("{number}" in REST.get(operation, "") or operation in {"discussion", "discussion-comments"}
+            or operation in ISSUE_OPERATIONS | GRAPHQL_OF_ISSUE.keys()):
         keys.add("number")
     if operation == "pull-review-comments":
         keys.add("review")
@@ -133,9 +316,37 @@ def descend(data, path):
     return data
 
 
+class Budget:
+    """The requests one run may still make: `READS_PER_RUN` reads, of which `SEARCHES_PER_RUN` may be searches."""
+
+    def __init__(self, reads=READS_PER_RUN, searches=SEARCHES_PER_RUN):
+        self.reads, self.searches = reads, searches
+
+    def spend(self, search=False):
+        if self.reads < 1 or (search and self.searches < 1):
+            raise Refusal("The read budget of this run is spent. Stop reading and report the evidence as incomplete.")
+        self.reads -= 1
+        self.searches -= search
+
+
+class Metered:
+    """The transport of one run: every request it sends, a retry included, spends the run's budget."""
+
+    def __init__(self, api, budget):
+        self.api, self.budget = api, budget
+
+    def request(self, path, **kwargs):
+        query = (kwargs.get("data") or {}).get("query", "")
+        self.budget.spend(search=path.startswith("/search/") or "search(" in query)
+        return self.api.request(path, **kwargs)
+
+
 class Reader:
-    def __init__(self, api=None, credential=lambda _owner: None):
-        self.api = api or GitHub()
+    """One reading run, bounded by its `budget`."""
+
+    def __init__(self, api=None, credential=lambda _owner: None, budget=None):
+        self.budget = budget or Budget()
+        self.api = Metered(api or GitHub(), self.budget)
         self.credential = credential
 
     def rest(self, path, repo, **kwargs):
@@ -149,12 +360,16 @@ class Reader:
                 raise
             return self.api.request(path, token=token, **kwargs)
 
-    def graphql(self, query, variables, repo):
+    def graphql(self, query, variables, repo, partial_ok=False):
         token = self.credential(repo.partition("/")[0])
         if not token:
             raise Refusal("GitHub GraphQL needs the existing scoped read-only App token.")
         payload, _ = self.api.request("/graphql", token=token, data={"query": query, "variables": variables})
-        if not isinstance(payload, dict) or payload.get("errors"):
+        errors = payload.get("errors") or [] if isinstance(payload, dict) else [None]
+        # An unreadable target comes back as NOT_FOUND or FORBIDDEN beside the readable data.
+        hidden_only = partial_ok and payload.get("data") and all(
+            isinstance(error, dict) and error.get("type") in {"NOT_FOUND", "FORBIDDEN"} for error in errors)
+        if errors and not hidden_only:
             raise Refusal("GitHub refused the GraphQL read. Check the reader's access and rate limit.")
         return descend(payload, ("data",))
 
@@ -162,7 +377,7 @@ class Reader:
         repo = repo_name(repo)
         if not isinstance(operation, str) or operation not in OPERATIONS or options.keys() - accepted_keys(operation):
             raise Refusal("Unknown read operation or unexpected argument.")
-        for key in accepted_keys(operation) - {"page", "cursor", "category"}:
+        for key in required_keys(operation):
             if key not in options:
                 raise Refusal(f"Missing read argument: {key}.")
         if operation in WEB_PAGES:
@@ -224,6 +439,8 @@ class Reader:
     def read_graphql(self, operation, repo, options):
         owner, name = repo.split("/")
         query, path = GRAPHQL[operation]
+        if "number" in options:
+            query = GRAPHQL_OF_ISSUE.get(operation, query)
         variables = {"owner": owner, "name": name} if query.startswith("query($owner:") else {}
         if operation in GQL_PAGED:
             variables["after"] = bounded(options["cursor"], 512, "cursor") if "cursor" in options else None
@@ -235,7 +452,7 @@ class Reader:
             variables["category"] = node_id(options["category"]) if "category" in options else None
         if operation == "search-discussions":
             variables["text"] = search_text(repo, options["text"])
-        result = self.graphql(query, variables, repo)
+        result = self.graphql(query, variables, repo, partial_ok=operation in PARTIAL_OK)
         if path[0] == "repository":
             repository = descend(result, ("repository",))
         elif path[0] == "node":
@@ -245,6 +462,8 @@ class Reader:
         if repository and repository["nameWithOwner"].lower() != repo.lower():
             raise Refusal("GitHub returned a different repository. Review the canonical destination.")
         data = descend(result, path)
+        if operation in SHAPES:
+            return {"items": SHAPES[operation](data), "next": None}
         if operation not in GQL_PAGED:
             return {"items": data, "next": None}
         items = descend(data, ("nodes",))

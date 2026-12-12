@@ -1,0 +1,35 @@
+[
+ {
+  "archived_at": null,
+  "archived_by": null,
+  "color": "5319E7",
+  "default": false,
+  "description": "Harness core and its workshop release and sync tooling",
+  "id": 13331748339,
+  "name": "area: harness",
+  "node_id": "LA_kwDOSVHy1s8AAAADGqJV8w",
+  "url": "https://api.github.com/repos/folotp/pa-agent-kit/labels/area:%20harness"
+ },
+ {
+  "archived_at": null,
+  "archived_by": null,
+  "color": "1D76DB",
+  "default": false,
+  "description": "Marketplace listings, installation and shared plugin packaging",
+  "id": 13331748298,
+  "name": "area: marketplace",
+  "node_id": "LA_kwDOSVHy1s8AAAADGqJVyg",
+  "url": "https://api.github.com/repos/folotp/pa-agent-kit/labels/area:%20marketplace"
+ },
+ {
+  "archived_at": null,
+  "archived_by": null,
+  "color": "0E8A16",
+  "default": false,
+  "description": "Organon plugin",
+  "id": 13331748374,
+  "name": "area: plugin/organon",
+  "node_id": "LA_kwDOSVHy1s8AAAADGqJWFg",
+  "url": "https://api.github.com/repos/folotp/pa-agent-kit/labels/area:%20plugin/organon"
+ }
+]

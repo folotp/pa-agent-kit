@@ -1,0 +1,750 @@
+{
+ "data": {
+  "repository": {
+   "hasDiscussionsEnabled": false,
+   "id": "R_kgDOSVHy1g",
+   "isPrivate": false,
+   "issue": {
+    "timelineItems": {
+     "nodes": [
+      {
+       "__typename": "LabeledEvent",
+       "actor": {
+        "login": "folotp"
+       },
+       "createdAt": "2026-12-04T17:05:07Z",
+       "label": {
+        "name": "priority:medium"
+       }
+      },
+      {
+       "__typename": "LabeledEvent",
+       "actor": {
+        "login": "folotp"
+       },
+       "createdAt": "2026-12-04T17:05:07Z",
+       "label": {
+        "name": "area: harness"
+       }
+      },
+      {
+       "__typename": "IssueTypeAddedEvent",
+       "actor": {
+        "login": "folotp"
+       },
+       "createdAt": "2026-12-04T17:05:20Z",
+       "issueType": {
+        "name": "Feature"
+       }
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-04T18:39:45Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "PullRequest",
+        "number": 171,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "MERGED"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-05T16:27:06Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 177,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "CLOSED"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-05T18:07:19Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "PullRequest",
+        "number": 178,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "MERGED"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp"
+       },
+       "createdAt": "2026-12-05T20:37:00Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 187,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "CLOSED"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp"
+       },
+       "createdAt": "2026-12-05T20:43:51Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "PullRequest",
+        "number": 188,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "MERGED"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-06T15:01:35Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 189,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "CLOSED"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "IssueFieldAddedEvent",
+       "actor": {
+        "login": "folotp"
+       },
+       "createdAt": "2026-12-06T15:22:09Z",
+       "issueField": {
+        "name": "Priority"
+       },
+       "options": [
+        {
+         "name": "Urgent"
+        }
+       ],
+       "value": "Urgent"
+      },
+      {
+       "__typename": "IssueFieldChangedEvent",
+       "actor": {
+        "login": "folotp"
+       },
+       "createdAt": "2026-12-06T15:22:15Z",
+       "issueField": {
+        "name": "Priority"
+       },
+       "newOptions": [
+        {
+         "name": "Medium"
+        }
+       ],
+       "newValue": "Medium",
+       "previousOptions": [
+        {
+         "name": "Urgent"
+        }
+       ],
+       "previousValue": "Urgent"
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-08T00:11:36Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 218,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-08T00:11:43Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 219,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-08T04:26:40Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 220,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-08T05:13:38Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "PullRequest",
+        "number": 221,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "MERGED"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-08T14:11:42Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 224,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "CLOSED"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-08T15:34:52Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 222,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "ClosedEvent",
+       "actor": {
+        "login": "folotp"
+       },
+       "createdAt": "2026-12-08T20:45:08Z",
+       "stateReason": "COMPLETED"
+      },
+      {
+       "__typename": "ReopenedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T01:53:29Z",
+       "stateReason": "REOPENED"
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:15:54Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "PullRequest",
+        "number": 230,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "MERGED"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:16:53Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 231,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "CLOSED"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:16:54Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 232,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "CLOSED"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:16:56Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 233,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:16:57Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 234,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:16:58Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 235,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:17:00Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 236,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:17:01Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 237,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:17:02Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 238,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:17:04Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 239,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:17:05Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 240,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:17:06Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 241,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:17:08Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 242,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:17:09Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 243,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:17:11Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 244,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:17:12Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 245,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:17:13Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 246,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T02:46:59Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "PullRequest",
+        "number": 247,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "MERGED"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T13:27:46Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "PullRequest",
+        "number": 250,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "MERGED"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T14:16:28Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "PullRequest",
+        "number": 253,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "MERGED"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T15:37:05Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 257,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T18:34:08Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "PullRequest",
+        "number": 261,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "MERGED"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T18:55:52Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 262,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-11T20:00:19Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 264,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-12T15:14:53Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 267,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      },
+      {
+       "__typename": "CrossReferencedEvent",
+       "actor": {
+        "login": "folotp-claude"
+       },
+       "createdAt": "2026-12-12T17:19:54Z",
+       "isCrossRepository": false,
+       "source": {
+        "__typename": "Issue",
+        "number": 268,
+        "repository": {
+         "nameWithOwner": "folotp/pa-agent-kit"
+        },
+        "state": "OPEN"
+       },
+       "willCloseTarget": false
+      }
+     ],
+     "pageInfo": {
+      "endCursor": "Y3Vyc29yOnYyOpPPAAABomtEspACqzI5NjU4NjI4MTUx",
+      "hasNextPage": false
+     }
+    }
+   },
+   "nameWithOwner": "folotp/pa-agent-kit"
+  }
+ }
+}

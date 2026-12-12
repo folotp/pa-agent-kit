@@ -1,0 +1,32 @@
+{
+ "data": {
+  "repository": {
+   "hasDiscussionsEnabled": false,
+   "id": "R_kgDOSVHy1g",
+   "isPrivate": false,
+   "issueOrPullRequest": {
+    "__typename": "Issue",
+    "closedByPullRequestsReferences": {
+     "nodes": [],
+     "pageInfo": {
+      "endCursor": null,
+      "hasNextPage": false
+     }
+    },
+    "linkedBranches": {
+     "nodes": [],
+     "pageInfo": {
+      "endCursor": null,
+      "hasNextPage": false
+     }
+    },
+    "number": 233,
+    "repository": {
+     "nameWithOwner": "folotp/pa-agent-kit"
+    },
+    "state": "OPEN"
+   },
+   "nameWithOwner": "folotp/pa-agent-kit"
+  }
+ }
+}

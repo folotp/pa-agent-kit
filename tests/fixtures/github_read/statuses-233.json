@@ -1,0 +1,100 @@
+{
+ "data": {
+  "repository": {
+   "hasDiscussionsEnabled": false,
+   "id": "R_kgDOSVHy1g",
+   "isPrivate": false,
+   "issue": {
+    "status": {
+     "category": {
+      "key": "backlog",
+      "name": "Backlog",
+      "state": "OPEN",
+      "stateReason": null
+     },
+     "id": "IS_kgAC",
+     "name": "Backlog"
+    }
+   },
+   "nameWithOwner": "folotp/pa-agent-kit",
+   "planningStatuses": {
+    "nodes": [
+     {
+      "category": {
+       "key": "backlog",
+       "name": "Backlog",
+       "state": "OPEN",
+       "stateReason": null
+      },
+      "id": "IS_kgAC",
+      "name": "Backlog"
+     },
+     {
+      "category": {
+       "key": "planned",
+       "name": "Planned",
+       "state": "OPEN",
+       "stateReason": null
+      },
+      "id": "IS_kgAD",
+      "name": "Todo"
+     },
+     {
+      "category": {
+       "key": "started",
+       "name": "Started",
+       "state": "OPEN",
+       "stateReason": null
+      },
+      "id": "IS_kgAE",
+      "name": "In progress"
+     },
+     {
+      "category": {
+       "key": "started",
+       "name": "Started",
+       "state": "OPEN",
+       "stateReason": null
+      },
+      "id": "IS_kgAI",
+      "name": "In review"
+     },
+     {
+      "category": {
+       "key": "completed",
+       "name": "Completed",
+       "state": "CLOSED",
+       "stateReason": "COMPLETED"
+      },
+      "id": "IS_kgAF",
+      "name": "Done"
+     },
+     {
+      "category": {
+       "key": "not_planned",
+       "name": "Not planned",
+       "state": "CLOSED",
+       "stateReason": "NOT_PLANNED"
+      },
+      "id": "IS_kgAG",
+      "name": "Not planned"
+     },
+     {
+      "category": {
+       "key": "duplicate",
+       "name": "Duplicate",
+       "state": "CLOSED",
+       "stateReason": "DUPLICATE"
+      },
+      "id": "IS_kgAH",
+      "name": "Duplicate"
+     }
+    ],
+    "pageInfo": {
+     "endCursor": "Nw",
+     "hasNextPage": false
+    }
+   }
+  }
+ }
+}

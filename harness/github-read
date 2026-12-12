@@ -6,12 +6,32 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from github_http import Refusal
-from github_read import OPERATIONS, LocalReader, Reader, accepted_keys
+from github_read import OPERATIONS, READS_PER_RUN, SEARCHES_PER_RUN, LocalReader, Reader, accepted_keys, required_keys
+
+
+def usage():
+    """The operations with their arguments, from the same tables that validate a request."""
+    rows = []
+    for operation in OPERATIONS:
+        required = required_keys(operation)
+        optional = accepted_keys(operation) - required
+        rows.append(f"  {operation}" + "".join(f" {key}" for key in sorted(required))
+                    + "".join(f" [{key}]" for key in sorted(optional)))
+    return "\n".join([
+        "Usage: github-read BOT JSON-REQUEST   (BOT: claude, codex or antigravity)",
+        'JSON-REQUEST: {"operation": "issue-relationships", "repo": "owner/name", "number": 42}',
+        "Prints {\"items\": ..., \"next\": ...}; a non-null next is the page or cursor of the next request.",
+        f"A Reader may make {READS_PER_RUN} reads, {SEARCHES_PER_RUN} of them searches; each command is its own process and starts a new count.",
+        "Operations (arguments in brackets are optional):", *rows,
+    ])
 
 
 def main(args):
+    if args == ["--help"]:
+        print(usage())
+        return 0
     if len(args) != 2:
-        raise Refusal('Usage: github-read BOT JSON-REQUEST')
+        raise Refusal(usage())
     actor, raw = args
     request = json.loads(raw)
     if not isinstance(request, dict) or not {"operation", "repo"} <= request.keys():

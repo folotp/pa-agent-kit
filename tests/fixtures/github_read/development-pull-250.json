@@ -1,0 +1,36 @@
+{
+ "data": {
+  "repository": {
+   "hasDiscussionsEnabled": false,
+   "id": "R_kgDOSVHy1g",
+   "isPrivate": false,
+   "issueOrPullRequest": {
+    "__typename": "PullRequest",
+    "closingIssuesReferences": {
+     "nodes": [
+      {
+       "number": 231,
+       "repository": {
+        "nameWithOwner": "folotp/pa-agent-kit"
+       },
+       "state": "CLOSED"
+      }
+     ],
+     "pageInfo": {
+      "endCursor": "MQ",
+      "hasNextPage": false
+     }
+    },
+    "headRefName": "feat/triage-s1-1",
+    "isDraft": false,
+    "merged": true,
+    "number": 250,
+    "repository": {
+     "nameWithOwner": "folotp/pa-agent-kit"
+    },
+    "state": "MERGED"
+   },
+   "nameWithOwner": "folotp/pa-agent-kit"
+  }
+ }
+}
