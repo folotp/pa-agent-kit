@@ -846,19 +846,21 @@ a comment plus the assignment (D3). The writer posts no notification comment.
   - **`take` and `migrate` always prompt.**
 - **No model runs locally.** A session runs the deterministic command and the
   shared issue skill, which calls the command (below).
-- **Reader operations** (nine):
+- **Reader operations** (seven; R1 built them, PA's record of 2026-12-12):
   - `labels`;
   - `issue-timeline`;
   - `issue-relationships` (sub-issues, parent, blocked by, blocking,
-    relates to);
-  - `issue-blockers` (the targets of `blocked_by` links, in this repository or
-    another);
+    relates to; every target is `owner/repo#number` with its state, in this
+    repository or another, and one the reader cannot see is an explicit
+    unreadable entry);
   - `issue-development` (linked PRs and branches, a PR's closing issues);
   - `issue-fields` (definitions and values);
   - `planning-statuses`;
-  - `repo-settings`;
-  - `pr-readiness` (D17: the PR's state, head, review decision, threads and
-    checks, for the readiness function).
+  - `repo-variable` (one Actions variable: the `TRIAGE_AUTONOMY` pause, D15).
+
+  Not reader operations: `issue-blockers` (`issue-relationships` carries the
+  targets of `blocked_by`), `repo-settings` (the `repository` operation covers
+  it) and `pr-readiness` (D17, built with #218).
 
 **The shared issue skill, `github-issues`** (PA, 2026-12-12). One skill covers
 every issue action: create, edit, comment, relate, split, claim, release, ask
