@@ -21,7 +21,7 @@ import json
 import os
 import re
 
-from github_http import Refusal, repo_name
+from github_http import RequestFailed, repo_name
 from github_read import Reader
 
 from . import scorer, text
@@ -124,14 +124,17 @@ def classify_comment(comment, provenance):
 def resolve_identities(reader, repo, logins):
     """`({login: id}, [unresolved logins])` for the configuration's machine identities.
 
-    A login resolves only to an account of type Bot with that exact login (case aside). One that does not
-    resolve, or cannot be read, is left out of trust: failing closed only makes more authors outsiders.
+    A login resolves only to an account of type Bot with that exact login (case aside). One that GitHub does
+    not know (404) or that is not such a bot is left out of trust. Any other read failure propagates, so
+    the evidence is reported incomplete rather than built with fewer trusted authors.
     """
     resolved, unresolved = {}, []
     for login in logins:
         try:
             user = reader.read("user", repo, login=login)["items"]
-        except Refusal:  # unreadable (a 404 included): the identity stays untrusted, which is the safe side
+        except RequestFailed as exc:  # no such account: the identity stays untrusted, the safe side
+            if exc.status != 404:
+                raise  # any other failure is incomplete evidence, never a silent loss of trust
             user = None
         if (isinstance(user, dict) and user.get("type") == "Bot" and type(user.get("id")) is int
                 and str(user.get("login", "")).casefold() == login.casefold()):
@@ -242,7 +245,7 @@ def build(repo, number, reads):
         "spoofed": spoofed,
         "relationships": reads["relationships"],
         "candidates": candidates,
-        "stub_summary": (stub_summary(revision, (issue.get("created_at") or "")[:10])
+        "stub_summary": (stub_summary(revision, (issue.get("created_at") or "")[:10], (summary or {}).get("rev", 0) + 1)
                          if author["provenance"] == OUTSIDER else None),
         "incomplete": incomplete,
     }

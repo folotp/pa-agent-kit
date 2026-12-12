@@ -47,18 +47,18 @@ def quote(text):
     return "%stext\n%s\n%s" % (fence, text, fence)
 
 
-def stub_summary(revision, since):
+def stub_summary(revision, since, rev=1):
     """The summary comment of an outsider's issue (D8): the marker, then fixed lines only.
 
     `revision` is the issue's revision hash and `since` the date the move became PA's (YYYY-MM-DD); both
-    come from the code, never from the issue's text. The JSON marks the stub, which never counts as
-    triaged (D3).
+    come from the code, never from the issue's text; `rev` is the summary's count (D10), one more than the
+    newest valid summary's. The JSON marks the stub, which never counts as triaged (D3).
     """
     reason = next(r for r in reasons.REASONS if r.code == "untrusted-unreviewed")
     details = {"schema": SUMMARY_VERSION, "state": "waiting-pa", "reason": reason.code, "stub": True,
                "revision": revision}
     labels = phrases.SUMMARY_LABELS
-    marker = vocabulary.MARKERS["summary"].replace("rev=N", "rev=1")  # a stub is the issue's first summary
+    marker = vocabulary.MARKERS["summary"].replace("rev=N", "rev=%d" % rev)
     lines = [
         "**%s**" % phrases.HEADLINES["waiting-pa"].format(reason=reason.why.rstrip(".")),
         "%s: %s" % (labels["why"], phrases.STUB_SUMMARY),

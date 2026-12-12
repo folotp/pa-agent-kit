@@ -311,10 +311,14 @@ def load_remote(reader, repo):
     try:
         item = reader.read("file", repo, path=CONFIG_PATH)["items"]
     except RequestFailed as exc:
-        if exc.status == 404:
-            return None
-        raise
-    if not isinstance(item, dict) or item.get("type") != "file":
+        if exc.status != 404:
+            raise
+        # GitHub also answers 404 for a repository the token cannot see: only a readable repository proves
+        # that the file is absent.
+        reader.read("repository", repo)
+        return None
+    # A link that GitHub resolved comes back as `type: file` with the target's path: refuse it, as `load` does.
+    if not isinstance(item, dict) or item.get("type") != "file" or item.get("path") != CONFIG_PATH:
         raise ConfigError(["%s: expected a regular file, not a link or a directory" % CONFIG_PATH])
     if not isinstance(item.get("size"), int) or item["size"] > MAX_CONFIG_BYTES:
         raise ConfigError(["%s: larger than %d bytes" % (CONFIG_PATH, MAX_CONFIG_BYTES)])

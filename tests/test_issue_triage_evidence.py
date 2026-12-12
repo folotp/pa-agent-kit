@@ -5,6 +5,7 @@ Unit tests build bundles from synthetic reads; replay tests feed the reads recor
 `--for-model` output, with no network and no model.
 """
 
+import base64
 import copy
 import json
 import os
@@ -15,7 +16,7 @@ import triage_support as support
 from triage_ids import covers
 
 from github_http import RequestFailed
-from issue_triage import evidence, phrases, projection, sanitize, scorer, text
+from issue_triage import config, evidence, phrases, projection, sanitize, scorer, text
 from issue_triage.limits import JUDGE_CANDIDATE_BYTES, PROJECTION_MAX_BYTES
 
 FIXTURES = support.ROOT / "tests" / "fixtures" / "issue_triage" / "evidence"
@@ -102,6 +103,58 @@ class TrustTest(unittest.TestCase):
             Reader(), REPO, ["good[bot]", "human[bot]", "other[bot]", "gone[bot]"])
         self.assertEqual({"good[bot]": 5}, resolved)
         self.assertEqual(["human[bot]", "other[bot]", "gone[bot]"], unresolved)
+
+    def test_a_read_failure_other_than_404_is_incomplete_evidence_not_fewer_trusted_authors(self):
+        class Failing:
+            def read(self, operation, repo, login):
+                raise RequestFailed(502)
+
+        with self.assertRaises(RequestFailed):
+            evidence.resolve_identities(Failing(), REPO, ["good[bot]"])
+
+
+class RemoteConfigTest(unittest.TestCase):
+    """`config.load_remote` applies `load`'s rules to the file read through the API."""
+
+    TEXT = (FIXTURES / "config.json").read_text()
+
+    def reader(self, item=None, file_status=None, repository_status=None):
+        reads = []
+
+        class Fake:
+            def read(self, operation, repo, **options):
+                reads.append(operation)
+                status = file_status if operation == "file" else repository_status
+                if status:
+                    raise RequestFailed(status)
+                return {"items": item if operation == "file" else {"full_name": repo}, "next": None}
+
+        return Fake(), reads
+
+    def item(self, **changes):
+        raw = self.TEXT.encode("utf-8")
+        return dict({"type": "file", "path": config.CONFIG_PATH, "size": len(raw),
+                     "content": base64.b64encode(raw).decode("ascii")}, **changes)
+
+    def test_the_file_on_the_default_branch_is_checked_and_loaded(self):
+        reader, _ = self.reader(self.item())
+        self.assertEqual(["folotp-claude[bot]", "folotp-codex[bot]"],
+                         config.load_remote(reader, REPO)["machine_identities"])
+
+    def test_a_404_means_inactive_only_when_the_repository_itself_is_readable(self):
+        reader, reads = self.reader(file_status=404)
+        self.assertIsNone(config.load_remote(reader, REPO))
+        self.assertEqual(["file", "repository"], reads)
+        reader, _ = self.reader(file_status=404, repository_status=404)
+        with self.assertRaises(RequestFailed):
+            config.load_remote(reader, REPO)
+
+    def test_a_link_a_directory_an_oversized_or_undecodable_file_is_refused(self):
+        for item in (self.item(path="docs/other.json"), self.item(type="symlink"), self.item(type="dir"),
+                     self.item(size=config.MAX_CONFIG_BYTES + 1), self.item(content="@@@"), [self.item()]):
+            reader, _ = self.reader(item)
+            with self.assertRaises(config.ConfigError, msg=item):
+                config.load_remote(reader, REPO)
 
 
 class MarkerTest(unittest.TestCase):
@@ -328,6 +381,8 @@ class SanitizeTest(unittest.TestCase):
                           "revision": done["revision"]}, posted["summary"]["data"])
         self.assertFalse(posted["triaged"])
         self.assertEqual([], posted["spoofed"])
+        # The next stub counts on from the newest summary (D10): an edit by the outsider gives rev=2.
+        self.assertTrue(posted["stub_summary"].startswith(MARKER % 2 + "\n"))
 
 
 class EvidenceCommandTest(unittest.TestCase):

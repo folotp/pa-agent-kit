@@ -9,7 +9,8 @@
   them, its body, cut at 2 KB; a cut candidate is marked `cut`, so its verdict can only be a proposal (D7);
 - the configured areas.
 
-An outsider's issue has no projection at all (D8, D16 §3). The projection is capped at 16 KB of
+"Since the newest summary" counts by comment ID, so the writer's edit of its summary in place (R4) keeps
+the window, and with it an unchanged `input_hash`. An outsider's issue has no projection at all (D8, D16 §3). The projection is capped at 16 KB of
 canonical JSON; when it is too large, the body is cut first, then the oldest comments are dropped, then
 the lowest-scoring candidates, then the longest section is cut, and `cut` lists what was cut.
 
