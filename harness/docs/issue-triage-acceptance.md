@@ -190,7 +190,7 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 | AT-SM-79 | In `mode: "propose"`, triage finds a blocker or an exact duplicate | Proposals in the summary only; no `blocked_by` or closure written |
 | AT-SM-80 | The writer assigns PA on a Backlog issue, and GitHub moves it to Todo | The writer restores the previous status in the same run and records it; the event from the writer's identity is not a scheduling act, and no unauthorized-schedule request is raised |
 | AT-SM-81 | PA assigns themself, then the move passes on | The writer never unassigns an assignment that it did not make |
-| AT-SM-82 | A claim with no activity for 14 days | PA's move (stale claim); the claim is never released automatically |
+| AT-SM-82 | A claim with no activity for 14 days | PA's move (stale claim), raised by the next event, `queue stale` or the weekly sweep; the claim is never released automatically |
 | AT-SM-83 | PA answers a question by comment | The writer unassigns PA, records the answer, and the work resumes in the next run |
 
 ## Claims and the directive
@@ -259,15 +259,18 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 | AT-AC-05 | Two events for the same issue at once | Retired: merged into AT-AC-04 |
 | AT-AC-06 | N concurrent `needs-triage` events with the daily cap at N−1 | At most N−1 model runs: each queued `judge` job re-counts inside the serialized group, and the last stops with "cap reached" |
 | AT-AC-07 | A step closes | The same `reconcile` run reconciles its parent; no job holds both `issues: write` and `actions: write` |
-| AT-AC-08 | The sweep | Retired: there is no sweep |
+| AT-AC-08 | The sweep | Retired: the daily sweep is gone; AT-AC-17 covers the weekly one |
 | AT-AC-09 | A reporter replies | Retired: reporter questions are deferred |
 | AT-AC-10 | A fork PR with a closing keyword | Retired: merged into AT-SM-13 (no status change for a non-owner's PR) |
-| AT-AC-11 | The sweep with 70 status-less issues | Retired: there is no sweep |
-| AT-AC-12 | The sweep with more work than its cap | Retired: there is no sweep |
+| AT-AC-11 | The sweep with 70 status-less issues | Retired: merged into AT-AC-18 |
+| AT-AC-12 | The sweep with more work than its cap | Retired: merged into AT-AC-18 |
 | AT-AC-13 | `workflow_dispatch` with a non-numeric input | Retired: merged into AT-AC-01 |
 | AT-AC-14 | The owner removes a hold label by hand | Retired: there are no hold labels |
 | AT-AC-15 | A comment by PA on a question; a comment by anyone else | PA's comment starts a run; the other starts none |
 | AT-AC-16 | PA unassigns themself | An `unassigned` run records the answer; the issue is not raised again |
+| AT-AC-17 | The weekly sweep runs | Only `reconcile` runs, with no model and no secret; it fixes the issues whose summary differs from the derived state, raises a claim silent for 14 days, creates no issue, and a second run changes nothing |
+| AT-AC-18 | More than 50 open issues need the sweep | It handles 50, least recently updated first, and the rest wait for the next run |
+| AT-AC-19 | A sweep silent for more than 8 days | `adopt-check` and `queue owner` report it, and name the 60-day rule for a public repository |
 
 ## Cost (D16)
 

@@ -24,6 +24,7 @@ ENGINEERING_LIMITS = (
     Limit("output_tokens", "Output tokens", 2000, "2 000"),
     Limit("projection_kb", "Projection", 16, "16 KB"),
     Limit("claim_stale_days", "Claim stale timer", 14, "14 days"),
+    Limit("sweep_issues", "Issues per weekly sweep", 50, "50"),
     Limit("model_runs_per_day", "Model runs per day", 20, "20"),
     Limit("failed_verifications", "Failed verifications before PA decides", 2, "2"),
 )

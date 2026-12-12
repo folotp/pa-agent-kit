@@ -394,8 +394,10 @@ R5.
 
 **R8. The two Actions jobs.** Sonnet 5.5, `high`. About 600 lines.
 
-- `harness/templates/issue-triage.yml`: the triggers, the `judge` and `reconcile`
-  jobs and the permissions of D11; the `setup` step that validates variables;
+- `harness/templates/issue-triage.yml`: the triggers (including the weekly `schedule`), the
+  `judge` and `reconcile` jobs and the permissions of D11; the sweep runs `reconcile` alone,
+  at most 50 issues per run, and `adopt-check` and `queue owner` report one silent for more
+  than 8 days; the `setup` step that validates variables;
   `anthropics/claude-code-action` pinned by SHA, with D16 §7's flags; the daily cap
   count; concurrency with `queue: max`.
 - Tests: actionlint, `check-pins`, `tests/test_workflows.py` cases for permissions
@@ -538,7 +540,7 @@ Implement session R7 of harness/docs/issue-triage-implementation-plan.md (§2, t
 ```
 /goal The R8 session of harness/docs/issue-triage-implementation-plan.md is done per its "Done when" list, with actionlint, check-pins and the workflow tests green and the Actions rows proven on folotp/test-repo, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session R8 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R8). harness/templates/issue-triage.yml per ADR D11 and D16 §7: permissions: {} by default, the judge and reconcile jobs' permissions exactly, setup outputs as the only expression input, claude-code-action pinned by full SHA, queue: max, the owner-only issue_comment trigger. Add workflow tests. The handoff comment gives PA the exact /dev-run-with-owner-token step to install the workflow and the variable in folotp/test-repo; once PA has installed it, drive the "Actions" acceptance rows live, reading every run with /dev-read-github-actions-log, run probes V10, V11, V14 and V21 to V24 and write each result into the ADR's "Verify" table. Use /dev-file-upstream only with PA's approval. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
+Implement session R8 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R8). harness/templates/issue-triage.yml per ADR D11 and D16 §7: permissions: {} by default, the judge and reconcile jobs' permissions exactly, setup outputs as the only expression input, claude-code-action pinned by full SHA, queue: max, the owner-only issue_comment trigger and the weekly schedule, whose sweep runs reconcile alone (no model, at most 50 issues). Add workflow tests. The handoff comment gives PA the exact /dev-run-with-owner-token step to install the workflow and the variable in folotp/test-repo; once PA has installed it, drive the "Actions" acceptance rows live, reading every run with /dev-read-github-actions-log, run probes V10, V11, V14 and V21 to V24 and write each result into the ADR's "Verify" table. Use /dev-file-upstream only with PA's approval. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
 ```
 
 ### R9

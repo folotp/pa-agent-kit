@@ -96,8 +96,8 @@ States are written with `-`. Precedence runs from the top of the table.
   writes code. After the second failed result of one verification, you
   decide.
 - **A claim is a branch.** `claim` creates the issue's linked branch;
-  GitHub allows one winner. A claim silent for 14 days comes to you; it is
-  never released on its own.
+  GitHub allows one winner. A claim silent for 14 days comes to you (the next
+  event on the issue, `queue stale` or the weekly sweep finds it); it is never released on its own.
 - **A merged PR closes its issue.**
 - **Outsiders' issues** are not read and no agent works on them. Their summary
   says "Close it, or file your own issue from it."
@@ -386,7 +386,10 @@ Rules:
 
 The workflow has two jobs: `judge` (read-only, with the secret) and
 `reconcile` (`issues: write`, no secrets). It runs on issue events and on
-your own comments, and by hand. It has no schedule.
+your own comments, and by hand, and a weekly sweep runs `reconcile` alone, with no AI: it catches
+what an event missed and raises stale claims. GitHub disables scheduled workflows in a public
+repository after 60 days without activity; `adopt-check` and `queue owner` say when the sweep has not
+run for more than 8 days.
 
 ## 6. Cost
 

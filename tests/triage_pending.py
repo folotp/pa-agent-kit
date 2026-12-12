@@ -50,7 +50,8 @@ pending(
 
 pending(
     "R8",
-    "AT-AC-01", "AT-AC-03", "AT-AC-04", "AT-AC-06", "AT-AC-07", "AT-AC-15", "AT-AC-16", "AT-BA-01",
+    "AT-AC-01", "AT-AC-03", "AT-AC-04", "AT-AC-06", "AT-AC-07", "AT-AC-15", "AT-AC-16", "AT-AC-17", "AT-AC-18",
+    "AT-AC-19", "AT-BA-01",
     "AT-CO-04", "AT-CO-05", "AT-CO-06", "AT-CO-10", "AT-CO-12",
 )
 

@@ -13,7 +13,7 @@
   convention"). Numbers 0002 and 0003 are retired. Their text stays in git
   history and on #166.
 - **Date:** 2026-12-07, simplified in place on 2026-12-12 (Appendix A, rows
-  62 to 86)
+  62 to 88)
 - **Deciders:** PA (repository owner)
 - **Consulted:** Codex, author of the first design; Claude, author of the
   revised designs, the spikes #177 and #187, the field probes and this record;
@@ -115,7 +115,7 @@ The design was built on #166 in steps:
 - spikes #177 and #187;
 - live probes;
 - a three-round panel review;
-- the simplification of 2026-12-12 (Appendix A, rows 62 to 86).
+- the simplification of 2026-12-12 (Appendix A, rows 62 to 88).
 
 Facts that shaped it:
 
@@ -205,7 +205,7 @@ Facts that shaped it:
 | Proposals | (a) **text only**; (b) native suggestions; (c) gh-aw | a |
 | Review states | (a) one per deliverable; (b) **one `in-review` state, the deliverable says what is reviewed** | b |
 | Claims | (a) comment records with a settle delay; (b) **the atomic creation of the issue's linked branch** | b |
-| Triggers | (a) issue events plus a `pull_request` fan-out; (b) issue events plus a daily sweep; (c) **issue events, the owner's comments and #218's dispatch** | c |
+| Triggers | (a) issue events plus a `pull_request` fan-out; (b) issue events plus a daily sweep that may call a model; (c) **issue events, the owner's comments, #218's dispatch and a weekly sweep with no model** | c |
 | Where judgment runs | (a) the session's model; (b) pinned local subagents; (c) **Actions only** | c |
 | Extension | (a) **fixed core, configured edges**; (b) pluggable states | a |
 
@@ -880,7 +880,7 @@ PA, complete, close, reopen, duplicate, and "what is waiting for me"
 
 **Actions.** The starter `issue-triage.yml` passes actionlint and
 `check-pins`. The owner installs it with the owner token. **Two jobs**: one
-deterministic, one for judgment. There is no sweep.
+deterministic, one for judgment. A weekly sweep runs the deterministic job only.
 
 - **Triggers.**
   - `issues`, with explicit types: `opened`, `reopened`, `edited` (title or
@@ -889,10 +889,26 @@ deterministic, one for judgment. There is no sweep.
   - `issue_comment` (`created`), only for the owner's comments: it is PA's
     reply that resumes work (D3);
   - `workflow_dispatch`, with a numeric `issue` input, from the owner or
-    #218's review workflow (D17).
+    #218's review workflow (D17);
+  - `schedule`, weekly (PA, 2026-12-12): the sweep, below.
 
   There is no `pull_request` trigger: PR events arrive through #218's
   dispatch (D17).
+- **The weekly sweep.** It runs `reconcile` only, never `judge`, so it calls
+  no model and costs only Actions minutes. It lists the open issues, derives
+  each one's state, and for any issue whose recorded summary differs from the
+  derived state it runs the writer's rows that need no judgment. It raises
+  stale claims (row 3, `stale-claim`). It creates no issues. It handles at
+  most the core's limit of issues per run, least recently updated first; the
+  rest wait for the next week. It catches what an event missed: a webhook
+  GitHub dropped, or a claim that went quiet. A weekly period fits the 14-day
+  claim timer.
+
+  GitHub disables scheduled workflows in a public repository after 60 days
+  without repository activity, and does not say so. `adopt-check` and
+  `queue owner` report a sweep that has not run for more than 8 days. A
+  dormant public repository has nothing to reconcile, so a lapsed sweep costs
+  little.
 - **Jobs.** The default is `permissions: {}`. Checkouts use the default
   branch with `persist-credentials: false`. A `setup` step turns variables
   into validated, clamped outputs, and only those outputs reach expressions.
@@ -900,7 +916,7 @@ deterministic, one for judgment. There is no sweep.
   | Job | Permissions | Secrets | Does |
   |---|---|---|---|
   | `judge` | `contents: read`, `issues: read`, `actions: read` | `CLAUDE_CODE_OAUTH_TOKEN`; no `id-token` | First, deterministically and read-only, decides whether D16 needs a model, and counts today's completed judge runs: at the core's daily cap it stops with "cap reached". Then one isolated Claude Code print-mode call, and a plan as output. Group `issue-triage-judge`, `queue: max` (V22), so one runs at a time. Skipped without the secret |
-  | `reconcile` | `contents: read`, `issues: write`, `pull-requests: read`, `checks: read` | None | Derives the state; validates the plan's schema and scope; runs the writer (D9); records the `status_changed` sender; reconciles the parent when a step closes. Runs after `judge`, whether or not it ran |
+  | `reconcile` | `contents: read`, `issues: write`, `pull-requests: read`, `checks: read` | None | Derives the state; validates the plan's schema and scope; runs the writer (D9); records the `status_changed` sender; reconciles the parent when a step closes. Runs after `judge`, whether or not it ran; the weekly sweep runs it alone |
 
 - **Concurrency.** Per-issue runs use `issue-triage-<number>`,
   `cancel-in-progress: false`, and `queue: max` (V22), so no pending run is
@@ -988,6 +1004,7 @@ The engineering limits are:
 | Output tokens | 2 000 |
 | Projection | 16 KB |
 | Claim stale timer | 14 days |
+| Issues per weekly sweep | 50 |
 | Model runs per day | 20 |
 | Failed verifications before PA decides | 2 |
 
@@ -1344,8 +1361,9 @@ Probe numbers are never reused; a number that is missing was retired.
 - **Attribution is partial locally.**
 - **The claim depends on GitHub's atomic ref creation** (V27).
 - **Local runs are less isolated than Actions, and not serialized with it.**
-- **No sweep**: a missed event is caught at the issue's next event, and a stale
-  claim at `queue stale` or the next run.
+- **The sweep is weekly and has no model.** A missed event or a quiet claim
+  waits at most a week, or until the issue's next event or `queue stale`. A
+  public repository can lose the schedule after 60 days without activity.
 - **An outsider's issue is held and ignored** until the owner files their own.
 - **Engineering limits change only through a core release.**
 
@@ -1488,7 +1506,7 @@ what holds now.
 | 69 | 2026-12-12 | D8 simplified to the owner plus machine identities. Machine acceptor capabilities are in v1, per risk class, never `approve_untrusted`, never for a step the machine claimed or produced evidence for. Human approvers and outsider tiers are deferred; a public repository keeps the stub-and-hold guard |
 | 70 | 2026-12-12 | D10: the newest summary wins; English only (#249 closes as Not planned); no @mention, since the assignment notifies PA (V28); a question for PA is a comment plus an assignment, and PA's reply unassigns PA |
 | 71 | 2026-12-12 | D9: proposals are text only; writes are limited to the issue and its links; the field-suggestion workaround W1 is retired |
-| 72 | 2026-12-12 | D11: two Actions jobs, one deterministic and one for judgment; no sweep |
+| 72 | 2026-12-12 | D11: two Actions jobs, one deterministic and one for judgment; no sweep. Amended by 88 |
 | 73 | 2026-12-12 | The shared issue skill `github-issues`: one skill for every issue action, working in PA's repositories and handing off to `dev-file-upstream` elsewhere; it reads each repository's configuration at runtime; the source stays in the core and a build step generates a PA Marketplace plugin, with `./dev check` failing on drift. R6 checks each chat client's GitHub connector (V31) |
 | 74 | 2026-12-12 | D12: the owner's queue is the saved view `assignee:@me` |
 | 75 | 2026-12-12 | D13: the keys are `version`, `machine_identities`, `types`, `priority`, `areas`, `mode` and `autonomy`; no `legacy_labels` key |
@@ -1503,6 +1521,8 @@ what holds now.
 | 84 | 2026-12-12 | New probes: V27 (atomic linked-branch claim), V28 (a bot's assignment notifies PA), V29 (App bots cannot be assignees), V30 (a cross-repository `blocked_by` outside PA's account), V31 (a chat client's connector creates issues and sets types and fields) |
 | 85 | 2026-12-12 | Autonomy beyond triage belongs to #268; triage only keeps its extension points consistent with it |
 | 86 | 2026-12-12 | The estimates: about 6,500 lines remain, out of about 9,700; about 110 acceptance scenarios, out of 190; 11 sessions instead of 14 plus a pilot |
+| 87 | 2026-12-12 | PA's review of the open points: the writer's restoring of Backlog after it assigns PA is approved (D3, V11); outsiders' stub-only handling, the native-data reading of D17 and the core constants of D13 are approved; the autonomy level semantics of D15 are approved; no milestones remain for triage |
+| 88 | 2026-12-12 | D11: a weekly sweep runs the deterministic job only, with no model, at most 50 issues per run; `adopt-check` and `queue owner` report a sweep silent for more than 8 days. Replaces the no-sweep line of row 72 |
 
 ## Links
 
