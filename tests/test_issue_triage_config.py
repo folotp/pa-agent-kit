@@ -12,7 +12,7 @@ import unittest
 import triage_support as support
 from triage_ids import covers
 
-from issue_triage import config, tables  # noqa: F401  (tables: the sys.path entry is set by triage_support)
+from issue_triage import config, tables, vocabulary  # noqa: F401  (tables: the sys.path entry is set by triage_support)
 
 
 def guide_example():
@@ -72,40 +72,32 @@ class AcceptedConfigurationTest(unittest.TestCase):
         loaded = config.check(guide_example())
         self.assertEqual(1, loaded["version"])
         self.assertEqual("propose", loaded["mode"])
+        self.assertEqual("off", loaded["autonomy"])
 
     def test_a_minimal_file_gets_every_default_of_the_guide(self):
         loaded = config.check(minimal())
         self.assertEqual("propose", loaded["mode"])
-        self.assertEqual("none", loaded["automatic_writer"])
-        self.assertEqual("manual", loaded["schedule"])
-        self.assertEqual([], loaded["approvers"])
-        self.assertEqual({"enabled": False}, loaded["approvals"])
-        self.assertIs(True, loaded["notify_owner"])
-        self.assertEqual("en", loaded["language"])
-        self.assertEqual({"min_issues": 20}, loaded["pilot"])
+        self.assertEqual("off", loaded["autonomy"])
+        self.assertEqual([], loaded["areas"])
+        self.assertEqual(set(config.KNOWN_KEYS), set(loaded))
 
     def test_checking_does_not_change_its_input_and_defaults_are_not_shared(self):
         data = minimal()
         before = copy.deepcopy(data)
         first = config.check(data)
-        first["approvals"]["enabled"] = True
+        first["areas"].append({"label": "x"})
         self.assertEqual(before, data)
-        self.assertEqual({"enabled": False}, config.check(data)["approvals"])
+        self.assertEqual([], config.check(data)["areas"])
 
-    def test_approvers_in_both_shapes(self):
-        for approvers in (["alice", "bob"], {"schedule": ["alice"], "accept_design": ["bob"]}, {}, []):
-            data = dict(minimal(), approvers=approvers)
-            self.assertEqual([], refusals(data), approvers)
+    def test_every_autonomy_level_is_accepted(self):
+        for level in vocabulary.AUTONOMY_LEVELS:
+            self.assertEqual(level, config.check(dict(minimal(), autonomy=level))["autonomy"])
 
-    def test_both_area_shapes_and_every_legacy_label_action(self):
+    def test_both_area_shapes(self):
         data = dict(minimal(), areas=[
             {"label": "area: core", "paths": ["src/"], "description": "Core"},
             {"label_pattern": "area: plugin/{name}", "from_directories": "plugins/*"},
-        ], legacy_labels={
-            "bug": {"type": "Bug", "remove": False}, "priority:high": {"priority": "High"},
-            "old-area": {"area": "area: core"}, "plugin-x": {"area": "area: plugin/x"},
-            "obsolete": {"retire": True},
-        })
+        ])
         self.assertEqual([], refusals(data))
 
 
@@ -114,21 +106,20 @@ class RefusedConfigurationTest(unittest.TestCase):
     def test_an_unknown_key_is_refused_at_every_level(self):
         for data, where in (
             (dict(minimal(), mood="calm"), "mood"),
-            (dict(minimal(), pilot={"min_issues": 5, "max": 3}), "pilot.max"),
-            (dict(minimal(), approvals={"enabled": False, "x": 1}), "approvals.x"),
-            (dict(minimal(), approvers={"merge": ["alice"]}), "approvers.merge"),
             (dict(minimal(), areas=[{"label": "a", "color": "red"}]), "areas[0].color"),
-            (dict(minimal(), readiness={"strict": True}), "readiness.strict"),
+            (dict(minimal(), areas=[{"label_pattern": "a/{name}", "from_directories": "d/*", "x": 1}]), "areas[0].x"),
         ):
             self.assertTrue([p for p in refusals(data) if p.startswith(where + ":")], where)
 
     @covers("AT-CC-06")
-    def test_the_local_automatic_writer_is_refused_with_its_reason(self):
-        problems = refusals(dict(minimal(), automatic_writer="local"))
-        self.assertEqual(1, len(problems))
-        self.assertIn("automatic_writer", problems[0])
-        self.assertIn("attended", problems[0])
-        self.assertEqual([], refusals(dict(minimal(), automatic_writer="actions")))
+    def test_the_keys_of_the_earlier_design_are_refused(self):
+        dropped = {
+            "legacy_labels": {"bug": {"type": "Bug"}}, "approvers": ["alice"], "schedule": "auto",
+            "automatic_writer": "actions", "readiness": {"require_priority": True},
+            "approvals": {"enabled": False}, "notify_owner": True, "language": "fr", "pilot": {"min_issues": 5},
+        }
+        for key, value in dropped.items():
+            self.assertEqual(["%s: unknown key" % key], refusals(dict(minimal(), **{key: value})), key)
 
     @covers("AT-CC-06")
     def test_priority_labels_are_refused_whatever_else_the_priority_holds(self):
@@ -139,50 +130,16 @@ class RefusedConfigurationTest(unittest.TestCase):
                          [p for p in problems if p.startswith("priority.labels")])
 
     @covers("AT-CC-06")
-    def test_labels_outside_the_managed_and_legacy_sets_are_refused(self):
-        areas = [{"label": "area: core"}, {"label_pattern": "area: plugin/{name}", "from_directories": "p/*"}]
-        cases = {
-            "a hold as an area": dict(minimal(), areas=[{"label": "waiting:pa"}]),
-            "an area declared twice": dict(minimal(), areas=[{"label": "a"}, {"label": "a"}]),
-            "a managed label as a legacy label": dict(minimal(), areas=areas, legacy_labels={
-                "area: core": {"retire": True}}),
-            "a hold as a legacy label": dict(minimal(), legacy_labels={"waiting:reporter": {"retire": True}}),
-            "a legacy area that no area declares": dict(minimal(), areas=areas, legacy_labels={
-                "old": {"area": "area: nowhere"}}),
-            "a legacy type that no type declares": dict(minimal(), legacy_labels={"old": {"type": "Epic"}}),
-            "readiness naming an undeclared area": dict(minimal(), areas=areas, readiness={
-                "design_required": {"areas": ["area: nowhere"]}}),
-        }
-        for name, data in cases.items():
-            self.assertTrue(refusals(data), name)
+    def test_an_autonomy_outside_the_levels_is_refused(self):
+        for value in ("max", "HIGH", "", None, True, 1, ["low"]):
+            self.assertEqual(1, len(refusals(dict(minimal(), autonomy=value))), value)
 
-    def test_label_names_are_compared_without_case(self):
-        areas = [{"label": "Area: Core"}]
-        for data in (
-            dict(minimal(), legacy_labels={"WAITING:PA": {"retire": True}}),
-            dict(minimal(), areas=[{"label": "Waiting:Reporter"}]),
-            dict(minimal(), areas=[{"label": "Area: X"}, {"label": "area: x"}]),
-            dict(minimal(), areas=areas, legacy_labels={"area: core": {"retire": True}}),
-            dict(minimal(), legacy_labels={"Bug": {"type": "Bug"}, "bug": {"type": "Bug"}}),
-            dict(minimal(), areas=areas, legacy_labels={"old": {"area": "AREA: CORE"}, "OLD": {"retire": True}}),
-        ):
-            self.assertTrue(refusals(data), data)
-        self.assertEqual([], refusals(dict(minimal(), areas=areas, legacy_labels={"old": {"area": "AREA: CORE"}})))
-
-    def test_a_partial_nested_object_keeps_the_defaults_of_the_keys_it_omits(self):
-        loaded = config.check(dict(minimal(), pilot={}, approvals={}))
-        self.assertEqual({"min_issues": 20}, loaded["pilot"])
-        self.assertEqual({"enabled": False}, loaded["approvals"])
-        self.assertEqual({"enabled": True}, config.check(dict(minimal(), approvals={"enabled": True}))["approvals"])
+    def test_an_area_declared_twice_is_refused_and_names_compare_without_case(self):
+        for areas in ([{"label": "a"}, {"label": "a"}], [{"label": "Area: X"}, {"label": "area: x"}]):
+            self.assertEqual(1, len(refusals(dict(minimal(), areas=areas))), areas)
 
     def test_a_login_with_a_trailing_newline_is_refused(self):
-        self.assertTrue(refusals(dict(minimal(), approvers=["alice\n"])))
         self.assertTrue(refusals(dict(minimal(), machine_identities=["x[bot]\n"])))
-
-    def test_a_legacy_priority_must_be_a_level_the_file_maps(self):
-        data = dict(minimal(), legacy_labels={"a": {"priority": "Urgent"}})  # minimal() maps High and Low only
-        self.assertEqual(1, len(refusals(data)))
-        self.assertEqual([], refusals(dict(minimal(), legacy_labels={"a": {"priority": "Low"}})))
 
     def test_area_paths_differing_only_by_case_are_distinct_but_an_exact_repeat_is_not(self):
         two = dict(minimal(), areas=[{"label": "area: api", "paths": ["src/API/", "src/api/"]}])
@@ -200,19 +157,11 @@ class RefusedConfigurationTest(unittest.TestCase):
         self.assertEqual([], refusals(data))
 
     def test_logins_follow_githubs_hyphen_and_length_rules(self):
-        for login in ("alice-", "alice--reviewer", "-alice", "a" * 40, "x-[bot]", "[bot]", "a b", "al_ice"):
-            self.assertTrue(refusals(dict(minimal(), approvers=[login])), login)
-        for login in ("alice", "al-ice", "a" * 39, "A1-b2-c3"):
-            self.assertEqual([], refusals(dict(minimal(), approvers=[login])), login)
-        self.assertTrue(refusals(dict(minimal(), machine_identities=["alice--x[bot]"])))
-        self.assertEqual([], refusals(dict(minimal(), machine_identities=["a" * 39 + "[bot]"])))
-
-    def test_an_area_pattern_that_can_produce_a_hold_label_is_refused(self):
-        for pattern in ("waiting:{name}", "{name}", "WAITING:{name}", "waiting:p{name}", "waiting:{name}r"):
-            data = dict(minimal(), areas=[{"label_pattern": pattern, "from_directories": "d/*"}])
-            self.assertTrue([p for p in refusals(data) if "hold label" in p], pattern)
-        ok = dict(minimal(), areas=[{"label_pattern": "area: plugin/{name}", "from_directories": "d/*"}])
-        self.assertEqual([], refusals(ok))
+        for login in ("alice--x[bot]", "-alice[bot]", "a" * 40 + "[bot]", "x-[bot]", "[bot]", "a b[bot]", "al_ice[bot]",
+                      "alice"):
+            self.assertTrue(refusals(dict(minimal(), machine_identities=[login])), login)
+        for login in ("alice[bot]", "al-ice[bot]", "a" * 39 + "[bot]", "A1-b2-c3[bot]"):
+            self.assertEqual([], refusals(dict(minimal(), machine_identities=[login])), login)
 
     def test_an_unsupported_or_malformed_version_is_refused_and_names_the_accepted_ones(self):
         for version in (0, 2, "1", 1.0, True, None):
@@ -228,28 +177,22 @@ class RefusedConfigurationTest(unittest.TestCase):
             self.assertEqual(["%s: required key is missing" % key], refusals(data), key)
 
     def test_one_run_reports_every_problem(self):
-        data = dict(minimal(), mode="auto", language="de", pilot={"min_issues": 99})
+        data = dict(minimal(), mode="auto", autonomy="max", machine_identities=["alice"])
         self.assertEqual(3, len(refusals(data)))
 
     def test_enumerated_values_and_types(self):
         cases = (
-            {"mode": "apply "}, {"mode": 1}, {"schedule": "daily"}, {"language": "FR"}, {"notify_owner": "yes"},
-            {"approvals": {"enabled": 1}}, {"pilot": {"min_issues": 0}}, {"pilot": {"min_issues": True}},
+            {"mode": "apply "}, {"mode": 1}, {"autonomy": "off "},
             {"types": {}}, {"types": {"Bug": "bug"}}, {"types": {"": "defect"}},
             {"priority": {"field": "", "levels": {"High": "High"}}},
             {"priority": {"field": "P", "levels": {"Critical": "X"}}},
             {"priority": {"field": "P", "levels": {}}},
             {"machine_identities": ["alice"]}, {"machine_identities": ["a\nb[bot]"]}, {"machine_identities": "x"},
-            {"approvers": ["owner-claude[bot]"]}, {"approvers": ["Owner-Claude[bot]"]},
-            {"approvers": {"schedule": ["alice", "ALICE"]}}, {"approvers": "alice"},
+            {"machine_identities": ["a[bot]", "A[bot]"]},
             {"areas": {"label": "a"}}, {"areas": [{"label": "a", "paths": "src/"}]},
             {"areas": [{"label_pattern": "area:", "from_directories": "p/*"}]},
             {"areas": [{"label_pattern": "{name}{name}", "from_directories": "p/*"}]},
             {"areas": [{"label_pattern": "a/{name}"}]}, {"areas": [{"label": "x" * 51}]},
-            {"legacy_labels": {"a": {"type": "Bug", "priority": "High"}}}, {"legacy_labels": {"a": {}}},
-            {"legacy_labels": {"a": {"retire": False}}}, {"legacy_labels": {"a": {"retire": True, "remove": True}}},
-            {"legacy_labels": {"a": {"priority": "Critical"}}}, {"legacy_labels": {"a": {"type": "Bug", "remove": 1}}},
-            {"readiness": {"require_priority": "yes"}}, {"readiness": {"require_form_fields": {"Epic": ["x"]}}},
         )
         for extra in cases:
             self.assertTrue(refusals(dict(minimal(), **extra)), extra)
@@ -298,12 +241,12 @@ class LoadFromTheDefaultBranchTest(unittest.TestCase):
 
     def test_validate_works_from_a_subdirectory_and_names_the_refusals(self):
         with tempfile.TemporaryDirectory() as root:
-            bad = dict(minimal(), automatic_writer="local")
+            bad = dict(minimal(), legacy_labels={})
             clone = make_clone(root, {config.CONFIG_PATH: json.dumps(bad), "src/a.txt": "x"})
             done = run_command("validate", cwd=os.path.join(clone, "src"))
             self.assertEqual(1, done.returncode)
             self.assertEqual("", done.stdout)
-            self.assertIn("automatic_writer", done.stderr)
+            self.assertIn("legacy_labels", done.stderr)
 
     def test_a_repository_without_a_remote_head_is_refused_not_guessed(self):
         with tempfile.TemporaryDirectory() as root:
@@ -381,7 +324,7 @@ class ValidateCommandTest(unittest.TestCase):
 
     def test_a_refused_file_exits_1_and_lists_each_refusal_on_stderr(self):
         with tempfile.TemporaryDirectory() as scratch:
-            path = self.write(scratch, dict(minimal(), mood=1, automatic_writer="local"))
+            path = self.write(scratch, dict(minimal(), mood=1, legacy_labels={}))
             done = run_command("validate", path, cwd=scratch)
             self.assertEqual((1, ""), (done.returncode, done.stdout))
             self.assertEqual(2, done.stderr.count("\n  - "))

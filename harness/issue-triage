@@ -53,8 +53,8 @@ def validate(args):
     if loaded is None:
         print("inactive: %s is not on %s, so triage does not run here." % (config.CONFIG_PATH, source))
     else:
-        print("valid: %s (version %d, mode %s, automatic writer %s)"
-              % (source, loaded["version"], loaded["mode"], loaded["automatic_writer"]))
+        print("valid: %s (version %d, mode %s, autonomy %s)"
+              % (source, loaded["version"], loaded["mode"], loaded["autonomy"]))
     return 0
 
 
