@@ -17,17 +17,21 @@ from .rules import SCHEDULED, Event
 def schedule_attribution(built, configuration):
     """The row 5 outcome for a scheduled issue with no recorded scheduling act, or None.
 
-    The timeline names who set the status. With no event to attribute, the act is "unattributed": a local run
-    cannot tell, so above autonomy `off` it is not the owner's (D3).
+    The timeline names who set the status, and whether an assignment caused GitHub's move (`via_assignment`,
+    `matches_record`; see `facts.schedule_event`). With no event to attribute, the act is "unattributed": a
+    local run cannot tell, so above autonomy `off` it is not the owner's (D3). A cut timeline may hide the
+    newest status change, so it attributes nothing: None, and the view's `incomplete` and `withheld` say
+    why (D11, #277).
     """
     facts = built.facts
-    if facts.closed or facts.status not in SCHEDULED or facts.scheduled_recorded:
+    if facts.closed or facts.status not in SCHEDULED or facts.scheduled_recorded or "timeline" in built.incomplete:
         return None
     seen = built.schedule_event
     above_off = configuration["autonomy"] != "off"
     if seen and seen["to"] in SCHEDULED and seen["from"] in (None, "Backlog"):
         event = Event("status_changed", actor=seen["actor"], status_from=seen["from"], status_to=seen["to"],
-                      via_assignment=False, local=True, autonomy_above_off=above_off)
+                      via_assignment=seen["via_assignment"], matches_record=seen["matches_record"],
+                      local=True, autonomy_above_off=above_off)
     elif not seen:
         event = Event("status_changed", actor="unattributed", status_from="Backlog", status_to=facts.status,
                       local=True, autonomy_above_off=above_off)
@@ -80,6 +84,14 @@ def _described(found):
             "writes": [w.as_dict() for w in outcome.writes]}
 
 
+def _scheduling_note(scheduling):
+    if scheduling["request"]:
+        return " → " + scheduling["request"]
+    if (scheduling["event"] or {}).get("matches_record"):
+        return " (the writer's own assignment: the status is restored)"
+    return " (the owner's act)"
+
+
 def render(view):
     """The preview as text: the state and why, then the planned writes. Nothing is written."""
     lines = ["#%d  %s" % (view["issue"], view["title"][:70]),
@@ -98,8 +110,7 @@ def render(view):
     if view["proposed"]:
         lines.append("would only propose: %s" % ", ".join(w["kind"] for w in view["proposed"]))
     if view["scheduling"]:
-        lines.append("scheduling: row %s%s" % (view["scheduling"]["row"], " → " + view["scheduling"]["request"]
-                                              if view["scheduling"]["request"] else " (the owner's act)"))
+        lines.append("scheduling: row %s%s" % (view["scheduling"]["row"], _scheduling_note(view["scheduling"])))
     if view["lint"]:
         lines.append("contract: %s%s" % ("conforms" if view["lint"]["ok"] else "does not conform: " + "; ".join(
             f["code"] for f in view["lint"]["findings"]), "; model pass needed" if view["lint"]["model_needed"] else

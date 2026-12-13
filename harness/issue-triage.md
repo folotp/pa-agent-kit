@@ -81,7 +81,11 @@ States are written with `-`. Precedence runs from the top of the table.
 
 - **Only you schedule.** Triage moves an issue to Todo only for "fix #n now"
   and when it returns already scheduled work to Todo. A Todo set by anyone
-  else, a machine identity included, is undone, and you are asked.
+  else, a machine identity included, is undone, and you are asked. When you
+  assign someone and GitHub moves the issue to Todo, that move is yours. If
+  an issue's history is too long to read back to its newest status change,
+  triage leaves the status alone and `preview` says the timeline is
+  incomplete.
 - **The assignee is your queue.** Triage assigns you when the move becomes
   yours and unassigns you only where it assigned you. Assigning you also
   makes GitHub move a Backlog issue to Todo; triage restores the status in

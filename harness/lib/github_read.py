@@ -7,6 +7,7 @@ from urllib.parse import quote
 from github_http import GitHub, Refusal, RequestFailed, is_login, node_id, number, repo_name
 
 PAGE = "pageInfo { hasNextPage endCursor }"
+PAGE_BACKWARD = "pageInfo { hasPreviousPage startCursor }"
 CATEGORY = "id name slug description isAnswerable"
 COMMENT = "id url body createdAt author { login } isAnswer replyTo { id }"
 DISCUSSION = (
@@ -89,9 +90,11 @@ TIMELINE_EVENTS = (
 )
 FIELD_NAME = "issueField { ... on IssueFieldCommon { name } }"
 OPTION_NAMES = "{ name }"
+# Read from the end (#277): the newest events come first, so a long timeline cut by a page limit loses its
+# oldest events, never the newest status change or reopen. Each page is `last:50` before the cursor.
 TIMELINE = repo_query(
-    ",$number:Int!,$after:String",
-    "issue(number:$number) { timelineItems(first:50,after:$after,itemTypes:[" + ",".join(TIMELINE_EVENTS) + "]) "
+    ",$number:Int!,$before:String",
+    "issue(number:$number) { timelineItems(last:50,before:$before,itemTypes:[" + ",".join(TIMELINE_EVENTS) + "]) "
     "{ nodes { __typename "
     f"... on LabeledEvent {{ {ACTOR} label {{ name }} }} "
     f"... on UnlabeledEvent {{ {ACTOR} label {{ name }} }} "
@@ -109,7 +112,7 @@ TIMELINE = repo_query(
     f"... on ReopenedEvent {{ {ACTOR} stateReason }} "
     f"... on CrossReferencedEvent {{ {ACTOR} isCrossRepository willCloseTarget "
     f"source {{ __typename ... on Issue {{ {ISSUE_REF} }} ... on PullRequest {{ {ISSUE_REF} }} }} }} "
-    f"}} {PAGE} }} }}",
+    f"}} {PAGE_BACKWARD} }} }}",
 )
 LINKS = "nodes { " + ISSUE_REF + " } " + PAGE
 RELATIONSHIPS = repo_query(
@@ -282,6 +285,11 @@ GRAPHQL = {
 }
 GQL_PAGED = {"categories", "discussions", "discussion-comments", "discussion-replies", "search-discussions",
              "issue-timeline"}
+# How each GraphQL list pages: the cursor variable and the `pageInfo` fields that say whether another page
+# exists and where it starts. A list paged from the end returns `items` newest first, and `next` is the
+# cursor of the page of older items.
+FORWARD = ("after", "hasNextPage", "endCursor")
+BACKWARD = {"issue-timeline": ("before", "hasPreviousPage", "startCursor")}
 ISSUE_OPERATIONS = {"issue-timeline", "issue-relationships", "issue-development"}
 WEB_PAGES = {"issue-chooser": "/issues/new/choose", "discussion-chooser": "/discussions/new/choose"}
 
@@ -519,7 +527,8 @@ class Reader:
             query = GRAPHQL_OF_ISSUE.get(operation, query)
         variables = {"owner": owner, "name": name} if query.startswith("query($owner:") else {}
         if operation in GQL_PAGED:
-            variables["after"] = bounded(options["cursor"], 512, "cursor") if "cursor" in options else None
+            variable = BACKWARD.get(operation, FORWARD)[0]
+            variables[variable] = bounded(options["cursor"], 512, "cursor") if "cursor" in options else None
         if "number" in options:
             variables["number"] = number(options["number"])
         if "id" in options:
@@ -543,7 +552,10 @@ class Reader:
         if operation not in GQL_PAGED:
             return {"items": data, "next": None}
         items = descend(data, ("nodes",))
-        cursor = descend(data, ("pageInfo", "endCursor")) if descend(data, ("pageInfo", "hasNextPage")) else None
+        _, more, at = BACKWARD.get(operation, FORWARD)
+        if operation in BACKWARD:  # GitHub returns a `last:` page oldest first: turn it newest first
+            items = items[::-1]
+        cursor = descend(data, ("pageInfo", at)) if descend(data, ("pageInfo", more)) else None
         if operation == "search-discussions":
             if any(descend(item, ("repository", "nameWithOwner")).lower() != repo.lower() for item in items):
                 raise Refusal("GitHub search returned a discussion outside the requested repository.")

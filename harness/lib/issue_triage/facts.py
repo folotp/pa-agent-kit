@@ -8,7 +8,8 @@ The summary's "Details for tools" JSON, written by the writer (R4) and the work 
 with a fixed, defensive meaning for each key; a key that is absent or malformed means "nothing recorded":
 
 - `request`: `{"reason": code, "state": "open"|"answered"}`, PA's request (D3);
-- `pa_assigned_by_writer`: true where the writer assigned PA (D3);
+- `pa_assigned_by_writer`: true where the writer assigned PA (D3); it is also the record that a status change
+  GitHub made because a machine identity assigned PA matches (`matches_record`, row 5);
 - `scheduling`: `{"by": "owner", "revision": hash}`, the recorded scheduling act (D3, row 5);
 - `claim`: `{"identity", "branch", "at"}` and `released`: the branches recorded as released (D6);
 - `results`: `[{"result": "pass"|"fail", "evidence": url, "at"}]`, a verification's results, latest last (D3);
@@ -17,15 +18,20 @@ with a fixed, defensive meaning for each key; a key that is absent or malformed 
 """
 
 from collections import namedtuple
+from datetime import datetime, timedelta
 
 from . import derive, evidence, readiness, statuses
 from .derive import Facts
+from .rules import SCHEDULED, WRITER
 from github_http import Refusal, RequestFailed
 
 from .vocabulary import DELIVERABLE_NAMES, OUTSIDER, OWNER
 
-TIMELINE_PAGES = 2     # at most this many pages of 50 events (oldest first); a longer timeline is a finding
+TIMELINE_PAGES = 6     # at most this many pages of 50 events, newest first; a read stopped here is cut (#277)
 REVIEW_PAGES = 4       # at most this many pages of 30 reviews; a longer list reads as "unknown" readiness
+# GitHub moves a Backlog issue to Todo when a person is assigned, as an automated status change stamped within
+# seconds of the AssignedEvent. An assignment this close to an automated change is the act that caused it (D3).
+ASSIGNMENT_WINDOW = timedelta(seconds=60)
 Built = namedtuple("Built", "facts context status_error schedule_event incomplete", defaults=((),))
 
 
@@ -59,16 +65,10 @@ def gather(reader, repo, number, bundle, configuration):
         return extra
     extra["statuses"] = read_all(reader, "planning-statuses", repo, number=number)
     extra["development"] = read_all(reader, "issue-development", repo, number=number)
-    page_cursor = None
-    for _ in range(TIMELINE_PAGES):
-        options = {"number": number} if page_cursor is None else {"number": number, "cursor": page_cursor}
-        result = reader.read("issue-timeline", repo, **options)
-        extra["timeline"] += result["items"]
-        page_cursor = result.get("next")
-        if not page_cursor:
-            break
-    else:
-        extra["timeline_cut"] = bool(page_cursor)  # newer events were not read (finding #277)
+    status, status_error = canonical_status(extra["statuses"], configuration)
+    attribute = status_error is not None or status in SCHEDULED  # an unknown status is attributed, to be safe
+    extra["timeline"], extra["timeline_cut"] = read_timeline(
+        reader, repo, number, summary_since(bundle.get("summary")), attribute)
     for pull in extra["development"].get("pull_requests", []):
         if pull.get("state") != "OPEN" or pull["merged"] or not pull.get("ref", "").startswith(repo + "#"):
             continue
@@ -82,6 +82,67 @@ def gather(reader, repo, number, bundle, configuration):
         except (Refusal, RequestFailed):  # a failed read is "unknown" readiness (D17), never a guess
             extra["reviews"][winner[0]] = None
     return extra
+
+
+def read_timeline(reader, repo, number, since, attribute):
+    """`(events, cut)`: the issue's timeline, newest first, read back until it holds what `build` needs (#277).
+
+    `build` derives two things from it: a reopen after `since`, the summary's last edit (D3), and, when
+    `attribute` is true (the status is scheduled, or unknown), the newest status change together with the
+    assignment that may have caused it, up to `ASSIGNMENT_WINDOW` earlier (D3, row 5). The reader returns the
+    newest events first, so reading stops as soon as the oldest event read is older than both. It also stops
+    when the timeline ends. It stops after `TIMELINE_PAGES` pages otherwise: then `cut` is true, `build`
+    reports the timeline as incomplete evidence and no write that depends on it is planned (D11).
+    """
+    events, cursor = [], None
+    for _ in range(TIMELINE_PAGES):
+        options = {"number": number} if cursor is None else {"number": number, "cursor": cursor}
+        result = reader.read("issue-timeline", repo, **options)
+        if not isinstance(result.get("items"), list):
+            raise evidence.EvidenceError("GitHub did not return a list for issue-timeline")
+        events += result["items"]
+        cursor = result.get("next")
+        if not cursor or timeline_covers(events, since, attribute):
+            return events, False
+    return events, True
+
+
+def timeline_covers(events, since, attribute):
+    """Whether `events`, newest first, already reach back past everything `build` reads from them."""
+    horizons = [moment(since)] if since else []  # a reopen after the last summary (none: nothing to reach)
+    if attribute:  # the newest status change, and the assignment that may have caused it
+        changed_at = moment((newest_status_change(events) or {}).get("createdAt"))
+        horizons.append(changed_at and changed_at - ASSIGNMENT_WINDOW)
+    oldest = moment(events[-1].get("createdAt")) if events else None
+    return oldest is not None and all(horizon is not None and oldest <= horizon for horizon in horizons)
+
+
+def moment(stamp):
+    """A GitHub timestamp (`2026-12-12T12:00:00Z`) as a datetime, or None when it is missing or malformed."""
+    try:
+        return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        return None
+
+
+def summary_since(summary):
+    """When the summary was last written: its edit time, else its creation time, else "" (no summary)."""
+    summary = summary or {}
+    return summary.get("updated_at") or summary.get("created_at") or ""
+
+
+def canonical_status(statuses_read, configuration):
+    """`(status, error)`: the issue's status as one of D3's names, from a `planning-statuses` read.
+
+    No read gives `(None, None)`; a status the adapter cannot place gives `(None, message)`.
+    """
+    if statuses_read is None:
+        return None, None
+    try:
+        adapter = statuses.Adapter(statuses_read["definitions"], in_review_id=configuration.get("in_review_status_id"))
+        return adapter.canonical(statuses_read.get("status")), None
+    except statuses.UnknownStatus as exc:
+        return None, str(exc)
 
 
 def summary_record(bundle):
@@ -118,25 +179,69 @@ def trusted_linked_pull(extra, bundle, repo):
     return best
 
 
-def schedule_event(timeline, bundle):
-    """The newest status change in the timeline, with who made it: `{from, to, actor, automated}` or None.
-
-    The actor is classed by login: the owner, a machine identity of the configuration, or another person.
-    """
-    owner = bundle["repo"].split("/")[0].casefold()
-    machines = {login.casefold() for login in bundle["trust"]["machine_identities"]}
+def newest_status_change(timeline):
+    """The newest `ProjectV2ItemStatusChangedEvent` of a timeline in any order, or None."""
     newest = None
     for event in timeline:
         if event.get("__typename") == "ProjectV2ItemStatusChangedEvent" and (
                 newest is None or event.get("createdAt", "") >= newest.get("createdAt", "")):
             newest = event
+    return newest
+
+
+def login_of(account):
+    return ((account or {}).get("login") or "").casefold()
+
+
+def causing_assignment(timeline, change):
+    """The AssignedEvent that made GitHub move the status in `change`, or None (D3).
+
+    GitHub's move is automated (`wasAutomated`) and stamped within `ASSIGNMENT_WINDOW` of the assignment. When
+    several assignments qualify, the closest in time wins.
+    """
+    changed_at = moment(change.get("createdAt"))
+    if not change.get("wasAutomated") or changed_at is None:
+        return None
+    gaps = [(abs(moment(event.get("createdAt")) - changed_at), index, event) for index, event in enumerate(timeline)
+            if event.get("__typename") == "AssignedEvent" and moment(event.get("createdAt")) is not None]
+    gap, _, event = min(gaps, key=lambda found: found[:2], default=(None, None, None))
+    return event if gap is not None and gap <= ASSIGNMENT_WINDOW else None
+
+
+def schedule_event(timeline, bundle):
+    """The newest status change in the timeline, with who made it, or None (D3, row 5).
+
+    `{from, to, actor, login, at, via_assignment, matches_record}`. The actor is classed by login: the owner, a
+    machine identity of the configuration, or another person; an automated change is GitHub's. Two automated
+    changes are told apart by the assignment that caused them (#278):
+
+    - the owner assigned someone: GitHub's move is the owner's scheduling act (`via_assignment`);
+    - a configured machine identity assigned PA and the summary records that the writer assigned PA
+      (`pa_assigned_by_writer`): the move is the writer's own, and it `matches_record` (AT-SM-80), so row 5
+      restores the previous status instead of raising a request.
+
+    Any other automated change stays GitHub's, unexplained: row 5 reverts it.
+    """
+    owner = bundle["repo"].split("/")[0].casefold()
+    machines = {login.casefold() for login in bundle["trust"]["machine_identities"]}
+    newest = newest_status_change(timeline)
     if newest is None:
         return None
-    login = ((newest.get("actor") or {}).get("login") or "").casefold()
+    login = login_of(newest.get("actor"))
     actor = "github" if newest.get("wasAutomated") else OWNER if login == owner else (
         "machine" if login in machines or login.endswith("[bot]") else "human")
+    via_assignment = matches_record = False
+    assigned = causing_assignment(timeline, newest)
+    if assigned is not None:
+        assigner, assignee = login_of(assigned.get("actor")), login_of(assigned.get("assignee"))
+        if assigner == owner:
+            via_assignment = True
+        elif (assignee == owner and assigner in machines  # a configured identity only: the writer is one (D8)
+              and summary_record(bundle).get("pa_assigned_by_writer") is True):
+            actor, login, matches_record = WRITER, assigner, True
     return {"from": newest.get("previousStatus"), "to": newest.get("status"), "actor": actor,
-            "login": login, "at": newest.get("createdAt")}
+            "login": login, "at": newest.get("createdAt"), "via_assignment": via_assignment,
+            "matches_record": matches_record}
 
 
 def reopened_since(timeline, summary):
@@ -144,7 +249,7 @@ def reopened_since(timeline, summary):
 
     The writer edits its summary in place, so the edit time (not the creation time) marks the last run.
     """
-    since = (summary or {}).get("updated_at") or (summary or {}).get("created_at") or ""
+    since = summary_since(summary)
     return any(event.get("__typename") == "ReopenedEvent" and event.get("createdAt", "") > since for event in timeline)
 
 
@@ -153,14 +258,7 @@ def build(bundle, extra, configuration):
     issue, relations = bundle["issue"], bundle.get("relationships") or {}
     repo, owner_login = bundle["repo"], bundle["repo"].split("/")[0]
     record = summary_record(bundle)
-    status_error, status = None, None
-    if extra["statuses"] is not None:
-        try:
-            adapter = statuses.Adapter(extra["statuses"]["definitions"],
-                                       in_review_id=configuration.get("in_review_status_id"))
-            status = adapter.canonical(extra["statuses"].get("status"))
-        except statuses.UnknownStatus as exc:
-            status_error = str(exc)
+    status, status_error = canonical_status(extra["statuses"], configuration)
     development = extra.get("development") or {}
     released = set(record.get("released") or [])
     claim = any(branch["name"] not in released for branch in development.get("linked_branches", []))
@@ -197,6 +295,6 @@ def build(bundle, extra, configuration):
     cut = [name for name in ("blocked_by", "sub_issues") if name in (relations.get("truncated") or ())]
     if (extra.get("development") or {}).get("truncated"):
         cut.append("development")
-    if extra.get("timeline_cut"):
+    if extra.get("timeline_cut"):  # the read stopped before what D3 needs from it (#277): see `read_timeline`
         cut.append("timeline")
     return Built(facts, context, status_error, schedule_event(extra["timeline"], bundle), tuple(cut))
