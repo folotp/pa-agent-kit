@@ -126,7 +126,7 @@ RELATIONSHIPS = repo_query(
 DEVELOPMENT = repo_query(
     ",$number:Int!",
     "issueOrPullRequest(number:$number) { __typename "
-    f"... on Issue {{ {ISSUE_REF} linkedBranches(first:50) {{ nodes {{ ref {{ name target {{ oid }} }} }} {PAGE} }} "
+    f"... on Issue {{ {ISSUE_REF} linkedBranches(first:50) {{ nodes {{ ref {{ name target {{ oid ... on Commit {{ committedDate }} }} }} }} {PAGE} }} "
     "closedByPullRequestsReferences(first:50,includeClosedPrs:true) "
     f"{{ nodes {{ {ISSUE_REF} merged isDraft headRefName }} {PAGE} }} }} "
     f"... on PullRequest {{ {ISSUE_REF} merged isDraft headRefName "
@@ -199,7 +199,9 @@ def shape_development(subject):
                       truncated=subject["closingIssuesReferences"]["pageInfo"]["hasNextPage"])
         return shaped
     branches, pulls = subject["linkedBranches"], subject["closedByPullRequestsReferences"]
-    shaped["linked_branches"] = [{"name": node["ref"]["name"], "oid": node["ref"]["target"]["oid"]}
+    # `committed_at` is the branch tip's commit time, the newest commit of the branch (a claim's activity, D6)
+    shaped["linked_branches"] = [{"name": node["ref"]["name"], "oid": node["ref"]["target"]["oid"],
+                                  "committed_at": node["ref"]["target"].get("committedDate")}
                                  for node in branches["nodes"] if node["ref"]]
     shaped["pull_requests"] = [{**link_ref(node), "merged": node["merged"], "draft": node["isDraft"],
                                 "head": node["headRefName"]} for node in pulls["nodes"]]

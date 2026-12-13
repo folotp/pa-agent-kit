@@ -60,8 +60,12 @@ def row_of(issue, data, comment):
                line_of(body, "%s: " % phrases.SUMMARY_LABELS["since"]), data.get("next_actor"))
 
 
-def select(view, pairs, issues, owner, today):
-    """The rows of `view` from `(row, data)` pairs, in the order of `issues` (GitHub's: newest first)."""
+def select(view, pairs, issues, owner, idle=None):
+    """The rows of `view` from `(row, data)` pairs, in the order of `issues` (GitHub's: newest first).
+
+    `idle` maps an issue number to the days its claim has had no activity (`facts.idle_days`), for `stale`.
+    """
+    idle = idle or {}
     assigned = {issue["number"] for issue in issues if owner.casefold() in {
         (a.get("login") or "").casefold() for a in issue.get("assignees") or []}}
     stale_days = LIMITS["claim_stale_days"]
@@ -70,7 +74,7 @@ def select(view, pairs, issues, owner, today):
         "review": lambda r, d: r.state == "in-review",
         "implement": lambda r, d: r.state == "ready-for-implementation",
         "triage": lambda r, d: r.state in (None, "needs-triage"),
-        "stale": lambda r, d: r.state == "in-progress" and days_since(facts_module.claim_of(d).get("at"), today) >= stale_days,
+        "stale": lambda r, d: r.state == "in-progress" and (idle.get(r.number) or 0) >= stale_days,
     }[view]
     return [row for row, data in pairs if keep(row, data)]
 
@@ -98,7 +102,7 @@ def collect(reader, repo, view, today=None, loaded=None):
         loaded = loaded or config.load_remote(reader, repo) or {}
         identities, _ = evidence.resolve_identities(reader, repo, loaded.get("machine_identities", []))
     trust = evidence.Trust(evidence.owner_of(repository), identities.values())
-    pairs = []
+    pairs, held = [], {}
     for issue in issues:
         try:
             comments, _ = evidence.read_pages(reader, "issue-comments", repo, number=issue["number"])
@@ -106,7 +110,32 @@ def collect(reader, repo, view, today=None, loaded=None):
             raise evidence.EvidenceError("could not read the comments of #%d: %s" % (issue["number"], exc))
         comment, data = recorded(comments, trust)
         pairs.append((row_of(issue, data, comment), data))
-    return select(view, pairs, issues, owner, today), truncated
+        held[issue["number"]] = comments
+    idle = idle_of_claims(reader, repo, pairs, held, trust, today) if view == "stale" else {}
+    return select(view, pairs, issues, owner, idle), truncated or None in idle.values()
+
+
+def claimant_comments(comments, trust):
+    """`(login, created_at)` of the comments that are not the triage's own summaries (the claimant's activity)."""
+    return [((c.get("user") or {}).get("login"), c.get("created_at")) for c in comments
+            if evidence.classify_comment(c, trust.of(c.get("user")))[0] == "comment"]
+
+
+def idle_of_claims(reader, repo, pairs, held, trust, today):
+    """The days of no activity (`facts.idle_days`) of each in-progress claim, None where it could not be read.
+
+    A claim whose own time is younger than the stale timer cannot be idle for it, so its evidence is not read:
+    only the older ones cost reads, which keeps `queue stale` within the run's budget (D11). An unread claim is
+    None, never idle: `select` leaves it out and `collect` reports the view incomplete.
+    """
+    idle = {}
+    for row, data in pairs:
+        if row.state != "in-progress" or days_since(facts_module.claim_of(data).get("at"), today) < LIMITS["claim_stale_days"]:
+            continue
+        activity = facts_module.read_claim_activity(
+            reader, repo, row.number, data, claimant_comments(held[row.number], trust))
+        idle[row.number] = facts_module.idle_days(data, activity, today)
+    return idle
 
 
 def render(view, rows, truncated):

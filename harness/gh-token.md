@@ -328,7 +328,7 @@ profile, outside any repository, so that triage trusts a machine identity by its
 | `labels` | `page` | GitHub's REST label objects: `name`, `description`, `color`, `archived_at` |
 | `issue-timeline` | `number`, `cursor` | Events, newest first, 50 a page, read from the end of the timeline: `next` is the cursor of the page of older events. Each has `__typename`, `createdAt`, `actor.login` and the event's own fields (below) |
 | `issue-relationships` | `number` | `parent`, `sub_issues`, `blocked_by`, `blocking`, `relates_to`, `truncated`, and the issue's `number` and `state` |
-| `issue-development` | `number` | An issue: `linked_branches` (`name`, `oid`) and `pull_requests` that close it. A pull request: `merged`, `draft`, `head` and `closing_issues` |
+| `issue-development` | `number` | An issue: `linked_branches` (`name`, `oid`, `committed_at`: the tip's commit time) and `pull_requests` that close it. A pull request: `merged`, `draft`, `head` and `closing_issues` |
 | `issue-fields` | optional `number` | `definitions` (name, `dataType`, `visibility`, `options` of a select field) and, with a number, `values` (`field`, `type`, `value`) |
 | `repo-variable` | `name` | One Actions variable, for the `TRIAGE_AUTONOMY` pause: GitHub's `name`, `value` and dates. A variable that is not set is `{"name", "value": null, "set": false}`, proven by a listing that succeeds; one the reader cannot read is a refusal, never "not set" (ADR 0001, D15) |
 | `planning-statuses` | optional `number` | `definitions` (`id`, `name`, `category`) and, with a number, that issue's `status` |

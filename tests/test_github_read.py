@@ -205,13 +205,14 @@ class DevelopmentTest(unittest.TestCase):
     def test_an_issue_lists_linked_branches_and_the_pull_requests_that_close_it(self):
         payload = recorded("development-issue-233")
         issue = payload["data"]["repository"]["issueOrPullRequest"]
-        issue["linkedBranches"]["nodes"] = [{"ref": {"name": "feat/triage-reader", "target": {"oid": "abc123"}}}]
+        issue["linkedBranches"]["nodes"] = [{"ref": {"name": "feat/triage-reader", "target": {"oid": "abc123", "committedDate": "2026-12-10T08:00:00Z"}}}]
         issue["closedByPullRequestsReferences"]["nodes"] = [
             {"number": 280, "state": "OPEN", "repository": {"nameWithOwner": REPO}, "merged": False,
              "isDraft": True, "headRefName": "feat/triage-reader"}]
         item = reader_for(payload)[0].read("issue-development", REPO, number=233)["items"]
         self.assertEqual("Issue", item["kind"])
-        self.assertEqual([{"name": "feat/triage-reader", "oid": "abc123"}], item["linked_branches"])
+        self.assertEqual([{"name": "feat/triage-reader", "oid": "abc123", "committed_at": "2026-12-10T08:00:00Z"}],
+                         item["linked_branches"])
         self.assertEqual({"ref": "folotp/pa-agent-kit#280", "state": "OPEN", "readable": True, "merged": False,
                           "draft": True, "head": "feat/triage-reader"}, item["pull_requests"][0])
 

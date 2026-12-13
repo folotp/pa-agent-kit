@@ -491,8 +491,10 @@ class QueueTests(unittest.TestCase):
     OWNER = {"id": 1, "login": "folotp", "type": "User"}
     BOT = {"id": 50, "login": "folotp-claude[bot]", "type": "Bot"}
 
-    def reader(self, issues, comments, machine=True):
+    def reader(self, issues, comments, machine=True, development=None, pulls=None):
         owner = self.OWNER
+        development = development or {}
+        pulls = pulls or {}
         bot = self.BOT
 
         class Reader:
@@ -507,6 +509,13 @@ class QueueTests(unittest.TestCase):
                     return {"items": comments.get(options["number"], []), "next": None}
                 if operation == "user":
                     return {"items": bot if machine else None}
+                if operation == "issue-development":
+                    found = development.get(options["number"], {"linked_branches": [], "pull_requests": []})
+                    if found is None:
+                        raise_not_found()
+                    return {"items": found, "next": None}
+                if operation == "pull":
+                    return {"items": pulls[options["number"]], "next": None}
                 if operation == "file":
                     raise_not_found()
                 raise AssertionError(operation)
@@ -521,13 +530,13 @@ class QueueTests(unittest.TestCase):
             headline, json.dumps(dict({"state": state, "request": {"reason": reason}}, **data)))
         return {"id": cid, "user": self.BOT, "body": body, "created_at": "2026-12-10T00:00:00Z", "updated_at": "2026-12-10T00:00:00Z"}
 
-    def collect(self, view, issues, comments):
+    def collect(self, view, issues, comments, **reads):
         from issue_triage import queue
         configuration = {"machine_identities": ["folotp-claude[bot]"]}
         original = config.load_remote
         config.load_remote = lambda reader, repo: configuration
         try:
-            return queue.collect(self.reader(issues, comments), "folotp/test-repo", view, today=date(2026, 12, 13))
+            return queue.collect(self.reader(issues, comments, **reads), "folotp/test-repo", view, today=date(2026, 12, 13))
         finally:
             config.load_remote = original
 
@@ -542,6 +551,7 @@ class QueueTests(unittest.TestCase):
             1: [],
         }
         views = {"owner": [5], "review": [4], "implement": [3], "triage": [1], "stale": [2]}
+        self.assertEqual(self.collect("stale", issues, comments, development={2: self.branch(None)})[1], True)
         for view, numbers in views.items():
             rows, truncated = self.collect(view, issues, comments)
             self.assertEqual(([r.number for r in rows], truncated), (numbers, False), view)
@@ -570,6 +580,48 @@ class QueueTests(unittest.TestCase):
         listed = [dict(self.issue(1), pull_request={"url": "x"}), dict(self.issue(2), state="closed"), self.issue(3)]
         rows, _ = self.collect("triage", listed, {})
         self.assertEqual([r.number for r in rows], [3])
+
+    CLAIM = {"identity": "folotp-claude[bot]", "branch": "2-fix", "at": "2026-11-20T00:00:00Z"}
+
+    def branch(self, committed_at, name="2-fix", pull=None):
+        pulls = [{"ref": "folotp/test-repo#%d" % pull, "state": "OPEN", "merged": False, "draft": True, "head": name}] if pull else []
+        return {"linked_branches": [{"name": name, "oid": "x", "committed_at": committed_at}], "pull_requests": pulls}
+
+    def stale(self, development, comments=(), pulls=None, number=2):
+        issues = [self.issue(number)]
+        recorded = [self.summary(13, "in-progress", claim=self.CLAIM, headline="In progress: bot since 2026-11-20")] + list(comments)
+        return self.collect("stale", issues, {number: recorded}, development={number: development}, pulls=pulls)
+
+    def test_an_old_claim_with_a_recent_commit_is_not_listed(self):
+        self.assertEqual(self.stale(self.branch("2026-12-10T08:00:00Z")), ([], False))
+
+    def test_an_old_claim_with_a_recent_pull_request_update_is_not_listed(self):
+        rows = self.stale(self.branch("2026-11-21T08:00:00Z", pull=7), pulls={7: {"updated_at": "2026-12-11T08:00:00Z"}})
+        self.assertEqual(rows, ([], False))
+
+    def test_an_old_claim_with_a_comment_by_the_claimant_is_not_listed(self):
+        comment = {"id": 99, "user": self.BOT, "body": "still on it", "created_at": "2026-12-12T08:00:00Z"}
+        self.assertEqual(self.stale(self.branch("2026-11-21T08:00:00Z"), comments=[comment]), ([], False))
+
+    def test_an_old_claim_with_no_activity_is_listed(self):
+        rows, truncated = self.stale(self.branch("2026-11-21T08:00:00Z"))
+        self.assertEqual(([r.number for r in rows], truncated), ([2], False))
+
+    def test_only_the_pull_requests_of_the_claimed_branch_are_read(self):
+        development = self.branch("2026-11-21T08:00:00Z")
+        development["pull_requests"] = [{"ref": "folotp/test-repo#9", "state": "OPEN", "merged": False,
+                                         "draft": True, "head": "someone-elses"}]
+        rows, truncated = self.stale(development)  # the reader fails the test on a `pull` read it was not given
+        self.assertEqual(([r.number for r in rows], truncated), ([2], False))
+
+    def test_a_young_claim_costs_no_evidence_read(self):
+        self.CLAIM = dict(self.CLAIM, at="2026-12-10T00:00:00Z")
+        self.assertEqual(self.stale(None), ([], False))  # a failing development read would be reported if it were made
+
+    def test_unreadable_evidence_is_incomplete_not_idle(self):
+        for development in (None, self.branch(None)):  # the read fails; the branch tip has no readable commit time
+            rows, truncated = self.stale(development)
+            self.assertEqual(([r.number for r in rows], truncated), ([], True))
 
 
 def raise_not_found():
@@ -723,3 +775,96 @@ class TimelineReplayTests(unittest.TestCase):
         _, unrecorded, view = self.replay("b", self.assigned_move("folotp-claude[bot]", "folotp"))
         self.assertEqual((unrecorded.schedule_event["actor"], unrecorded.schedule_event["matches_record"]), ("github", False))
         self.assertEqual(view["scheduling"]["request"], "unauthorized-schedule")
+
+
+class ClaimActivityTests(unittest.TestCase):
+    """#280: a claim is stale after 14 days without activity (D6), not 14 days after it was recorded.
+
+    `facts.gather` derives the claim's last activity (newest commit of its branch, update of its pull request,
+    comment by the claimant); `preview` and `queue stale` both measure the idle time from it. Replayed on a
+    claim recorded 2026-11-20, 23 days before the day of the replay.
+    """
+
+    REPO, NUMBER, TODAY = "folotp/test-repo", 35, date(2026, 12, 13)
+    CLAIM = {"identity": "folotp-claude[bot]", "branch": "35-fix-it", "at": "2026-11-20T00:00:00Z"}
+    OLD, RECENT = "2026-11-21T08:00:00Z", "2026-12-10T08:00:00Z"
+
+    def setUp(self):
+        self.fixture, self.config = load("owner")
+        self.bundle = copy.deepcopy(self.fixture["bundle"])
+        self.bundle["triaged"] = True
+        self.bundle["comments"] = []
+        self.bundle["summary"] = {"created_at": "2026-11-20T00:00:00Z", "updated_at": "2026-11-20T00:00:00Z",
+                                  "data": {"claim": dict(self.CLAIM)}}
+
+    def development(self, committed_at, pull=None):
+        pulls = [{"ref": "%s#%d" % (self.REPO, pull), "state": "OPEN", "merged": False, "draft": True,
+                  "head": self.CLAIM["branch"]}] if pull else []
+        return {"linked_branches": [{"name": self.CLAIM["branch"], "oid": "x", "committed_at": committed_at}],
+                "pull_requests": pulls}
+
+    def preview(self, development, pull=None, comments=()):
+        """`(view, built)` of `preview` on the claim, reading exactly what `gather` and `build` need."""
+        self.bundle["comments"] = [{"author": {"login": login}, "created_at": at, "role": (role or ["comment"])[0]}
+                                  for login, at, *role in comments]
+        reads = [("planning-statuses", {"number": self.NUMBER}, {"definitions": STATUS_DEFINITIONS, "status": {"id": "c"}}),
+                 ("issue-development", {"number": self.NUMBER}, development),
+                 ("issue-timeline", {"number": self.NUMBER}, [])]
+        if pull:
+            reads.append(("pull", {"number": pull[0]}, dict(pull[1], user={"id": 999, "type": "User"}, draft=True,
+                                                          head={"sha": "h"}, base={"ref": "main", "repo": {"default_branch": "main"}})))
+        reader = support.ReplayReader([
+            {"operation": op, "repo": self.REPO, "options": options, "result": {"items": items, "next": None}}
+            for op, options, items in reads])
+        extra = facts.gather(reader, self.REPO, self.NUMBER, self.bundle, self.config)
+        built = facts.build(self.bundle, extra, self.config)
+        self.assertEqual(reader.recorded, [])  # no read beyond what the derivation already made
+        return preview.build(self.bundle, built, self.config, today=self.TODAY), built
+
+    @staticmethod
+    def requests(view):
+        return [step["request"] for step in view["plan"]]
+
+    def test_an_old_claim_with_a_recent_commit_is_not_stale(self):
+        view, built = self.preview(self.development(self.RECENT))
+        self.assertEqual(built.claim_activity.at, self.RECENT)
+        self.assertNotIn("stale-claim", self.requests(view))
+        self.assertEqual(view["incomplete"], [])
+
+    def test_an_old_claim_with_a_recent_pull_request_update_is_not_stale(self):
+        view, _ = self.preview(self.development(self.OLD, pull=7), pull=(7, {"updated_at": self.RECENT}))
+        self.assertNotIn("stale-claim", self.requests(view))
+
+    def test_an_old_claim_with_a_comment_by_the_claimant_is_not_stale(self):
+        view, built = self.preview(self.development(self.OLD), comments=[("folotp-claude[bot]", self.RECENT)])
+        self.assertEqual(built.claim_activity.at, self.RECENT)
+        self.assertNotIn("stale-claim", self.requests(view))
+
+    def test_a_comment_by_someone_else_is_not_the_claims_activity(self):
+        view, built = self.preview(self.development(self.OLD), comments=[("folotp", self.RECENT)])
+        self.assertEqual(built.claim_activity.at, self.OLD)
+        self.assertIn("stale-claim", self.requests(view))
+
+    def test_an_old_claim_with_no_activity_is_still_stale(self):
+        view, built = self.preview(self.development(self.OLD))  # only the branch's first commit, long before
+        self.assertEqual(facts.idle_days(self.bundle["summary"]["data"], built.claim_activity, self.TODAY), 22)
+        self.assertIn("stale-claim", self.requests(view))
+        self.assertEqual(view["incomplete"], [])
+
+    def test_the_triage_summary_by_the_claimant_identity_is_not_activity(self):
+        view, built = self.preview(self.development(self.OLD), comments=[("folotp-claude[bot]", self.RECENT, "summary")])
+        self.assertEqual(built.claim_activity.at, self.OLD)
+        self.assertIn("stale-claim", self.requests(view))
+
+    def test_a_branch_tip_older_than_the_claim_does_not_make_it_older(self):
+        _, built = self.preview(self.development("2026-11-01T00:00:00Z"))
+        self.assertEqual(facts.idle_days(self.bundle["summary"]["data"], built.claim_activity, self.TODAY), 23)
+
+    def test_an_unreadable_branch_is_incomplete_not_idle(self):
+        view, built = self.preview(self.development(None))
+        self.assertEqual(built.claim_activity.unread, ("the newest commit of 35-fix-it",))
+        self.assertIsNone(facts.idle_days(self.bundle["summary"]["data"], built.claim_activity, self.TODAY))
+        self.assertNotIn("stale-claim", self.requests(view))
+        self.assertTrue(view["withheld"])  # an incomplete read plans no write
+        self.assertIn("claim's activity was not read", " ".join(view["incomplete"]))
+        self.assertFalse(view["made"] or view["proposed"])

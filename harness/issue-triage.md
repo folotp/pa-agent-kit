@@ -101,7 +101,7 @@ States are written with `-`. Precedence runs from the top of the table.
   decide.
 - **A claim is a branch.** `claim` creates the issue's linked branch;
   GitHub allows one winner. A claim silent for 14 days comes to you (the next
-  event on the issue, `queue stale` or the weekly sweep finds it); it is never released on its own.
+  event on the issue, `queue stale` or the weekly sweep finds it); it is never released on its own. "No activity" counts from the newest of the claim's record, the claimed branch's newest commit, its open pull request's last update and a comment by the claimant (the triage's own summaries excluded); when one of these cannot be read, the claim is reported as incomplete, never as idle.
 - **A merged PR closes its issue.**
 - **Outsiders' issues** are not read and no agent works on them. Their summary
   says "Close it, or file your own issue from it." An outsider is anyone but
