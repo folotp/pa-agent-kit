@@ -739,8 +739,8 @@
       }
      ],
      "pageInfo": {
-      "endCursor": "Y3Vyc29yOnYyOpPPAAABomtEspACqzI5NjU4NjI4MTUx",
-      "hasNextPage": false
+      "hasPreviousPage": false,
+      "startCursor": "Y3Vyc29yOnYyOpPPAAABomtEspACqzI5NjU4NjI4MTUx"
      }
     }
    },

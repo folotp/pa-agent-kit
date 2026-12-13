@@ -13,21 +13,28 @@ from . import derive, facts as facts_module, lint, reconcile, rules, summary
 from .text import days_since
 from .rules import SCHEDULED, Event
 
+TIMELINE_CUT = "the timeline was cut at its page limit: the scheduling act is not attributed and nothing is reverted"
+
 
 def schedule_attribution(built, configuration):
     """The row 5 outcome for a scheduled issue with no recorded scheduling act, or None.
 
-    The timeline names who set the status. With no event to attribute, the act is "unattributed": a local run
-    cannot tell, so above autonomy `off` it is not the owner's (D3).
+    The timeline names who set the status, and whether an assignment caused GitHub's move (`via_assignment`,
+    `matches_record`; see `facts.schedule_event`). With no event to attribute, the act is "unattributed": a
+    local run cannot tell, so above autonomy `off` it is not the owner's (D3). A cut timeline may hide the
+    newest status change, so it decides nothing: the outcome is withheld, with no write (D11, #277).
     """
     facts = built.facts
     if facts.closed or facts.status not in SCHEDULED or facts.scheduled_recorded:
         return None
+    if "timeline" in built.incomplete:
+        return {"event": None, "outcome": None, "withheld": TIMELINE_CUT}
     seen = built.schedule_event
     above_off = configuration["autonomy"] != "off"
     if seen and seen["to"] in SCHEDULED and seen["from"] in (None, "Backlog"):
         event = Event("status_changed", actor=seen["actor"], status_from=seen["from"], status_to=seen["to"],
-                      via_assignment=False, local=True, autonomy_above_off=above_off)
+                      via_assignment=seen["via_assignment"], matches_record=seen["matches_record"],
+                      local=True, autonomy_above_off=above_off)
     elif not seen:
         event = Event("status_changed", actor="unattributed", status_from="Backlog", status_to=facts.status,
                       local=True, autonomy_above_off=above_off)
@@ -75,9 +82,11 @@ def build(bundle, built, configuration, today=None):
 def _described(found):
     if not found:
         return None
+    if found.get("withheld"):
+        return {"event": None, "row": 5, "request": None, "refused": None, "writes": [], "withheld": found["withheld"]}
     outcome = found["outcome"]
     return {"event": found["event"], "row": outcome.row, "request": outcome.request, "refused": outcome.refusal,
-            "writes": [w.as_dict() for w in outcome.writes]}
+            "writes": [w.as_dict() for w in outcome.writes], "withheld": None}
 
 
 def render(view):
@@ -97,9 +106,15 @@ def render(view):
     lines.append("would write (%s): %s" % (view["mode"], ", ".join(w["kind"] for w in view["made"]) or "nothing"))
     if view["proposed"]:
         lines.append("would only propose: %s" % ", ".join(w["kind"] for w in view["proposed"]))
-    if view["scheduling"]:
-        lines.append("scheduling: row %s%s" % (view["scheduling"]["row"], " → " + view["scheduling"]["request"]
-                                              if view["scheduling"]["request"] else " (the owner's act)"))
+    scheduling = view["scheduling"]
+    if scheduling and scheduling.get("withheld"):
+        lines.append("scheduling: row 5 withheld: %s" % scheduling["withheld"])
+    elif scheduling:
+        seen = scheduling["event"] or {}
+        note = (" → " + scheduling["request"] if scheduling["request"] else
+                " (the writer's own assignment: the status is restored)" if seen.get("matches_record") else
+                " (the owner's act)")
+        lines.append("scheduling: row %s%s" % (scheduling["row"], note))
     if view["lint"]:
         lines.append("contract: %s%s" % ("conforms" if view["lint"]["ok"] else "does not conform: " + "; ".join(
             f["code"] for f in view["lint"]["findings"]), "; model pass needed" if view["lint"]["model_needed"] else

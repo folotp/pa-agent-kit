@@ -3,7 +3,9 @@
 The files of tests/fixtures/github_read were recorded on 2026-12-12 from the public repository
 folotp/pa-agent-kit with the reader's own queries (`labels.json` keeps its first three labels). The
 unreadable-target cases below are derived from them by hand, because no recorded repository has a hidden
-cross-repository target. No test calls the network.
+cross-repository target. `timeline-166.json` holds all 45 events of #166, so the backward query of #277
+(`last:50`) returns the same nodes; only its `pageInfo` was renamed by hand to the backward fields. No test
+calls the network.
 """
 import io
 import json
@@ -163,20 +165,40 @@ class TimelineTest(unittest.TestCase):
                               "path": ["repository", "issue", "timelineItems", "nodes", index, "source"]}]
         result = reader_for(payload)[0].read("issue-timeline", REPO, number=166)
         events = result["items"]
-        self.assertEqual(UNREADABLE, events[index]["source"])
-        self.assertEqual("CrossReferencedEvent", events[index]["__typename"])
+        newest_first = len(nodes) - 1 - index  # the reader returns the page newest first
+        self.assertEqual(UNREADABLE, events[newest_first]["source"])
+        self.assertEqual("CrossReferencedEvent", events[newest_first]["__typename"])
         self.assertEqual(len(nodes), len(events))
 
-    def test_paging_follows_the_cursor(self):
+    def test_events_come_newest_first_from_the_end_of_the_timeline(self):
+        """#277: a long timeline is read from its end, so a page limit cuts the oldest events, never the newest."""
+        query = GRAPHQL["issue-timeline"][0]
+        self.assertIn("timelineItems(last:50,before:$before,", query)
+        self.assertIn("hasPreviousPage startCursor", query)
+        self.assertNotIn("first:50,after:$after,itemTypes", query)
+        result, fixture = read_one("issue-timeline", "timeline-166", number=166)
+        times = [event["createdAt"] for event in result["items"]]
+        self.assertEqual(sorted(times, reverse=True), times)
+        self.assertEqual("2026-12-12T17:19:54Z", times[0])
+        self.assertIsNone(fixture.requests[0][4]["variables"]["before"])
+
+    def test_paging_follows_the_cursor_to_older_events(self):
         payload = recorded("timeline-166")
         page = payload["data"]["repository"]["issue"]["timelineItems"]
-        page["pageInfo"] = {"hasNextPage": True, "endCursor": "CURSOR-2"}
+        page["pageInfo"] = {"hasPreviousPage": True, "startCursor": "CURSOR-OLDER"}
         reader, fixture = reader_for(payload, recorded("timeline-166"))
         first = reader.read("issue-timeline", REPO, number=166)
-        self.assertEqual("CURSOR-2", first["next"])
+        self.assertEqual("CURSOR-OLDER", first["next"])
         second = reader.read("issue-timeline", REPO, number=166, cursor=first["next"])
         self.assertIsNone(second["next"])
-        self.assertEqual("CURSOR-2", fixture.requests[1][4]["variables"]["after"])
+        self.assertEqual("CURSOR-OLDER", fixture.requests[1][4]["variables"]["before"])
+        self.assertNotIn("after", fixture.requests[1][4]["variables"])
+
+    def test_an_empty_timeline_has_no_next_page(self):
+        payload = recorded("timeline-166")
+        payload["data"]["repository"]["issue"]["timelineItems"] = {
+            "nodes": [], "pageInfo": {"hasPreviousPage": False, "startCursor": None}}
+        self.assertEqual({"items": [], "next": None}, reader_for(payload)[0].read("issue-timeline", REPO, number=166))
 
 
 class DevelopmentTest(unittest.TestCase):

@@ -326,7 +326,7 @@ profile, outside any repository, so that triage trusts a machine identity by its
 | Operation | Arguments | `items` |
 |---|---|---|
 | `labels` | `page` | GitHub's REST label objects: `name`, `description`, `color`, `archived_at` |
-| `issue-timeline` | `number`, `cursor` | Events, oldest first, 50 a page. Each has `__typename`, `createdAt`, `actor.login` and the event's own fields (below) |
+| `issue-timeline` | `number`, `cursor` | Events, newest first, 50 a page, read from the end of the timeline: `next` is the cursor of the page of older events. Each has `__typename`, `createdAt`, `actor.login` and the event's own fields (below) |
 | `issue-relationships` | `number` | `parent`, `sub_issues`, `blocked_by`, `blocking`, `relates_to`, `truncated`, and the issue's `number` and `state` |
 | `issue-development` | `number` | An issue: `linked_branches` (`name`, `oid`) and `pull_requests` that close it. A pull request: `merged`, `draft`, `head` and `closing_issues` |
 | `issue-fields` | optional `number` | `definitions` (name, `dataType`, `visibility`, `options` of a select field) and, with a number, `values` (`field`, `type`, `value`) |
@@ -338,7 +338,8 @@ profile, outside any repository, so that triage trusts a machine identity by its
 `UnlabeledEvent`, `IssueTypeAddedEvent`, `IssueTypeChangedEvent`, `IssueTypeRemovedEvent`,
 `IssueFieldAddedEvent`, `IssueFieldChangedEvent`, `IssueFieldRemovedEvent`,
 `ProjectV2ItemStatusChangedEvent`, `AssignedEvent`, `UnassignedEvent`, `ClosedEvent`,
-`ReopenedEvent` and `CrossReferencedEvent`. A field event carries the field's name and the
+`ReopenedEvent` and `CrossReferencedEvent`. The query pages backward (`last:50` before the cursor),
+so a caller that stops early has the newest events, never only the oldest (#277). A field event carries the field's name and the
 value or option names it set, replaced (`previousValue`, `newValue`) or removed. GitHub's REST
 timeline does not carry them, which is why this operation reads GraphQL. A native issue status
 has no timeline event in the GraphQL schema (checked 2026-12-12): read the value with

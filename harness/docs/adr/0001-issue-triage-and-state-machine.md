@@ -365,6 +365,14 @@ Attribution stays as the guard for autonomy:
 
 - In Actions, the actor is the `status_changed` sender or the `assigned`
   actor.
+- Locally, the issue timeline names the actor of the newest status change.
+  GitHub's own move (`wasAutomated`) is attributed to the `AssignedEvent`
+  stamped within a minute of it: the owner's assignment makes it the owner's
+  scheduling act; the writer's recorded assignment of PA makes it the
+  writer's own (below). Any other automated move is unexplained. The timeline
+  is read from its end; when the read stops at its page limit before it
+  reaches that status change, the timeline is incomplete evidence (D11) and
+  row 5 neither attributes nor reverts the move (#277, #278).
 - Locally, an unexplained Todo counts as the owner's only while the effective
   autonomy level is `off` (D15). Above `off`, it does not: row 5 reverts it
   and asks for confirmation (`confirm-scheduling`).
@@ -375,7 +383,10 @@ Attribution stays as the guard for autonomy:
   GitHub does that when a person is assigned (table below). The writer
   restores the previous status in the same run and records it. A
   `status_changed` event from the writer's identity that matches that record
-  is not a scheduling act.
+  is not a scheduling act. Locally, the record is `pa_assigned_by_writer`
+  in the summary, and the event is GitHub's move caused by a machine
+  identity's assignment of PA: when the restore did not happen, row 5
+  restores the status instead of raising a request.
 
 **Derived states.** Exactly one applies: the first rule that matches.
 
@@ -859,7 +870,10 @@ a comment plus the assignment (D3). The writer posts no notification comment.
   shared issue skill, which calls the command (below).
 - **Reader operations** (eight; R1 built seven, PA's record of 2026-12-12, and R2 added `user`):
   - `labels`;
-  - `issue-timeline`;
+  - `issue-timeline` (newest events first, read from the end: a run reads
+    back until it reaches the summary's last edit and the newest status
+    change, at most six pages of 50; a read stopped there is incomplete
+    evidence);
   - `issue-relationships` (sub-issues, parent, blocked by, blocking,
     relates to; every target is `owner/repo#number` with its state, in this
     repository or another, and one the reader cannot see is an explicit

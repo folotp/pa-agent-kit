@@ -315,7 +315,9 @@ About 800 lines.
   D9 (the issue and its links), the only assignee being PA.
 - Summary upsert (the newest summary wins; pinning when no other comment is pinned);
   PA's assignment and unassignment, with the record of what the writer assigned.
-- The rows that need no judgment: reverts (row 5), the revision change (row 12),
+- The rows that need no judgment: reverts (row 5, from `facts.schedule_event`, which
+  derives `via_assignment` and `matches_record` from the timeline and the summary,
+  #278, and never on a timeline cut at its page limit, #277), the revision change (row 12),
   closures and reopens (row 13), PA's answers (row 4), the parent and its steps
   (rows 6 and 14, except creating issues).
 - Type, field and label writes as D2 requires (one field at a time, no empty array).

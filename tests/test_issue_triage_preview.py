@@ -578,3 +578,154 @@ def raise_not_found():
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TimelineReplayTests(unittest.TestCase):
+    """#277 and #278: `facts.gather` and `preview` replayed on long timelines, read newest first.
+
+    Each case replays the reads `preview` makes (the status, the development links, then the timeline pages the
+    reader returns newest first, 50 a page) on the owner's fixture issue, triaged, with a summary.
+    """
+
+    REPO, NUMBER = "folotp/test-repo", 35
+    DEFINITIONS = [{"id": "a", "name": "Backlog", "category": {"key": "backlog"}},
+                   {"id": "b", "name": "Todo", "category": {"key": "planned"}},
+                   {"id": "c", "name": "In progress", "category": {"key": "started"}},
+                   {"id": "d", "name": "In review", "category": {"key": "started"}},
+                   {"id": "e", "name": "Done", "category": {"key": "completed"}},
+                   {"id": "f", "name": "Not planned", "category": {"key": "not_planned"}},
+                   {"id": "g", "name": "Duplicate", "category": {"key": "duplicate"}}]
+
+    def setUp(self):
+        self.fixture, self.config = load("owner")
+        self.bundle = copy.deepcopy(self.fixture["bundle"])
+        self.bundle["triaged"] = True
+        self.bundle["summary"] = {"created_at": self.at(0), "updated_at": self.at(150 * 60), "data": {}}
+
+    @staticmethod
+    def at(seconds):
+        """A GitHub timestamp `seconds` after 2026-12-01T00:00:00Z."""
+        from datetime import datetime, timedelta
+        return (datetime(2026, 12, 1) + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def event(self, kind, seconds, actor="folotp", **fields):
+        return {"__typename": kind, "createdAt": self.at(seconds), "actor": {"login": actor}, **fields}
+
+    def fillers(self, count):
+        """`count` label events, one a minute from the start: the old history of a long issue."""
+        return [self.event("LabeledEvent", minute * 60, label={"name": "x"}) for minute in range(count)]
+
+    def reads(self, status, oldest_first):
+        """The recorded reads of `preview`: the timeline paged as the reader returns it, newest first."""
+        newest_first = list(reversed(oldest_first))
+        pages = [newest_first[start:start + 50] for start in range(0, len(newest_first), 50)] or [[]]
+        entries = [
+            {"operation": "planning-statuses", "repo": self.REPO, "options": {"number": self.NUMBER},
+             "result": {"items": {"definitions": self.DEFINITIONS, "status": {"id": status}}, "next": None}},
+            {"operation": "issue-development", "repo": self.REPO, "options": {"number": self.NUMBER},
+             "result": {"items": {"linked_branches": [], "pull_requests": []}, "next": None}}]
+        for index, page in enumerate(pages):
+            options = {"number": self.NUMBER} if index == 0 else {"number": self.NUMBER, "cursor": "C%d" % index}
+            entries.append({"operation": "issue-timeline", "repo": self.REPO, "options": options,
+                            "result": {"items": page, "next": "C%d" % (index + 1) if index + 1 < len(pages) else None}})
+        return entries
+
+    def replay(self, status, oldest_first):
+        """`(reader, built, view)`: the reader keeps the reads that were never made."""
+        reader = support.ReplayReader(self.reads(status, oldest_first))
+        extra = facts.gather(reader, self.REPO, self.NUMBER, self.bundle, self.config)
+        built = facts.build(self.bundle, extra, self.config)
+        return reader, built, preview.build(self.bundle, built, self.config, today=date(2026, 12, 13))
+
+    def unread_pages(self, reader):
+        return [entry for entry in reader.recorded if entry["operation"] == "issue-timeline"]
+
+    def all_writes(self, view):
+        return [w["kind"] for w in view["made"] + view["proposed"]] + [w["kind"] for w in (view["scheduling"] or {}).get("writes", [])]
+
+    @covers("AT-SM-10")
+    def test_the_newest_status_change_and_reopen_of_a_long_timeline_are_read(self):
+        """#277: past 100 events, the owner's move and the reopen are the newest events, read first."""
+        timeline = self.fillers(128) + [
+            self.event("ProjectV2ItemStatusChangedEvent", 200 * 60, previousStatus="Backlog", status="Todo", wasAutomated=False),
+            self.event("ReopenedEvent", 210 * 60, stateReason="REOPENED")]
+        self.assertGreater(len(timeline), 100)
+        reader, built, view = self.replay("b", timeline)
+        self.assertEqual(len(self.unread_pages(reader)), 2)  # the first page already reaches past both
+        self.assertEqual((built.schedule_event["actor"], built.schedule_event["at"]), ("owner", self.at(200 * 60)))
+        self.assertTrue(built.facts.reopened)
+        self.assertEqual(view["state"], "needs-triage")
+        self.assertNotIn("timeline", built.incomplete)
+        self.assertEqual(view["scheduling"]["request"], None)  # the owner's act: no revert, no request
+        self.assertNotIn("status", self.all_writes(view))
+
+    def test_a_reopen_older_than_the_first_page_is_read_back_to_the_summary(self):
+        self.bundle["summary"]["updated_at"] = self.at(5 * 60)
+        timeline = self.fillers(10) + [self.event("ReopenedEvent", 10 * 60 + 30)] + [
+            self.event("LabeledEvent", (20 + minute) * 60, label={"name": "y"}) for minute in range(150)]
+        reader, built, view = self.replay("a", timeline)
+        self.assertEqual(self.unread_pages(reader), [])
+        self.assertTrue(built.facts.reopened)
+        self.assertEqual(view["incomplete"], [])
+
+    def test_a_timeline_cut_at_the_page_limit_is_incomplete_and_never_acted_on(self):
+        """#277: the newest status change may lie beyond the read: no attribution, no revert, no write."""
+        self.bundle["summary"]["updated_at"] = self.at(0)
+        timeline = self.fillers(400)  # 8 pages, no status change: the read cannot cover a scheduled status
+        reader, built, view = self.replay("b", timeline)
+        self.assertEqual(len(self.unread_pages(reader)), 8 - facts.TIMELINE_PAGES)
+        self.assertIn("timeline", built.incomplete)
+        self.assertIn("timeline was cut at its page limit", " ".join(view["incomplete"]))
+        self.assertTrue(view["withheld"])
+        self.assertEqual(view["scheduling"]["withheld"], preview.TIMELINE_CUT)
+        self.assertEqual(self.all_writes(view), [])
+        self.assertIn("scheduling: row 5 withheld", preview.render(view))
+
+    def test_a_long_timeline_on_a_backlog_issue_needs_no_status_change(self):
+        """Attribution is read only for a scheduled status: a Backlog issue stops at the summary."""
+        timeline = self.fillers(400)
+        reader, built, _ = self.replay("a", timeline)
+        self.assertNotIn("timeline", built.incomplete)
+        self.assertEqual(len(self.unread_pages(reader)), 3)  # pages 1 to 5 reach the summary at minute 150
+
+    def assigned_move(self, assigner, assignee, gap=2):
+        """An assignment, then GitHub's automated Backlog to Todo move `gap` seconds later, after a long history."""
+        return self.fillers(120) + [
+            self.event("AssignedEvent", 300 * 60, actor=assigner, assignee={"login": assignee}),
+            self.event("ProjectV2ItemStatusChangedEvent", 300 * 60 + gap, actor=assigner,
+                       previousStatus="Backlog", status="Todo", wasAutomated=True)]
+
+    @covers("AT-SM-10")
+    def test_the_owners_assignment_makes_githubs_move_the_owners_act(self):
+        """#278: no revert is planned for the Todo that the owner's assignment caused (D3)."""
+        _, built, view = self.replay("b", self.assigned_move("folotp", "someone"))
+        seen = built.schedule_event
+        self.assertEqual((seen["actor"], seen["via_assignment"], seen["matches_record"]), ("github", True, False))
+        self.assertIsNone(view["scheduling"]["request"])
+        self.assertNotIn("status", self.all_writes(view))
+        self.assertIn("(the owner's act)", preview.render(view))
+
+    @covers("AT-SM-13")
+    def test_another_persons_assignment_does_not_schedule(self):
+        for assigner, gap in (("someone", 2), ("folotp", 5 * 60)):  # a non-owner, or an assignment too long before
+            with self.subTest(assigner=assigner, gap=gap):
+                _, built, view = self.replay("b", self.assigned_move(assigner, "copilot", gap=gap))
+                self.assertFalse(built.schedule_event["via_assignment"])
+                self.assertEqual(view["scheduling"]["request"], "unauthorized-schedule")
+                self.assertIn({"kind": "status", "value": "Backlog", "judgment": False}, view["scheduling"]["writes"])
+
+    @covers("AT-SM-80")
+    def test_the_writers_recorded_assignment_of_pa_is_restored_not_reported(self):
+        """#278: the move GitHub made because the writer assigned PA matches the summary's record."""
+        self.bundle["issue"]["assignees"] = ["folotp"]
+        self.bundle["summary"]["data"] = {"pa_assigned_by_writer": True}
+        _, built, view = self.replay("b", self.assigned_move("folotp-claude[bot]", "folotp"))
+        seen = built.schedule_event
+        self.assertEqual((seen["actor"], seen["matches_record"], seen["via_assignment"]), ("writer", True, False))
+        self.assertIsNone(view["scheduling"]["request"])
+        self.assertEqual(view["scheduling"]["writes"][0], {"kind": "status", "value": "Backlog", "judgment": False})
+        self.assertIn("the writer's own assignment", preview.render(view))
+        self.bundle["summary"]["data"] = {}  # no record: the same move is unexplained, and row 5 reports it
+        _, unrecorded, view = self.replay("b", self.assigned_move("folotp-claude[bot]", "folotp"))
+        self.assertEqual((unrecorded.schedule_event["actor"], unrecorded.schedule_event["matches_record"]), ("github", False))
+        self.assertEqual(view["scheduling"]["request"], "unauthorized-schedule")
