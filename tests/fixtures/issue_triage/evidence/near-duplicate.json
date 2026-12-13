@@ -455,6 +455,21 @@
    }
   },
   {
+   "operation": "issue-editor",
+   "repo": "folotp/test-repo",
+   "options": {
+    "number": 34
+   },
+   "result": {
+    "items": {
+     "number": 34,
+     "lastEditedAt": null,
+     "editor": null
+    },
+    "next": null
+   }
+  },
+  {
    "operation": "issue-comments",
    "options": {
     "number": 34,

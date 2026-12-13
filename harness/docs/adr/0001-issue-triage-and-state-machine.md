@@ -711,6 +711,16 @@ PA's chat connector counts as written by PA, and gets the full pass (D16).
   owner's act, and `claim` still refuses the issue.
 - **Evidence.** Every item is provenance-tagged: the owner, a machine
   identity, or an outsider. The model sees only trusted items.
+- **An outsider's edit.** GitHub keeps the original author on an issue body
+  or a comment, and on a user-owned repository every collaborator can edit
+  both. The provenance of a body or comment is therefore the author's,
+  unless its **last editor** is not trusted (or GitHub names none): then it
+  is an outsider's. An issue body so edited makes the issue an outsider's
+  issue (stub-and-hold). A comment so edited is dropped from the judgment
+  projection, and a summary so edited is invalid and reported as spoofed,
+  so the previous valid summary stands. A trusted editor changes nothing.
+  The editor comes from GraphQL (`issue-editor`, `issue-comment-editors`):
+  the REST objects carry none.
 - **Sanitization.** It applies to every string the writer posts, quoted or
   model-written:
   - fences longer than any backtick run;
@@ -868,7 +878,7 @@ a comment plus the assignment (D3). The writer posts no notification comment.
   - **`take` and `migrate` always prompt.**
 - **No model runs locally.** A session runs the deterministic command and the
   shared issue skill, which calls the command (below).
-- **Reader operations** (eight; R1 built seven, PA's record of 2026-12-12, and R2 added `user`):
+- **Reader operations** (ten; R1 built seven, PA's record of 2026-12-12, R2 added `user`, and #272 added the two editor reads):
   - `labels`;
   - `issue-timeline` (newest events first, read from the end: a run reads
     back until it reaches the summary's last edit and the newest status
@@ -884,6 +894,8 @@ a comment plus the assignment (D3). The writer posts no notification comment.
   - `repo-variable` (one Actions variable: the `TRIAGE_AUTONOMY` pause, D15).
   - `user` (one public profile: the numeric ID and type of a machine
     identity that the configuration names by login, D8).
+  - `issue-editor` and `issue-comment-editors` (the last editor of the
+    issue body and of each comment, D8).
 
   Not reader operations: `issue-blockers` (`issue-relationships` carries the
   targets of `blocked_by`), `repo-settings` (the `repository` operation covers
@@ -1562,6 +1574,7 @@ what holds now.
 | 86 | 2026-12-12 | The estimates: about 6,500 lines remain, out of about 9,700; about 110 acceptance scenarios, out of 190; 11 sessions instead of 14 plus a pilot |
 | 87 | 2026-12-12 | PA's review of the open points: the writer's restoring of Backlog after it assigns PA is approved (D3, V11); outsiders' stub-only handling, the native-data reading of D17 and the core constants of D13 are approved; the autonomy level semantics of D15 are approved; no milestones remain for triage |
 | 88 | 2026-12-12 | D11: a weekly sweep runs the deterministic job only, with no model, at most 50 issues per run; `adopt-check` and `queue owner` report a sweep silent for more than 8 days. Replaces the no-sweep line of row 72 |
+| 89 | 2026-12-13 | D8: a body or comment whose last editor is not trusted is an outsider's, whoever wrote it (#272); two GraphQL reads supply the editor. Proposed by the session that built it, for PA's review |
 
 ## Links
 

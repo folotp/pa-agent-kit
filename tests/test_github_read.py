@@ -329,6 +329,47 @@ class UserAndTokenTest(unittest.TestCase):
         self.assertEqual(149, reader.budget.reads)
 
 
+class EditorsTest(unittest.TestCase):
+    """Who last edited an issue body or a comment (#272): REST carries no editor, GraphQL does."""
+
+    EDITOR = {"__typename": "User", "login": "helper", "databaseId": 7}
+
+    def payload(self, **issue):
+        return {"data": {"repository": {"id": "R", "nameWithOwner": REPO, "isPrivate": False,
+                                        "hasDiscussionsEnabled": False, "issue": issue}}}
+
+    def test_the_issue_body_returns_its_last_edit_and_editor(self):
+        issue = {"number": 272, "lastEditedAt": "2026-12-13T10:00:00Z", "editor": self.EDITOR}
+        reader, fixture = reader_for(self.payload(**issue))
+        self.assertEqual({"items": issue, "next": None}, reader.read("issue-editor", REPO, number=272))
+        self.assertEqual(272, fixture.requests[0][4]["variables"]["number"])
+
+    def test_an_unedited_body_has_no_editor(self):
+        issue = {"number": 272, "lastEditedAt": None, "editor": None}
+        reader, _ = reader_for(self.payload(**issue))
+        self.assertEqual(issue, reader.read("issue-editor", REPO, number=272)["items"])
+
+    def test_comment_editors_page_forward_100_at_a_time(self):
+        nodes = [{"databaseId": 5, "lastEditedAt": "2026-12-13T10:00:00Z", "editor": self.EDITOR}]
+        page = {"nodes": nodes, "pageInfo": {"hasNextPage": True, "endCursor": "NEXT"}}
+        reader, fixture = reader_for(self.payload(comments=page), self.payload(
+            comments={"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}))
+        first = reader.read("issue-comment-editors", REPO, number=272)
+        self.assertEqual({"items": nodes, "next": "NEXT"}, first)
+        self.assertIn("comments(first:100,after:$after)", GRAPHQL["issue-comment-editors"][0])
+        second = reader.read("issue-comment-editors", REPO, number=272, cursor="NEXT")
+        self.assertEqual({"items": [], "next": None}, second)
+        self.assertEqual("NEXT", fixture.requests[1][4]["variables"]["after"])
+
+    def test_the_arguments_and_the_queries(self):
+        self.assertEqual({"number"}, accepted_keys("issue-editor"))
+        self.assertEqual({"cursor", "number"}, accepted_keys("issue-comment-editors"))
+        for operation in ("issue-editor", "issue-comment-editors"):
+            self.assertIn("number", required_keys(operation))
+            self.assertNotIn("mutation", GRAPHQL[operation][0])
+            self.assertIn("databaseId", GRAPHQL[operation][0])  # trust is decided on the numeric ID
+
+
 class ArgumentsTest(unittest.TestCase):
     def test_which_operations_need_a_number(self):
         for operation in ("issue-timeline", "issue-relationships", "issue-development"):

@@ -450,6 +450,21 @@
    }
   },
   {
+   "operation": "issue-editor",
+   "repo": "folotp/test-repo",
+   "options": {
+    "number": 35
+   },
+   "result": {
+    "items": {
+     "number": 35,
+     "lastEditedAt": null,
+     "editor": null
+    },
+    "next": null
+   }
+  },
+  {
    "operation": "issue-comments",
    "options": {
     "number": 35,
@@ -471,6 +486,17 @@
       }
      }
     ],
+    "next": null
+   }
+  },
+  {
+   "operation": "issue-comment-editors",
+   "repo": "folotp/test-repo",
+   "options": {
+    "number": 35
+   },
+   "result": {
+    "items": [],
     "next": null
    }
   },
