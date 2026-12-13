@@ -379,7 +379,8 @@ R5.
 
 - `migrate` (D14): the legacy mapping as one-time input, batches with read-back, the
   conflict list, the blocker handling; `adopt-check` (D14 §1), which fails without the
-  native features.
+  native features and reports a configured `in_review_status_id` that is not one of the
+  repository's `started` statuses (build `statuses.Adapter(definitions, in_review_id=...)` and report its `UnknownStatus`, #276).
 - `harness/templates/`: the four issue forms with dropdowns and `config.yml` (D12),
   the creation contract, a starter `.github/issue-triage.json`.
 - `harness/core.files` (add the guide and every other triage path);

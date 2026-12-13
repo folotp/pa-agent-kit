@@ -34,12 +34,14 @@ MODES = ("propose", "apply")
 
 # Every key the file may hold, with the default that applies when an optional key is absent. `autonomy` is
 # the ceiling of what a machine identity may do on its own (D15); `off` allows nothing, and the
-# `TRIAGE_AUTONOMY` variable can only lower it.
+# `TRIAGE_AUTONOMY` variable can only lower it. `in_review_status_id` is None when absent: the status
+# adapter then decides by definition order (ADR D3).
 REQUIRED_KEYS = ("version", "machine_identities", "types", "priority")
 DEFAULTS = {
     "mode": "propose",
     "areas": [],
     "autonomy": "off",
+    "in_review_status_id": None,
 }
 KNOWN_KEYS = REQUIRED_KEYS + tuple(DEFAULTS)
 
@@ -144,6 +146,8 @@ class _Checker:
             self.areas(data["areas"])
         if "autonomy" in data:
             self.choice("autonomy", data["autonomy"], vocabulary.AUTONOMY_LEVELS)
+        if "in_review_status_id" in data:
+            self.text("in_review_status_id", data["in_review_status_id"])
 
     def version(self, value):
         if isinstance(value, bool) or not isinstance(value, int):
