@@ -1,0 +1,47 @@
+{
+  "$comment": "Plan schema 1 (ADR D9, D16). Byte-stable: a change bumps PLAN_SCHEMA_VERSION and the tests' pinned hash.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "issue", "task", "deliverable", "readiness"],
+  "properties": {
+    "schema": {"type": "integer", "enum": [1]},
+    "issue": {"type": "integer", "minimum": 1},
+    "task": {"type": "string", "enum": ["CLASSIFY", "JUDGE"]},
+    "type": {"type": "object", "additionalProperties": false, "required": ["value", "rationale", "confidence"],
+      "properties": {
+        "value": {"type": "string", "maxLength": 50},
+        "rationale": {"type": "string", "maxLength": 300},
+        "confidence": {"type": "string", "enum": ["HIGH", "MEDIUM", "LOW"]}}},
+    "priority": {"type": "object", "additionalProperties": false, "required": ["value", "rationale", "confidence"],
+      "properties": {
+        "value": {"type": "string", "enum": ["Urgent", "High", "Medium", "Low"]},
+        "rationale": {"type": "string", "maxLength": 300},
+        "confidence": {"type": "string", "enum": ["HIGH", "MEDIUM", "LOW"]}}},
+    "areas": {"type": "array", "maxItems": 5, "items": {"type": "string", "maxLength": 50}},
+    "deliverable": {"type": "string", "enum": ["design", "implementation", "operation", "verification"]},
+    "readiness": {"type": "object", "additionalProperties": false, "required": ["ready", "missing"],
+      "properties": {
+        "ready": {"type": "boolean"},
+        "missing": {"type": "array", "maxItems": 5, "items": {"type": "string", "maxLength": 200}}}},
+    "scope": {"type": "string", "maxLength": 1200},
+    "acceptance_criteria": {"type": "array", "maxItems": 10, "items": {"type": "string", "maxLength": 300}},
+    "questions": {"type": "array", "maxItems": 5, "items": {"type": "string", "maxLength": 300}},
+    "split": {"type": "array", "maxItems": 8, "items": {"type": "object", "additionalProperties": false,
+      "required": ["title", "deliverable", "scope", "acceptance_criteria"],
+      "properties": {
+        "title": {"type": "string", "maxLength": 120},
+        "deliverable": {"type": "string", "enum": ["design", "implementation", "operation", "verification"]},
+        "scope": {"type": "string", "maxLength": 600},
+        "acceptance_criteria": {"type": "array", "maxItems": 6, "items": {"type": "string", "maxLength": 300}}}}},
+    "duplicate": {"type": "object", "additionalProperties": false, "required": ["of", "verdict"],
+      "properties": {
+        "of": {"type": "integer", "minimum": 1},
+        "verdict": {"type": "string", "enum": ["exact", "related", "none"]}}},
+    "operations": {"type": "array", "maxItems": 12, "items": {"type": "object", "additionalProperties": false,
+      "required": ["op", "subject", "other"],
+      "properties": {
+        "op": {"type": "string", "enum": ["add_blocked_by", "add_relates_to", "close_duplicate"]},
+        "subject": {"type": "string", "maxLength": 120},
+        "other": {"type": "string", "maxLength": 120}}}}
+  }
+}

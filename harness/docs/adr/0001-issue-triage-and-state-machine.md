@@ -307,7 +307,13 @@ field does not fit. The writer never adds a label that does not exist.
 | Closed | Done, Not planned, Duplicate |
 
 Statuses are matched by `id` or `category`, never by name, through one
-adapter.
+adapter. In progress and In review share GitHub's `started` category, so the
+adapter takes the two in the order the repository lists them (In progress
+first) and refuses any other layout: a `started` category that does not hold
+exactly two statuses, or a pair listed In review first, derives "unknown
+status" and the issue becomes PA's move (`inconsistent`). An explicit id for In
+review is supported by the adapter; whether the configuration names it is
+PA's decision (R3 finding).
 
 **Native features are required** (PA, 2026-12-08). Triage runs only where
 GitHub offers native issue statuses, issue types and issue fields, in

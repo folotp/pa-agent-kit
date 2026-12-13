@@ -12,6 +12,7 @@ so they are deliberately small and exact:
 import hashlib
 import json
 import re
+from datetime import datetime
 
 # An HTML comment hides everything up to its end; one left open hides the rest of the text, as on GitHub.
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
@@ -94,3 +95,11 @@ def sections(body):
         if current:
             found[current].append(line)
     return {name: "\n".join(found[name]).strip() for name in CONTRACT_SECTIONS if name in found}
+
+
+def days_since(stamp, today):
+    """Whole days from an ISO date or timestamp to `today`; 0 for a missing or unparsable stamp (never negative-guessing)."""
+    try:
+        return (today - datetime.strptime(stamp[:10], "%Y-%m-%d").date()).days
+    except (TypeError, ValueError):
+        return 0
