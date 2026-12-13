@@ -32,7 +32,8 @@ def project(facts, outcome):
                        pa_assigned_by_writer=facts.pa_assigned_by_writer or not facts.pa_assigned)
     for write in outcome.writes:
         if write.kind == "summary" and "answer" in (write.value or {}):
-            changes["request"] = "answered"
+            gone = write.value["answer"] == "condition-gone"  # nobody answered: the condition went away, so it may return
+            changes.update(request="none", request_reason=None) if gone else changes.update(request="answered")
         if write.kind == "summary" and (write.value or {}).get("state") == "triaged":
             changes.update(triaged=True, reopened=False)  # the summary for the current revision (a stub never counts, D3)
         if write.kind in ("status", "restore_status"):

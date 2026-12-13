@@ -409,6 +409,7 @@ class GreptileRoundTests(unittest.TestCase):
                               pa_assigned=True, pa_assigned_by_writer=True)
         plan = reconcile.plan(mapped, "apply")
         self.assertIn(4, [o.row for o in plan.steps])
+        self.assertEqual((plan.facts.request, plan.facts.request_reason), ("none", None))  # it can be raised again
         answered = derive.Facts(status="Todo", mapping="managed", triaged=True, request="answered", request_reason="question",
                                 deliverable="operation")
         plan = reconcile.plan(answered, "apply")
