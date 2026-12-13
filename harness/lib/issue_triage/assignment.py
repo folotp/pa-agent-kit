@@ -13,9 +13,13 @@ from . import derive
 from .rules import Write
 
 
-def plan(facts, derivation):
-    """The assignment writes for one derived state: assign PA, unassign PA, or nothing."""
-    pa_move = derive.is_pa_move(derivation)
+def plan(facts, derivation, declined=None):
+    """The assignment writes for one derived state: assign PA, unassign PA, or nothing.
+
+    `declined` is the state in which PA unassigned themself ("seen, leave it", D3 row 4): while the issue
+    stays in it, the writer does not assign PA again. A new request (row 3) assigns PA whatever it says.
+    """
+    pa_move = derive.is_pa_move(derivation) and derivation.state != declined
     if pa_move and not facts.pa_assigned:
         writes = [Write("assign_pa"), Write("summary", {"pa_assigned_by_writer": True})]
         if facts.status in (None, "Backlog"):

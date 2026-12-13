@@ -1,0 +1,320 @@
+"""A simulated GitHub for the writer's replay tests (ADR 0001, D9; plan session R4). Not a test module.
+
+`Sim` holds a few issues of `folotp/test-repo` in memory and answers the reader's operations in the shapes
+`github_read` returns (recorded from test-repo in R1 to R3: see tests/fixtures/issue_triage/evidence), and the
+write client's REST and GraphQL requests at the transport level, so `client.Client` runs unchanged, its scope
+and assignee checks included. It also plays GitHub's own automation that matters to the writer (D3): assigning
+a person to an issue in Backlog or with no status moves it to Todo, with an automated status event.
+
+Every request is logged in `sim.log` as `(kind, detail)`, so a test can assert that a second run writes
+nothing (idempotency) or that a refused write never reached GitHub.
+"""
+
+import itertools
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "harness" / "lib"))
+
+from github_http import RequestFailed  # noqa: E402
+from issue_triage import apply as writer, client as client_module  # noqa: E402
+
+REPO = "folotp/test-repo"
+OWNER = {"id": 425038, "login": "folotp", "type": "User"}
+CLAUDE = {"id": 356433820, "login": "folotp-claude[bot]", "type": "Bot"}
+CODEX = {"id": 356462494, "login": "folotp-codex[bot]", "type": "Bot"}
+OUTSIDER = {"id": 999001, "login": "pafjunk", "type": "User"}
+CONFIG = {
+    "version": 1, "mode": "propose", "autonomy": "off",
+    "machine_identities": ["folotp-claude[bot]", "folotp-codex[bot]"],
+    "types": {"Bug": "defect", "Feature": "change", "Task": "work"},
+    "priority": {"field": "Priority", "levels": {"Urgent": "Urgent", "High": "High", "Medium": "Medium", "Low": "Low"}},
+    "areas": [{"label": "area: export", "description": "Exporting notes"},
+              {"label": "area: storage", "description": "Where notes are stored"}],
+}
+STATUSES = [("IS_kgAC", "Backlog", "backlog"), ("IS_kgAD", "Todo", "planned"), ("IS_kgAE", "In progress", "started"),
+            ("IS_kgAI", "In review", "started"), ("IS_kgAF", "Done", "completed"),
+            ("IS_kgAG", "Not planned", "not_planned"), ("IS_kgAH", "Duplicate", "duplicate")]
+STATUS_ID = {name: status_id for status_id, name, _ in STATUSES}
+DEFINITIONS = [{"id": i, "name": n, "category": {"key": k}} for i, n, k in STATUSES]
+PRIORITY_FIELD = {"__typename": "IssueFieldSingleSelect", "id": "IFSS_priority", "name": "Priority",
+                  "options": [{"id": "IFSSO_" + n, "name": n} for n in ("Urgent", "High", "Medium", "Low")]}
+CONTRACT = ("## Scope\n{scope}\n\n## Acceptance criteria\n- [ ] It works.\n\n## Deliverable\nimplementation\n\n"
+            "## Duplicate candidates\nnone: {why}")
+
+
+class Sim:
+    """In-memory issues, comments, links and statuses of one repository, with GitHub's assignment automation."""
+
+    def __init__(self, mode="propose", labels=("area: export", "area: storage")):
+        self.issues, self.labels, self.log = {}, list(labels), []
+        self.config = dict(CONFIG, mode=mode)
+        self.ids = itertools.count(7_000_000_001)
+        self.clock = itertools.count(1)
+        self.foreign = {}  # "owner/repo#n" -> issue of another repository the reader can see
+
+    # -- setup ------------------------------------------------------------------------------------------------
+
+    def now(self):
+        tick = next(self.clock)
+        return "2026-12-13T%02d:%02d:%02dZ" % (tick // 3600 % 24, tick // 60 % 60, tick % 60)
+
+    def issue(self, number, author=CLAUDE, title=None, body=None, type_name="Bug", status=None, state="open",
+              created=None):
+        self.issues[number] = {
+            "number": number, "id": 6_800_000_000 + number, "node_id": "I_%d" % number,
+            "title": title or "Issue %d" % number,
+            "body": body if body is not None else CONTRACT.format(scope="Thing %d." % number, why="fixture"),
+            "user": author, "state": state, "state_reason": None, "type": {"name": type_name} if type_name else None,
+            "labels": [], "assignees": [], "status": status, "created_at": created or "2026-12-01T00:00:%02dZ" % (number % 60),
+            "updated_at": "2026-12-01T00:00:00Z", "closed_by": None, "pinned": None, "comments": [], "timeline": [],
+            "sub_issues": [], "parent": None, "blocked_by": [], "relates_to": [], "priority": None,
+            "development": {"linked_branches": [], "pull_requests": []}, "duplicate_of": None,
+        }
+        return self.issues[number]
+
+    def ref(self, number):
+        return "%s#%d" % (REPO, number)
+
+    def act(self, actor, number, kind, **detail):
+        """A person's or a bot's act outside the writer: a status change, a closure, a comment..."""
+        issue = self.issues[number]
+        at = self.now()
+        if kind == "status":
+            event = {"__typename": "ProjectV2ItemStatusChangedEvent", "actor": {"login": actor["login"]},
+                     "previousStatus": issue["status"], "status": detail["to"], "wasAutomated": False, "createdAt": at}
+            issue["status"] = detail["to"]
+            issue["timeline"].append(event)
+        elif kind == "close":
+            issue.update(state="closed", state_reason=detail.get("reason", "completed"), closed_by=actor)
+            issue["status"] = {"completed": "Done", "not_planned": "Not planned", "duplicate": "Duplicate"}[issue["state_reason"]]
+            issue["timeline"].append({"__typename": "ClosedEvent", "actor": {"login": actor["login"]},
+                                      "stateReason": issue["state_reason"].upper(), "createdAt": at})
+        elif kind == "reopen":
+            issue.update(state="open", state_reason="reopened", closed_by=None, status="Backlog")
+            issue["timeline"].append({"__typename": "ReopenedEvent", "actor": {"login": actor["login"]}, "createdAt": at})
+        elif kind == "comment":
+            return self.add_comment(number, actor, detail["body"])
+        elif kind == "unassign":
+            issue["assignees"] = [a for a in issue["assignees"] if a["login"] != actor["login"]]
+            issue["timeline"].append({"__typename": "UnassignedEvent", "actor": {"login": actor["login"]},
+                                      "assignee": {"login": actor["login"]}, "createdAt": at})
+        elif kind == "assign":
+            self.assign(number, actor, detail["login"])
+        elif kind == "edit":
+            issue["body"] = detail["body"]
+        return None
+
+    def add_comment(self, number, author, body):
+        comment = {"id": next(self.ids), "node_id": "IC_%d" % len(self.log), "body": body, "user": author,
+                   "created_at": self.now(), "updated_at": None, "author_association": "OWNER"}
+        comment["updated_at"] = comment["created_at"]
+        self.issues[number]["comments"].append(comment)
+        return comment
+
+    def assign(self, number, actor, login):
+        issue = self.issues[number]
+        if any(a["login"] == login for a in issue["assignees"]):
+            return
+        at = self.now()
+        issue["assignees"].append({"login": login})
+        issue["timeline"].append({"__typename": "AssignedEvent", "actor": {"login": actor["login"]},
+                                  "assignee": {"login": login}, "createdAt": at})
+        if issue["status"] in (None, "Backlog") and issue["state"] == "open":  # GitHub's automation (D3)
+            issue["timeline"].append({"__typename": "ProjectV2ItemStatusChangedEvent", "actor": {"login": "github"},
+                                      "previousStatus": issue["status"], "status": "Todo", "wasAutomated": True,
+                                      "createdAt": at})
+            issue["status"] = "Todo"
+
+    def link_parent(self, parent, step):
+        self.issues[parent]["sub_issues"].append(step)
+        self.issues[step]["parent"] = parent
+
+    # -- reads -----------------------------------------------------------------------------------------------
+
+    def raw(self, issue):
+        return {key: issue[key] for key in ("number", "id", "node_id", "title", "body", "user", "state", "state_reason",
+                                            "type", "created_at", "updated_at", "closed_by")} | {
+            "labels": [{"name": n} for n in issue["labels"]], "assignees": [dict(a) for a in issue["assignees"]],
+            "pinned_comment": {"id": issue["pinned"]} if issue["pinned"] else None,
+            "status": {"name": issue["status"]} if issue["status"] else None}
+
+    def link_state(self, number):
+        issue = self.issues.get(number)
+        return {"ref": self.ref(number), "state": issue["state"].upper(), "readable": True}
+
+    def read(self, operation, repo, **options):
+        self.log.append(("read", operation, options.get("number")))
+        number = options.get("number")
+        if repo != REPO:
+            found = self.foreign.get("%s#%s" % (repo, number))
+            if found is None:
+                raise RequestFailed(404)
+            items = {"issue": found["issue"], "issue-relationships": found["relationships"]}.get(operation)
+            return {"items": items, "next": None}
+        issue = self.issues.get(number) if number is not None else None
+        if number is not None and issue is None and operation not in ("pull",):
+            raise RequestFailed(404)
+        if operation == "repository":
+            items = {"full_name": REPO, "owner": OWNER}
+        elif operation == "user":
+            items = next((u for u in (CLAUDE, CODEX, OWNER, OUTSIDER) if u["login"] == options["login"]), None)
+            if items is None:
+                raise RequestFailed(404)
+        elif operation == "issue":
+            items = self.raw(issue)
+        elif operation == "issue-editor":
+            items = {"number": number, "lastEditedAt": None, "editor": None}
+        elif operation == "issue-comments":
+            items = [dict(c) for c in issue["comments"]]
+        elif operation == "issue-comment-editors":
+            items = []
+        elif operation == "issue-relationships":
+            items = {"number": number, "state": issue["state"].upper(), "truncated": [],
+                     "sub_issues": [self.link_state(n) for n in issue["sub_issues"]],
+                     "parent": self.link_state(issue["parent"]) if issue["parent"] else None,
+                     "blocked_by": [self.ref_state(r) for r in issue["blocked_by"]],
+                     "blocking": [self.link_state(n) for n, i in sorted(self.issues.items())
+                                  if self.ref(number) in i["blocked_by"]],
+                     "relates_to": [self.link_state(n) for n in issue["relates_to"]]}
+        elif operation == "issues":
+            items = [self.raw(i) for _, i in sorted(self.issues.items(), reverse=True)]
+        elif operation == "planning-statuses":
+            items = {"definitions": DEFINITIONS, "truncated": False}
+            if number is not None:
+                items["status"] = {"id": STATUS_ID[issue["status"]]} if issue["status"] else None
+        elif operation == "issue-development":
+            items = {"kind": "Issue", "ref": self.ref(number), "state": issue["state"].upper(), "truncated": False,
+                     "linked_branches": issue["development"]["linked_branches"],
+                     "pull_requests": issue["development"]["pull_requests"]}
+        elif operation == "issue-timeline":
+            items = list(reversed(issue["timeline"]))
+        elif operation == "labels":
+            items = [{"name": n} for n in self.labels]
+        elif operation == "issue-fields":
+            items = {"definitions": [PRIORITY_FIELD], "truncated": False,
+                     "values": [{"field": "Priority", "type": "IssueFieldSingleSelectValue", "value": issue["priority"]}]
+                     if issue["priority"] else []}
+        else:
+            raise AssertionError("the simulation has no read %s" % operation)
+        return {"items": items, "next": None}
+
+    def ref_state(self, ref):
+        repo, number = ref.rsplit("#", 1)
+        if repo == REPO:
+            return self.link_state(int(number))
+        found = self.foreign.get(ref)
+        return {"ref": ref, "state": found["issue"]["state"].upper(), "readable": True} if found else \
+            {"ref": None, "state": None, "readable": False}
+
+    def graphql(self, query, variables, repo):
+        self.log.append(("read", "graphql", None))
+        if "issueFields" in query:
+            return {"repository": {"issueFields": {"nodes": [PRIORITY_FIELD]}}}
+        if "duplicateOf" in query:
+            of = self.issues[variables["n"]]["duplicate_of"]
+            return {"repository": {"issue": {"duplicateOf": {"number": of} if of else None}}}
+        raise AssertionError("the simulation has no query %s" % query)
+
+    # -- the write transport (the real `client.Client` sends here) ---------------------------------------------
+
+    def request(self, path, *, token=None, data=None, method=None, expected=200, **_):
+        verb = method or ("GET" if data is None else "POST")
+        self.log.append(("write", verb, path))
+        if path == "/graphql":
+            return self.mutation(data["query"], data["variables"]), {}
+        match = re.fullmatch(r"/repos/([^/]+/[^/]+)/issues/(\d+)(/.*)?", path)
+        comment = re.fullmatch(r"/repos/[^/]+/[^/]+/issues/comments/(\d+)", path)
+        if comment:
+            found = next(c for i in self.issues.values() for c in i["comments"] if c["id"] == int(comment.group(1)))
+            if found["user"]["id"] != CLAUDE["id"]:
+                raise RequestFailed(403)
+            found["body"], found["updated_at"] = data["body"], self.now()
+            return dict(found), {}
+        repo, number, rest = match.group(1), int(match.group(2)), match.group(3) or ""
+        issue = self.issues[number] if repo == REPO else self.foreign["%s#%d" % (repo, number)]["issue"]
+        if rest == "/assignees":
+            for login in data["assignees"]:
+                if verb == "POST":
+                    self.assign(number, CLAUDE, login)
+                else:
+                    issue["assignees"] = [a for a in issue["assignees"] if a["login"] != login]
+            return self.raw(issue), {}
+        if rest == "/labels":
+            issue["labels"] += [n for n in data["labels"] if n not in issue["labels"]]
+            return [{"name": n} for n in issue["labels"]], {}
+        if rest == "/comments":
+            return dict(self.add_comment(number, CLAUDE, data["body"])), {}
+        if rest == "/dependencies/blocked_by":
+            other = self.by_id(data["issue_id"])
+            issue["blocked_by"].append(other)
+            return self.raw(issue), {}
+        if rest == "/relates_to":
+            other = int(self.by_id(data["issue_id"]).rsplit("#", 1)[1])
+            issue["relates_to"].append(other)
+            self.issues[other]["relates_to"].append(number)
+            return self.raw(issue), {}
+        if rest == "" and verb == "PATCH":
+            if "type" in data:
+                issue["type"] = {"name": data["type"]}
+            if data.get("state") == "closed":
+                issue.update(state="closed", state_reason=data["state_reason"], closed_by=CLAUDE)
+                if data["state_reason"] == "duplicate":
+                    issue["duplicate_of"] = int(self.by_id(data["duplicate_issue_id"]).rsplit("#", 1)[1])
+                issue["status"] = {"completed": "Done", "duplicate": "Duplicate"}[data["state_reason"]]
+                issue["timeline"].append({"__typename": "ClosedEvent", "actor": {"login": CLAUDE["login"]},
+                                          "stateReason": data["state_reason"].upper(), "createdAt": self.now()})
+            elif data.get("state") == "open":
+                issue.update(state="open", state_reason="reopened", closed_by=None, status="Backlog", duplicate_of=None)
+                issue["timeline"].append({"__typename": "ReopenedEvent", "actor": {"login": CLAUDE["login"]},
+                                          "createdAt": self.now()})
+            return self.raw(issue), {}
+        raise AssertionError("the simulation has no endpoint %s %s" % (verb, path))
+
+    def by_id(self, issue_id):
+        for number, issue in self.issues.items():
+            if issue["id"] == issue_id:
+                return self.ref(number)
+        for ref, found in self.foreign.items():
+            if found["issue"]["id"] == issue_id:
+                return ref
+        raise RequestFailed(422)
+
+    def mutation(self, query, variables):
+        number = int(variables.get("issue", "I_0").split("_")[1]) if "issue" in variables else None
+        if "setIssueStatus" in query:
+            name = next(n for i, n, _ in STATUSES if i == variables["status"])
+            issue = self.issues[number]
+            issue["timeline"].append({"__typename": "ProjectV2ItemStatusChangedEvent",
+                                      "actor": {"login": CLAUDE["login"]}, "previousStatus": issue["status"],
+                                      "status": name, "wasAutomated": False, "createdAt": self.now()})
+            issue["status"] = name
+        elif "setIssueFieldValue" in query:
+            self.issues[number]["priority"] = variables["option"].split("_", 1)[1]
+        elif "pinIssueComment" in query:
+            for issue in self.issues.values():
+                for comment in issue["comments"]:
+                    if comment["node_id"] == variables["id"]:
+                        issue["pinned"] = comment["id"]
+        else:
+            raise AssertionError("the simulation has no mutation %s" % query)
+        return {"data": {"ok": True}}
+
+    # -- running the writer -----------------------------------------------------------------------------------
+
+    def run(self, number, plan=None, mode=None):
+        """One `apply` run as the claude bot: the report."""
+        configuration = dict(self.config, mode=mode or self.config["mode"])
+        run = writer.Writer(self, lambda scope: client_module.Client("t", REPO, OWNER["login"], scope, api=self),
+                            REPO, configuration, sleep=lambda _seconds: None)
+        return run.apply(number, plan)
+
+    def writes(self):
+        return [entry for entry in self.log if entry[0] == "write"]
+
+    def summary_of(self, number):
+        """The newest summary comment's body, or None."""
+        found = [c for c in self.issues[number]["comments"] if c["body"].startswith("<!-- harness-triage:summary")]
+        return found[-1]["body"] if found else None

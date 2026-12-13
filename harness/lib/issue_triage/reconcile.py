@@ -80,12 +80,19 @@ def fix_inconsistency(facts, code):
     return None
 
 
-def plan(facts, mode, idle_days=0, resolution=None, outsider=False, complete=True):
-    """The reconcile plan for `facts` in `mode` (`propose` or `apply`): `Reconciled`. Nothing is performed."""
+def plan(facts, mode, idle_days=0, resolution=None, outsider=False, complete=True, readiness_evidence=True,
+         triage=True, declined=None):
+    """The reconcile plan for `facts` in `mode` (`propose` or `apply`): `Reconciled`. Nothing is performed.
+
+    `readiness_evidence` is row 2's guard: False when the triage found the issue not ready, so row 2 asks PA.
+    `triage` False leaves an issue that needs triage pending: its judgment needs a model, and none ran (D16).
+    `declined` is the state in which PA unassigned themself (`assignment.plan`); PA's unassignment answered
+    in this run declines the state it leaves the issue in.
+    """
     before = derive.derive(facts)
     if not complete:
         return Reconciled(before.state, (), (), (), "evidence incomplete: dependent writes are withheld", facts)
-    steps, current = [], facts
+    steps, current, just_declined = [], facts, False
 
     def add(outcome):
         nonlocal current
@@ -102,6 +109,8 @@ def plan(facts, mode, idle_days=0, resolution=None, outsider=False, complete=Tru
         found = resolution or ("unassigned" if not facts.pa_assigned else None) or condition_gone(facts, before, idle_days)
         if found:
             add(transition(facts, Event("resolve", actor="triage", resolution=found)))
+            if found == "unassigned":
+                just_declined = True
 
     for code in before.inconsistent:
         fixed = fix_inconsistency(current, code)
@@ -117,11 +126,12 @@ def plan(facts, mode, idle_days=0, resolution=None, outsider=False, complete=Tru
                                       evidence_changed=current.request_reason != implied)))  # a new condition, not PA's answered one
 
     after = derive.derive(current)
-    if after.state == "needs-triage" and not after.inconsistent and current.mapping != "unmapped":
-        add(transition(current, Event("triage", actor="triage", outsider=outsider)))
+    if triage and after.state == "needs-triage" and not after.inconsistent and current.mapping != "unmapped":
+        add(transition(current, Event("triage", actor="triage", outsider=outsider,
+                                      readiness_evidence=readiness_evidence)))
         after = derive.derive(current)
 
-    moves = assignment.plan(current, after)
+    moves = assignment.plan(current, after, after.state if just_declined else declined)
     if moves:
         add(Outcome(None, moves))
     return finish(derive.derive(current), steps, mode, current)
@@ -136,3 +146,4 @@ def finish(final, steps, mode, facts):
         made += step_made
         proposed += step_proposed
     return Reconciled(final.state, tuple(steps), tuple(made), tuple(proposed), None, facts)
+

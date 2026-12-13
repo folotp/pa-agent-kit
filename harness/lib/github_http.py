@@ -124,9 +124,14 @@ class GitHub:
         self.connect = connect
 
     def request(self, path, *, token=None, data=None, accept="application/vnd.github+json",
-                expected=200, web=False, parameters=None):
+                expected=200, web=False, parameters=None, method=None):
+        """One request. The method is GET without `data` and POST with it, unless `method` names PATCH or
+        DELETE (the issue writer's update and removal endpoints). PUT is never sent: it replaces a whole set,
+        and the issue writer only adds and removes (ADR 0001, D2, D9)."""
         host = WEB if web else API
-        if not path.startswith("/") or path.startswith("//") or (web and (token or data is not None)):
+        if not path.startswith("/") or path.startswith("//") or (web and (token or data is not None or method)):
+            raise Refusal("Invalid GitHub transport operation.")
+        if method not in (None, "PATCH", "DELETE"):
             raise Refusal("Invalid GitHub transport operation.")
         if parameters:
             path += "?" + urllib.parse.urlencode(parameters)
@@ -144,7 +149,7 @@ class GitHub:
                 stream.connect()
             except OSError as exc:
                 raise RequestFailed(unreachable=True) from exc
-            stream.request("GET" if body is None else "POST", path, body, headers)
+            stream.request(method or ("GET" if body is None else "POST"), path, body, headers)
             response = stream.getresponse()
             response_headers = {k.lower(): v for k, v in response.getheaders()}
             if response.status != expected:
