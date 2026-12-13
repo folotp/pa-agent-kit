@@ -291,7 +291,8 @@ About 800 lines.
   the readiness stub and `next_actor` (D17).
 - D4's rows as guarded transitions, with refusal of any other transition and a
   repository's rules only stricter; the plan schema and prompt files, versioned and
-  byte-stable (D9, D16); `validate` of a plan (schema, caps, scope).
+  byte-stable (D9, D16); `validate` of a plan (schema, caps, scope, and the configured types and areas: a value outside
+  them is withheld with a reason and never written, #279).
 - Summary rendering in the fixed layout (D10), English only; PA's assignment rule
   (assign when the move becomes PA's, unassign only what the writer assigned; the
   Backlog status restore of D3).
