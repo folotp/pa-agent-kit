@@ -34,10 +34,11 @@ REVIEW_PAGES = 4       # at most this many pages of 30 reviews; a longer list re
 # GitHub moves a Backlog issue to Todo when a person is assigned, as an automated status change stamped within
 # seconds of the AssignedEvent. An assignment this close to an automated change is the act that caused it (D3).
 ASSIGNMENT_WINDOW = timedelta(seconds=60)
-Built = namedtuple("Built", "facts context status_error schedule_event incomplete claim_activity", defaults=((), None))
 # `at`: the newest activity of a claim as a GitHub timestamp, or None when none was found; `unread`: what could
 # not be read, so that the claim's idle time is unknown rather than long.
 Activity = namedtuple("Activity", "at unread")
+Built = namedtuple("Built", "facts context status_error schedule_event incomplete claim_activity",
+                   defaults=((), Activity(None, ())))
 
 
 def claim_of(record):
@@ -55,40 +56,45 @@ def claim_activity(record, development, pulls, comments):
     `(login, created_at)` pairs, the triage's own summaries left out: only the claimant's count. A commit time, a pull request or a development
     list the reads did not give is listed in `unread`: the activity may be newer than `at`. Pure.
     """
-    claim = claim_of(record)
     development = development or {}
-    branches = {claim["branch"]} if claim.get("branch") else {
-        b["name"] for b in development.get("linked_branches", []) if b["name"] not in (record.get("released") or [])}
-    stamps, unread = [], []
+    branches = claimed_branches(record, development)
+    found, unread = [], []
+
+    def note(stamp, what):
+        """Keep a readable `stamp` as activity; a missing or malformed one leaves `what` unread."""
+        if moment(stamp):
+            found.append(stamp)
+        else:
+            unread.append(what)
+
     if development.get("truncated"):
         unread.append("the development links")
     for branch in development.get("linked_branches", []):
         if branch["name"] in branches:
-            stamps.append(branch.get("committed_at"))
-            if not moment(branch.get("committed_at")):
-                unread.append("the newest commit of %s" % branch["name"])
+            note(branch.get("committed_at"), "the newest commit of %s" % branch["name"])
     for pull in development.get("pull_requests", []):
         if pull.get("head") in branches and pull.get("state") == "OPEN" and pull.get("ref"):
-            read = pulls.get(number_of(pull["ref"]))
-            stamps.append((read or {}).get("updated_at"))
-            if not moment((read or {}).get("updated_at")):
-                unread.append("pull request %s" % pull["ref"])
-    identity = (claim.get("identity") or "").casefold()
-    stamps += [at for login, at in comments if identity and (login or "").casefold() == identity]
-    parsed = [(moment(stamp), stamp) for stamp in stamps if moment(stamp)]
-    return Activity(max(parsed)[1] if parsed else None, tuple(unread))
+            note((pulls.get(number_of(pull["ref"])) or {}).get("updated_at"), "pull request %s" % pull["ref"])
+    identity = (claim_of(record).get("identity") or "").casefold()
+    found += [at for login, at in comments if identity and (login or "").casefold() == identity and moment(at)]
+    return Activity(max(found, default=None), tuple(unread))
+
+
+def claimed_branches(record, development):
+    """The names of the branches of the claim: the recorded one, else each linked branch not recorded released."""
+    branch = claim_of(record).get("branch")
+    return {branch} if branch else {
+        b["name"] for b in development.get("linked_branches", []) if b["name"] not in (record.get("released") or [])}
 
 
 def idle_days(record, activity, today):
     """Whole days the recorded claim has had no activity, or None when the reads left that unknown (D6).
 
     The claim's own time counts as activity, so a branch cut from an old commit is not idle since that commit.
-    A claim of which nothing was read (no `activity`) is as old as its record says.
     """
-    if activity is not None and activity.unread:
+    if activity.unread:
         return None
-    newest = max(filter(None, (claim_of(record).get("at"), activity and activity.at)), default=None)
-    return days_since(newest, today)
+    return days_since(max(filter(None, (claim_of(record).get("at"), activity.at)), default=None), today)
 
 
 def number_of(ref):
@@ -130,14 +136,17 @@ def gather(reader, repo, number, bundle, configuration):
     return extra
 
 
-def read_pulls(reader, repo, development, tolerate=False):
+def read_pulls(reader, repo, development, heads=None, tolerate=False):
     """The `pull` reads, by number, of the open pull requests of `development` that belong to `repo`.
 
-    A read that fails is an error, except with `tolerate`: the pull request is then None, "unknown" (D17).
+    With `heads`, only those from one of these branches. A read that fails is an error, except with
+    `tolerate`: the pull request is then None, "unknown" (D17).
     """
     pulls = {}
     for pull in development.get("pull_requests", []):
         if pull.get("state") != "OPEN" or pull["merged"] or not pull.get("ref", "").startswith(repo + "#"):
+            continue
+        if heads is not None and pull.get("head") not in heads:
             continue
         number = number_of(pull["ref"])
         try:
@@ -159,7 +168,7 @@ def read_claim_activity(reader, repo, number, record, comments):
         development = read_all(reader, "issue-development", repo, number=number)
     except (Refusal, RequestFailed):
         return Activity(None, ("the development links",))
-    pulls = read_pulls(reader, repo, development, tolerate=True)
+    pulls = read_pulls(reader, repo, development, heads=claimed_branches(record, development), tolerate=True)
     return claim_activity(record, development, pulls, comments)
 
 
@@ -371,10 +380,8 @@ def build(bundle, extra, configuration):
                "done": len(steps) - len(open_steps), "total": len(steps), "reason": request.get("reason"),
                "claimant": claim_of(record).get("identity"), "date": (claim_of(record).get("at") or "")[:10],
                "pr": linked[0] if linked else None, "deliverable": deliverable}
-    activity = None
-    if claim or claim_of(record):
-        activity = claim_activity(record, development, extra.get("pulls") or {}, [
-            (c["author"]["login"], c["created_at"]) for c in bundle["comments"] if c.get("role") == "comment"])
+    activity = claim_activity(record, development, extra.get("pulls") or {}, [
+        (c["author"]["login"], c["created_at"]) for c in bundle["comments"] if c.get("role") == "comment"])
     cut = [name for name in ("blocked_by", "sub_issues") if name in (relations.get("truncated") or ())]
     if (extra.get("development") or {}).get("truncated"):
         cut.append("development")

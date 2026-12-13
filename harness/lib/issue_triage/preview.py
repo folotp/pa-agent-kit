@@ -44,9 +44,8 @@ def build(bundle, built, configuration, today=None):
     today = today or date.today()
     facts = built.facts
     outsider = bundle["issue"]["author"]["provenance"] == "outsider"
-    activity = built.claim_activity
-    unread = activity.unread if activity else ()
-    idle = facts_module.idle_days(facts_module.summary_record(bundle), activity, today)
+    unread = built.claim_activity.unread
+    idle = facts_module.idle_days(facts_module.summary_record(bundle), built.claim_activity, today)
     now = derive.derive(facts)
     plan = reconcile.plan(facts, configuration["mode"], idle_days=idle or 0, outsider=outsider,
                           complete=not (bundle["incomplete"] or built.incomplete or unread))
@@ -71,7 +70,7 @@ def build(bundle, built, configuration, today=None):
         "candidates": [{"number": c["number"], "score": c["score"], "band": c["band"]} for c in bundle["candidates"]],
         "incomplete": bundle["incomplete"] or (
             ["%s was cut at its page limit" % name for name in built.incomplete]
-            + ["the claim's activity was not read, so it is not treated as idle: %s" % ", ".join(unread)] * bool(unread)),
+            + (["the claim's activity was not read, so it is not treated as idle: %s" % ", ".join(unread)] if unread else [])),
         "summary": bundle["stub_summary"] or summary.render(  # an outsider's issue gets the D8 stub, never a real summary
             after, context, rev=((bundle.get("summary") or {}).get("rev") or 0) + 1, since=since,
             details={"revision": bundle["revision"]}),

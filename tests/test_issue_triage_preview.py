@@ -607,6 +607,13 @@ class QueueTests(unittest.TestCase):
         rows, truncated = self.stale(self.branch("2026-11-21T08:00:00Z"))
         self.assertEqual(([r.number for r in rows], truncated), ([2], False))
 
+    def test_only_the_pull_requests_of_the_claimed_branch_are_read(self):
+        development = self.branch("2026-11-21T08:00:00Z")
+        development["pull_requests"] = [{"ref": "folotp/test-repo#9", "state": "OPEN", "merged": False,
+                                         "draft": True, "head": "someone-elses"}]
+        rows, truncated = self.stale(development)  # the reader fails the test on a `pull` read it was not given
+        self.assertEqual(([r.number for r in rows], truncated), ([2], False))
+
     def test_a_young_claim_costs_no_evidence_read(self):
         self.CLAIM = dict(self.CLAIM, at="2026-12-10T00:00:00Z")
         self.assertEqual(self.stale(None), ([], False))  # a failing development read would be reported if it were made
@@ -808,9 +815,7 @@ class ClaimActivityTests(unittest.TestCase):
                                                           head={"sha": "h"}, base={"ref": "main", "repo": {"default_branch": "main"}})))
         reader = support.ReplayReader([
             {"operation": op, "repo": self.REPO, "options": options, "result": {"items": items, "next": None}}
-            for op, options, items in reads[:3]] + [
-            {"operation": op, "repo": self.REPO, "options": options, "result": {"items": items, "next": None}}
-            for op, options, items in reads[3:]])
+            for op, options, items in reads])
         extra = facts.gather(reader, self.REPO, self.NUMBER, self.bundle, self.config)
         built = facts.build(self.bundle, extra, self.config)
         self.assertEqual(reader.recorded, [])  # no read beyond what the derivation already made
@@ -860,6 +865,6 @@ class ClaimActivityTests(unittest.TestCase):
         self.assertEqual(built.claim_activity.unread, ("the newest commit of 35-fix-it",))
         self.assertIsNone(facts.idle_days(self.bundle["summary"]["data"], built.claim_activity, self.TODAY))
         self.assertNotIn("stale-claim", self.requests(view))
-        self.assertEqual(view["withheld"] and True, True)  # an incomplete read plans no write
+        self.assertTrue(view["withheld"])  # an incomplete read plans no write
         self.assertIn("claim's activity was not read", " ".join(view["incomplete"]))
         self.assertFalse(view["made"] or view["proposed"])
