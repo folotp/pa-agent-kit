@@ -9,6 +9,9 @@ A model (in the Actions judge job only, D16 §7) answers with one JSON plan. Not
   (`schema-rejected`);
 - an operation that targets anything but the run's issue, its existing steps, or an edge incident to the
   run's issue is `withheld: out of scope` (D9). The rest of the plan still stands;
+- a type or an area outside the configured ones is withheld with a reason and dropped from the validated plan,
+  so no write can follow from it (#279). The model is given the configured values, but nothing it says is
+  trusted to stay inside them;
 - a direct write of the type or the priority needs confidence HIGH, a machine-set (or absent) current value
   and `mode: apply`; anything else is a proposal in the summary (D9, D10).
 
@@ -114,11 +117,32 @@ def in_scope(operation, run, steps, repo):
     return operation["op"] == "close_duplicate" and subject in allowed and subject != other and other[0] == repo
 
 
-def validate(raw, run, steps=(), repo=""):
+def configured_value(value, allowed):
+    """The configured spelling of `value`, or None when it is not one of `allowed`.
+
+    An exact match wins. Otherwise the value is compared without surrounding whitespace and case, and counts
+    only when exactly one configured value matches, so a variant never turns into a different value. What a
+    caller writes is always the configured spelling, never the model's.
+    """
+    if not isinstance(value, str):
+        return None
+    if value in allowed:
+        return value
+    matches = [name for name in allowed if name.strip().casefold() == value.strip().casefold()]
+    return matches[0] if len(matches) == 1 else None
+
+
+def validate(raw, run, steps=(), repo="", *, types=(), areas=()):
     """Validate a plan given as text (or an object). Returns `Validated`; `ok` False means nothing is written.
 
+    `types` and `areas` are the configured type names and area labels (the configuration's `types` keys and
+    the `label` of each `areas` entry). They default to none, so a caller that forgets them withholds every
+    type and area instead of trusting the model's.
+
     A rejected plan carries `request == "schema-rejected"` (D3). An accepted one lists the operations in scope
-    and, for the others, `withheld` entries `{op, subject, other, reason: "out of scope"}`.
+    and, for the others, `withheld` entries `{op, subject, other, reason: "out of scope"}`. A type or an area
+    outside the configuration is withheld as `{field: "type" | "area", value, reason}` and removed from
+    `plan`; a value that differs only in case or surrounding whitespace is replaced by the configured one.
     """
     errors = []
     if isinstance(raw, (str, bytes)):
@@ -136,6 +160,23 @@ def validate(raw, run, steps=(), repo=""):
     if errors:
         return Validated(False, errors, None, (), (), "schema-rejected")
     kept, withheld = [], []
+    plan = dict(plan)  # the caller's object is left as it was; only this copy is cleaned
+    if "type" in plan:
+        name = configured_value(plan["type"]["value"], types)
+        if name is None:
+            withheld.append({"field": "type", "value": plan["type"]["value"], "reason": "not a configured type"})
+            del plan["type"]
+        else:
+            plan["type"] = dict(plan["type"], value=name)
+    if "areas" in plan:
+        names = []
+        for area in plan["areas"]:
+            name = configured_value(area, areas)
+            if name is None:
+                withheld.append({"field": "area", "value": area, "reason": "not a configured area"})
+            elif name not in names:
+                names.append(name)
+        plan["areas"] = names
     for operation in plan.get("operations", ()):
         if in_scope(operation, run, steps, repo):
             kept.append(operation)
@@ -155,12 +196,14 @@ def direct_writes(validated, current, mode):
     """`(writes, proposals)` for the type and the priority of a validated plan (D9, D10).
 
     `current` maps each field to `(value, set_by)` with `set_by` "human", "machine" or None. A direct write
-    needs confidence HIGH, `mode: apply`, and no human-set value; every other case is a proposal.
+    needs confidence HIGH, `mode: apply`, and no human-set value; every other case is a proposal. A field
+    that `validate` withheld (a type outside the configuration) produces neither.
     """
     writes, proposals = [], []
+    withheld = {entry.get("field") for entry in getattr(validated, "withheld", ())}
     for field in DIRECT_FIELDS:
         choice = (validated.plan or {}).get(field)
-        if not choice:
+        if not choice or field in withheld:  # a withheld value is neither written nor proposed
             continue
         value, set_by = current.get(field, (None, None))
         if choice["value"] == value:

@@ -26,7 +26,13 @@ GOOD = {"schema": 1, "issue": 10, "task": "JUDGE", "deliverable": "implementatio
         "operations": [{"op": "add_blocked_by", "subject": "#10", "other": "#4"}]}
 
 
+TYPES = ("Bug", "Feature", "Task")
+AREAS = ("area: storage", "area: sync")
+
+
 def validate(candidate, **kwargs):
+    kwargs.setdefault("types", TYPES)
+    kwargs.setdefault("areas", AREAS)
     return plan.validate(candidate if isinstance(candidate, str) else json.dumps(candidate), 10, repo=REPO, **kwargs)
 
 
@@ -127,6 +133,70 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual([op["subject"] for op in result.withheld], ["#10", "#5", "#3", "#10", "not a ref", "#99"])
         self.assertEqual({w["reason"] for w in result.withheld}, {"out of scope"})
         self.assertEqual(validate(dict(GOOD, operations=[operations[3]])).operations, ())  # without the steps
+
+
+class ConfiguredVocabularyTests(unittest.TestCase):
+    """#279: a type or an area outside the configuration is withheld, and no write can follow from it."""
+
+    def typed(self, value):
+        return validate(dict(GOOD, type=dict(GOOD["type"], value=value)))
+
+    def test_a_configured_type_and_area_pass_unchanged(self):
+        result = validate(GOOD)
+        self.assertEqual(result.plan["type"]["value"], "Bug")
+        self.assertEqual(result.plan["areas"], ["area: storage"])
+        self.assertEqual(result.withheld, ())
+
+    def test_an_invented_type_is_withheld_with_a_reason_and_never_written(self):
+        result = self.typed("Epic")
+        self.assertTrue(result.ok)
+        self.assertNotIn("type", result.plan)
+        self.assertEqual(result.withheld, ({"field": "type", "value": "Epic", "reason": "not a configured type"},))
+        writes, proposals = plan.direct_writes(result, {}, "apply")
+        self.assertEqual([w.kind for w in writes], ["set_priority"])  # the priority is unaffected
+        self.assertEqual(proposals, ())  # a withheld value is not even proposed
+
+    def test_direct_writes_ignores_a_withheld_field_even_if_the_plan_still_holds_it(self):
+        result = self.typed("Epic")._replace(plan=dict(GOOD, type=dict(GOOD["type"], value="Epic")))
+        self.assertEqual([w.kind for w in plan.direct_writes(result, {}, "apply")[0]], ["set_priority"])
+
+    def test_an_invented_area_is_withheld_and_a_valid_one_kept(self):
+        result = validate(dict(GOOD, areas=["area: storage", "area: invented"]))
+        self.assertEqual(result.plan["areas"], ["area: storage"])
+        self.assertEqual(result.withheld, ({"field": "area", "value": "area: invented", "reason": "not a configured area"},))
+
+    def test_case_and_whitespace_variants_become_the_configured_spelling(self):
+        for variant in ("bug", "BUG", " Bug ", "\tbug\n"):
+            with self.subTest(variant=variant):
+                result = self.typed(variant)
+                self.assertEqual(result.plan["type"]["value"], "Bug")
+                self.assertEqual(result.withheld, ())
+        result = validate(dict(GOOD, areas=[" AREA: Storage", "area: storage"]))
+        self.assertEqual(result.plan["areas"], ["area: storage"])  # canonical and without duplicates
+
+    def test_a_variant_matching_two_configured_values_is_withheld(self):
+        result = validate(GOOD, types=("Bug", "bug "), areas=AREAS)  # exact match still wins
+        self.assertEqual(result.plan["type"]["value"], "Bug")
+        result = validate(dict(GOOD, type=dict(GOOD["type"], value="BUG")), types=("Bug", "bug"))
+        self.assertNotIn("type", result.plan)
+        self.assertEqual(result.withheld[0]["field"], "type")
+
+    def test_near_misses_are_not_variants(self):
+        for value in ("Bugs", "Bu g", "", "Bug!"):
+            with self.subTest(value=value):
+                self.assertNotIn("type", self.typed(value).plan)
+
+    def test_without_the_configured_values_everything_is_withheld(self):
+        result = plan.validate(json.dumps(GOOD), 10, repo=REPO)
+        self.assertNotIn("type", result.plan)
+        self.assertEqual(result.plan["areas"], [])
+        self.assertEqual(plan.direct_writes(result, {}, "apply")[0][0].kind, "set_priority")
+
+    def test_the_callers_object_is_not_changed(self):
+        candidate = dict(GOOD, type=dict(GOOD["type"], value="Epic"))
+        validate_result = plan.validate(candidate, 10, repo=REPO, types=TYPES, areas=AREAS)
+        self.assertEqual(candidate["type"]["value"], "Epic")
+        self.assertNotIn("type", validate_result.plan)
 
 
 class ConfidenceRuleTests(unittest.TestCase):
