@@ -129,9 +129,9 @@ States are written with `-`. Precedence runs from the top of the table.
 |---|---|---|
 | `explain [topic]` | Prints the core's tables: transitions (default), states, reasons, phrases, limits, variables | Nothing |
 | `validate [path]` | Checks a configuration file (the one at `path`, or `.github/issue-triage.json` as it is on the default branch); exits 0 when it is accepted or absent, 1 when it is refused | Nothing |
-| `preview <n>` | Shows the plan and the state with evidence: "why is #n here?" (R3) | Nothing |
-| `queue [owner\|review\|implement\|triage\|stale] [--json] [--cost]` | Open issues by who acts next, with reasons (R3) | Nothing |
-| `lint <n>` | Checks an agent-created issue against the creation contract (R3) | Nothing |
+| `preview <n> [--json] [--repo OWNER/NAME] [--config PATH]` | "Why is #n here?": the derived state, the reconcile plan for the configured `mode` (what it would write and what it would only propose), the scheduling attribution, the contract check and the summary it would post. Read-only token, as `evidence`; `--config` reads a local configuration for inspection | Nothing, in any mode |
+| `queue [owner\|review\|implement\|triage\|stale] [--json] [--repo OWNER/NAME] [--config PATH]` | Open issues by who acts next, each with the state its newest summary records. `owner` (the default) is the `assignee:@me` list: what waits for you. It reads each issue's comments (every page) and stops at 40 issues, or when the listing was cut, saying so; busy threads can use much of the 150-read budget. `--cost` arrives with the Actions jobs (R8) | Nothing |
+| `lint <n> [--repo OWNER/NAME] [--config PATH]` | Checks an issue against the creation contract (5.6) with no model: exit 0 when it conforms, 1 with each finding. A conforming issue by a machine identity needs no model; one a person wrote always gets the full pass | Nothing |
 | `evidence <n> [--for-model] [--repo OWNER/NAME] [--config PATH]` | Prints the evidence bundle as JSON: every item tagged owner, machine or outsider, the revision, the newest valid summary and any spoofed marker, the duplicate candidates with their score, and an outsider's stub summary. `--for-model` prints the judgment projection instead, with its `input_hash` per task and why no model would run. It reads with a read-only token: `gh-token.sh <bot> --read-only --repo OWNER/NAME -- issue-triage evidence <n>`, or `GITHUB_TOKEN` in Actions. `--config` reads a local configuration for inspection | Nothing |
 | `apply <n>` | Triages one issue (R4) | According to `mode` (4.1) |
 | `claim <n>`, `release <n>` | Take or give back a ready issue (R5) | The linked branch, the summary, status |
@@ -161,6 +161,15 @@ client's GitHub connector is in R6.
 | "Auto-close issues with merged linked pull requests" | Merge closes the issue | `adopt-check` reports it |
 | Actions and the existing `CLAUDE_CODE_OAUTH_TOKEN` secret (the one the Claude Code workflows already use) | The two Actions jobs and their AI step | Without the secret, the AI step is skipped and only rule-based work runs |
 | The owner token (`/dev-run-with-owner-token`) | Owner operations by API, attended, one prompt each | Done by hand in GitHub's settings |
+
+**Statuses.** Triage matches a repository's statuses by id and category, never
+by name. GitHub puts **In progress** and **In review** in one category
+(`started`), so the adapter takes them in the order the repository lists them:
+the first is In progress, the second In review. It refuses a repository whose
+`started` category does not hold exactly two statuses, or whose pair is listed
+In review first, and reports "unknown status" (the issue becomes your move)
+instead of guessing. A configuration key that names the In review status id
+is the open question of #166's finding on the status adapter.
 
 No new credential is needed. Triage uses the existing `folotp-claude` App
 locally, and the `GITHUB_TOKEN` that GitHub gives each Actions job. The

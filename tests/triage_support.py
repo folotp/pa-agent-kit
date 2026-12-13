@@ -41,3 +41,29 @@ def adr_reason_codes():
 
 
 plain = tables.plain
+
+
+class ReplayReader:
+    """Answers each read with the recorded one, in order; any other read is a failure of the test."""
+
+    def __init__(self, recorded):
+        self.recorded = list(recorded)
+
+    def read(self, operation, repo, **options):
+        from github_http import RequestFailed
+        entry = self.recorded.pop(0)
+        assert (entry["operation"], entry["repo"], entry["options"]) == (operation, repo, options), entry
+        if "error" in entry:
+            raise RequestFailed(entry["error"])
+        return entry["result"]
+
+
+def load_command():
+    """The `harness/issue-triage` script as a module, so a test can call its functions with a stand-in reader."""
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("issue_triage_command", str(COMMAND))
+    spec = importlib.util.spec_from_loader("issue_triage_command", loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module

@@ -1,0 +1,2779 @@
+[
+ {
+  "event": {
+   "actor": "github",
+   "kind": "opened",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 1,
+   "writes": [
+    [
+     "status",
+     "Backlog"
+    ],
+    [
+     "summary",
+     {
+      "state": "needs-triage"
+     }
+    ]
+   ]
+  },
+  "facts": {
+   "status": null
+  },
+  "id": "1-new",
+  "mode": "propose",
+  "row": 1
+ },
+ {
+  "event": {
+   "actor": "github",
+   "kind": "reopened",
+   "mode": "propose",
+   "status_to": "Todo"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 1,
+   "writes": [
+    [
+     "summary",
+     {
+      "state": "needs-triage"
+     }
+    ]
+   ]
+  },
+  "facts": {
+   "scheduled_recorded": true,
+   "status": "Todo"
+  },
+  "id": "1-reopen-chosen-todo-recorded",
+  "mode": "propose",
+  "row": 1
+ },
+ {
+  "event": {
+   "actor": "github",
+   "kind": "reopened",
+   "mode": "propose",
+   "status_to": "Todo"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 1,
+   "writes": [
+    [
+     "status",
+     "Backlog"
+    ],
+    [
+     "summary",
+     {
+      "state": "needs-triage"
+     }
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Todo"
+  },
+  "id": "1-reopen-chosen-todo-unrecorded",
+  "mode": "propose",
+  "row": 1
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "triage",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [
+    [
+     "plan",
+     "apply"
+    ]
+   ],
+   "refused": null,
+   "request": null,
+   "row": 2,
+   "writes": [
+    [
+     "summary",
+     {
+      "state": "triaged"
+     }
+    ],
+    [
+     "status",
+     "Backlog"
+    ]
+   ]
+  },
+  "facts": {
+   "status": null
+  },
+  "id": "2-triage-propose",
+  "mode": "propose",
+  "row": 2
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "triage",
+   "mode": "apply"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 2,
+   "writes": [
+    [
+     "summary",
+     {
+      "state": "triaged"
+     }
+    ],
+    [
+     "status",
+     "Backlog"
+    ],
+    [
+     "plan",
+     "apply"
+    ]
+   ]
+  },
+  "facts": {
+   "status": null
+  },
+  "id": "2-triage-apply",
+  "mode": "apply",
+  "row": 2
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "triage",
+   "mode": "propose",
+   "outsider": true
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "untrusted-unreviewed",
+   "row": 2,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "untrusted-unreviewed"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ],
+    [
+     "summary",
+     {
+      "stub": true
+     }
+    ],
+    [
+     "restore_status",
+     "Backlog"
+    ]
+   ]
+  },
+  "facts": {
+   "status": null
+  },
+  "id": "2-outsider-stub",
+  "mode": "propose",
+  "row": 2
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "triage",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "needs triage",
+   "request": null,
+   "row": 2,
+   "writes": []
+  },
+  "facts": {
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "2-not-needing-triage",
+  "mode": "propose",
+  "row": 2
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "raise",
+   "mode": "propose",
+   "reason": "question"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "question",
+   "row": 3,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "question"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ],
+    [
+     "comment",
+     "question"
+    ],
+    [
+     "restore_status",
+     "Backlog"
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "3-question",
+  "mode": "propose",
+  "row": 3
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "raise",
+   "mode": "propose",
+   "reason": "owner-operation"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "nothing changed",
+   "request": null,
+   "row": 3,
+   "writes": []
+  },
+  "facts": {
+   "request": "answered",
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "3-answered-unchanged",
+  "mode": "propose",
+  "row": 3
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "raise",
+   "mode": "propose",
+   "reason": "inconsistent"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "inconsistent",
+   "row": 3,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "inconsistent"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ],
+    [
+     "restore_status",
+     "Backlog"
+    ]
+   ]
+  },
+  "facts": {
+   "request": "answered",
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "3-answered-inconsistent-exempt",
+  "mode": "propose",
+  "row": 3
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "idle_days": 13,
+   "kind": "raise",
+   "mode": "propose",
+   "reason": "stale-claim"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "stale after 14",
+   "request": null,
+   "row": 3,
+   "writes": []
+  },
+  "facts": {
+   "claim": true,
+   "status": "In progress",
+   "triaged": true
+  },
+  "id": "3-stale-too-early",
+  "mode": "propose",
+  "row": 3
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "idle_days": 14,
+   "kind": "raise",
+   "mode": "propose",
+   "reason": "stale-claim"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "stale-claim",
+   "row": 3,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "stale-claim"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "claim": true,
+   "status": "In progress",
+   "triaged": true
+  },
+  "id": "3-stale",
+  "mode": "propose",
+  "row": 3
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "failed_results": 1,
+   "kind": "raise",
+   "mode": "propose",
+   "reason": "repeated-failure"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "needs 2",
+   "request": null,
+   "row": 3,
+   "writes": []
+  },
+  "facts": {
+   "claim": true,
+   "status": "In progress",
+   "triaged": true
+  },
+  "id": "3-repeated-failure-early",
+  "mode": "propose",
+  "row": 3
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "raise",
+   "mode": "propose",
+   "reason": "because"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "no reason",
+   "request": null,
+   "row": 3,
+   "writes": []
+  },
+  "facts": {
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "3-unknown-reason",
+  "mode": "propose",
+  "row": 3
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "resolve",
+   "mode": "propose",
+   "resolution": "comment"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 4,
+   "writes": [
+    [
+     "summary",
+     {
+      "answer": "comment"
+     }
+    ],
+    [
+     "unassign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "request": "open",
+   "request_reason": "question",
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "4-comment-answers-question",
+  "mode": "propose",
+  "row": 4
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "resolve",
+   "mode": "propose",
+   "resolution": "edit"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "edit alone",
+   "request": null,
+   "row": 4,
+   "writes": []
+  },
+  "facts": {
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "request": "open",
+   "request_reason": "question",
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "4-edit-alone",
+  "mode": "propose",
+  "row": 4
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "resolve",
+   "mode": "propose",
+   "resolution": "comment"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "only a question",
+   "request": null,
+   "row": 4,
+   "writes": []
+  },
+  "facts": {
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "request": "open",
+   "request_reason": "owner-operation",
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "4-comment-on-non-question",
+  "mode": "propose",
+  "row": 4
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "resolve",
+   "mode": "propose",
+   "resolution": "unassigned"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 4,
+   "writes": [
+    [
+     "summary",
+     {
+      "answer": "unassigned"
+     }
+    ]
+   ]
+  },
+  "facts": {
+   "pa_assigned": true,
+   "pa_assigned_by_writer": false,
+   "request": "open",
+   "request_reason": "question",
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "4-person-assigned-stays",
+  "mode": "propose",
+  "row": 4
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "kind": "status_changed",
+   "mode": "propose",
+   "status_from": "Backlog",
+   "status_to": "Todo"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 5,
+   "writes": [
+    [
+     "summary",
+     {
+      "scheduled_by": "owner"
+     }
+    ],
+    [
+     "summary",
+     {
+      "revision": "current"
+     }
+    ],
+    [
+     "unassign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "5-owner",
+  "mode": "propose",
+  "row": 5
+ },
+ {
+  "event": {
+   "actor": "github",
+   "kind": "status_changed",
+   "mode": "propose",
+   "status_from": "Backlog",
+   "status_to": "Todo",
+   "via_assignment": true
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 5,
+   "writes": [
+    [
+     "summary",
+     {
+      "scheduled_by": "owner"
+     }
+    ],
+    [
+     "summary",
+     {
+      "revision": "current"
+     }
+    ],
+    [
+     "unassign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "5-owner-assigns-person",
+  "mode": "propose",
+  "row": 5
+ },
+ {
+  "event": {
+   "actor": "human",
+   "kind": "status_changed",
+   "mode": "propose",
+   "status_from": "Backlog",
+   "status_to": "Todo"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "unauthorized-schedule",
+   "row": 5,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "unauthorized-schedule"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ],
+    [
+     "status",
+     "Backlog"
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "5-human",
+  "mode": "propose",
+  "row": 5
+ },
+ {
+  "event": {
+   "actor": "machine",
+   "kind": "status_changed",
+   "mode": "propose",
+   "status_from": "Backlog",
+   "status_to": "Todo"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "unauthorized-schedule",
+   "row": 5,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "unauthorized-schedule"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ],
+    [
+     "status",
+     "Backlog"
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "5-machine",
+  "mode": "propose",
+  "row": 5
+ },
+ {
+  "event": {
+   "actor": "github",
+   "kind": "status_changed",
+   "mode": "propose",
+   "status_from": "Backlog",
+   "status_to": "Todo"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "unauthorized-schedule",
+   "row": 5,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "unauthorized-schedule"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ],
+    [
+     "status",
+     "Backlog"
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "5-collaborator-assigns",
+  "mode": "propose",
+  "row": 5
+ },
+ {
+  "event": {
+   "actor": "github",
+   "kind": "status_changed",
+   "mode": "propose",
+   "status_from": "Backlog",
+   "status_to": "In progress"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "started-before-scheduling",
+   "row": 5,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "started-before-scheduling"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ],
+    [
+     "status",
+     "Backlog"
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "5-copilot-assigned",
+  "mode": "propose",
+  "row": 5
+ },
+ {
+  "event": {
+   "actor": "github",
+   "from_non_owner_pr": true,
+   "kind": "status_changed",
+   "mode": "propose",
+   "status_from": null,
+   "status_to": "In progress"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "started-before-scheduling",
+   "row": 5,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "started-before-scheduling"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ],
+    [
+     "status",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "status": null,
+   "triaged": true
+  },
+  "id": "5-non-owner-pr",
+  "mode": "propose",
+  "row": 5
+ },
+ {
+  "event": {
+   "actor": "unattributed",
+   "autonomy_above_off": true,
+   "kind": "status_changed",
+   "local": true,
+   "mode": "propose",
+   "status_from": "Backlog",
+   "status_to": "Todo"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "confirm-scheduling",
+   "row": 5,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "confirm-scheduling"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ],
+    [
+     "status",
+     "Backlog"
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "5-local-unattributed-autonomy-above-off",
+  "mode": "propose",
+  "row": 5
+ },
+ {
+  "event": {
+   "actor": "unattributed",
+   "kind": "status_changed",
+   "local": true,
+   "mode": "propose",
+   "status_from": "Backlog",
+   "status_to": "Todo"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 5,
+   "writes": [
+    [
+     "summary",
+     {
+      "scheduled_by": "owner"
+     }
+    ],
+    [
+     "summary",
+     {
+      "revision": "current"
+     }
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "5-local-unattributed-autonomy-off",
+  "mode": "propose",
+  "row": 5
+ },
+ {
+  "event": {
+   "actor": "writer",
+   "kind": "status_changed",
+   "matches_record": true,
+   "mode": "propose",
+   "status_from": "Backlog",
+   "status_to": "Todo"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 5,
+   "writes": [
+    [
+     "status",
+     "Backlog"
+    ],
+    [
+     "summary",
+     {
+      "restored": "Backlog"
+     }
+    ]
+   ]
+  },
+  "facts": {
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "5-writers-own-assignment",
+  "mode": "propose",
+  "row": 5
+ },
+ {
+  "event": {
+   "actor": "writer",
+   "kind": "status_changed",
+   "mode": "propose",
+   "status_from": "Backlog",
+   "status_to": "Todo"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "unauthorized-schedule",
+   "row": 5,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "unauthorized-schedule"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ],
+    [
+     "status",
+     "Backlog"
+    ]
+   ]
+  },
+  "facts": {
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "5-writer-without-record",
+  "mode": "propose",
+  "row": 5
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "has_steps": true,
+   "kind": "status_changed",
+   "mode": "propose",
+   "status_from": "Todo",
+   "status_to": "Backlog",
+   "steps_with_work": true
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 6,
+   "writes": [
+    [
+     "summary",
+     {
+      "unscheduled": true
+     }
+    ],
+    [
+     "steps_status",
+     "Backlog"
+    ],
+    [
+     "void_claims",
+     "steps"
+    ],
+    [
+     "raise_on_steps",
+     "parent-unscheduled"
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "6-owner-parent",
+  "mode": "propose",
+  "row": 6
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "kind": "status_changed",
+   "mode": "propose",
+   "status_from": "Todo",
+   "status_to": "Backlog"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 6,
+   "writes": [
+    [
+     "summary",
+     {
+      "unscheduled": true
+     }
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "6-owner-plain",
+  "mode": "propose",
+  "row": 6
+ },
+ {
+  "event": {
+   "actor": "human",
+   "kind": "status_changed",
+   "mode": "propose",
+   "status_from": "Todo",
+   "status_to": "Backlog"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "only the owner",
+   "request": null,
+   "row": 6,
+   "writes": []
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "6-other-refused",
+  "mode": "propose",
+  "row": 6
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "kind": "claim",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 7,
+   "writes": [
+    [
+     "create_branch",
+     null
+    ],
+    [
+     "summary",
+     {
+      "claim": "implementer"
+     }
+    ],
+    [
+     "status",
+     "In progress"
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "7-claim",
+  "mode": "propose",
+  "row": 7
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "kind": "claim",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "ready-for-implementation",
+   "request": null,
+   "row": 7,
+   "writes": []
+  },
+  "facts": {
+   "blocked_by_open": true,
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "7-claim-blocked",
+  "mode": "propose",
+  "row": 7
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "kind": "claim",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "ready-for-implementation",
+   "request": null,
+   "row": 7,
+   "writes": []
+  },
+  "facts": {
+   "claim": true,
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "7-claim-already-claimed",
+  "mode": "propose",
+  "row": 7
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "kind": "claim",
+   "mode": "propose",
+   "split_uncreated": true
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "split or take",
+   "request": null,
+   "row": 7,
+   "writes": []
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "7-claim-split",
+  "mode": "propose",
+  "row": 7
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "author_trusted": false,
+   "kind": "claim",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "author",
+   "request": null,
+   "row": 7,
+   "writes": []
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "7-claim-outsider-author",
+  "mode": "propose",
+  "row": 7
+ },
+ {
+  "event": {
+   "actor": "machine",
+   "autonomy_ok": false,
+   "kind": "claim",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "autonomy",
+   "request": null,
+   "row": 7,
+   "writes": []
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "7-claim-machine-over-level",
+  "mode": "propose",
+  "row": 7
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "kind": "take",
+   "mode": "propose",
+   "prompted": true
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 7,
+   "writes": [
+    [
+     "summary",
+     {
+      "directive": "take"
+     }
+    ],
+    [
+     "status",
+     "Todo"
+    ],
+    [
+     "create_branch",
+     null
+    ],
+    [
+     "summary",
+     {
+      "claim": "owner"
+     }
+    ],
+    [
+     "status",
+     "In progress"
+    ]
+   ]
+  },
+  "facts": {
+   "status": null,
+   "triaged": true
+  },
+  "id": "7-take",
+  "mode": "propose",
+  "row": 7
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "has_steps": true,
+   "kind": "take",
+   "mode": "propose",
+   "prompted": true
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 7,
+   "writes": [
+    [
+     "reopen",
+     null
+    ],
+    [
+     "summary",
+     {
+      "directive": "take"
+     }
+    ],
+    [
+     "status",
+     "Todo"
+    ],
+    [
+     "steps_schedule",
+     null
+    ],
+    [
+     "create_branch",
+     null
+    ],
+    [
+     "summary",
+     {
+      "claim": "owner"
+     }
+    ],
+    [
+     "status",
+     "In progress"
+    ]
+   ]
+  },
+  "facts": {
+   "closed": true,
+   "status": "Done",
+   "triaged": true
+  },
+  "id": "7-take-closed-parent",
+  "mode": "propose",
+  "row": 7
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "kind": "take",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "permission",
+   "request": null,
+   "row": 7,
+   "writes": []
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "7-take-unprompted",
+  "mode": "propose",
+  "row": 7
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "author_trusted": false,
+   "kind": "take",
+   "mode": "propose",
+   "prompted": true
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "outsider",
+   "request": null,
+   "row": 7,
+   "writes": []
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "7-take-outsider",
+  "mode": "propose",
+  "row": 7
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "kind": "release",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 8,
+   "writes": [
+    [
+     "summary",
+     {
+      "release": true
+     }
+    ],
+    [
+     "status",
+     "Todo"
+    ]
+   ]
+  },
+  "facts": {
+   "claim": true,
+   "status": "In progress",
+   "triaged": true
+  },
+  "id": "8-release",
+  "mode": "propose",
+  "row": 8
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "kind": "release",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "in-progress",
+   "request": null,
+   "row": 8,
+   "writes": []
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "8-release-not-in-progress",
+  "mode": "propose",
+  "row": 8
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "evidence": true,
+   "kind": "request_review",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 9,
+   "writes": [
+    [
+     "status",
+     "In review"
+    ],
+    [
+     "summary",
+     {
+      "review_evidence": true
+     }
+    ]
+   ]
+  },
+  "facts": {
+   "claim": true,
+   "deliverable": "implementation",
+   "pr": "draft",
+   "status": "In progress",
+   "triaged": true
+  },
+  "id": "9-request-review",
+  "mode": "propose",
+  "row": 9
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "kind": "request_review",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "no review evidence",
+   "request": null,
+   "row": 9,
+   "writes": []
+  },
+  "facts": {
+   "claim": true,
+   "deliverable": "implementation",
+   "status": "In progress",
+   "triaged": true
+  },
+  "id": "9-no-evidence",
+  "mode": "propose",
+  "row": 9
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "evidence": true,
+   "kind": "request_review",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "active claim",
+   "request": null,
+   "row": 9,
+   "writes": []
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "9-no-claim",
+  "mode": "propose",
+  "row": 9
+ },
+ {
+  "event": {
+   "actor": "github",
+   "kind": "pr_ready",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 9,
+   "writes": [
+    [
+     "status",
+     "In review"
+    ],
+    [
+     "summary",
+     {
+      "review_evidence": true
+     }
+    ]
+   ]
+  },
+  "facts": {
+   "deliverable": "implementation",
+   "pr": "ready",
+   "review_evidence": true,
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "9-pr-ready-by-github",
+  "mode": "propose",
+  "row": 9
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "evidence": true,
+   "kind": "complete",
+   "mode": "propose",
+   "result": "pass"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 10,
+   "writes": [
+    [
+     "summary",
+     {
+      "result": "pass"
+     }
+    ],
+    [
+     "status",
+     "In review"
+    ]
+   ]
+  },
+  "facts": {
+   "claim": true,
+   "deliverable": "verification",
+   "status": "In progress",
+   "triaged": true
+  },
+  "id": "10-pass",
+  "mode": "propose",
+  "row": 10
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "evidence": true,
+   "kind": "complete",
+   "mode": "propose",
+   "result": "fail"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 10,
+   "writes": [
+    [
+     "summary",
+     {
+      "result": "fail"
+     }
+    ],
+    [
+     "status",
+     "Todo"
+    ],
+    [
+     "summary",
+     {
+      "release": true
+     }
+    ],
+    [
+     "create_step",
+     "Fix"
+    ]
+   ]
+  },
+  "facts": {
+   "claim": true,
+   "deliverable": "verification",
+   "status": "In progress",
+   "triaged": true
+  },
+  "id": "10-fail-first",
+  "mode": "propose",
+  "row": 10
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "evidence": true,
+   "kind": "complete",
+   "mode": "propose",
+   "needs_redeploy": true,
+   "result": "fail"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 10,
+   "writes": [
+    [
+     "summary",
+     {
+      "result": "fail"
+     }
+    ],
+    [
+     "status",
+     "Todo"
+    ],
+    [
+     "summary",
+     {
+      "release": true
+     }
+    ],
+    [
+     "create_step",
+     "Fix"
+    ],
+    [
+     "create_step",
+     "Redeploy"
+    ]
+   ]
+  },
+  "facts": {
+   "claim": true,
+   "deliverable": "verification",
+   "status": "In progress",
+   "triaged": true
+  },
+  "id": "10-fail-with-redeploy",
+  "mode": "propose",
+  "row": 10
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "evidence": true,
+   "failed_results": 1,
+   "kind": "complete",
+   "mode": "propose",
+   "result": "fail"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "repeated-failure",
+   "row": 10,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "repeated-failure"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ],
+    [
+     "summary",
+     {
+      "result": "fail"
+     }
+    ]
+   ]
+  },
+  "facts": {
+   "claim": true,
+   "deliverable": "verification",
+   "status": "In progress",
+   "triaged": true
+  },
+  "id": "10-fail-second-hits-cap",
+  "mode": "propose",
+  "row": 10
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "kind": "complete",
+   "mode": "propose",
+   "result": "pass"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "evidence",
+   "request": null,
+   "row": 10,
+   "writes": []
+  },
+  "facts": {
+   "claim": true,
+   "deliverable": "verification",
+   "status": "In progress",
+   "triaged": true
+  },
+  "id": "10-no-evidence",
+  "mode": "propose",
+  "row": 10
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "evidence": true,
+   "kind": "complete",
+   "mode": "propose",
+   "result": "pass"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "verification",
+   "request": null,
+   "row": 10,
+   "writes": []
+  },
+  "facts": {
+   "claim": true,
+   "deliverable": "implementation",
+   "status": "In progress",
+   "triaged": true
+  },
+  "id": "10-not-a-verification",
+  "mode": "propose",
+  "row": 10
+ },
+ {
+  "event": {
+   "actor": "github",
+   "closure": "completed",
+   "kind": "closed",
+   "merged": true,
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 11,
+   "writes": [
+    [
+     "summary",
+     {
+      "accepted": "merged"
+     }
+    ],
+    [
+     "unassign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "deliverable": "implementation",
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "pr": "ready",
+   "review_evidence": true,
+   "status": "In review",
+   "triaged": true
+  },
+  "id": "11-merge",
+  "mode": "propose",
+  "row": 11
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "closure": "completed",
+   "kind": "closed",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "accept",
+   "request": null,
+   "row": 11,
+   "writes": []
+  },
+  "facts": {
+   "deliverable": "implementation",
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "pr": "ready",
+   "review_evidence": true,
+   "status": "In review",
+   "triaged": true
+  },
+  "id": "11-owner-closes-unmerged-implementation",
+  "mode": "propose",
+  "row": 11
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "closure": "completed",
+   "kind": "closed",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 11,
+   "writes": [
+    [
+     "summary",
+     {
+      "accepted": "owner"
+     }
+    ],
+    [
+     "unassign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "deliverable": "design",
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "pr": "ready",
+   "review_evidence": true,
+   "status": "In review",
+   "triaged": true
+  },
+  "id": "11-owner-accepts-design",
+  "mode": "propose",
+  "row": 11
+ },
+ {
+  "event": {
+   "acceptor": true,
+   "actor": "machine",
+   "closure": "completed",
+   "kind": "closed",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 11,
+   "writes": [
+    [
+     "summary",
+     {
+      "accepted": "machine"
+     }
+    ]
+   ]
+  },
+  "facts": {
+   "deliverable": "design",
+   "pa_assigned": false,
+   "pa_assigned_by_writer": false,
+   "pr": "ready",
+   "review_evidence": true,
+   "status": "In review",
+   "triaged": true
+  },
+  "id": "11-machine-acceptor-design",
+  "mode": "propose",
+  "row": 11
+ },
+ {
+  "event": {
+   "acceptor": true,
+   "actor": "machine",
+   "closure": "completed",
+   "kind": "closed",
+   "mode": "propose",
+   "produced_evidence": true
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "accept",
+   "request": null,
+   "row": 11,
+   "writes": []
+  },
+  "facts": {
+   "deliverable": "verification",
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "pr": "ready",
+   "review_evidence": true,
+   "status": "In review",
+   "triaged": true
+  },
+  "id": "11-claimant-accepts-verification",
+  "mode": "propose",
+  "row": 11
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "kind": "status_changed",
+   "mode": "propose",
+   "status_from": "In review",
+   "status_to": "In progress"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 11,
+   "writes": [
+    [
+     "status",
+     "In progress"
+    ]
+   ]
+  },
+  "facts": {
+   "claim": true,
+   "deliverable": "implementation",
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "pr": "ready",
+   "review_evidence": true,
+   "status": "In review",
+   "triaged": true
+  },
+  "id": "11-owner-rework",
+  "mode": "propose",
+  "row": 11
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "kind": "status_changed",
+   "mode": "propose",
+   "status_from": "In review",
+   "status_to": "In progress"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "pr-closed-unmerged",
+   "row": 11,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "pr-closed-unmerged"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "deliverable": "implementation",
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "pr": "none",
+   "review_evidence": true,
+   "status": "In review",
+   "triaged": true
+  },
+  "id": "11-rework-without-claim",
+  "mode": "propose",
+  "row": 11
+ },
+ {
+  "event": {
+   "actor": "human",
+   "kind": "status_changed",
+   "mode": "propose",
+   "status_from": "In review",
+   "status_to": "In progress"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "only the owner",
+   "request": null,
+   "row": 11,
+   "writes": []
+  },
+  "facts": {
+   "deliverable": "implementation",
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "pr": "ready",
+   "review_evidence": true,
+   "status": "In review",
+   "triaged": true
+  },
+  "id": "11-rework-by-other",
+  "mode": "propose",
+  "row": 11
+ },
+ {
+  "event": {
+   "actor": "github",
+   "kind": "pr_closed_unmerged",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "pr-closed-unmerged",
+   "row": 11,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "pr-closed-unmerged"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "deliverable": "implementation",
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "pr": "ready",
+   "review_evidence": true,
+   "status": "In review",
+   "triaged": true
+  },
+  "id": "11-pr-closed-unmerged-no-claim",
+  "mode": "propose",
+  "row": 11
+ },
+ {
+  "event": {
+   "actor": "github",
+   "kind": "pr_closed_unmerged",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 11,
+   "writes": [
+    [
+     "status",
+     "In progress"
+    ]
+   ]
+  },
+  "facts": {
+   "claim": true,
+   "deliverable": "implementation",
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "pr": "ready",
+   "review_evidence": true,
+   "status": "In review",
+   "triaged": true
+  },
+  "id": "11-pr-closed-unmerged-claimed",
+  "mode": "propose",
+  "row": 11
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "kind": "edited",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 12,
+   "writes": [
+    [
+     "summary",
+     {
+      "revision": "stale"
+     }
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "12-edit-scheduled",
+  "mode": "propose",
+  "row": 12
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "kind": "edited",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "edited-while-claimed",
+   "row": 12,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "edited-while-claimed"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "claim": true,
+   "status": "In progress",
+   "triaged": true
+  },
+  "id": "12-edit-claimed",
+  "mode": "propose",
+  "row": 12
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "kind": "edited",
+   "mode": "propose",
+   "split_changed": true
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "split-changed",
+   "row": 12,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "split-changed"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "12-split-changed",
+  "mode": "propose",
+  "row": 12
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "kind": "edited",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "closed",
+   "request": null,
+   "row": 12,
+   "writes": []
+  },
+  "facts": {
+   "closed": true,
+   "status": "Done"
+  },
+  "id": "12-closed",
+  "mode": "propose",
+  "row": 12
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "closure": "not_planned",
+   "kind": "closed",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 13,
+   "writes": [
+    [
+     "summary",
+     {
+      "closed": "not_planned"
+     }
+    ],
+    [
+     "unassign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "deliverable": "implementation",
+   "pa_assigned": true,
+   "pa_assigned_by_writer": true,
+   "pr": "ready",
+   "review_evidence": true,
+   "status": "In review",
+   "triaged": true
+  },
+  "id": "13-owner-done",
+  "mode": "propose",
+  "row": 13
+ },
+ {
+  "event": {
+   "actor": "human",
+   "closure": "completed",
+   "kind": "closed",
+   "mode": "propose",
+   "status_from": "Todo"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "unauthorized-close",
+   "row": 13,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "unauthorized-close"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ],
+    [
+     "reopen",
+     null
+    ],
+    [
+     "status",
+     "Todo"
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "13-human-done",
+  "mode": "propose",
+  "row": 13
+ },
+ {
+  "event": {
+   "actor": "human",
+   "closure": "not_planned",
+   "kind": "closed",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 13,
+   "writes": [
+    [
+     "summary",
+     {
+      "closed": "not_planned"
+     }
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "13-human-not-planned-stays",
+  "mode": "propose",
+  "row": 13
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "closure": "duplicate",
+   "duplicate_of": 4,
+   "kind": "closed",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [
+    [
+     "close",
+     {
+      "duplicate_of": 4,
+      "reason": "duplicate"
+     }
+    ]
+   ],
+   "refused": null,
+   "request": null,
+   "row": 13,
+   "writes": [
+    [
+     "unassign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "13-exact-duplicate-propose",
+  "mode": "propose",
+  "row": 13
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "closure": "duplicate",
+   "duplicate_of": 4,
+   "kind": "closed",
+   "mode": "apply"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 13,
+   "writes": [
+    [
+     "close",
+     {
+      "duplicate_of": 4,
+      "reason": "duplicate"
+     }
+    ],
+    [
+     "unassign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "13-exact-duplicate-apply",
+  "mode": "apply",
+  "row": 13
+ },
+ {
+  "event": {
+   "actor": "github",
+   "kind": "pr_merged",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "pr-merged-after-reopen",
+   "row": 13,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "pr-merged-after-reopen"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ],
+    [
+     "restore_status",
+     "Backlog"
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Backlog",
+   "triaged": true
+  },
+  "id": "13-pr-merged-after-reopen",
+  "mode": "propose",
+  "row": 13
+ },
+ {
+  "event": {
+   "actor": "github",
+   "kind": "pr_merged",
+   "mode": "propose",
+   "reason": "pr-merged-unlinked"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "pr-merged-unlinked",
+   "row": 13,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "pr-merged-unlinked"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "claim": true,
+   "status": "In progress",
+   "triaged": true
+  },
+  "id": "13-pr-merged-unlinked",
+  "mode": "propose",
+  "row": 13
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "steps_changed",
+   "mode": "apply",
+   "steps_done": true
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 14,
+   "writes": [
+    [
+     "close",
+     {
+      "reason": "completed"
+     }
+    ],
+    [
+     "unassign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "14-steps-done-apply",
+  "mode": "apply",
+  "row": 14
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "steps_changed",
+   "mode": "propose",
+   "steps_done": true
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "parent-complete",
+   "row": 14,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "parent-complete"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "14-steps-done-propose",
+  "mode": "propose",
+  "row": 14
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "steps_changed",
+   "mode": "propose",
+   "step_not_planned": true
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "step-not-planned",
+   "row": 14,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "step-not-planned"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "14-step-not-planned",
+  "mode": "propose",
+  "row": 14
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "steps_changed",
+   "mode": "propose",
+   "reopened_parent": true
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "parent-reopened",
+   "row": 14,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "parent-reopened"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "14-parent-reopened",
+  "mode": "propose",
+  "row": 14
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "steps_changed",
+   "mode": "propose",
+   "parent_closed": true
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": "parent-closed",
+   "row": 14,
+   "writes": [
+    [
+     "summary",
+     {
+      "request": "parent-closed"
+     }
+    ],
+    [
+     "assign_pa",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "14-parent-closed",
+  "mode": "propose",
+  "row": 14
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "kind": "split",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": null,
+   "request": null,
+   "row": 14,
+   "writes": [
+    [
+     "create_steps",
+     "from-split"
+    ],
+    [
+     "steps_schedule",
+     null
+    ]
+   ]
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "14-split",
+  "mode": "propose",
+  "row": 14
+ },
+ {
+  "event": {
+   "actor": "implementer",
+   "kind": "split",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "scheduled, triaged parent",
+   "request": null,
+   "row": 14,
+   "writes": []
+  },
+  "facts": {
+   "claim": true,
+   "status": "In progress",
+   "triaged": true
+  },
+  "id": "14-split-claimed-parent",
+  "mode": "propose",
+  "row": 14
+ },
+ {
+  "event": {
+   "actor": "triage",
+   "kind": "steps_changed",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "leave the parent",
+   "request": null,
+   "row": 14,
+   "writes": []
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "14-nothing-to-do",
+  "mode": "propose",
+  "row": 14
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "kind": "deploy",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "no row of D4",
+   "request": null,
+   "row": null,
+   "writes": []
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "x-unlisted-event",
+  "mode": "propose",
+  "row": null
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "kind": "status_changed",
+   "mode": "propose",
+   "status_from": "Todo",
+   "status_to": "In review"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "no row of D4",
+   "request": null,
+   "row": null,
+   "writes": []
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "x-unlisted-status-move",
+  "mode": "propose",
+  "row": null
+ },
+ {
+  "event": {
+   "actor": "owner",
+   "kind": "closed",
+   "mode": "propose"
+  },
+  "expect": {
+   "proposed": [],
+   "refused": "no closure named",
+   "request": null,
+   "row": 13,
+   "writes": []
+  },
+  "facts": {
+   "status": "Todo",
+   "triaged": true
+  },
+  "id": "13-no-closure-named",
+  "mode": "propose",
+  "row": 13
+ }
+]

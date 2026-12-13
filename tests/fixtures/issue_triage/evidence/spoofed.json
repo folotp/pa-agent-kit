@@ -194,6 +194,267 @@
   "skip": null
  },
  "number": 31,
+ "preview": {
+  "reads": [
+   {
+    "operation": "planning-statuses",
+    "options": {
+     "number": 31
+    },
+    "repo": "folotp/test-repo",
+    "result": {
+     "items": {
+      "definitions": [
+       {
+        "category": {
+         "key": "backlog",
+         "name": "Backlog",
+         "state": "OPEN",
+         "stateReason": null
+        },
+        "id": "IS_kgAC",
+        "name": "Backlog"
+       },
+       {
+        "category": {
+         "key": "planned",
+         "name": "Planned",
+         "state": "OPEN",
+         "stateReason": null
+        },
+        "id": "IS_kgAD",
+        "name": "Todo"
+       },
+       {
+        "category": {
+         "key": "started",
+         "name": "Started",
+         "state": "OPEN",
+         "stateReason": null
+        },
+        "id": "IS_kgAE",
+        "name": "In progress"
+       },
+       {
+        "category": {
+         "key": "started",
+         "name": "Started",
+         "state": "OPEN",
+         "stateReason": null
+        },
+        "id": "IS_kgAI",
+        "name": "In review"
+       },
+       {
+        "category": {
+         "key": "completed",
+         "name": "Completed",
+         "state": "CLOSED",
+         "stateReason": "COMPLETED"
+        },
+        "id": "IS_kgAF",
+        "name": "Done"
+       },
+       {
+        "category": {
+         "key": "not_planned",
+         "name": "Not planned",
+         "state": "CLOSED",
+         "stateReason": "NOT_PLANNED"
+        },
+        "id": "IS_kgAG",
+        "name": "Not planned"
+       },
+       {
+        "category": {
+         "key": "duplicate",
+         "name": "Duplicate",
+         "state": "CLOSED",
+         "stateReason": "DUPLICATE"
+        },
+        "id": "IS_kgAH",
+        "name": "Duplicate"
+       }
+      ],
+      "status": {
+       "category": {
+        "key": "backlog",
+        "name": "Backlog",
+        "state": "OPEN",
+        "stateReason": null
+       },
+       "id": "IS_kgAC",
+       "name": "Backlog"
+      },
+      "truncated": false
+     },
+     "next": null
+    }
+   },
+   {
+    "operation": "issue-development",
+    "options": {
+     "number": 31
+    },
+    "repo": "folotp/test-repo",
+    "result": {
+     "items": {
+      "kind": "Issue",
+      "linked_branches": [],
+      "pull_requests": [],
+      "ref": "folotp/test-repo#31",
+      "state": "OPEN",
+      "truncated": false
+     },
+     "next": null
+    }
+   },
+   {
+    "operation": "issue-timeline",
+    "options": {
+     "number": 31
+    },
+    "repo": "folotp/test-repo",
+    "result": {
+     "items": [],
+     "next": null
+    }
+   }
+  ],
+  "today": "2026-12-13",
+  "view": {
+   "author": "machine",
+   "candidates": [],
+   "facts": {
+    "blocked_by_open": false,
+    "claim": false,
+    "closed": false,
+    "deliverable": "implementation",
+    "machine_acceptor": false,
+    "mapping": "managed",
+    "pa_assigned": false,
+    "pa_assigned_by_writer": false,
+    "pr": "none",
+    "readiness": "ready",
+    "reopened": false,
+    "request": "none",
+    "request_reason": null,
+    "review_evidence": false,
+    "scheduled_recorded": false,
+    "status": "Backlog",
+    "sub_issues_open": false,
+    "triaged": false,
+    "unknown_status": false
+   },
+   "headline": "Triage is pending",
+   "incomplete": [],
+   "inconsistent": [],
+   "issue": 31,
+   "lint": {
+    "findings": [
+     {
+      "code": "no-type",
+      "message": "set the issue's type"
+     }
+    ],
+    "model_needed": true,
+    "ok": false,
+    "reasons": [
+     "it does not conform to the creation contract"
+    ]
+   },
+   "made": [
+    {
+     "judgment": false,
+     "kind": "summary",
+     "value": {
+      "state": "triaged"
+     }
+    },
+    {
+     "judgment": false,
+     "kind": "assign_pa",
+     "value": null
+    },
+    {
+     "judgment": false,
+     "kind": "summary",
+     "value": {
+      "pa_assigned_by_writer": true
+     }
+    },
+    {
+     "judgment": false,
+     "kind": "restore_status",
+     "value": "Backlog"
+    }
+   ],
+   "mode": "propose",
+   "next_actor": null,
+   "plan": [
+    {
+     "refused": null,
+     "request": null,
+     "row": 2,
+     "writes": [
+      {
+       "judgment": false,
+       "kind": "summary",
+       "value": {
+        "state": "triaged"
+       }
+      },
+      {
+       "judgment": true,
+       "kind": "plan",
+       "value": "apply"
+      }
+     ]
+    },
+    {
+     "refused": null,
+     "request": null,
+     "row": null,
+     "writes": [
+      {
+       "judgment": false,
+       "kind": "assign_pa",
+       "value": null
+      },
+      {
+       "judgment": false,
+       "kind": "summary",
+       "value": {
+        "pa_assigned_by_writer": true
+       }
+      },
+      {
+       "judgment": false,
+       "kind": "restore_status",
+       "value": "Backlog"
+      }
+     ]
+    }
+   ],
+   "precedence": 4,
+   "proposed": [
+    {
+     "judgment": true,
+     "kind": "plan",
+     "value": "apply"
+    }
+   ],
+   "repo": "folotp/test-repo",
+   "scheduling": null,
+   "state": "needs-triage",
+   "state_after": "ready-to-schedule",
+   "status_problem": null,
+   "summary": "<!-- harness-triage:summary v1 rev=3 -->\n**YOUR MOVE: schedule it, or close it**\nWhy: It is triaged and waits for you to schedule it.\nDo next: Move it to Todo in the issue's sidebar to schedule it, or close it.\nSince: 2026-12-13\n\n| Type | Priority | Area | Delivers | Steps | Blocked by | Duplicates |\n|---|---|---|---|---|---|---|\n| — | — | — | — | — | — | — |\n\n<details><summary>Details for tools</summary>\n\n```json\n{\"rev\": 3, \"schema\": 1, \"state\": \"ready-to-schedule\"}\n```\n</details>",
+   "title": "triage-r2 fixture: search highlighting lost after an index rebuild (spoofed marker)",
+   "type": null,
+   "withheld": null
+  }
+ },
  "reads": [
   {
    "operation": "repository",

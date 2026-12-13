@@ -48,6 +48,112 @@
   "skip": "outsider"
  },
  "number": 36,
+ "preview": {
+  "reads": [],
+  "today": "2026-12-13",
+  "view": {
+   "author": "outsider",
+   "candidates": [],
+   "facts": {
+    "blocked_by_open": false,
+    "claim": false,
+    "closed": false,
+    "deliverable": null,
+    "machine_acceptor": false,
+    "mapping": "managed",
+    "pa_assigned": false,
+    "pa_assigned_by_writer": false,
+    "pr": "none",
+    "readiness": "ready",
+    "reopened": false,
+    "request": "none",
+    "request_reason": null,
+    "review_evidence": false,
+    "scheduled_recorded": false,
+    "status": null,
+    "sub_issues_open": false,
+    "triaged": false,
+    "unknown_status": false
+   },
+   "headline": "Triage is pending",
+   "incomplete": [],
+   "inconsistent": [],
+   "issue": 36,
+   "lint": null,
+   "made": [
+    {
+     "judgment": false,
+     "kind": "summary",
+     "value": {
+      "request": "untrusted-unreviewed"
+     }
+    },
+    {
+     "judgment": false,
+     "kind": "assign_pa",
+     "value": null
+    },
+    {
+     "judgment": false,
+     "kind": "summary",
+     "value": {
+      "stub": true
+     }
+    },
+    {
+     "judgment": false,
+     "kind": "restore_status",
+     "value": "Backlog"
+    }
+   ],
+   "mode": "propose",
+   "next_actor": null,
+   "plan": [
+    {
+     "refused": null,
+     "request": "untrusted-unreviewed",
+     "row": 2,
+     "writes": [
+      {
+       "judgment": false,
+       "kind": "summary",
+       "value": {
+        "request": "untrusted-unreviewed"
+       }
+      },
+      {
+       "judgment": false,
+       "kind": "assign_pa",
+       "value": null
+      },
+      {
+       "judgment": false,
+       "kind": "summary",
+       "value": {
+        "stub": true
+       }
+      },
+      {
+       "judgment": false,
+       "kind": "restore_status",
+       "value": "Backlog"
+      }
+     ]
+    }
+   ],
+   "precedence": 4,
+   "proposed": [],
+   "repo": "folotp/test-repo",
+   "scheduling": null,
+   "state": "needs-triage",
+   "state_after": "waiting-pa",
+   "status_problem": null,
+   "summary": "<!-- harness-triage:summary v1 rev=1 -->\n**YOUR MOVE: an outsider opened it, so triage did not read it and no agent will work on it**\nWhy: An outsider opened it, so triage did not read it and no agent will work on it.\nDo next: Close it, or file your own issue from it.\nSince: 2026-12-13\n\n| Type | Priority | Area | Delivers | Steps | Blocked by | Duplicates |\n|---|---|---|---|---|---|---|\n| — | — | — | — | — | — | — |\n\n<details><summary>Details for tools</summary>\n\n```json\n{\"rev\": 1, \"schema\": 1, \"state\": \"waiting-pa\"}\n```\n</details>",
+   "title": "triage-r2 fixture: outsider's issue",
+   "type": null,
+   "withheld": null
+  }
+ },
  "reads": [
   {
    "operation": "repository",

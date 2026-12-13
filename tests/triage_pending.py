@@ -10,14 +10,6 @@ The sessions are R1 to R10 of harness/docs/issue-triage-implementation-plan.md.
 from triage_ids import pending
 
 pending(
-    "R3",
-    "AT-CC-02", "AT-CC-04", "AT-CL-01", "AT-CL-04", "AT-CL-10", "AT-CL-11", "AT-CO-01", "AT-DR-13", "AT-PA-06",
-    "AT-SM-01", "AT-SM-02", "AT-SM-03", "AT-SM-05", "AT-SM-10", "AT-SM-12", "AT-SM-13", "AT-SM-15", "AT-SM-26",
-    "AT-SM-36", "AT-SM-39", "AT-SM-41", "AT-SM-44", "AT-SM-62", "AT-SM-67", "AT-SM-79", "AT-SM-80", "AT-SN-01",
-    "AT-SN-03", "AT-SN-04", "AT-TR-13", "AT-TR-14",
-)
-
-pending(
     "R4",
     "AT-CL-12", "AT-DR-01", "AT-DR-02", "AT-DR-04", "AT-DR-06", "AT-DR-07", "AT-DR-08", "AT-DR-10", "AT-DR-11",
     "AT-DR-12", "AT-SM-08", "AT-SM-60", "AT-SM-74", "AT-SM-81", "AT-SM-83", "AT-SN-08", "AT-TR-04", "AT-TR-17",

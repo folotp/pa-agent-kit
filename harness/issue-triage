@@ -14,6 +14,16 @@ Operations so far, all read-only:
                       (HARNESS_BOT_REPO, GITHUB_REPOSITORY). The configuration is the repository's
                       `.github/issue-triage.json` on its default branch; --config PATH reads a local file
                       instead, for inspection only (nothing is written, so it cannot widen a write).
+  preview <n> [--json] [--repo OWNER/NAME] [--config PATH]
+                      why is #n here, and what would triage do? The derived state, the reconcile plan for the
+                      configuration's mode, the scheduling attribution, the contract check and the summary the
+                      writer would post. It reads like `evidence` and writes nothing, in any mode (ADR D9).
+  queue [owner|review|implement|triage|stale] [--json] [--repo OWNER/NAME] [--config PATH]
+                      open issues by who acts next (default owner: the assignee:@me list), each with the state
+                      its newest summary records. Reads only; stops at a fixed number of issues and says so.
+  lint <n> [--repo OWNER/NAME] [--config PATH]
+                      checks an agent-created issue against the creation contract, with no model: exit 0 when it
+                      conforms, 1 with the findings otherwise.
 Exit status: 0 accepted (or inactive), 1 refused, 2 misuse. Later sessions add the other operations of
 harness/issue-triage.md.
 """
@@ -25,11 +35,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from github_http import Refusal
-from issue_triage import config, evidence, explain, projection
+from issue_triage import config, evidence, explain, facts, lint, preview, projection, queue
 
 USAGE = ("Usage: issue-triage explain [%s] | issue-triage validate [path]\n"
-         "       issue-triage evidence <n> [--for-model] [--repo OWNER/NAME] [--config PATH]"
-         % "|".join(explain.TOPICS))
+         "       issue-triage evidence <n> [--for-model] [--repo OWNER/NAME] [--config PATH]\n"
+         "       issue-triage preview <n> [--json] [--repo OWNER/NAME] [--config PATH]\n"
+         "       issue-triage queue [%s] [--json] [--repo OWNER/NAME] [--config PATH]\n"
+         "       issue-triage lint <n> [--repo OWNER/NAME] [--config PATH]"
+         % ("|".join(explain.TOPICS), "|".join(queue.VIEWS)))
 
 
 def read_file(path):
@@ -70,21 +83,63 @@ def validate(args):
     return 0
 
 
-def parse_evidence_args(args):
-    """`(number, for_model, repo, config_path)`, or None for misuse."""
-    options = {"--repo": None, "--config": None}
-    number, for_model, rest = None, False, list(args)
+def parse_options(args, flags=(), words=()):
+    """`(positional, flags, options)` for `args`, or None for misuse.
+
+    `flags` are switches (`--json`), `--repo` and `--config` take a value; the positional is a word of `words`
+    or an issue number, at most one, and the caller says which it needs.
+    """
+    options, seen, positional, rest = {"--repo": None, "--config": None}, set(), None, list(args)
     while rest:
         arg = rest.pop(0)
-        if arg == "--for-model" and not for_model:
-            for_model = True
+        if arg in flags and arg not in seen:
+            seen.add(arg)
         elif arg in options and options[arg] is None and rest:
             options[arg] = rest.pop(0)
-        elif arg.isdigit() and arg.isascii() and number is None and 0 < int(arg) < 2**31:
-            number = int(arg)
+        elif positional is None and (arg in words or (arg.isdigit() and arg.isascii() and 0 < int(arg) < 2**31)):
+            positional = arg
         else:
             return None
-    return (number, for_model, options["--repo"], options["--config"]) if number else None
+    return positional, seen, options
+
+
+def parse_evidence_args(args):
+    """`(number, for_model, repo, config_path)`, or None for misuse."""
+    parsed = parse_options(args, flags=("--for-model",))
+    if parsed is None or parsed[0] is None or not parsed[0].isdigit():
+        return None
+    return int(parsed[0]), "--for-model" in parsed[1], parsed[2]["--repo"], parsed[2]["--config"]
+
+
+def open_issue(args, command, flags=()):
+    """The shared start of the commands that read one issue: `(reader, repo, loaded, number, flags)`.
+
+    Returns an exit status (int) instead when the command must stop: misuse, an inactive repository, a
+    refused configuration or a missing token.
+    """
+    parsed = parse_options(args, flags=flags)
+    if parsed is None or parsed[0] is None or not parsed[0].isdigit():
+        print(USAGE, file=sys.stderr)
+        return 2
+    number = int(parsed[0])
+    try:
+        reader, repo = evidence.run_reader(parsed[2]["--repo"])
+        loaded = config.parse(read_file(parsed[2]["--config"])) if parsed[2]["--config"] else config.load_remote(reader, repo)
+        if loaded is None:
+            print("inactive: %s is not on %s's default branch, so triage does not run there." % (config.CONFIG_PATH, repo))
+            return 0
+    except config.ConfigError as exc:
+        print("issue-triage: configuration refused: %s" % exc, file=sys.stderr)
+        return 1
+    except evidence.NoToken:
+        print("issue-triage: %s needs a read-only token and its repository: run it as "
+              "`gh-token.sh <bot> --read-only --repo OWNER/NAME -- harness/issue-triage %s %d`" % (command, command, number),
+              file=sys.stderr)
+        return 1
+    except Refusal as exc:
+        print("issue-triage: %s incomplete: %s" % (command, exc), file=sys.stderr)
+        return 1
+    return reader, repo, loaded, number, parsed[1]
 
 
 def evidence_command(args):
@@ -92,28 +147,18 @@ def evidence_command(args):
     if parsed is None:
         print(USAGE, file=sys.stderr)
         return 2
-    number, for_model, repo, config_path = parsed
+    started = open_issue([str(parsed[0])] + [a for pair in (("--repo", parsed[2]), ("--config", parsed[3])) if pair[1]
+                                             for a in pair], "evidence")
+    if isinstance(started, int):
+        return started
+    reader, repo, loaded, number, _ = started
     try:
-        reader, repo = evidence.run_reader(repo)
-        loaded = config.parse(read_file(config_path)) if config_path else config.load_remote(reader, repo)
-        if loaded is None:
-            print("inactive: %s is not on %s's default branch, so triage does not run there."
-                  % (config.CONFIG_PATH, repo))
-            return 0
         bundle = evidence.gather(reader, repo, number, loaded)
-    except config.ConfigError as exc:
-        print("issue-triage: configuration refused: %s" % exc, file=sys.stderr)
-        return 1
-    except evidence.NoToken:
-        print("issue-triage: evidence needs a read-only token and its repository: run it as "
-              "`gh-token.sh <bot> --read-only --repo OWNER/NAME -- harness/issue-triage evidence %d`" % number,
-              file=sys.stderr)
-        return 1
     except (Refusal, evidence.EvidenceError) as exc:
         print("issue-triage: evidence incomplete: %s" % exc, file=sys.stderr)
         return 1
     try:
-        result = projection.for_model(bundle, loaded["areas"]) if for_model else bundle
+        result = projection.for_model(bundle, loaded["areas"]) if parsed[1] else bundle
     except projection.ProjectionTooLarge as exc:
         print("issue-triage: no projection: %s" % exc, file=sys.stderr)
         return 1
@@ -121,11 +166,68 @@ def evidence_command(args):
     return 0
 
 
+def preview_command(args):
+    started = open_issue(args, "preview", flags=("--json",))
+    if isinstance(started, int):
+        return started
+    reader, repo, loaded, number, flags = started
+    try:
+        bundle = evidence.gather(reader, repo, number, loaded)
+        built = facts.build(bundle, facts.gather(reader, repo, number, bundle, loaded), loaded)
+    except (Refusal, evidence.EvidenceError) as exc:
+        print("issue-triage: preview incomplete: %s" % exc, file=sys.stderr)
+        return 1
+    view = preview.build(bundle, built, loaded)
+    print(json.dumps(view, indent=2, sort_keys=True, ensure_ascii=False) if "--json" in flags else preview.render(view))
+    return 0
+
+
+def lint_command(args):
+    started = open_issue(args, "lint")
+    if isinstance(started, int):
+        return started
+    reader, repo, loaded, number, _ = started
+    try:
+        bundle = evidence.gather(reader, repo, number, loaded)
+    except (Refusal, evidence.EvidenceError) as exc:
+        print("issue-triage: lint incomplete: %s" % exc, file=sys.stderr)
+        return 1
+    result = lint.lint(bundle, loaded)
+    for item in result.findings:
+        print("  - %s: %s" % (item["code"], item["message"]))
+    print("#%d %s the creation contract%s" % (number, "conforms to" if result.ok else "does not conform to",
+                                              "; " + "; ".join(result.reasons) if result.reasons else "; no model is needed"))
+    return 0 if result.ok else 1
+
+
+def queue_command(args):
+    parsed = parse_options(args, flags=("--json",), words=queue.VIEWS)
+    if parsed is None or (parsed[0] is not None and parsed[0] not in queue.VIEWS):
+        print(USAGE, file=sys.stderr)
+        return 2
+    view, (_, flags, options) = parsed[0] or "owner", parsed
+    try:
+        reader, repo = evidence.run_reader(options["--repo"])
+        loaded = config.parse(read_file(options["--config"])) if options["--config"] else None
+        rows, truncated = queue.collect(reader, repo, view, loaded=loaded)
+    except evidence.NoToken:
+        print("issue-triage: queue needs a read-only token and its repository: run it as "
+              "`gh-token.sh <bot> --read-only --repo OWNER/NAME -- harness/issue-triage queue`", file=sys.stderr)
+        return 1
+    except (Refusal, config.ConfigError, evidence.EvidenceError) as exc:
+        print("issue-triage: queue incomplete: %s" % exc, file=sys.stderr)
+        return 1
+    print(json.dumps({"view": view, "truncated": truncated, "issues": queue.as_json(rows)}, indent=2, sort_keys=True)
+          if "--json" in flags else queue.render(view, rows, truncated))
+    return 0
+
+
 def main(args):
     if args and args[0] == "validate":
         return validate(args[1:])
-    if args and args[0] == "evidence":
-        return evidence_command(args[1:])
+    handlers = {"evidence": evidence_command, "preview": preview_command, "queue": queue_command, "lint": lint_command}
+    if args and args[0] in handlers:
+        return handlers[args[0]](args[1:])
     if not args or args[0] != "explain" or len(args) > 2:
         print(USAGE, file=sys.stderr)
         return 2
