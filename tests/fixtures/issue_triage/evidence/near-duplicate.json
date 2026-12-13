@@ -455,12 +455,38 @@
    }
   },
   {
+   "operation": "issue-editor",
+   "repo": "folotp/test-repo",
+   "options": {
+    "number": 34
+   },
+   "result": {
+    "items": {
+     "number": 34,
+     "lastEditedAt": null,
+     "editor": null
+    },
+    "next": null
+   }
+  },
+  {
    "operation": "issue-comments",
    "options": {
     "number": 34,
     "page": 1
    },
    "repo": "folotp/test-repo",
+   "result": {
+    "items": [],
+    "next": null
+   }
+  },
+  {
+   "operation": "issue-comment-editors",
+   "repo": "folotp/test-repo",
+   "options": {
+    "number": 34
+   },
    "result": {
     "items": [],
     "next": null

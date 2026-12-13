@@ -151,6 +151,15 @@ PLANNING_DEFINITIONS = f"planningStatuses(first:100) {{ nodes {{ {STATUS} }} {PA
 PLANNING_STATUSES = repo_query("", PLANNING_DEFINITIONS)
 PLANNING_STATUSES_OF_ISSUE = repo_query(
     ",$number:Int!", PLANNING_DEFINITIONS + f" issue(number:$number) {{ status {{ {STATUS} }} }}")
+# Who last edited a body (#272): REST objects carry no editor, GraphQL does. A trusted author's text that an
+# outsider last edited is the outsider's (ADR 0001, D8). `databaseId` is the numeric ID that trust is decided on.
+EDITOR = "editor { __typename login ... on User { databaseId } ... on Bot { databaseId } }"
+ISSUE_EDITOR = repo_query(",$number:Int!", f"issue(number:$number) {{ number lastEditedAt {EDITOR} }}")
+COMMENT_EDITORS = repo_query(
+    ",$number:Int!,$after:String",
+    f"issue(number:$number) {{ comments(first:100,after:$after) "
+    f"{{ nodes {{ databaseId lastEditedAt {EDITOR} }} {PAGE} }} }}",
+)
 UNREADABLE = {"ref": None, "state": None, "readable": False}
 
 
@@ -274,6 +283,8 @@ PARTIAL_OK = {"issue-relationships", "issue-development", "issue-timeline"}
 GRAPHQL = {
     "issue-timeline": (TIMELINE, ("repository", "issue", "timelineItems")),
     "issue-relationships": (RELATIONSHIPS, ("repository", "issue")),
+    "issue-editor": (ISSUE_EDITOR, ("repository", "issue")),
+    "issue-comment-editors": (COMMENT_EDITORS, ("repository", "issue", "comments")),
     "issue-development": (DEVELOPMENT, ("repository", "issueOrPullRequest")),
     "issue-fields": (ISSUE_FIELDS, ("repository",)),
     "planning-statuses": (PLANNING_STATUSES, ("repository",)),
@@ -286,13 +297,14 @@ GRAPHQL = {
     "search-discussions": (DISCUSSION_SEARCH, ("search",)),
 }
 GQL_PAGED = {"categories", "discussions", "discussion-comments", "discussion-replies", "search-discussions",
-             "issue-timeline"}
+             "issue-timeline", "issue-comment-editors"}
 # How each GraphQL list pages: the cursor variable and the `pageInfo` fields that say whether another page
 # exists and where it starts. A list paged from the end returns `items` newest first, and `next` is the
 # cursor of the page of older items.
 FORWARD = ("after", "hasNextPage", "endCursor")
 BACKWARD = {"issue-timeline": ("before", "hasPreviousPage", "startCursor")}
-ISSUE_OPERATIONS = {"issue-timeline", "issue-relationships", "issue-development"}
+ISSUE_OPERATIONS = {"issue-timeline", "issue-relationships", "issue-development", "issue-editor",
+                    "issue-comment-editors"}
 WEB_PAGES = {"issue-chooser": "/issues/new/choose", "discussion-chooser": "/discussions/new/choose"}
 
 

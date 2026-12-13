@@ -319,7 +319,7 @@ next page, including for operations that do not paginate.
 ### Issue triage reads
 
 Issue triage ([ADR 0001](docs/adr/0001-issue-triage-and-state-machine.md), D11) reads
-through eight more operations. Each takes the issue `number` where the table names one, and
+through ten more operations. Each takes the issue `number` where the table names one, and
 nothing else widens the grant: the reader still sees one repository. `user` reads one public
 profile, outside any repository, so that triage trusts a machine identity by its numeric ID (D8).
 
@@ -328,6 +328,8 @@ profile, outside any repository, so that triage trusts a machine identity by its
 | `labels` | `page` | GitHub's REST label objects: `name`, `description`, `color`, `archived_at` |
 | `issue-timeline` | `number`, `cursor` | Events, newest first, 50 a page, read from the end of the timeline: `next` is the cursor of the page of older events. Each has `__typename`, `createdAt`, `actor.login` and the event's own fields (below) |
 | `issue-relationships` | `number` | `parent`, `sub_issues`, `blocked_by`, `blocking`, `relates_to`, `truncated`, and the issue's `number` and `state` |
+| `issue-editor` | `number` | Who last edited the issue body: `number`, `lastEditedAt` and `editor` (`__typename`, `login`, numeric `databaseId`), both null for a body never edited. REST carries no editor; triage uses it so an outsider's edit does not keep the author's trust (ADR 0001, D8) |
+| `issue-comment-editors` | `number`, `cursor` | The same pair for each comment, 100 a page, oldest first, each with the comment's `databaseId`; `next` is the cursor of the next page |
 | `issue-development` | `number` | An issue: `linked_branches` (`name`, `oid`, `committed_at`: the tip's commit time) and `pull_requests` that close it. A pull request: `merged`, `draft`, `head` and `closing_issues` |
 | `issue-fields` | optional `number` | `definitions` (name, `dataType`, `visibility`, `options` of a select field) and, with a number, `values` (`field`, `type`, `value`) |
 | `repo-variable` | `name` | One Actions variable, for the `TRIAGE_AUTONOMY` pause: GitHub's `name`, `value` and dates. A variable that is not set is `{"name", "value": null, "set": false}`, proven by a listing that succeeds; one the reader cannot read is a refusal, never "not set" (ADR 0001, D15) |

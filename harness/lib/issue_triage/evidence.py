@@ -10,6 +10,12 @@ Invariants (the trust boundary; tests prove each):
 - **Trust is by numeric ID** (D8). The owner is the repository's owning user; a machine identity is an
   account whose numeric ID the configuration's logins resolve to, with `type == "Bot"`. Everyone else,
   a collaborator with write access included, is an outsider. A missing or deleted account is an outsider.
+- **An edit by an outsider** (D8) makes the text the outsider's. GitHub keeps the original author on an issue
+  or a comment, so a collaborator could rewrite the owner's issue or a machine identity's summary and leave it
+  reading as trusted. The REST objects carry no editor; two GraphQL reads (`issue-editor`,
+  `issue-comment-editors`) do. A body or comment whose last editor is not trusted, or is unknown, gets the
+  `outsider` provenance, and its entry records `edited_by`. A summary so edited is reported in `spoofed`.
+  Trusted editors change nothing: the author's provenance stands.
 - **The marker** (D10) is `<!-- harness-triage:summary v1 rev=N -->`, alone on the first line of a
   comment. A summary counts only from a machine identity. The newest valid one (highest comment ID) wins;
   older ones are ignored, never folded in. Any other text that claims the marker, in the issue body or a
@@ -81,11 +87,37 @@ class Trust:
         return OUTSIDER
 
 
-def person(user, trust):
-    """The identity of an author, as the bundle records it."""
+def editor_of(node):
+    """`{"at", "editor"}` of a GraphQL `lastEditedAt` and `editor` pair, or None for text never edited.
+
+    `editor` is a user object in the shape `Trust.of` reads (`login`, numeric `id`, `type`), or None when
+    GitHub names no one (a deleted account): an edit by no one is still an edit, and it stays untrusted.
+    """
+    if not isinstance(node, dict) or not node.get("lastEditedAt"):
+        return None
+    editor = node.get("editor")
+    if isinstance(editor, dict):
+        editor = {"login": editor.get("login"), "id": editor.get("databaseId"), "type": editor.get("__typename")}
+    return {"at": node["lastEditedAt"], "editor": editor or None}
+
+
+def person(user, trust, edit=None):
+    """The identity of an author, as the bundle records it.
+
+    With `edit` (from `editor_of`), an editor who is not trusted turns the provenance into `outsider`, and the
+    result records who edited. A trusted editor leaves the author's provenance as it was.
+    """
     user = user if isinstance(user, dict) else {}
-    return {"login": user.get("login"), "id": user.get("id"), "type": user.get("type"),
-            "provenance": trust.of(user)}
+    identity = {"login": user.get("login"), "id": user.get("id"), "type": user.get("type"),
+                "provenance": trust.of(user)}
+    if edit:
+        editor = edit["editor"] if isinstance(edit["editor"], dict) else {}
+        edited_by = {"login": editor.get("login"), "id": editor.get("id"), "type": editor.get("type"),
+                     "provenance": trust.of(editor), "at": edit["at"]}
+        identity["edited_by"] = edited_by
+        if edited_by["provenance"] == OUTSIDER:
+            identity["provenance"] = OUTSIDER
+    return identity
 
 
 def owner_of(repository):
@@ -106,7 +138,7 @@ def summary_data(body):
     return data if isinstance(data, dict) else None
 
 
-def classify_comment(comment, provenance):
+def classify_comment(comment, provenance, edited_by_outsider=False):
     """`("summary", rev)`, `("spoof", reason)` or `("comment", None)` for one comment (D10's marker rule)."""
     body = comment.get("body") or ""
     first = body.replace("\r\n", "\n").split("\n", 1)[0]
@@ -114,7 +146,7 @@ def classify_comment(comment, provenance):
     if marker and provenance == MACHINE:
         return "summary", int(marker.group(1))
     if marker:
-        return "spoof", "not from a machine identity"
+        return "spoof", "last edited by an outsider" if edited_by_outsider else "not from a machine identity"
     if MARKER_CLAIM.search(body):
         return "spoof", "the marker is not alone on the first line" if SUMMARY_MARKER.search(body) \
             else "a malformed marker"
@@ -162,6 +194,20 @@ def read_pages(reader, operation, repo, limit=None, enough=None, **options):
     return items, True
 
 
+def read_cursor_pages(reader, operation, repo, **options):
+    """Every item of a GraphQL read paged by cursor, in order. Unlike `read_pages` it is never cut:
+    a comment the read skipped would keep a provenance that an outsider's edit should have taken."""
+    items, cursor = [], None
+    while True:
+        result = reader.read(operation, repo, **options, **({"cursor": cursor} if cursor else {}))
+        if not isinstance(result.get("items"), list):
+            raise EvidenceError("GitHub did not return a list for %s" % operation)
+        items.extend(result["items"])
+        cursor = result.get("next")
+        if not cursor:
+            return items
+
+
 def is_issue(item):
     """An issue of the `issues` listing, which also holds pull requests."""
     return isinstance(item, dict) and not item.get("pull_request")
@@ -180,8 +226,11 @@ def gather(reader, repo, number, configuration):
     }
     reads["identities"], reads["unresolved"] = resolve_identities(reader, repo, configuration["machine_identities"])
     trust = Trust(owner_of(reads["repository"]), reads["identities"].values())
+    reads["issue_edit"] = editor_of(reader.read("issue-editor", repo, number=number)["items"])
     reads["comments"], _ = read_pages(reader, "issue-comments", repo, number=number)
-    if trust.of((reads["issue"] or {}).get("user")) == OUTSIDER:
+    editors = read_cursor_pages(reader, "issue-comment-editors", repo, number=number)
+    reads["comment_edits"] = {node.get("databaseId"): editor_of(node) for node in editors if editor_of(node)}
+    if person((reads["issue"] or {}).get("user"), trust, reads["issue_edit"])["provenance"] == OUTSIDER:
         reads["relationships"], reads["issues"], reads["scan_complete"] = None, [], True
     else:
         reads["relationships"] = reader.read("issue-relationships", repo, number=number)["items"]
@@ -201,17 +250,20 @@ def build(repo, number, reads):
     trust = Trust(owner_of(reads["repository"]), reads["identities"].values())
     title, body = issue.get("title") or "", issue.get("body") or ""
     revision = text.revision(title, body)
-    author = person(issue.get("user"), trust)
+    author = person(issue.get("user"), trust, reads.get("issue_edit"))
 
     comments, summaries, spoofed = [], [], []
+    comment_edits = reads.get("comment_edits") or {}
     if MARKER_CLAIM.search(body):
         spoofed.append({"where": "body", "comment_id": None, "author": author,
                         "reason": "an issue body never holds the summary"})
     outsiders_issue = author["provenance"] == OUTSIDER
     for raw in reads["comments"]:
-        entry = {"id": raw["id"], "author": person(raw.get("user"), trust), "created_at": raw.get("created_at"),
+        entry = {"id": raw["id"], "author": person(raw.get("user"), trust, comment_edits.get(raw["id"])),
+                 "created_at": raw.get("created_at"),
                  "updated_at": raw.get("updated_at"), "body": raw.get("body") or ""}
-        role, detail = classify_comment(entry, entry["author"]["provenance"])
+        edited_by_outsider = (entry["author"].get("edited_by") or {}).get("provenance") == OUTSIDER
+        role, detail = classify_comment(entry, entry["author"]["provenance"], edited_by_outsider)
         entry["role"] = role
         if outsiders_issue and entry["author"]["provenance"] == OUTSIDER:
             entry["body"] = None  # an outsider's issue: its untrusted comments are classified, never kept
