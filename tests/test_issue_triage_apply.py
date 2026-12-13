@@ -49,17 +49,23 @@ class Base(unittest.TestCase):
 
 class TriageAndAssignment(Base):
     @covers("AT-TR-17")
-    def test_agent_issue_is_triaged_assigned_and_restored_once(self):
+    def test_agent_issue_is_triaged_into_the_backlog_unassigned(self):
         self.sim.issue(5)
         report = self.run_twice(5)
         issue = self.sim.issues[5]
         self.assertEqual(report.state_after, "ready-to-schedule")
+        self.assertEqual(issue["assignees"], [], "ready to schedule waits in the Backlog: PA pulls (2026-12-13)")
+        self.assertEqual(issue["status"], "Backlog")
+        self.assertEqual([w["state"] for w in record(self.sim, 5)["writes"]], ["done"])
+        self.assertEqual(issue["pinned"], issue["comments"][0]["id"])
+
+    def test_pa_s_assignment_on_a_request_is_restored_to_backlog(self):
+        self.sim.issue(4, author=gh.OWNER, body="Something is off.")
+        self.sim.run(4, plan(4, readiness={"ready": False, "missing": ["the version"]}))
+        issue = self.sim.issues[4]
         self.assertEqual(issue["assignees"], [{"login": "folotp"}])
         self.assertEqual(issue["status"], "Backlog", "GitHub's move to Todo after PA's assignment is restored")
-        data = record(self.sim, 5)
-        self.assertTrue(data["pa_assigned_by_writer"])
-        self.assertEqual([w["state"] for w in data["writes"]], ["done", "done"])
-        self.assertEqual(issue["pinned"], issue["comments"][0]["id"])
+        self.assertTrue(record(self.sim, 4)["pa_assigned_by_writer"])
 
     def test_a_person_s_issue_without_a_plan_stays_pending(self):
         self.sim.issue(6, author=gh.OWNER, body="It breaks.")
@@ -123,6 +129,36 @@ class Scheduling(Base):
         self.run_twice(12)
         self.assertNotIn("scheduling", record(self.sim, 12))
         self.assertEqual(issue["status"], "Backlog")
+
+    def test_an_unexplained_unscheduling_is_the_owner_s_only_at_autonomy_off(self):
+        """GitHub keeps no timeline event for a native status change: locally the move is unexplained (D3)."""
+        for number, autonomy in ((13, "off"), (14, "low")):
+            issue = self.triaged(number)
+            self.sim.act(gh.OWNER, number, "status", to="Todo")
+            self.sim.run(number)
+            issue["status"] = "Backlog"  # no event, as on GitHub
+            self.sim.config["autonomy"] = autonomy
+            report = self.run_twice(number)
+            unscheduled = [r for r in report.rows if r["row"] == 6]
+            self.assertEqual(bool(unscheduled[0]["refused"]), autonomy != "off", autonomy)
+        self.sim.config["autonomy"] = "off"
+
+    def test_the_read_back_decides_after_an_error_answer(self):
+        """Live, GitHub answered HTTP 500 to an assignment it made: the read-back decides, the note says so."""
+        self.sim.issue(15)
+        original = self.sim.request
+
+        def failing(path, **kwargs):
+            result = original(path, **kwargs)
+            if path.endswith("/assignees"):
+                raise gh.RequestFailed(500)
+            return result
+
+        self.sim.request = failing
+        self.sim.issues[15]["user"] = gh.OWNER
+        report = self.sim.run(15, plan(15, readiness={"ready": False, "missing": ["the version"]}))
+        self.assertEqual(self.written(report, "assign_pa")[0]["result"],
+                         "done (GitHub answered HTTP 500; the read-back decided)")
 
 
 class Answers(Base):

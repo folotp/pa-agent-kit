@@ -109,6 +109,7 @@ class Writer:
         self._adapter = None
         self.scope = None
         self.triaged_now = {}  # issue number -> True when this run triaged it (row 2): its proposals are new
+        self.note = None  # what GitHub answered to the current write, when it was an error (`send`)
         self.summaries = {}  # issue number -> the summary this run wrote: {comment_id, rev, body, node}
 
     # -- reads ---------------------------------------------------------------------------------------------
@@ -222,9 +223,8 @@ class Writer:
         unread = built.claim_activity.unread
         idle = facts_module.idle_days(record, built.claim_activity, self.today)
         complete = not (bundle["incomplete"] or built.incomplete or unread)
-        declined = record.get("pa_declined")
         planned = reconcile.plan(current, self.mode, idle_days=idle or 0, resolution=resolution, complete=complete,
-                                 readiness_evidence=readiness_evidence, triage=not needs_model, declined=declined)
+                                 readiness_evidence=readiness_evidence, triage=not needs_model)
         if planned.withheld:
             report.withheld.append(planned.withheld)
         if needs_model and derive.derive(planned.facts).state == "needs-triage":
@@ -246,18 +246,15 @@ class Writer:
         if self.track(outcomes, record):  # D9: status and field writes are recorded as pending before they are made
             self.upsert(client, number, bundle, self.render(bundle, built, record, derivation, final, report), report)
         self.execute(client, number, issue, outcomes, record, report)
-        if any(w["write"] == "add_blocked_by" and w["target"] == number and w["result"] == "done" for w in report.writes):
+        if any(w["write"] == "add_blocked_by" and w["target"] == number and w["result"].startswith("done")
+               for w in report.writes):
             final = final.with_(blocked_by_open=True)  # the new blocker changes whose move it is (D3)
             derivation = derive.derive(final)
-            moves = assignment.plan(final, derivation, declined)
+            moves = assignment.plan(final, derivation)
             if moves:
                 report.rows.append(described("blocked", Outcome(None, moves)))
                 self.execute(client, number, issue, [Outcome(None, moves)], record, report)
                 final = project(final, Outcome(None, moves))
-        if built.facts.request == "open" and not built.facts.pa_assigned:
-            record["pa_declined"] = derivation.state  # "seen, leave it" (D3 row 4): not assigned again in this state
-        elif declined and declined != derivation.state:
-            record.pop("pa_declined", None)
         for entry in record.get("writes") or ():
             if entry["state"] == "pending":  # withheld or never reached: not made
                 entry["state"] = "failed"
@@ -358,16 +355,24 @@ class Writer:
         return request.get("reason") in reasons and request.get("state") in ("open", "answered")
 
     def unscheduled(self, facts, extra, record, step_issues):
-        """Row 6: the owner moved a scheduled issue back to Backlog."""
-        if facts.status != "Backlog" or not record.get("scheduling"):
+        """Row 6: an issue whose scheduling the summary records is back in Backlog.
+
+        The summary's `status_seen` is the status the writer left; a scheduled one that is now Backlog was moved
+        back by someone since. Who did it: the timeline's newest status change where GitHub records one (the
+        Actions event carries its sender). GitHub keeps no timeline event for a native status change (live,
+        2026-12-13; see the finding on #237), so locally the move is unexplained, and like an unexplained Todo
+        (D3) it counts as the owner's only while the effective autonomy level is `off`.
+        """
+        if facts.status != "Backlog" or not record.get("scheduling") or record.get("status_seen") not in SCHEDULED:
             return []
         change = facts_module.newest_status_change(extra.get("timeline") or [])
-        if not change or change.get("status") != "Backlog" or change.get("previousStatus") not in SCHEDULED:
-            return []
-        actor = OWNER if facts_module.login_of(change.get("actor")) == self.owner.casefold() else HUMAN
+        if change and change.get("status") == "Backlog":
+            actor = OWNER if facts_module.login_of(change.get("actor")) == self.owner.casefold() else HUMAN
+        else:
+            actor = OWNER if self.configuration["autonomy"] == "off" else "unattributed"
         open_steps = [n for n, s in step_issues.items() if s and s.get("state") == "open"]
         with_work = [n for n in open_steps if step_issues[n].get("assignees")]
-        outcome = rules.transition(facts, Event("status_changed", actor=actor, status_from=change.get("previousStatus"),
+        outcome = rules.transition(facts, Event("status_changed", actor=actor, status_from=record["status_seen"],
                                                 status_to="Backlog", has_steps=bool(open_steps),
                                                 steps_with_work=bool(with_work)))
         if not outcome.refused and open_steps:
@@ -553,23 +558,36 @@ class Writer:
             report.writes.append({"write": write.kind, "target": number, "value": shown(write.value), "result": result})
             for entry in record.get("writes") or ():
                 if entry["kind"] == write.kind and entry["value"] == shown(write.value) and entry["state"] == "pending":
-                    entry["state"] = "done" if result in ("done", "skipped: already") else "failed"
+                    entry["state"] = "done" if result.startswith(("done", "skipped: already")) else "failed"
 
     def write(self, client, number, issue, write, record):
         """One write: re-read, write when the live value differs, read back. Returns the result text."""
+        self.note = None
         try:
-            return self._write(client, number, issue, write, record)
+            result = self._write(client, number, issue, write, record)
         except (OutOfScope, WriteRefused) as exc:
             return "withheld: %s" % exc
         except Refusal as exc:
             return "failed: %s" % exc
+        if self.note:
+            result += " (%s; the read-back decided)" % self.note
+        return result
+
+    def send(self, call, *args, **kwargs):
+        """Send one write. An error answer is not the result: the read-back that follows is (D9). GitHub has
+        answered HTTP 500 to an assignment it made (live, 2026-12-13), so the answer only goes in the note."""
+        try:
+            return call(*args, **kwargs)
+        except RequestFailed as exc:
+            self.note = "GitHub answered HTTP %s" % (exc.status or "nothing")
+            return None
 
     def _write(self, client, number, issue, write, record):
         kind, value = write.kind, write.value
         if kind == "assign_pa":
             if self.owner_assigned(number):
                 return "skipped: already"
-            client.assign(number, self.owner)
+            self.send(client.assign, number, self.owner)
             if not self.owner_assigned(number):
                 return "failed: read-back shows PA unassigned"
             record["pa_assigned_by_writer"] = True  # D3: the writer undoes only the assignments it made
@@ -577,7 +595,7 @@ class Writer:
         if kind == "unassign_pa":
             if not self.owner_assigned(number):
                 return "skipped: already"
-            client.unassign_owner(number)
+            self.send(client.unassign_owner, number)
             if self.owner_assigned(number):
                 return "failed: read-back shows PA assigned"
             record["pa_assigned_by_writer"] = False
@@ -589,14 +607,14 @@ class Writer:
         if kind == "reopen":
             if (self.raw_issue(number) or {}).get("state") == "open":
                 return "skipped: already"
-            client.reopen(number)
+            self.send(client.reopen, number)
             return "done" if (self.raw_issue(number) or {}).get("state") == "open" else "failed: still closed"
         if kind == "close":
             return self.close(client, number, issue, value, record)
         if kind == "set_type":
             if (self.raw_issue(number).get("type") or {}).get("name") == value["value"]:
                 return "skipped: already"
-            client.set_type(number, value["value"])
+            self.send(client.set_type, number, value["value"])
             if (self.raw_issue(number).get("type") or {}).get("name") != value["value"]:
                 return "failed: read-back shows another type"
             record.setdefault("set_by_writer", [])
@@ -607,7 +625,7 @@ class Writer:
         if kind == "add_label":
             if value.casefold() in {l["name"].casefold() for l in self.raw_issue(number).get("labels", [])}:
                 return "skipped: already"
-            client.add_label(number, value)
+            self.send(client.add_label, number, value)
             return "done" if value in {l["name"] for l in self.raw_issue(number).get("labels", [])} else "failed: no label"
         if kind in ("add_blocked_by", "add_relates_to"):
             return self.link(client, kind, value, record)
@@ -624,7 +642,7 @@ class Writer:
                 self.sleep(pause)
         if self.live_status(number) == name:
             return "skipped: already"
-        client.set_status(number, issue["node_id"], self.adapter().status_id(name))
+        self.send(client.set_status, number, issue["node_id"], self.adapter().status_id(name))
         found = self.live_status(number)
         return "done" if found == name else "failed: read-back shows %s" % found
 
@@ -637,7 +655,7 @@ class Writer:
         field_id, option_id = self.field_option(self.configuration["priority"]["field"], option_name)
         if field_id is None:
             return "withheld: the field or its option does not exist"
-        client.set_field(number, issue["node_id"], field_id, option_id)
+        self.send(client.set_field, number, issue["node_id"], field_id, option_id)
         if self.priority_value(number) != option_name:
             return "failed: read-back shows another priority"
         record["set_by_writer"] = sorted(set(record.get("set_by_writer") or ()) | {"priority"})
@@ -674,14 +692,14 @@ class Writer:
             live = self.raw_issue(number)
             if live.get("state") == "closed":
                 return "skipped: already"
-            client.close(number, "completed")
+            self.send(client.close, number, "completed")
             record["closed"] = {"reason": "completed", "by": "triage"}
             return "done" if self.raw_issue(number).get("state") == "closed" else "failed: still open"
         target = self.raw_issue(value["duplicate_of"])
         live = self.raw_issue(number)
         if live.get("state") != "open" or (target or {}).get("state") != "open":
             return "withheld: an end changed before the write (D7 re-read)"
-        client.close(number, "duplicate", duplicate_id=value["duplicate_id"])
+        self.send(client.close, number, "duplicate", duplicate_id=value["duplicate_id"])
         return self.duplicate_check(client, number, value, record)
 
     def duplicate_check(self, client, number, value, record):
@@ -714,7 +732,7 @@ class Writer:
         target = "%s#%d" % other[:2]
         if target in links.refs(before, name):
             return "skipped: already"
-        (client.add_blocked_by if kind == "add_blocked_by" else client.add_relates_to)(subject, other)
+        self.send(client.add_blocked_by if kind == "add_blocked_by" else client.add_relates_to, subject, other)
         mine = "%s#%d" % subject
         here = target in links.refs(self.relationships(subject[1], subject[0]), name)
         there_read = self.relationships(other[1], other[0])

@@ -120,12 +120,11 @@ class AssignmentTests(unittest.TestCase):
     @covers("AT-SN-03")
     def test_assign_pa_when_the_move_becomes_pas_and_record_it(self):
         schedule = Facts(status="Backlog", **TRIAGED)
-        writes = assignment.plan(schedule, derive.derive(schedule))
-        self.assertEqual(kinds(writes), ["assign_pa", "summary", "restore_status"])
-        self.assertEqual(writes[1].value, {"pa_assigned_by_writer": True})
-        self.assertEqual(writes[2].value, "Backlog")  # GitHub moves Backlog to Todo on assignment: restored
+        self.assertEqual(assignment.plan(schedule, derive.derive(schedule)), ())  # PA pulls from the Backlog (2026-12-13)
         review = Facts(status="In review", pr="ready", deliverable="implementation", review_evidence=True, **TRIAGED)
-        self.assertEqual(kinds(assignment.plan(review, derive.derive(review))), ["assign_pa", "summary"])  # no restore
+        writes = assignment.plan(review, derive.derive(review))
+        self.assertEqual(kinds(writes), ["assign_pa", "summary"])  # In review: nothing to restore
+        self.assertEqual(writes[1].value, {"pa_assigned_by_writer": True})
         fixing = review.with_(readiness="needs-implementer")
         self.assertEqual(assignment.plan(fixing, derive.derive(fixing)), ())  # not PA's move
         unknown = review.with_(readiness="unknown")
@@ -135,9 +134,10 @@ class AssignmentTests(unittest.TestCase):
 
     @covers("AT-SN-04")
     def test_no_flip_flop_and_unassign_only_what_the_writer_assigned(self):
-        schedule = Facts(status="Backlog", pa_assigned=True, pa_assigned_by_writer=True, **TRIAGED)
+        schedule = Facts(status="Backlog", pa_assigned=True, pa_assigned_by_writer=True, request="open",
+                         request_reason="question", **TRIAGED)
         self.assertEqual(assignment.plan(schedule, derive.derive(schedule)), ())  # the same condition: nothing
-        passed_on = schedule.with_(status="Todo")
+        passed_on = schedule.with_(status="Todo", request="answered")
         self.assertEqual(kinds(assignment.plan(passed_on, derive.derive(passed_on))), ["unassign_pa", "summary"])
         by_hand = passed_on.with_(pa_assigned_by_writer=False)  # a person assigned PA: never undone
         self.assertEqual(assignment.plan(by_hand, derive.derive(by_hand)), ())
@@ -148,10 +148,9 @@ class AssignmentTests(unittest.TestCase):
 
     @covers("AT-SM-80")
     def test_the_backlog_restore_follows_the_assignment_in_one_plan(self):
-        for status in (None, "Backlog"):
-            facts = Facts(status=status, **TRIAGED)
-            writes = assignment.plan(facts, derive.derive(facts))
-            self.assertLess(kinds(writes).index("assign_pa"), kinds(writes).index("restore_status"))
+        for status in (None, "Backlog"):  # a request assigns PA (row 3); GitHub's move to Todo is restored
+            asked = rules.transition(Facts(status=status, **TRIAGED), rules.Event("raise", reason="question"))
+            self.assertLess(kinds(asked.writes).index("assign_pa"), kinds(asked.writes).index("restore_status"))
         asked = rules.transition(Facts(status="Backlog", **TRIAGED), rules.Event("raise", reason="question"))
         self.assertLess(kinds(asked.writes).index("assign_pa"), kinds(asked.writes).index("restore_status"))
         todo = Facts(status="Todo", **TRIAGED)

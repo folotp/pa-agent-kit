@@ -86,8 +86,10 @@ States are written with `-`. Precedence runs from the top of the table.
   an issue's history is too long to read back to its newest status change,
   triage leaves the status alone and `preview` says the timeline is
   incomplete.
-- **The assignee is your queue.** Triage assigns you when the move becomes
-  yours and unassigns you only where it assigned you. Assigning you also
+- **The assignee is your queue.** Triage assigns you when something needs your
+  direct action (a question, an exception, your review) and unassigns you only
+  where it assigned you. An issue ready to schedule is not assigned: it waits
+  in the Backlog until you pull it. Assigning you also
   makes GitHub move a Backlog issue to Todo; triage restores the status in
   the same run and records it.
 - **Multi-step work** is a parent issue with steps (sub-issues): design,

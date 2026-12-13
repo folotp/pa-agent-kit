@@ -330,10 +330,12 @@ fallback is designed or built for repositories without them.
 - **The assignee means "it's PA's move."** The writer assigns PA when the move
   becomes PA's, and unassigns PA when it passes on, but only where it made the
   assignment: the summary records that it did. An assignment that a person
-  made is never undone by the writer. This holds in three places: a question
-  or an exception (state `waiting-pa`), an issue to schedule
-  (`ready-to-schedule`), and a review (`in-review`, with the owner as next
-  actor).
+  made is never undone by the writer. The assignment means PA's **direct
+  action** is needed, so it holds in two places: a question or an exception
+  (state `waiting-pa`) and a review (`in-review`, with the owner as next
+  actor). An issue to schedule (`ready-to-schedule`) is not assigned: PA pulls
+  from the Backlog when PA chooses, so the assignee list stays the short list
+  of what needs PA now (PA, 2026-12-13, #237).
 - **No hold labels.** The reason of a `waiting-pa` move is a **reason code**
   from the core's table (see "Reason codes" below), recorded in the summary.
   The headline and the "Why" line say it in plain words.

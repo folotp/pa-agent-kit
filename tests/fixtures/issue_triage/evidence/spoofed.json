@@ -370,23 +370,6 @@
      "value": {
       "state": "triaged"
      }
-    },
-    {
-     "judgment": false,
-     "kind": "assign_pa",
-     "value": null
-    },
-    {
-     "judgment": false,
-     "kind": "summary",
-     "value": {
-      "pa_assigned_by_writer": true
-     }
-    },
-    {
-     "judgment": false,
-     "kind": "restore_status",
-     "value": "Backlog"
     }
    ],
    "mode": "propose",
@@ -408,30 +391,6 @@
        "judgment": true,
        "kind": "plan",
        "value": "apply"
-      }
-     ]
-    },
-    {
-     "refused": null,
-     "request": null,
-     "row": null,
-     "writes": [
-      {
-       "judgment": false,
-       "kind": "assign_pa",
-       "value": null
-      },
-      {
-       "judgment": false,
-       "kind": "summary",
-       "value": {
-        "pa_assigned_by_writer": true
-       }
-      },
-      {
-       "judgment": false,
-       "kind": "restore_status",
-       "value": "Backlog"
       }
      ]
     }
@@ -532,15 +491,15 @@
   },
   {
    "operation": "issue-editor",
-   "repo": "folotp/test-repo",
    "options": {
     "number": 31
    },
+   "repo": "folotp/test-repo",
    "result": {
     "items": {
-     "number": 31,
+     "editor": null,
      "lastEditedAt": null,
-     "editor": null
+     "number": 31
     },
     "next": null
    }
@@ -608,10 +567,10 @@
   },
   {
    "operation": "issue-comment-editors",
-   "repo": "folotp/test-repo",
    "options": {
     "number": 31
    },
+   "repo": "folotp/test-repo",
    "result": {
     "items": [],
     "next": null
