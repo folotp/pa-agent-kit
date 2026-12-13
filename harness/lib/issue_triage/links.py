@@ -23,18 +23,26 @@ WRITE, SKIP, PROPOSE = "write", "skip", "propose"
 
 
 def refs(relationships, name):
-    """The `owner/repo#n` references of one relationship list of an `issue-relationships` read."""
-    return {link.get("ref") for link in (relationships or {}).get(name, []) if link.get("ref")}
+    """The `owner/repo#n` references of one relationship list of an `issue-relationships` read, casefolded:
+    GitHub's spelling of a repository and a plan's may differ in case."""
+    return {link["ref"].casefold() for link in (relationships or {}).get(name, []) if link.get("ref")}
+
+
+def hidden(relationships, name):
+    """Whether a relationship list holds an issue the reader cannot see, or was cut at its page limit."""
+    read = relationships or {}
+    return name in (read.get("truncated") or ()) or any(not link.get("readable", True) for link in read.get(name, []))
 
 
 def open_refs(relationships, name):
-    """The references of one relationship list whose issue is open, or that the reader could not see."""
-    return {link.get("ref") for link in (relationships or {}).get(name, [])
-            if link.get("ref") and (link.get("state") == "OPEN" or not link.get("readable", True))}
+    """The casefolded references of one relationship list whose issue is open. An issue the reader cannot see
+    has no reference: `hidden` reports it."""
+    return {link["ref"].casefold() for link in (relationships or {}).get(name, [])
+            if link.get("ref") and link.get("state") == "OPEN"}
 
 
 def ref(end):
-    return "%s#%d" % (end["repo"], end["number"])
+    return ("%s#%d" % (end["repo"], end["number"])).casefold()
 
 
 def edge(op, subject, other, chain=()):

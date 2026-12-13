@@ -579,6 +579,157 @@ class Duplicates(Base):
         self.assertEqual(record(self.sim, 81)["duplicate"]["state"], "reopened")
 
 
+class ReviewFindings(Base):
+    """/code-review high on R4's branch: each test pins one fixed finding."""
+
+    mode = "apply"
+
+    def test_an_edge_the_run_s_issue_blocks_does_not_block_it(self):
+        self.sim.issue(70)
+        self.sim.issue(71, title="Other work", body="Another body.")
+        report = self.sim.run(70, plan(70, operations=[{"op": "add_blocked_by", "subject": "#71", "other": "#70"}]))
+        self.assertEqual(self.sim.issues[71]["blocked_by"], [gh.REPO + "#70"])
+        self.assertEqual(report.state_after, "ready-to-schedule")
+
+    def test_a_hidden_blocker_in_the_chain_makes_the_edge_a_proposal(self):
+        self.sim.issue(70)
+        self.sim.issue(71, title="Other work", body="Another body.")
+        self.sim.issues[71]["blocked_by"] = ["private/repo#1"]  # the reader cannot see it
+        report = self.sim.run(70, plan(70, operations=[{"op": "add_blocked_by", "subject": "#70", "other": "#71"}]))
+        self.assertEqual(self.sim.issues[70]["blocked_by"], [])
+        self.assertTrue(any("cycle check" in p for p in report.proposed), report.proposed)
+
+    def test_a_cross_repository_subject_is_proposed(self):
+        self.sim.issue(70)
+        report = self.sim.run(70, plan(70, operations=[{"op": "add_blocked_by", "subject": "other/repo#5",
+                                                        "other": "#70"}]))
+        self.assertFalse([w for w in self.sim.writes() if "other/repo" in w[2]])
+        self.assertTrue(any(p.startswith("other/repo#5: Blocked by") for p in report.proposed))
+
+    def test_an_existing_edge_spelled_in_another_case_is_skipped(self):
+        self.sim.issue(70)
+        self.sim.issue(71, title="Other work", body="Another body.")
+        self.sim.issues[70]["blocked_by"] = [gh.REPO + "#71"]
+        report = self.sim.run(70, plan(70, operations=[{"op": "add_blocked_by", "subject": "#70",
+                                                        "other": "Folotp/Test-Repo#71"}]))
+        self.assertEqual(self.sim.issues[70]["blocked_by"], [gh.REPO + "#71"])
+        self.assertTrue(self.written(report, "add_blocked_by")[0]["result"].startswith("skipped"))
+
+    def test_a_late_duplicate_status_is_waited_for(self):
+        Duplicates.pair(self)
+        original = self.sim.mutation
+        late = {"pending": True}
+        statuses = self.sim.read
+
+        def lagging(operation, repo, **options):
+            result = statuses(operation, repo, **options)
+            if operation == "planning-statuses" and options.get("number") == 81 and late["pending"] \
+                    and self.sim.issues[81]["state"] == "closed":
+                late["pending"] = False
+                result = {"items": dict(result["items"], status={"id": gh.STATUS_ID["Backlog"]}), "next": None}
+            return result
+
+        self.sim.read = lagging
+        report = self.sim.run(81, Duplicates.exact(self))
+        self.assertEqual(self.sim.issues[81]["state"], "closed")
+        self.assertEqual(self.written(report, "close")[0]["result"], "done")
+        self.sim.mutation = original
+
+    def test_a_failed_closure_is_not_recorded(self):
+        parent, *_ = ParentAndSteps.family(self)
+        for step in (51, 52):
+            self.sim.act(gh.OWNER, step, "close", reason="completed")
+        original = self.sim.request
+
+        def refusing(path, **kwargs):
+            if path.endswith("/issues/50") and (kwargs.get("data") or {}).get("state") == "closed":
+                raise gh.RequestFailed(500)
+            return original(path, **kwargs)
+
+        self.sim.request = refusing
+        report = self.sim.run(50)
+        self.assertEqual(parent["state"], "open")
+        self.assertEqual(self.written(report, "close")[0]["result"],
+                         "failed: still open (GitHub answered HTTP 500; the read-back decided)")
+        self.assertNotIn("closed", record(self.sim, 50))
+
+    def test_an_unreadable_merged_pull_request_does_not_stop_the_run(self):
+        issue = Closures.triaged(self, 43)
+        self.sim.act(gh.OWNER, 43, "close", reason="completed")
+        self.sim.run(43)
+        self.sim.act(gh.OWNER, 43, "reopen")
+        issue["development"]["pull_requests"] = [{"ref": "hidden/repo#9", "merged": True, "state": "MERGED"}]
+        report = self.sim.run(43)
+        self.assertEqual(report.failed, [])
+
+    def test_a_refused_pin_does_not_fail_the_summary(self):
+        self.sim.issue(5)
+        original = self.sim.mutation
+
+        def no_pin(query, variables):
+            if "pinIssueComment" in query:
+                raise client_module.Refusal("GitHub refused the mutation: not allowed")
+            return original(query, variables)
+
+        self.sim.mutation = no_pin
+        report = self.sim.run(5)
+        self.assertEqual(report.summary, "edited")
+        self.assertTrue(any(w.startswith("pin:") for w in report.withheld))
+
+    def test_an_issue_gone_mid_run_fails_its_write_not_the_run(self):
+        self.sim.issue(4, author=gh.OWNER, body="Something is off.")
+        original = self.sim.request
+
+        def vanishing(path, **kwargs):
+            result = original(path, **kwargs)
+            if path.endswith("/assignees"):
+                self.sim.gone = 4
+            return result
+
+        reads = self.sim.read
+
+        def gone(operation, repo, **options):
+            if getattr(self.sim, "gone", None) == options.get("number") and operation == "issue":
+                raise gh.RequestFailed(410)
+            return reads(operation, repo, **options)
+
+        self.sim.request, self.sim.read = vanishing, gone
+        report = self.sim.run(4, plan(4, readiness={"ready": False, "missing": ["the version"]}))
+        self.assertTrue(self.written(report, "assign_pa")[0]["result"].startswith("failed: #4 can no longer be read"))
+
+    def test_a_nested_failure_is_reported_after_the_run_s_own_summary(self):
+        parent, *_ = ParentAndSteps.family(self)
+        self.sim.act(gh.OWNER, 50, "close", reason="completed")
+        reads = self.sim.read
+
+        def no_steps(operation, repo, **options):
+            if operation == "repository" and getattr(self.sim, "steps_now", False):
+                raise client_module.Refusal("The read budget of this run is spent.")
+            return reads(operation, repo, **options)
+
+        self.sim.read = no_steps
+        original = self.sim.request
+
+        def mark(path, **kwargs):
+            result = original(path, **kwargs)
+            if "/issues/50/comments" in path or "/issues/comments/" in path:
+                self.sim.steps_now = True  # the parent's summary is written: the steps' reads now fail
+            return result
+
+        self.sim.request = mark
+        report = self.sim.run(50)
+        self.assertEqual(record(self.sim, 50)["closed"], {"reason": "completed"})
+        self.assertTrue(self.written(report, "nested run")[0]["result"].startswith("failed:"))
+
+    def test_an_outsider_s_step_keeps_only_its_stub(self):
+        parent, *_ = ParentAndSteps.family(self)
+        self.sim.issues[52]["user"] = gh.OUTSIDER
+        self.sim.act(gh.OWNER, 50, "close", reason="completed")
+        report = self.sim.run(50)
+        self.assertIsNone(self.sim.summary_of(52))
+        self.assertTrue(any("outsider" in w for n in report.nested for w in n.withheld))
+
+
 class Scope(unittest.TestCase):
     """D9: the client writes only the run's issue and its links, assigns only PA, and never sends PUT."""
 

@@ -40,7 +40,9 @@ from .sanitize import sanitize, stub_summary
 from .vocabulary import MACHINE, OUTSIDER, OWNER
 
 HISTORY_LENGTH = 12              # the summary keeps this many dated events
-STATUS_SETTLE = (2, 3, 5)        # seconds between reads while GitHub moves a status after PA's assignment (D3)
+# Seconds between reads while GitHub moves a status after PA's assignment (D3) or a duplicate closure, about 20
+# in all. Live, the moves came within seconds; a later one is unexplained on the next run (#289).
+STATUS_SETTLE = (2, 3, 5, 10)
 DEFERRED = ("create_branch", "create_step", "create_steps", "steps_schedule")  # the agent commands' writes (R5)
 CLOSURES = {"completed": "completed", "not_planned": "not_planned", "duplicate": "duplicate", None: "completed"}
 MERGEABLE_TERMINAL = ("completed", "duplicate")
@@ -137,6 +139,14 @@ class Writer:
         """The REST issue, or None when the reader cannot see it."""
         item = self.visible("issue", number, repo)
         return item if isinstance(item, dict) and not item.get("pull_request") else None
+
+    def live_issue(self, number):
+        """The issue as it is now; Refusal when it can no longer be read, so the write that needed it fails
+        instead of the whole run (a transfer or a deletion mid-run)."""
+        item = self.raw_issue(number)
+        if item is None:
+            raise Refusal("#%d can no longer be read" % number)
+        return item
 
     def adapter(self, statuses_read=None):
         if self._adapter is None:
@@ -276,14 +286,24 @@ class Writer:
         for entry in record.get("writes") or ():
             if entry["state"] == "pending":  # withheld or never reached: not made
                 entry["state"] = "failed"
-        report.nested += self.cascade(flat)
-        if parent and closed:
-            report.nested.append(self.reconcile_parent(parent))
         report.state_after = derivation.state
         record["status_seen"] = final.status if not final.closed else record.get("status_seen")
         body = self.render(bundle, built, record, derivation, final, report, live=True)
         self.upsert(client, number, bundle, body, report)
+        # The steps and the parent come after the run's own summary, so a failure there leaves this issue's
+        # record true; the failure is reported (exit 1) and the next run of that step or parent picks it up.
+        self.nested(report, self.cascade, flat)
+        if parent and closed:
+            self.nested(report, lambda: [self.reconcile_parent(parent)])
         return report
+
+    def nested(self, report, run, *args):
+        """Run the nested runs `run(*args)` returns; a failure is reported as a failed write, not raised."""
+        try:
+            report.nested += run(*args)
+        except (Refusal, evidence.EvidenceError) as exc:
+            report.writes.append({"write": "nested run", "target": report.number, "value": None,
+                                  "result": "failed: %s" % exc})
 
     def decide_duplicate(self, number, bundle, issue, validated, current, record, report, reopened=False):
         """Row 13 for an exact duplicate, decided before triage: the closing outcome, or None (D7).
@@ -398,12 +418,13 @@ class Writer:
 
     def merged_after_reopen(self, number, facts, extra, record):
         """Row 13: a linked PR merged after the issue was reopened, and the issue is still open."""
-        reopens = [e.get("createdAt") for e in extra.get("timeline") or [] if e.get("__typename") == "ReopenedEvent"]
+        reopens = [e["createdAt"] for e in extra.get("timeline") or []
+                   if e.get("__typename") == "ReopenedEvent" and e.get("createdAt")]
         merged = [p for p in (extra.get("development") or {}).get("pull_requests", []) if p.get("merged")]
         if not reopens or not merged or self.already(record, "pr-merged-after-reopen"):
             return []
         for pull in merged:
-            item = self.read("pull", facts_module.number_of(pull["ref"]), pull["ref"].rsplit("#", 1)[0])
+            item = self.visible("pull", facts_module.number_of(pull["ref"]), pull["ref"].rsplit("#", 1)[0])
             if (item or {}).get("merged_at") and item["merged_at"] > max(reopens):
                 return [("PR merged after a reopen", rules.transition(facts, Event("pr_merged", reason="pr-merged-after-reopen")))]
         return []
@@ -450,7 +471,8 @@ class Writer:
         writes += direct
         report.proposed += proposals
         labels = {label.casefold() for label in bundle["issue"]["labels"]}
-        existing = {l["name"].casefold(): l["name"] for l in self.read("labels", page=1) or []} if chosen.get("areas") else {}
+        existing = {l["name"].casefold(): l["name"] for l in evidence.read_pages(self.reader, "labels", self.repo)[0]} \
+            if chosen.get("areas") else {}
         for area in chosen.get("areas", ()):
             if area.casefold() in labels:
                 continue
@@ -493,6 +515,10 @@ class Writer:
                 "relationships": self.relationships(number, repo) if issue is not None else None,
                 "provenance": provenance}
 
+    def canonical(self, found):
+        """`(repo, number)` with this repository spelled as the run spells it (GitHub ignores the case)."""
+        return (self.repo if found[0].casefold() == self.repo.casefold() else found[0], found[1])
+
     def run_end(self, number, issue, bundle):
         """The run's issue as an end of an edge or a duplicate pair (`links`), from the reads already made."""
         return {"repo": self.repo, "number": number, "issue": issue, "relationships": bundle.get("relationships"),
@@ -503,6 +529,8 @@ class Writer:
 
         A closed blocker blocks nothing, so the walk does not follow it (#237's six closed blockers made the live
         cross-repository edge a proposal before this)."""
+        if links.hidden(other["relationships"], "blocked_by"):
+            return [None]  # a blocker the reader cannot see may close the cycle: the edge is only proposed (D7)
         reads, frontier, seen = [], sorted(links.open_refs(other["relationships"], "blocked_by")), set()
         while frontier:
             ref = frontier.pop(0)
@@ -514,19 +542,19 @@ class Writer:
             repo, number = ref.rsplit("#", 1)
             read = self.relationships(int(number), repo)
             reads.append(read)
-            if read is not None:
-                frontier += sorted(links.open_refs(read, "blocked_by"))
+            if read is None or links.hidden(read, "blocked_by"):
+                return reads + [None]
+            frontier += sorted(links.open_refs(read, "blocked_by"))
         return reads
 
     def plan_edge(self, number, operation, made, report):
-        subject = plan_module.parse_ref(operation["subject"], self.repo)
-        other = plan_module.parse_ref(operation["other"], self.repo)
-        ends = [self.end(*subject), self.end(*other)]
+        subject, other = (self.canonical(plan_module.parse_ref(operation[end], self.repo)) for end in ("subject", "other"))
         verb = "Blocked by" if operation["op"] == "add_blocked_by" else "Relates to"
         text = "%s#%d: %s %s#%d. To apply: issue sidebar › Relationships" % (subject + (verb,) + other)
-        if not made:
+        if not made or subject[0].casefold() != self.repo.casefold():  # the token writes only this repository
             report.proposed.append(text)
             return []
+        ends = [self.end(*subject), self.end(*other)]
         chain = self.chain(ends[1]) if operation["op"] == "add_blocked_by" and ends[1]["relationships"] else ()
         action, why = links.edge(operation["op"], ends[0], ends[1], chain)
         if action == links.SKIP:
@@ -577,7 +605,8 @@ class Writer:
             if write.kind in ("steps_status", "void_claims", "raise_on_steps", "plan"):
                 continue  # `cascade` and `expand_plan` handle these
             result = self.write(client, number, issue, write, record)
-            report.writes.append({"write": write.kind, "target": number, "value": shown(write.value), "result": result})
+            report.writes.append({"write": write.kind, "target": subject_of(write, number, self.repo),
+                                  "value": shown(write.value), "result": result})
             for entry in record.get("writes") or ():
                 if entry["kind"] == write.kind and entry["value"] == shown(write.value) and entry["state"] == "pending":
                     entry["state"] = "done" if result.startswith(("done", "skipped: already")) else "failed"
@@ -627,33 +656,34 @@ class Writer:
         if kind == "comment":
             return self.ask(client, number, record)
         if kind == "reopen":
-            if (self.raw_issue(number) or {}).get("state") == "open":
+            if self.live_issue(number).get("state") == "open":
                 return "skipped: already"
             self.send(client.reopen, number)
-            return "done" if (self.raw_issue(number) or {}).get("state") == "open" else "failed: still closed"
+            return "done" if self.live_issue(number).get("state") == "open" else "failed: still closed"
         if kind == "close":
             return self.close(client, number, issue, value, record)
         if kind == "set_type":
-            if (self.raw_issue(number).get("type") or {}).get("name") == value["value"]:
+            if (self.live_issue(number).get("type") or {}).get("name") == value["value"]:
                 return "skipped: already"
             self.send(client.set_type, number, value["value"])
-            if (self.raw_issue(number).get("type") or {}).get("name") != value["value"]:
+            if (self.live_issue(number).get("type") or {}).get("name") != value["value"]:
                 return "failed: read-back shows another type"
             add_to(record, "set_by_writer", "type")
             return "done"
         if kind == "set_priority":
             return self.set_priority(client, number, issue, value["value"], record)
         if kind == "add_label":
-            if value.casefold() in {l["name"].casefold() for l in self.raw_issue(number).get("labels", [])}:
+            if value.casefold() in {l["name"].casefold() for l in self.live_issue(number).get("labels", [])}:
                 return "skipped: already"
             self.send(client.add_label, number, value)
-            return "done" if value in {l["name"] for l in self.raw_issue(number).get("labels", [])} else "failed: no label"
+            return "done" if value in {l["name"] for l in self.live_issue(number).get("labels", [])} else "failed: no label"
         if kind in ("add_blocked_by", "add_relates_to"):
             return self.link(client, kind, value, record)
         return "withheld: no writer for %s" % kind
 
     def owner_assigned(self, number):
-        return self.owner.casefold() in {a.get("login", "").casefold() for a in self.raw_issue(number).get("assignees") or []}
+        return self.owner.casefold() in {a.get("login", "").casefold()
+                                         for a in self.live_issue(number).get("assignees") or []}
 
     def set_status(self, client, number, issue, name, settle=False):
         if settle:  # GitHub moves Backlog to Todo after PA's assignment; wait for it before restoring (D3)
@@ -710,14 +740,15 @@ class Writer:
 
     def close(self, client, number, issue, value, record):
         if value["reason"] != "duplicate":
-            live = self.raw_issue(number)
-            if live.get("state") == "closed":
+            if self.live_issue(number).get("state") == "closed":
                 return "skipped: already"
-            self.send(client.close, number, "completed")
-            record["closed"] = {"reason": "completed", "by": "triage"}
-            return "done" if self.raw_issue(number).get("state") == "closed" else "failed: still open"
+            self.send(client.close, number, value["reason"])
+            if self.live_issue(number).get("state") != "closed":
+                return "failed: still open"
+            record["closed"] = {"reason": value["reason"], "by": "triage"}  # only what the read-back shows
+            return "done"
         target = self.raw_issue(value["duplicate_of"])
-        live = self.raw_issue(number)
+        live = self.live_issue(number)
         if live.get("state") != "open" or (target or {}).get("state") != "open":
             return "withheld: an end changed before the write (D7 re-read)"
         self.send(client.close, number, "duplicate", duplicate_id=value["duplicate_id"])
@@ -725,13 +756,18 @@ class Writer:
 
     def duplicate_check(self, client, number, value, record):
         """D7's post-check: state, reason, status and `duplicateOf`; a target closed meanwhile reopens (row 13)."""
-        live, target = self.raw_issue(number), self.raw_issue(value["duplicate_of"])
+        status = self.live_status(number)
+        for pause in STATUS_SETTLE:  # GitHub may set the Duplicate status a moment after the closure
+            if status == "Duplicate":
+                break
+            self.sleep(pause)
+            status = self.live_status(number)
+        live, target = self.live_issue(number), self.raw_issue(value["duplicate_of"])
         owner, name = self.repo.split("/")
         data = self.reader.graphql("query($owner:String!,$name:String!,$n:Int!){ repository(owner:$owner,name:$name)"
                                    "{ issue(number:$n){ duplicateOf { number } } } }",
                                    {"owner": owner, "name": name, "n": number}, self.repo)
         of = (((data.get("repository") or {}).get("issue") or {}).get("duplicateOf") or {}).get("number")
-        status = self.live_status(number)
         ok = (live.get("state") == "closed" and live.get("state_reason") == "duplicate" and status == "Duplicate"
               and of == value["duplicate_of"])
         if ok and (target or {}).get("state") == "open":
@@ -741,7 +777,11 @@ class Writer:
         why = "the canonical issue closed meanwhile" if ok else (
             "read-back shows state %s, reason %s, status %s, duplicate of %s"
             % (live.get("state"), live.get("state_reason"), status, of))
-        client.reopen(number)
+        self.send(client.reopen, number)
+        if self.live_issue(number).get("state") != "open":
+            record["closed"] = {"reason": "duplicate", "by": "triage"}
+            record["duplicate"] = {"of": value["duplicate_of"], "state": "closed", "why": why}
+            return "failed: %s; the reopen failed too" % why
         record["duplicate"] = {"of": value["duplicate_of"], "state": "reopened", "why": why}
         record.pop("closed", None)
         return "failed: %s; reopened (row 13)" % why
@@ -750,11 +790,11 @@ class Writer:
         subject, other = value["subject"], value["other"]
         name = "blocked_by" if kind == "add_blocked_by" else "relates_to"
         before = self.relationships(subject[1], subject[0])
-        target = "%s#%d" % other[:2]
+        target = ("%s#%d" % other[:2]).casefold()  # `links.refs` are casefolded: GitHub's spelling may differ
         if target in links.refs(before, name):
             return "skipped: already"
         self.send(client.add_blocked_by if kind == "add_blocked_by" else client.add_relates_to, subject, other)
-        mine = "%s#%d" % subject
+        mine = ("%s#%d" % subject).casefold()
         here = target in links.refs(self.relationships(subject[1], subject[0]), name)
         there_read = self.relationships(other[1], other[0])
         there = mine in links.refs(there_read, "blocking" if kind == "add_blocked_by" else "relates_to")
@@ -786,6 +826,9 @@ class Writer:
         Nothing else of the step is written."""
         report = Applied(number, self.mode)
         bundle, issue, extra, built, record = self.load(number)
+        if bundle["issue"]["author"]["provenance"] == OUTSIDER:  # D8: an outsider's step keeps its stub and hold
+            report.withheld.append("#%d is an outsider's issue: triage writes only its stub" % number)
+            return report
         if void:  # the claim stops counting: its branches are released (D6)
             record.pop("claim", None)
             for branch in (extra.get("development") or {}).get("linked_branches", []):
@@ -810,6 +853,9 @@ class Writer:
         """A step closed: the same run reconciles its parent's row 14 (D5), and nothing else of the parent."""
         report = Applied(parent, self.mode)
         bundle, issue, _, built, record = self.load(parent)
+        if bundle["issue"]["author"]["provenance"] == OUTSIDER:  # D8
+            report.withheld.append("#%d is an outsider's issue: triage writes only its stub" % parent)
+            return report
         step_issues = {n: self.raw_issue(n) for n in steps_of(bundle, self.repo)}
         if (built.facts.closed or not step_issues or self.already(record, "parent-complete", "step-not-planned")
                 or not all(s and s.get("state") == "closed" for s in step_issues.values())):
@@ -958,12 +1004,17 @@ class Writer:
         if (self.raw_issue(number) or {}).get("pinned_comment"):
             return  # another comment, or ours already, is pinned
         comment_id, node = known["comment_id"], known["node"]
-        if node is None:
-            comments = self.read("issue-comments", number, page=1) or []
-            node = next((c.get("node_id") for c in comments if c.get("id") == comment_id), None)
-        if node is None:
+        try:
+            if node is None:
+                comments, _ = evidence.read_pages(self.reader, "issue-comments", self.repo, number=number,
+                                                  enough=lambda items: any(c.get("id") == comment_id for c in items))
+                node = next((c.get("node_id") for c in comments if c.get("id") == comment_id), None)
+            if node is None:
+                return
+            client.pin_comment(number, node)
+        except Refusal as exc:  # the summary stands; a pin GitHub refuses does not fail the run (D10)
+            report.withheld.append("pin: %s" % exc)
             return
-        client.pin_comment(number, node)
         found = ((self.raw_issue(number) or {}).get("pinned_comment") or {}).get("id")
         report.writes.append({"write": "pin_summary", "target": number, "value": comment_id,
                               "result": "done" if found == comment_id else "failed: read-back shows %s" % found})
@@ -978,6 +1029,14 @@ def describe_withheld(entry):
     if "field" in entry:
         return "%s %s: %s" % (entry["field"], entry["value"], entry["reason"])
     return "%s %s %s: %s" % (entry["op"], entry["subject"], entry["other"], entry["reason"])
+
+
+def subject_of(write, number, repo):
+    """The issue a write lands on: an edge's subject (`#n` here, `owner/repo#n` elsewhere), else the run's."""
+    subject = (write.value or {}).get("subject") if isinstance(write.value, dict) else None
+    if not subject:
+        return number
+    return subject[1] if subject[0].casefold() == repo.casefold() else "%s#%d" % tuple(subject)
 
 
 def shown(value):
