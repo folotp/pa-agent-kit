@@ -52,6 +52,52 @@ Measured over ten merged PRs in [#257](https://github.com/folotp/pa-agent-kit/is
 
 Architecture decision records: one log per independently released component. A plugin's ADRs go in `plugins/<name>/docs/adr/`, created with its first ADR (`/dev-plugin-create` does not scaffold it); the plugin cache carries them but never loads them into a session. Scope rules and the index of every log: [adr/README.md](adr/README.md).
 
+## Reviews
+
+How much review a change gets, and what counts as evidence that it had it. The tiers are client-neutral: every client meets the same evidence, with its own commands ([Client bindings](#client-bindings)). The PR workflows are in the [source map](#source-map-and-contracts) and [Redundant runs](#redundant-runs). The tiers are new and unproven, and are the first candidate for the harness core ([#282](https://github.com/folotp/pa-agent-kit/issues/282), feeding [#218](https://github.com/folotp/pa-agent-kit/issues/218)).
+
+### Tiers
+
+Pick the highest tier any changed file falls in.
+
+| Tier | Changes | Evidence before the PR is called ready |
+|---|---|---|
+| Prose | Every changed file is Markdown and none is excluded by the [Prose test](#the-prose-test) | `./dev check`; the PR review |
+| Normal | Everything else | `./dev ci`; one independent local review of the final diff with each finding fixed or answered; the PR review |
+| Sensitive | Any path the "Harness review guidelines" or "Workshop review guidelines" in `AGENTS.md` protect | Everything for Normal, with a deeper local review, repeated after each later push that changes code, because the PR review does not run on a push |
+
+- A cleanup pass (simplification, duplication) comes before the review, so the review sees the final code. It is optional for Prose and for manifest-only edits.
+- The deepest review levels (on Claude Code, `max` and `ultra`) are billed and start many reviewers. They are PA's alone: an agent never runs them, never launches them through a script, wrapper or subagent, and never works around a refusal (the guard rule in `AGENTS.md` applies). An agent may suggest one when the change warrants it (typically Sensitive), naming the exact command; PA types it. This holds even when PA asked for a "thorough" or "deep" review: that is a request for `high`, not for `max` or `ultra`.
+- A reviewer's absence or inability to run is reported as unverified in the PR text and is never silently counted as a pass. `AGENTS.md` makes an absent review unverified; whether that blocks a merge is PA's call at merge.
+
+#### The Prose test
+
+A change is Prose only when every changed file is Markdown and none of these applies. When unsure, the change is Normal.
+
+1. **It steers an agent:** `AGENTS.md`, `CLAUDE.md`, any `SKILL.md`, and anything under `.agents/`, `.claude/` or a plugin's `agents/`, `commands/` or `skills/`. A wrong sentence there changes what agents do.
+2. **It records a decision:** any `adr/` directory. A decision record is read as authority.
+3. **A validator or test reads it:** the README plugin table, the changelogs and any document named by a path in `tests/`, `scripts/`, `tools/` or `harness/`. Check with `git diff --name-only main...HEAD > "$TMPDIR/changed" && grep -rlF -f "$TMPDIR/changed" tests scripts tools harness`; any hit means Normal.
+4. **It states a command, path or setting a reader will run or copy** and the PR changes that command, path or setting. The text is then a contract, not prose.
+
+### What reviews the PR
+
+| Reviewer | When it runs | Notes |
+|---|---|---|
+| `claude-review` | Once per PR, agent-bot PRs included (#159); triggers in the [source map](#source-map-and-contracts) | No level setting, so depth comes from the local review. |
+| Codex | Each push, within the free plan's limited monthly use | The expected independent review. Once the monthly use is exhausted Codex no longer reviews, so nothing reviews a push after the first: the local reviews above carry that gap, and the PR text says "unverified by Codex". Do not add `synchronize` to `claude-review` to cover it ([Redundant runs](#redundant-runs)). |
+| Greptile Base | By hand, one credit a review, 50 credits a month | Whole-codebase context. Spend credits on Sensitive changes that cross files; do not enable it on every PR (Dependabot and prose PRs would use the credits). |
+
+### Client bindings
+
+The commands that give the evidence above. A missing command never lowers the tier: a client that cannot meet a tier's evidence follows [ADR 0003](adr/0003-same-behavior-in-every-client-and-session-kind.md).
+
+| Step | Claude Code | Codex | Antigravity |
+|---|---|---|---|
+| Cleanup before review | `/simplify` | to fill | to fill |
+| Local review, Normal | `/code-review medium` | to fill | to fill |
+| Local review, Sensitive | `/code-review high` | to fill | to fill |
+| Task-shaped review | `pr-review-toolkit:silent-failure-hunter` or `pr-test-analyzer` when the diff is mostly error handling or tests | to fill | to fill |
+
 ## Plugin and marketplace metadata
 
 `scripts/validate-marketplace.py` checks both catalogs, the portable packages,
