@@ -470,7 +470,7 @@ command of its profile (2.5).
 ```
 /goal Issue #233 is done per its "Done when" list, proven in a ready PR with live read outputs from folotp/test-repo, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session R1 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R1). Add the seven reader operations of ADR D11 to harness/lib/github_read.py (labels, issue-timeline, issue-relationships, issue-development, issue-fields, planning-statuses, repo-variable) with the read budget, tested on recorded responses under tests/fixtures/issue_triage/. Then run each operation live on folotp/test-repo through ./harness/github-read claude (read-only), including a cross-repository blocked_by target, and record what V5, V7, V12 and V30 learn in the ADR's "Verify" table. Any GraphQL field that GitHub does not return as documented is a finding (plan §1.2). Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
+Implement session R1 (issue #233) of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R1). Add the seven reader operations of ADR D11 to harness/lib/github_read.py (labels, issue-timeline, issue-relationships, issue-development, issue-fields, planning-statuses, repo-variable) with the read budget, tested on recorded responses under tests/fixtures/issue_triage/. Then run each operation live on folotp/test-repo through ./harness/github-read claude (read-only), including a cross-repository blocked_by target, and record what V5, V7, V12 and V30 learn in the ADR's "Verify" table. Any GraphQL field that GitHub does not return as documented is a finding (plan §1.2). Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
 ```
 
 ### R2 (#234)
@@ -480,7 +480,7 @@ Implement session R1 of harness/docs/issue-triage-implementation-plan.md (§2, t
 ```
 /goal Issue #234 is done per its "Done when" list, with the five fixture bundles proven, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session R2 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R2). This is the trust boundary: ADR D8 and D10's marker rule are invariants, and untrusted text must never widen what the writer does. Build `evidence` and `evidence --for-model`, the revision hash, the summary marker (the newest valid summary from a machine identity wins; spoofs are reported), trust (the owner, machine identities, everyone else an outsider), provenance, the judgment projection, input_hash, the duplicate scorer, sanitization and the outsider's stub summary. Create the five fixture issues of the plan's R2 gate on folotp/test-repo (as the claude bot; the outsider's issue needs PA: ask), record their bundles, and prove the gate. No model runs. Finish with /dev-run-ci-locally, /simplify, /code-review high, the PR and the handoff comment.
+Implement session R2 (issue #234) of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R2). This is the trust boundary: ADR D8 and D10's marker rule are invariants, and untrusted text must never widen what the writer does. Build `evidence` and `evidence --for-model`, the revision hash, the summary marker (the newest valid summary from a machine identity wins; spoofs are reported), trust (the owner, machine identities, everyone else an outsider), provenance, the judgment projection, input_hash, the duplicate scorer, sanitization and the outsider's stub summary. Create the five fixture issues of the plan's R2 gate on folotp/test-repo (as the claude bot; the outsider's issue needs PA: ask), record their bundles, and prove the gate. No model runs. Finish with /dev-run-ci-locally, /simplify, /code-review high, the PR and the handoff comment.
 ```
 
 ### R3 (#235)
@@ -490,67 +490,67 @@ Implement session R2 of harness/docs/issue-triage-implementation-plan.md (§2, t
 ```
 /goal Issue #235 is done per its "Done when" list, including a state-enumeration test with exactly one state per combination and a replay test of every D4 row, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session R3 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R3). Derivation of ADR D3's nine states through one status adapter, inconsistent combinations, review evidence, the D17 readiness stub and next_actor, D4's rows as guarded transitions with refusal of anything else, the versioned plan prompt and schema (byte-stable) and plan validation with scope withholding, the D10 summary layout in English, PA's assignment rule (including the Backlog status restore), `preview`, `queue` (`queue owner` is the assignee:@me list) and `lint`, and the reconcile planner for both modes (D9). No code path may write. Prove it on the five test-repo fixture issues. Finish with /dev-run-ci-locally, /simplify, /code-review high, the PR and the handoff comment.
+Implement session R3 (issue #235) of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R3). Derivation of ADR D3's nine states through one status adapter, inconsistent combinations, review evidence, the D17 readiness stub and next_actor, D4's rows as guarded transitions with refusal of anything else, the versioned plan prompt and schema (byte-stable) and plan validation with scope withholding, the D10 summary layout in English, PA's assignment rule (including the Backlog status restore), `preview`, `queue` (`queue owner` is the assignee:@me list) and `lint`, and the reconcile planner for both modes (D9). No code path may write. Prove it on the five test-repo fixture issues. Finish with /dev-run-ci-locally, /simplify, /code-review high, the PR and the handoff comment.
 ```
 
-### R4
+### R4 (#237)
 
 `claude --model opus --effort high`
 
 ```
-/goal The R4 session of harness/docs/issue-triage-implementation-plan.md is done per its "Done when" list, with every listed D4 row run live on folotp/test-repo in both modes and an idempotent second run, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
+/goal Issue #237 is done per its "Done when" list, with every listed D4 row run live on folotp/test-repo in both modes and an idempotent second run, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session R4 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R4). `apply` is the only writer: re-read, write, read back, pending/done records, the scope of D9 (the issue and its links), PA as the only assignee ever written, proposals as text only. Add relationships and duplicates per ADR D7 (numeric ids resolved by the writer, cycle checks, cross-repository blocked_by and local tracking issues, post-checks, row 13) and the parent and step rows of D5 that do not create issues. Writes run as one wrapped command, ./harness/gh-token.sh claude -- harness/issue-triage apply …, against folotp/test-repo only. Use /verify to keep the live recipe in the repository. Any GitHub behaviour that differs from the ADR is a finding; do not work around it silently. Finish with /dev-run-ci-locally, /simplify, /code-review high, the PR and the handoff comment.
+Implement session R4 (issue #237) of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R4). `apply` is the only writer: re-read, write, read back, pending/done records, the scope of D9 (the issue and its links), PA as the only assignee ever written, proposals as text only. Add relationships and duplicates per ADR D7 (numeric ids resolved by the writer, cycle checks, cross-repository blocked_by and local tracking issues, post-checks, row 13) and the parent and step rows of D5 that do not create issues. Writes run as one wrapped command, ./harness/gh-token.sh claude -- harness/issue-triage apply …, against folotp/test-repo only. Use /verify to keep the live recipe in the repository. Any GitHub behaviour that differs from the ADR is a finding; do not work around it silently. Finish with /dev-run-ci-locally, /simplify, /code-review high, the PR and the handoff comment.
 ```
 
-### R5
+### R5 (#239)
 
 `claude --model opus --effort high`
 
 ```
-/goal The R5 session of harness/docs/issue-triage-implementation-plan.md is done per its "Done when" list, with a regression test proving take still prompts, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
+/goal Issue #239 is done per its "Done when" list, with a regression test proving take still prompts, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session R5 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R5). Start with probe V27 on folotp/test-repo: two concurrent createLinkedBranch calls on one issue. If it fails, autonomous claims stay off and you amend ADR D6 in place. Then build claim (the atomic branch creation), release, request-review, complete (row 10, the failure cap, the Fix and Redeploy steps created by the command), split, take, the question for PA, scheduling attribution and stale claims per ADR D4 to D6, and the autonomy controls of D15: the effective level from the autonomy key and TRIAGE_AUTONOMY read before every claim, fail closed, machine acceptors within the level, never approve_untrusted. The harness review guidelines in AGENTS.md apply: no refusal may be lost. Prove the two-claim race and `take` on folotp/test-repo with /verify. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
+Implement session R5 (issue #239) of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R5). Start with probe V27 on folotp/test-repo: two concurrent createLinkedBranch calls on one issue. If it fails, autonomous claims stay off and you amend ADR D6 in place. Then build claim (the atomic branch creation), release, request-review, complete (row 10, the failure cap, the Fix and Redeploy steps created by the command), split, take, the question for PA, scheduling attribution and stale claims per ADR D4 to D6, and the autonomy controls of D15: the effective level from the autonomy key and TRIAGE_AUTONOMY read before every claim, fail closed, machine acceptors within the level, never approve_untrusted. The harness review guidelines in AGENTS.md apply: no refusal may be lost. Prove the two-claim race and `take` on folotp/test-repo with /verify. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
 ```
 
-### R6
+### R6 (#240)
 
 `claude --model opus --effort high`
 
 ```
-/goal The R6 session of harness/docs/issue-triage-implementation-plan.md is done per its "Done when" list, with a regression test per client proving take and migrate still prompt and a drift check that fails on an edited plugin copy, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
+/goal Issue #240 is done per its "Done when" list, with a regression test per client proving take and migrate still prompt and a drift check that fails on an edited plugin copy, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session R6 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R6). Write the core skill `github-issues` with /skill-creator's guidance for the description: every issue action through the issue-triage command, the repository's configuration read at runtime, no vocabulary in the skill, a hand-off to dev-file-upstream for a repository outside PA's. Add the command surface it needs, the guard and command bindings for Claude Code, Codex and Antigravity per ADR D11 (apply allowlisted exactly, take and migrate always prompting), the build step that generates the PA Marketplace plugin with github-issues and dev-file-upstream, and the ./dev check drift check. Check each chat client's GitHub connector (V31) and record the result. No model runs locally. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment, which tells PA to run the same from Codex.
+Implement session R6 (issue #240) of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R6). Write the core skill `github-issues` with /skill-creator's guidance for the description: every issue action through the issue-triage command, the repository's configuration read at runtime, no vocabulary in the skill, a hand-off to dev-file-upstream for a repository outside PA's. Add the command surface it needs, the guard and command bindings for Claude Code, Codex and Antigravity per ADR D11 (apply allowlisted exactly, take and migrate always prompting), the build step that generates the PA Marketplace plugin with github-issues and dev-file-upstream, and the ./dev check drift check. Check each chat client's GitHub connector (V31) and record the result. No model runs locally. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment, which tells PA to run the same from Codex.
 ```
 
-### R7
+### R7 (#241)
 
 `claude --model sonnet --effort high`
 
 ```
-/goal The R7 session of harness/docs/issue-triage-implementation-plan.md is done per its "Done when" list, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
+/goal Issue #241 is done per its "Done when" list, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session R7 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R7). `migrate` per ADR D14 §3 with the legacy mapping as one-time input, `adopt-check` per D14 §1 (the App permission baseline is #224's, not yours), the four issue forms with dropdowns and config.yml per D12, the creation contract and a starter configuration in harness/templates/; list every triage path in harness/core.files; update docs/harness-core.md, docs/protected-main.md and harness/issue-triage.md. Run adopt-check on folotp/test-repo and on this repository and paste both reports; run one migrate batch on test-repo. Prove the sync by running ./dev sync into a scratch consumer. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
+Implement session R7 (issue #241) of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R7). `migrate` per ADR D14 §3 with the legacy mapping as one-time input, `adopt-check` per D14 §1 (the App permission baseline is #224's, not yours), the four issue forms with dropdowns and config.yml per D12, the creation contract and a starter configuration in harness/templates/; list every triage path in harness/core.files; update docs/harness-core.md, docs/protected-main.md and harness/issue-triage.md. Run adopt-check on folotp/test-repo and on this repository and paste both reports; run one migrate batch on test-repo. Prove the sync by running ./dev sync into a scratch consumer. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
 ```
 
-### R8
+### R8 (#243)
 
 `claude --model sonnet --effort high`
 
 ```
-/goal The R8 session of harness/docs/issue-triage-implementation-plan.md is done per its "Done when" list, with actionlint, check-pins and the workflow tests green and the Actions rows proven on folotp/test-repo, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
+/goal Issue #243 is done per its "Done when" list, with actionlint, check-pins and the workflow tests green and the Actions rows proven on folotp/test-repo, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session R8 of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R8). harness/templates/issue-triage.yml per ADR D11 and D16 §7: permissions: {} by default, the judge and reconcile jobs' permissions exactly, setup outputs as the only expression input, claude-code-action pinned by full SHA, queue: max, the owner-only issue_comment trigger and the weekly schedule, whose sweep runs reconcile alone (no model, at most 50 issues). Add workflow tests. The handoff comment gives PA the exact /dev-run-with-owner-token step to install the workflow and the variable in folotp/test-repo; once PA has installed it, drive the "Actions" acceptance rows live, reading every run with /dev-read-github-actions-log, run probes V10, V11, V14 and V21 to V24 and write each result into the ADR's "Verify" table. Use /dev-file-upstream only with PA's approval. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
+Implement session R8 (issue #243) of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R8). harness/templates/issue-triage.yml per ADR D11 and D16 §7: permissions: {} by default, the judge and reconcile jobs' permissions exactly, setup outputs as the only expression input, claude-code-action pinned by full SHA, queue: max, the owner-only issue_comment trigger and the weekly schedule, whose sweep runs reconcile alone (no model, at most 50 issues). Add workflow tests. The handoff comment gives PA the exact /dev-run-with-owner-token step to install the workflow and the variable in folotp/test-repo; once PA has installed it, drive the "Actions" acceptance rows live, reading every run with /dev-read-github-actions-log, run probes V10, V11, V14 and V21 to V24 and write each result into the ADR's "Verify" table. Use /dev-file-upstream only with PA's approval. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
 ```
 
-### R9
+### R9 (#245)
 
 `claude --model sonnet --effort high`
 
 ```
-/goal The backtest of ADR D14 §4 has run on ha-config and pa-agent-kit, its report is in a ready PR, PA has reviewed ten live decisions, and Codex is handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
+/goal Issue #245 is done: the backtest of ADR D14 §4 has run on ha-config and pa-agent-kit, its report is in a ready PR, PA has reviewed ten live decisions, and Codex is handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Run session R9 of harness/docs/issue-triage-implementation-plan.md (§2, §3 R9). Replay triage over closed and open issues of both repositories in mode propose, compare each proposal with what PA decided, and report wrong closures, overwritten human values, precision per duplicate-scorer band and cost (queue --json --cost). Then run ten live decisions and ask PA to review each. File every failure as a finding; fix only what is small. The handoff comment tells PA whether the gate of D14 §4 is met.
+Run session R9 (issue #245) of harness/docs/issue-triage-implementation-plan.md (§2, §3 R9). Replay triage over closed and open issues of both repositories in mode propose, compare each proposal with what PA decided, and report wrong closures, overwritten human values, precision per duplicate-scorer band and cost (queue --json --cost). Then run ten live decisions and ask PA to review each. File every failure as a finding; fix only what is small. The handoff comment tells PA whether the gate of D14 §4 is met.
 ```
 
 ### R10 (#246)
@@ -558,9 +558,9 @@ Run session R9 of harness/docs/issue-triage-implementation-plan.md (§2, §3 R9)
 `claude --model opus --effort high`
 
 ```
-/goal The backtest gate of ADR D14 §4 is measured and met, every sub-issue of #166 except this one is closed, and the mode-apply PR is ready, with Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
+/goal Issue #246 is done: the backtest gate of ADR D14 §4 is measured and met, every sub-issue of #166 except this one is closed, and the mode-apply PR is ready, with Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Run session R10 of harness/docs/issue-triage-implementation-plan.md (§3 R10). Check the backtest and the ten reviewed decisions against the gate. If the gate fails, file findings and stop. Otherwise open the PR that sets mode apply and moves the ADR to Accepted, and file the ha-config and network-config adoption issues in those repositories, linked to #166. The handoff comment tells PA that merging closes #166 and that autonomy beyond triage continues in #268.
+Run session R10 (issue #246) of harness/docs/issue-triage-implementation-plan.md (§3 R10). Check the backtest and the ten reviewed decisions against the gate. If the gate fails, file findings and stop. Otherwise open the PR that sets mode apply and moves the ADR to Accepted, and file the ha-config and network-config adoption issues in those repositories, linked to #166. The handoff comment tells PA that merging closes #166 and that autonomy beyond triage continues in #268.
 ```
 
 ## 6. What PA does between sessions
