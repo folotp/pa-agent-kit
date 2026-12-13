@@ -213,7 +213,8 @@ class Writer:
                     [] if readiness["ready"] else ["What is missing: %s?" % m for m in readiness["missing"]])
                 if questions:
                     record["questions"] = questions
-                closing = self.decide_duplicate(number, bundle, issue, validated, current, record, report)
+                closing = self.decide_duplicate(number, bundle, issue, validated, current, record, report,
+                                                links.reopened_after_machine_duplicate(extra.get("timeline") or [], machines))
                 if closing is not None:
                     detected.append(("exact duplicate", closing))
                     report.rows.append(described("exact duplicate", closing))
@@ -267,7 +268,7 @@ class Writer:
         self.upsert(client, number, bundle, body, report)
         return report
 
-    def decide_duplicate(self, number, bundle, issue, validated, current, record, report):
+    def decide_duplicate(self, number, bundle, issue, validated, current, record, report, reopened=False):
         """Row 13 for an exact duplicate, decided before triage: the closing outcome, or None (D7).
 
         In `mode: apply` an eligible duplicate is closed before anything else, so the run does not triage and
@@ -282,7 +283,7 @@ class Writer:
         run = {"repo": self.repo, "number": number, "issue": issue, "relationships": bundle.get("relationships"),
                "provenance": bundle["issue"]["author"]["provenance"]}
         action, why = links.duplicate(run, target, "exact", bundle["candidates"], closing,
-                                      bool(record.get("suppress_duplicate")))
+                                      bool(record.get("suppress_duplicate")) or reopened)
         self.duplicate_settled = True
         if action != links.WRITE:
             report.proposed.append("Close as a duplicate of #%d (%s). To apply: Close issue › Close as duplicate"
@@ -313,8 +314,9 @@ class Writer:
             if recorded != closure:
                 actor = actor_of(issue.get("closed_by"), self.owner, machines)
                 merged = any(p.get("merged") for p in (extra.get("development") or {}).get("pull_requests", []))
+                # the status to reopen with is the one the writer last left; none recorded keeps GitHub's (Backlog)
                 event = Event("closed", actor=actor, closure=closure, merged=merged,
-                              status_from=record.get("status_seen") or "Todo")
+                              status_from=record.get("status_seen"))
                 found.append(("closed by %s (%s)" % (actor, closure), rules.transition(facts, event)))
                 open_steps = [n for n, s in step_issues.items() if s and s.get("state") == "open"]
                 if open_steps:  # row 14: a parent closed with open steps makes each step PA's move
@@ -479,8 +481,11 @@ class Writer:
                 "provenance": provenance}
 
     def chain(self, other):
-        """The `issue-relationships` reads of the issues `other` is transitively blocked by (cycle check)."""
-        reads, frontier, seen = [], list(links.refs(other["relationships"], "blocked_by")), set()
+        """The `issue-relationships` reads of the open issues `other` is transitively blocked by (cycle check).
+
+        A closed blocker blocks nothing, so the walk does not follow it (#237's six closed blockers made the live
+        cross-repository edge a proposal before this)."""
+        reads, frontier, seen = [], sorted(links.open_refs(other["relationships"], "blocked_by")), set()
         while frontier:
             ref = frontier.pop(0)
             if ref in seen:
@@ -492,7 +497,7 @@ class Writer:
             read = self.relationships(int(number), repo)
             reads.append(read)
             if read is not None:
-                frontier += sorted(links.refs(read, "blocked_by"))
+                frontier += sorted(links.open_refs(read, "blocked_by"))
         return reads
 
     def plan_edge(self, number, operation, made, report):
@@ -757,10 +762,10 @@ class Writer:
                     with_work = write.value.get("with_work", write.value["steps"])
                     reason = write.value.get("reason", "parent-unscheduled")
                     for step in with_work:
-                        done.append(self.raise_on(step, reason))
+                        done.append(self.raise_on(step, reason, row=outcome.row))
         return done
 
-    def raise_on(self, number, reason, status=None, record=None):
+    def raise_on(self, number, reason, status=None, record=None, row=6):
         """A step or the parent: record `reason` as PA's request, assign PA, set `status` (rows 6, 14). Nothing else."""
         report = Applied(number, self.mode)
         bundle = evidence.gather(self.reader, self.repo, number, self.configuration)
@@ -773,7 +778,7 @@ class Writer:
         if status:
             outcomes.append(Outcome(6, (Write("status", status),)))
         if reason and not self.already(held, reason):
-            outcomes.append(rules.raise_request(built.facts.with_(status=status or built.facts.status), reason, 14))
+            outcomes.append(rules.raise_request(built.facts.with_(status=status or built.facts.status), reason, row))
         final = built.facts
         for outcome in outcomes:
             report.rows.append(described("cascade", outcome))

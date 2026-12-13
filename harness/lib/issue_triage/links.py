@@ -27,6 +27,12 @@ def refs(relationships, name):
     return {link.get("ref") for link in (relationships or {}).get(name, []) if link.get("ref")}
 
 
+def open_refs(relationships, name):
+    """The references of one relationship list whose issue is open, or that the reader could not see."""
+    return {link.get("ref") for link in (relationships or {}).get(name, [])
+            if link.get("ref") and (link.get("state") == "OPEN" or not link.get("readable", True))}
+
+
 def ref(end):
     return "%s#%d" % (end["repo"], end["number"])
 

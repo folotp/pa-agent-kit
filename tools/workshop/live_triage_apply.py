@@ -128,6 +128,7 @@ def setup(state_path):
         issues[mode + "16-track"] = create(call, mode + "16-track", "track the vendor's fix outside GitHub")
         issues[mode + "16-rel"] = create(call, mode + "16-rel", "a related clean-up")
         issues[mode + "16-rev"] = create(call, mode + "16-rev", "already blocked by the subject")
+        issues[mode + "16x"] = create(call, mode + "16x", "work that waits for an issue of another repository")
         call("/repos/%s/issues/%d/dependencies/blocked_by" % (REPO, issues[mode + "16-rev"]),
              {"issue_id": issue_id(call, issues[mode + "16"])}, expected=201)
     title = "Importing a vault drops the attachments of every note"
@@ -196,8 +197,9 @@ def write_plans(state):
             {"op": "add_blocked_by", "subject": subject, "other": "#%d" % issues[mode + "16-track"]},
             {"op": "add_relates_to", "subject": subject, "other": "#%d" % issues[mode + "16-rel"]},
             {"op": "add_blocked_by", "subject": subject, "other": "#%d" % issues[mode + "16-rev"]},
-            {"op": "add_blocked_by", "subject": subject, "other": "folotp/no-such-repository#1"},
-            {"op": "add_blocked_by", "subject": subject, "other": CROSS_REPOSITORY_BLOCKER}])
+            {"op": "add_blocked_by", "subject": subject, "other": "folotp/no-such-repository#1"}])
+        plans[mode + "16x"] = plan(issues[mode + "16x"], operations=[
+            {"op": "add_blocked_by", "subject": "#%d" % issues[mode + "16x"], "other": CROSS_REPOSITORY_BLOCKER}])
         plans[mode + "17"] = plan(34, duplicate={"of": 33, "verdict": "exact"},
                                   operations=[{"op": "close_duplicate", "subject": "#34", "other": "#33"}])
     plans["A17b"] = plan(issues["A17b"], duplicate={"of": issues["A17b-of"], "verdict": "exact"},
@@ -216,8 +218,9 @@ def bot(state_path):
         close(call, issues[mode + "7"], "completed")
         close(call, issues[mode + "8"], "not_planned")
         reopen(call, issues[mode + "9"])
-        for step in ("a", "b"):
-            close(call, issues[mode + "10" + step], "completed")
+        if mode == "P":  # a machine's Done is unauthorized (row 13): P10b shows it; A10's steps are PA's
+            for step in ("a", "b"):
+                close(call, issues[mode + "10" + step], "completed")
         close(call, issues[mode + "11a"], "completed")
         close(call, issues[mode + "11b"], "not_planned")
         close(call, issues[mode + "12"], "not_planned")
@@ -248,6 +251,9 @@ def owner(state_path, wave):
     for mode in ("P", "A"):
         if wave == "backlog":
             set_status(call, issues[mode + "14"], status["Backlog"])
+            if mode == "A":  # the owner's Done on every step: row 14 closes the parent in mode apply
+                for step in ("a", "b"):
+                    close(call, issues[mode + "10" + step], "completed")
             continue
         set_status(call, issues[mode + "3"], status["Todo"])
         call("/repos/%s/issues/%d/comments" % (REPO, issues[mode + "4"]), {"body": "Version 3.2, on macOS."},
@@ -282,8 +288,9 @@ def runs(state_path, phase):
     issues, plans = state["issues"], state["plans"]
     plan_dir = Path(state_path).with_suffix(".plans")
     plan_dir.mkdir(exist_ok=True)
-    later = {"A1", "A15", "A16", "A17", "A17b"}  # their first run is in mode apply
-    keys = sorted(k for k in issues if "-" not in k)
+    later = {"A1", "A15", "A16", "A16x", "A17", "A17b"}  # their first run is in mode apply
+    # a step's run reconciles its parent (D5): 10b runs before its parent 10
+    keys = sorted((k for k in issues if "-" not in k), key=lambda k: (k[:-1] if k.endswith("10b") else k, k[-1:] != "b"))
     if phase == "first":
         chosen = [k for k in keys if k not in later and not k[-1:] in "ab"]
     else:

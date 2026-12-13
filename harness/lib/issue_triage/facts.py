@@ -16,6 +16,13 @@ with a fixed, defensive meaning for each key; a key that is absent or malformed 
 - `results`: `[{"result": "pass"|"fail", "evidence": url, "at"}]`, a verification's results, latest last (D3);
 - `design_artifact`: the design comment `request-review --artifact` recorded (D3);
 - `deliverable`: the deliverable the triage recorded (D3), when the issue's own section does not say.
+
+The writer (`apply.py`) also records, for its own next run: `revision` (the revision it triaged) and
+`stale_revision`; `status_seen` (the status it left: the previous status of a revert, and row 6's reference,
+since GitHub keeps no event for a native status change); `closed` (the closure it recorded); `request.after`
+(the question comment, after which PA's comment answers); `writes` (status and field writes, `pending` then
+`done` or `failed`); `proposed`, `history`, `since`; from a plan `scope`, `acceptance_criteria`, `questions`
+and `split`; `duplicate` and `suppress_duplicate`; `edges`; `set_by_writer` (the fields it set itself).
 """
 
 from collections import namedtuple

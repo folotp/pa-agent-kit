@@ -54,6 +54,7 @@ class Sim:
         self.ids = itertools.count(7_000_000_001)
         self.clock = itertools.count(1)
         self.foreign = {}  # "owner/repo#n" -> issue of another repository the reader can see
+        self.pulls = {}  # number -> pull request (REST)
 
     # -- setup ------------------------------------------------------------------------------------------------
 
@@ -191,6 +192,8 @@ class Sim:
                      "pull_requests": issue["development"]["pull_requests"]}
         elif operation == "issue-timeline":
             items = list(reversed(issue["timeline"]))
+        elif operation == "pull":
+            items = self.pulls[number]
         elif operation == "labels":
             items = [{"name": n} for n in self.labels]
         elif operation == "issue-fields":

@@ -378,6 +378,14 @@ Attribution stays as the guard for autonomy:
 - Locally, an unexplained Todo counts as the owner's only while the effective
   autonomy level is `off` (D15). Above `off`, it does not: row 5 reverts it
   and asks for confirmation (`confirm-scheduling`).
+- **GitHub keeps no event for a native status change** (live, R4,
+  2026-12-13; #289, PA's decision pending): neither the GraphQL timeline nor
+  REST's events show who set a status, GitHub's own move after an assignment
+  included. Locally, every status change is therefore unexplained, and
+  `matches_record` cannot hold. The writer finds a move back to Backlog (row
+  6) by comparing the status with the one its summary recorded
+  (`status_seen`), and counts it as the owner's only at autonomy `off`, as for
+  an unexplained Todo.
 - A Todo or later set by anyone else, a machine identity included, is reverted
   by the writer to its previous status, and the move becomes PA's
   (`unauthorized-schedule`).
@@ -657,9 +665,13 @@ issue back to Todo, which voids that claim. It refuses an outsider's issue. The
 | "Relates to" | Related; native, same repository, read back |
 
 - The writer inspects both ends and the existing parent, checks existing
-  edges and cycles, applies once, and reads back both ends.
+  edges and cycles, applies once, and reads back both ends. The cycle check
+  follows the open blockers only, as far as four issues; a longer or
+  unreadable chain makes the edge a proposal.
 - Conflicts, cycles and an ambiguous direction go to a proposal.
-- An edge to an outsider's issue is a proposal.
+- An edge to an outsider's issue in this repository is a proposal. Another
+  repository's issue is linked when the reader sees it (its author is not
+  judged); otherwise the edge is proposed.
 
 **Blockers replace labels.**
 
@@ -763,7 +775,9 @@ PA's chat connector counts as written by PA, and gets the full pass (D16).
     Everything else is `withheld: out of scope`.
   - **Per write.** It re-reads live state, enforces D4, uses additive and
     removal endpoints, reads every write back, and records status and field
-    writes as `pending`, then `done`, in the summary.
+    writes as `pending`, then `done`, in the summary. A value already live is
+    not written again. An error answer is not the result: the read-back is
+    (GitHub answers HTTP 500 to assignee writes it makes, #291).
   - **Assignees.** The only assignee it ever writes is PA (D3). It never
     assigns anyone else.
 
@@ -1361,7 +1375,7 @@ Probe numbers are never reused; a number that is missing was retired.
 | V7 | The event for a changed field value (community: events may collapse) | Unattributable values are human-set |
 | V8, V9 | Field definitions and visibility readable; per-field writes | **Done** |
 | V10 | A form `type` on a user repository, with the author as actor | Triage proposes the type |
-| V11 | The automatic statuses and the `status_changed` sender, including the status after the writer's own assignment of PA | **Documented.** Probe the sender per row; until then, no scheduling without attribution |
+| V11 | The automatic statuses and the `status_changed` sender, including the status after the writer's own assignment of PA | **Documented.** Probe the sender per row; until then, no scheduling without attribution. Live (R4): the move to Todo after an assignment happens, and no timeline or REST event records any native status change (#289) |
 | V12 | Manual links and the Apps' PRs in `closedByPullRequestsReferences`; `state_reason` on merge | Manual links documented; fallback: timeline events |
 | V13 | `createLinkedBranch` with the App tokens | A claim cannot be made; only `take` through a PR link |
 | V14 | A `GITHUB_TOKEN` dispatch starts a run | **Documented** |
@@ -1589,6 +1603,8 @@ what holds now.
 | 87 | 2026-12-12 | PA's review of the open points: the writer's restoring of Backlog after it assigns PA is approved (D3, V11); outsiders' stub-only handling, the native-data reading of D17 and the core constants of D13 are approved; the autonomy level semantics of D15 are approved; no milestones remain for triage |
 | 88 | 2026-12-12 | D11: a weekly sweep runs the deterministic job only, with no model, at most 50 issues per run; `adopt-check` and `queue owner` report a sweep silent for more than 8 days. Replaces the no-sweep line of row 72 |
 | 89 | 2026-12-13 | D8: a body or comment whose last editor is not trusted is an outsider's, whoever wrote it (#272); two GraphQL reads supply the editor. Proposed by the session that built it, for PA's review |
+| 90 | 2026-12-13 | D3: PA is assigned only where PA's direct action is needed (a request, PA's review); an issue ready to schedule waits in the Backlog unassigned, and PA pulls from it (PA, #237) |
+| 91 | 2026-12-13 | D3, D7, D9 refined by R4 (#237): row 6 is found against the status the summary recorded, since GitHub keeps no event for a native status change (#289, PA's decision pending); the cycle check follows open blockers; another repository's readable issue is linked; an error answer is settled by the read-back (#291) |
 
 ## Links
 

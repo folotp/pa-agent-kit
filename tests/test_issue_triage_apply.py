@@ -253,6 +253,17 @@ class Closures(Base):
         self.assertEqual(record(self.sim, 41)["closed"], {"reason": "not_planned"})
         self.assertEqual(report.state_after, "closed")
 
+    def test_a_pr_merged_after_a_reopen_is_pa_s_move(self):
+        issue = self.triaged(43)
+        self.sim.act(gh.OWNER, 43, "close", reason="completed")
+        self.sim.run(43)
+        self.sim.act(gh.OWNER, 43, "reopen")
+        self.sim.run(43)
+        self.sim.pulls[200] = {"number": 200, "merged_at": "2026-12-14T00:00:00Z"}
+        issue["development"]["pull_requests"] = [{"ref": gh.REPO + "#200", "merged": True, "state": "MERGED"}]
+        self.run_twice(43)
+        self.assertEqual(record(self.sim, 43)["request"]["reason"], "pr-merged-after-reopen")
+
     def test_a_reopen_returns_to_triage(self):
         issue = self.triaged(42)
         self.sim.act(gh.OWNER, 42, "close", reason="completed")
@@ -488,6 +499,27 @@ class Duplicates(Base):
         report = self.sim.run(81, self.exact())
         self.assertEqual(self.sim.issues[81]["state"], "open")
         self.assertTrue(any("not closed again" in p for p in report.proposed))
+
+    @covers("AT-DR-01")
+    def test_a_reopen_after_a_machine_closure_is_read_from_the_timeline(self):
+        """The writer never saw the closure; GraphQL names the bot without `[bot]` (live, 2026-12-13)."""
+        self.pair()
+        self.sim.issues[81]["timeline"] += [
+            {"__typename": "ClosedEvent", "actor": {"login": "folotp-claude"}, "stateReason": "DUPLICATE",
+             "createdAt": "2026-12-03T00:00:00Z"},
+            {"__typename": "ReopenedEvent", "actor": {"login": "folotp"}, "createdAt": "2026-12-04T00:00:00Z"}]
+        report = self.sim.run(81, self.exact())
+        self.assertEqual(self.sim.issues[81]["state"], "open")
+        self.assertTrue(any("not closed again" in p for p in report.proposed), report.proposed)
+
+    def test_the_cycle_check_walks_only_open_blockers(self):
+        for number in (70, 71, 72, 73, 74, 75, 76):
+            self.sim.issue(number, title="Unrelated %d" % number, body="Body %d." % number)
+        self.sim.issues[71]["blocked_by"] = [gh.REPO + "#%d" % n for n in (72, 73, 74, 75, 76)]
+        for number in (72, 73, 74, 75, 76):
+            self.sim.issues[number]["state"] = "closed"
+        report = self.sim.run(70, plan(70, operations=[{"op": "add_blocked_by", "subject": "#70", "other": "#71"}]))
+        self.assertEqual(self.sim.issues[70]["blocked_by"], [gh.REPO + "#71"], report.proposed)
 
     @covers("AT-DR-01")
     def test_an_outsider_on_either_side_or_a_closed_target_is_a_proposal(self):
