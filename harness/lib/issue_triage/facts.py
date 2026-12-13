@@ -26,7 +26,13 @@ from .vocabulary import DELIVERABLE_NAMES, OUTSIDER, OWNER
 
 TIMELINE_PAGES = 2     # at most this many pages of 50 events (oldest first); a longer timeline is a finding
 REVIEW_PAGES = 4       # at most this many pages of 30 reviews; a longer list reads as "unknown" readiness
-Built = namedtuple("Built", "facts context status_error schedule_event")
+Built = namedtuple("Built", "facts context status_error schedule_event incomplete", defaults=((),))
+
+
+def claim_of(record):
+    """The recorded claim as a dict; a malformed one (not an object) means nothing was recorded."""
+    claim = record.get("claim")
+    return claim if isinstance(claim, dict) else {}
 
 
 def number_of(ref):
@@ -61,6 +67,8 @@ def gather(reader, repo, number, bundle, configuration):
         page_cursor = result.get("next")
         if not page_cursor:
             break
+    else:
+        extra["timeline_cut"] = bool(page_cursor)  # newer events were not read (finding #277)
     for pull in extra["development"].get("pull_requests", []):
         if pull.get("state") != "OPEN" or pull["merged"] or not pull.get("ref", "").startswith(repo + "#"):
             continue
@@ -132,8 +140,11 @@ def schedule_event(timeline, bundle):
 
 
 def reopened_since(timeline, summary):
-    """True when the issue was reopened after the newest summary (D3: reopened since the last run)."""
-    since = (summary or {}).get("created_at") or ""
+    """True when the issue was reopened after the newest summary was last written (D3: reopened since the last run).
+
+    The writer edits its summary in place, so the edit time (not the creation time) marks the last run.
+    """
+    since = (summary or {}).get("updated_at") or (summary or {}).get("created_at") or ""
     return any(event.get("__typename") == "ReopenedEvent" and event.get("createdAt", "") > since for event in timeline)
 
 
@@ -179,6 +190,11 @@ def build(bundle, extra, configuration):
     context = {"blockers": [int(b["ref"].rsplit("#", 1)[1]) for b in blockers if b.get("ref")] or
                [int(s["ref"].rsplit("#", 1)[1]) for s in open_steps if s.get("ref")],
                "done": len(steps) - len(open_steps), "total": len(steps), "reason": request.get("reason"),
-               "claimant": (record.get("claim") or {}).get("identity"), "date": ((record.get("claim") or {}).get("at") or "")[:10],
+               "claimant": claim_of(record).get("identity"), "date": (claim_of(record).get("at") or "")[:10],
                "pr": linked[0] if linked else None, "deliverable": deliverable}
-    return Built(facts, context, status_error, schedule_event(extra["timeline"], bundle))
+    cut = [name for name in ("blocked_by", "sub_issues") if name in (relations.get("truncated") or ())]
+    if (extra.get("development") or {}).get("truncated"):
+        cut.append("development")
+    if extra.get("timeline_cut"):
+        cut.append("timeline")
+    return Built(facts, context, status_error, schedule_event(extra["timeline"], bundle), tuple(cut))

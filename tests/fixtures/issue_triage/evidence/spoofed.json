@@ -449,7 +449,7 @@
    "state": "needs-triage",
    "state_after": "ready-to-schedule",
    "status_problem": null,
-   "summary": "<!-- harness-triage:summary v1 rev=3 -->\n**YOUR MOVE: schedule it, or close it**\nWhy: It is triaged and waits for you to schedule it.\nDo next: Move it to Todo in the issue's sidebar to schedule it, or close it.\nSince: 2026-12-13\n\n| Type | Priority | Area | Delivers | Steps | Blocked by | Duplicates |\n|---|---|---|---|---|---|---|\n| — | — | — | — | — | — | — |\n\n<details><summary>Details for tools</summary>\n\n```json\n{\"rev\": 3, \"schema\": 1, \"state\": \"ready-to-schedule\"}\n```\n</details>",
+   "summary": "<!-- harness-triage:summary v1 rev=3 -->\n**YOUR MOVE: schedule it, or close it**\nWhy: It is triaged and waits for you to schedule it.\nDo next: Move it to Todo in the issue's sidebar to schedule it, or close it.\nSince: 2026-12-13\n\n| Type | Priority | Area | Delivers | Steps | Blocked by | Duplicates |\n|---|---|---|---|---|---|---|\n| — | — | — | — | — | — | — |\n\n<details><summary>Details for tools</summary>\n\n```json\n{\"rev\": 3, \"revision\": \"e72e2e3e42ede2d42600787fb1ee478344e830d13223f63a6c9a842104f498bd\", \"schema\": 1, \"state\": \"ready-to-schedule\"}\n```\n</details>",
    "title": "triage-r2 fixture: search highlighting lost after an index rebuild (spoofed marker)",
    "type": null,
    "withheld": null

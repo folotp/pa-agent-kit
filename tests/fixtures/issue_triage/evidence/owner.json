@@ -368,7 +368,7 @@
    "state": "needs-triage",
    "state_after": "ready-to-schedule",
    "status_problem": null,
-   "summary": "<!-- harness-triage:summary v1 rev=1 -->\n**YOUR MOVE: schedule it, or close it**\nWhy: It is triaged and waits for you to schedule it.\nDo next: Move it to Todo in the issue's sidebar to schedule it, or close it.\nSince: 2026-12-13\n\n| Type | Priority | Area | Delivers | Steps | Blocked by | Duplicates |\n|---|---|---|---|---|---|---|\n| — | — | — | — | — | — | — |\n\n<details><summary>Details for tools</summary>\n\n```json\n{\"rev\": 1, \"schema\": 1, \"state\": \"ready-to-schedule\"}\n```\n</details>",
+   "summary": "<!-- harness-triage:summary v1 rev=1 -->\n**YOUR MOVE: schedule it, or close it**\nWhy: It is triaged and waits for you to schedule it.\nDo next: Move it to Todo in the issue's sidebar to schedule it, or close it.\nSince: 2026-12-13\n\n| Type | Priority | Area | Delivers | Steps | Blocked by | Duplicates |\n|---|---|---|---|---|---|---|\n| — | — | — | — | — | — | — |\n\n<details><summary>Details for tools</summary>\n\n```json\n{\"rev\": 1, \"revision\": \"7533e9fbf742675cb2212f6bdc8ceace96b901d52009e210438c228245ac3416\", \"schema\": 1, \"state\": \"ready-to-schedule\"}\n```\n</details>",
    "title": "triage-r2 fixture: owner's issue, sync stops after the laptop sleeps",
    "type": null,
    "withheld": null

@@ -111,7 +111,7 @@ class ValidationTests(unittest.TestCase):
         operations = [
             {"op": "add_blocked_by", "subject": "#10", "other": "#4"},                 # an edge at the run's issue
             {"op": "add_blocked_by", "subject": "#4", "other": "#10"},                 # the other end
-            {"op": "add_relates_to", "subject": "#10", "other": "other/repo#9"},       # cross-repository edge
+            {"op": "add_relates_to", "subject": "#10", "other": "other/repo#9"},       # cross-repository relates_to: D5 keeps it in one repository
             {"op": "add_blocked_by", "subject": "#5", "other": "#6"},                  # an edge of two others
             {"op": "close_duplicate", "subject": "#10", "other": "#3"},                # the run's issue
             {"op": "close_duplicate", "subject": "#3", "other": "#10"},                # closing another issue
@@ -123,8 +123,8 @@ class ValidationTests(unittest.TestCase):
         result = validate(dict(GOOD, operations=operations), steps=(12,))
         self.assertTrue(result.ok)
         self.assertEqual([op["subject"] + ">" + op["other"] for op in result.operations],
-                         ["#10>#4", "#4>#10", "#10>other/repo#9", "#10>#3", "#12>#3"])
-        self.assertEqual([op["subject"] for op in result.withheld], ["#5", "#3", "#10", "not a ref", "#99"])
+                         ["#10>#4", "#4>#10", "#10>#3", "#12>#3"])
+        self.assertEqual([op["subject"] for op in result.withheld], ["#10", "#5", "#3", "#10", "not a ref", "#99"])
         self.assertEqual({w["reason"] for w in result.withheld}, {"out of scope"})
         self.assertEqual(validate(dict(GOOD, operations=[operations[3]])).operations, ())  # without the steps
 

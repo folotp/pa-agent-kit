@@ -22,6 +22,7 @@ from datetime import date, datetime
 from github_http import RequestFailed
 
 from . import config, evidence, phrases
+from . import facts as facts_module
 from .text import days_since
 from .limits import LIMITS
 
@@ -55,7 +56,7 @@ def row_of(issue, data, comment):
         return Row(issue["number"], issue.get("title") or "", None, None, phrases.HEADLINES["needs-triage"], None, None)
     body = comment["body"].replace("\r\n", "\n")
     headline = body.split("\n")[1].strip("*") if body.count("\n") else ""
-    return Row(issue["number"], issue.get("title") or "", data.get("state"), data.get("reason"), headline,
+    return Row(issue["number"], issue.get("title") or "", data.get("state"), (data.get("request") or {}).get("reason") if isinstance(data.get("request"), dict) else None, headline,
                line_of(body, "%s: " % phrases.SUMMARY_LABELS["since"]), data.get("next_actor"))
 
 
@@ -69,7 +70,7 @@ def select(view, pairs, issues, owner, today):
         "review": lambda r, d: r.state == "in-review",
         "implement": lambda r, d: r.state == "ready-for-implementation",
         "triage": lambda r, d: r.state in (None, "needs-triage"),
-        "stale": lambda r, d: r.state == "in-progress" and days_since((d.get("claim") or {}).get("at"), today) >= stale_days,
+        "stale": lambda r, d: r.state == "in-progress" and days_since(facts_module.claim_of(d).get("at"), today) >= stale_days,
     }[view]
     return [row for row, data in pairs if keep(row, data)]
 
@@ -101,8 +102,8 @@ def collect(reader, repo, view, today=None, loaded=None):
     for issue in issues:
         try:
             comments, _ = evidence.read_pages(reader, "issue-comments", repo, number=issue["number"])
-        except RequestFailed:
-            comments = []
+        except RequestFailed as exc:  # not "no summary": the recorded state is unknown, so no row can be trusted
+            raise evidence.EvidenceError("could not read the comments of #%d: %s" % (issue["number"], exc))
         comment, data = recorded(comments, trust)
         pairs.append((row_of(issue, data, comment), data))
     return select(view, pairs, issues, owner, today), truncated

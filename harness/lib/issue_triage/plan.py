@@ -32,6 +32,7 @@ SCHEMA_FILE, PROMPT_FILE = PROMPTS / "plan.schema.json", PROMPTS / "plan-system.
 MAX_PLAN_BYTES = 16 * 1024            # the plan is read as text first; a larger answer is not a plan
 REF = re.compile(r"(?:([\w.-]+/[\w.-]+))?#([1-9][0-9]{0,8})\Z")
 EDGE_OPERATIONS = ("add_blocked_by", "add_relates_to")
+SAME_REPOSITORY_EDGES = ("add_relates_to",)  # D5: blocked_by may cross repositories, relates_to may not
 DIRECT_FIELDS = ("type", "priority")
 KINDS = {"object": dict, "array": list, "string": str, "boolean": bool, "integer": int}
 
@@ -105,9 +106,12 @@ def in_scope(operation, run, steps, repo):
         return False
     here = (repo, run)
     if operation["op"] in EDGE_OPERATIONS:
+        if operation["op"] in SAME_REPOSITORY_EDGES and subject[0] != other[0]:
+            return False  # D5: only `blocked_by` may cross repositories
         return here in (subject, other) and subject != other
     allowed = {here} | {(repo, number) for number in steps}
-    return operation["op"] == "close_duplicate" and subject in allowed and subject != other
+    # a duplicate is closed in this repository: its target must be one too
+    return operation["op"] == "close_duplicate" and subject in allowed and subject != other and other[0] == repo
 
 
 def validate(raw, run, steps=(), repo=""):

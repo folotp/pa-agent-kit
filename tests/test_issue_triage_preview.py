@@ -336,6 +336,54 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual((projected.triaged, projected.reopened), (True, False))
 
 
+class CodexRoundOneTests(unittest.TestCase):
+    """Regressions from Codex's review of the R3 pull request."""
+
+    def test_a_citation_of_another_repositorys_issue_does_not_clear_a_candidate(self):
+        self.assertEqual(lint.cited("- #33 and other/repo#34 and folotp/test-repo#35", "folotp/test-repo"), {33, 35})
+
+    def test_a_reopen_is_judged_against_the_summarys_last_edit(self):
+        timeline = [{"__typename": "ReopenedEvent", "createdAt": "2026-12-12T11:00:00Z"}]
+        edited = {"created_at": "2026-12-12T10:00:00Z", "updated_at": "2026-12-12T12:00:00Z"}
+        self.assertFalse(facts.reopened_since(timeline, edited))
+        self.assertTrue(facts.reopened_since(timeline, {"created_at": "2026-12-12T10:00:00Z"}))
+
+    def test_a_malformed_claim_means_nothing_was_recorded(self):
+        self.assertEqual(facts.claim_of({"claim": "legacy"}), {})
+        self.assertEqual(facts.claim_of({"claim": {"at": "2026-12-01"}}), {"at": "2026-12-01"})
+
+    def test_a_cut_relationship_list_marks_the_preview_incomplete(self):
+        fixture, loaded = load("owner")
+        bundle = copy.deepcopy(fixture["bundle"])
+        bundle["relationships"] = dict(bundle.get("relationships") or {}, truncated=["blocked_by"])
+        extra = {"statuses": None, "development": None, "timeline": [], "pulls": {}, "reviews": {}, "timeline_cut": True}
+        built = facts.build(bundle, extra, loaded)
+        self.assertEqual(built.incomplete, ("blocked_by", "timeline"))
+        view = preview.build(bundle, built, loaded, today=date(2026, 12, 13))
+        self.assertTrue(view["withheld"])
+
+    def test_the_previewed_summary_records_the_revision(self):
+        view = replay("owner")[3]
+        self.assertIn('"revision"', view["summary"])
+
+    def test_a_comment_read_failure_is_not_an_empty_queue_row(self):
+        from github_http import RequestFailed
+
+        class Failing:
+            def read(_, operation, repo, **options):
+                if operation == "issue-comments":
+                    raise RequestFailed(502)
+                return QueueTests().reader([QueueTests().issue(1)], {}).read(operation, repo, **options)
+
+        with self.assertRaises(evidence.EvidenceError):
+            original = config.load_remote
+            config.load_remote = lambda reader, repo: {"machine_identities": []}
+            try:
+                queue.collect(Failing(), "folotp/test-repo", "triage", today=date(2026, 12, 13))
+            finally:
+                config.load_remote = original
+
+
 def facts_plan(fact_values):
     from issue_triage import reconcile
     return reconcile.plan(fact_values, "apply")
@@ -413,7 +461,7 @@ class QueueTests(unittest.TestCase):
 
     def summary(self, cid, state, reason=None, headline="Triage is pending", **data):
         body = "<!-- harness-triage:summary v1 rev=1 -->\n**%s**\nWhy: x\nDo next: y\nSince: 2026-12-10\n\n```json\n%s\n```" % (
-            headline, json.dumps(dict({"state": state, "reason": reason}, **data)))
+            headline, json.dumps(dict({"state": state, "request": {"reason": reason}}, **data)))
         return {"id": cid, "user": self.BOT, "body": body, "created_at": "2026-12-10T00:00:00Z", "updated_at": "2026-12-10T00:00:00Z"}
 
     def collect(self, view, issues, comments):

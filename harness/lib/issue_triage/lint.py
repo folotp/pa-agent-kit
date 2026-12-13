@@ -19,22 +19,26 @@ from .vocabulary import DELIVERABLE_NAMES, MACHINE
 Lint = namedtuple("Lint", "ok findings model_needed reasons")
 
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\S", re.M)
-ISSUE_REF = re.compile(r"(?:[\w.-]+/[\w.-]+)?#([1-9][0-9]{0,8})")
+ISSUE_REF = re.compile(r"([\w.-]+/[\w.-]+)?#([1-9][0-9]{0,8})")
 NONE_WITH_REASON = re.compile(r"(?i)^\s*(?:[-*+]\s+)?none\s*:\s*\S.{2,}")
 BARE_URL = re.compile(r"^\s*(?:[-*+]\s+)?<?https?://\S+>?\s*$")
 TEST_IDENTIFIER = re.compile(r"^\s*(?:[-*+]\s+)?`?[\w./:#\[\]-]*[\w\]]`?\s*$")
 
 
-def cited(text):
-    """The issue numbers a `Duplicate candidates` section cites."""
-    return {int(number) for number in ISSUE_REF.findall(text or "")}
+def cited(text, repo):
+    """The numbers of this repository's issues a `Duplicate candidates` section cites.
+
+    A bare `#n` is this repository's; `owner/name#n` counts only when it names `repo`, so a foreign issue with
+    the same number does not clear a candidate (the scan compares this repository only).
+    """
+    return {int(number) for named, number in ISSUE_REF.findall(text or "") if not named or named.casefold() == repo.casefold()}
 
 
 def finding(code, message):
     return {"code": code, "message": message}
 
 
-def check_sections(sections, findings):
+def check_sections(sections, findings, repo):
     if not sections.get("Scope"):
         findings.append(finding("missing-scope", "add a `## Scope` section"))
     criteria = sections.get("Acceptance criteria", "")
@@ -50,7 +54,7 @@ def check_sections(sections, findings):
     duplicates = sections.get("Duplicate candidates", "")
     if not duplicates:
         findings.append(finding("missing-duplicates", "cite the duplicate candidates you checked, or write `none: <why>`"))
-    elif not cited(duplicates) and not NONE_WITH_REASON.match(duplicates):
+    elif not cited(duplicates, repo) and not NONE_WITH_REASON.match(duplicates):
         findings.append(finding("bad-duplicates", "cite issues as `#n`, or write `none: <why>`"))
     test = sections.get("Regression test")
     if test and not NONE_WITH_REASON.match(test) and (
@@ -61,7 +65,7 @@ def check_sections(sections, findings):
 def lint(bundle, configuration):
     """`Lint(ok, findings, model_needed, reasons)` for the issue of `bundle`, by the configuration's type map."""
     issue, findings, reasons = bundle["issue"], [], []
-    check_sections(issue["sections"], findings)
+    check_sections(issue["sections"], findings, bundle["repo"])
     if not issue["type"]:
         findings.append(finding("no-type", "set the issue's type"))
     elif issue["type"] not in configuration["types"]:
@@ -70,7 +74,7 @@ def lint(bundle, configuration):
         findings.append(finding("no-title", "give the issue a title"))
     if issue["author"]["provenance"] != MACHINE:
         reasons.append("a person wrote it, so it always gets the full model pass")
-    cites = cited(issue["sections"].get("Duplicate candidates"))
+    cites = cited(issue["sections"].get("Duplicate candidates"), bundle["repo"])
     for candidate in bundle["candidates"]:
         if candidate["band"] == scorer.JUDGE and candidate["number"] not in cites:
             reasons.append("candidate #%d scores %s and is not cited, so it needs the duplicate verdict"
