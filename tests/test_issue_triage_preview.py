@@ -195,6 +195,20 @@ class FactsTests(unittest.TestCase):
         plan = facts_plan(labelled.facts)
         self.assertFalse([w for w in plan.made + plan.proposed if "label" in w.kind])  # and no removal
 
+    def test_the_configured_in_review_id_reaches_the_adapter(self):
+        self.statuses["definitions"][2], self.statuses["definitions"][3] = (  # In review listed first
+            self.statuses["definitions"][3], self.statuses["definitions"][2])
+        absent = self.build("d")
+        self.assertIsNone(absent.facts.status)  # the order rule refuses the reorder
+        self.assertIn("In review", absent.status_error or "")
+        self.config["in_review_status_id"] = "d"
+        present = self.build("d")
+        self.assertEqual((present.facts.status, present.status_error), ("In review", None))
+        self.config["in_review_status_id"] = "zzz"
+        unknown = self.build("d")
+        self.assertIsNone(unknown.facts.status)
+        self.assertIn("zzz", unknown.status_error)
+
     def test_statuses_map_through_the_adapter(self):
         for status_id, name in (("a", "Backlog"), ("b", "Todo"), ("c", "In progress"), ("d", "In review"), ("e", "Done")):
             self.assertEqual(self.build(status_id).facts.status, name)

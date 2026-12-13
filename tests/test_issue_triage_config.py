@@ -183,6 +183,7 @@ class RefusedConfigurationTest(unittest.TestCase):
     def test_enumerated_values_and_types(self):
         cases = (
             {"mode": "apply "}, {"mode": 1}, {"autonomy": "off "},
+            {"in_review_status_id": ""}, {"in_review_status_id": 7}, {"in_review_status_id": " a"},
             {"types": {}}, {"types": {"Bug": "bug"}}, {"types": {"": "defect"}},
             {"priority": {"field": "", "levels": {"High": "High"}}},
             {"priority": {"field": "P", "levels": {"Critical": "X"}}},
@@ -196,6 +197,11 @@ class RefusedConfigurationTest(unittest.TestCase):
         )
         for extra in cases:
             self.assertTrue(refusals(dict(minimal(), **extra)), extra)
+
+    def test_the_in_review_status_id_is_optional_and_defaults_to_none(self):
+        self.assertFalse(refusals(dict(minimal(), in_review_status_id="PVTSSF_x")))
+        self.assertFalse(refusals(minimal()))
+        self.assertIsNone(config.DEFAULTS["in_review_status_id"])
 
     def test_the_top_level_must_be_an_object(self):
         for data in ([], "x", 3, None):

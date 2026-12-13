@@ -308,12 +308,14 @@ field does not fit. The writer never adds a label that does not exist.
 
 Statuses are matched by `id` or `category`, never by name, through one
 adapter. In progress and In review share GitHub's `started` category, so the
-adapter takes the two in the order the repository lists them (In progress
-first) and refuses any other layout: a `started` category that does not hold
-exactly two statuses, or a pair listed In review first, derives "unknown
-status" and the issue becomes PA's move (`inconsistent`). An explicit id for In
-review is supported by the adapter; whether the configuration names it is
-PA's decision (R3 finding).
+configuration may name the In review status id (`in_review_status_id`, PA's
+decision, 2026-12-13, #276); the adapter then matches it by that id and takes
+the other `started` status as In progress. Without the key the adapter takes
+the two in the order the repository lists them (In progress first) and refuses
+any other layout: a `started` category that does not hold exactly two
+statuses, or a pair listed In review first, derives "unknown status" and the
+issue becomes PA's move (`inconsistent`). A configured id that is not one of
+the two `started` statuses derives the same way, and `adopt-check` reports it.
 
 **Native features are required** (PA, 2026-12-08). Triage runs only where
 GitHub offers native issue statuses, issue types and issue fields, in

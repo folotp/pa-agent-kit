@@ -156,7 +156,9 @@ def build(bundle, extra, configuration):
     status_error, status = None, None
     if extra["statuses"] is not None:
         try:
-            status = statuses.Adapter(extra["statuses"]["definitions"]).canonical(extra["statuses"].get("status"))
+            adapter = statuses.Adapter(extra["statuses"]["definitions"],
+                                       in_review_id=configuration.get("in_review_status_id"))
+            status = adapter.canonical(extra["statuses"].get("status"))
         except statuses.UnknownStatus as exc:
             status_error = str(exc)
     development = extra.get("development") or {}

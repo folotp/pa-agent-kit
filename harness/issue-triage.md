@@ -168,8 +168,9 @@ by name. GitHub puts **In progress** and **In review** in one category
 the first is In progress, the second In review. It refuses a repository whose
 `started` category does not hold exactly two statuses, or whose pair is listed
 In review first, and reports "unknown status" (the issue becomes your move)
-instead of guessing. A configuration key that names the In review status id
-is the open question of #166's finding on the status adapter.
+instead of guessing. To remove the guess, name the In review status in the
+configuration with `in_review_status_id` (section 4.1); `adopt-check` confirms
+the id is one of the repository's statuses.
 
 No new credential is needed. Triage uses the existing `folotp-claude` App
 locally, and the `GITHUB_TOKEN` that GitHub gives each Actions job. The
@@ -226,6 +227,7 @@ names are compared without case.
 | `machine_identities` | Yes | bot logins | Resolved to numeric IDs. Trusted with the owner; everyone else is an outsider. **Widens trust: owner review** |
 | `types` | Yes | type → `defect`, `change`, `work`, `unmanaged` | An enabled type left out sends its issues to you ("unmapped type"); `adopt-check` warns |
 | `priority` | Yes | `{"field": NAME, "levels": {LEVEL: OPTION}}` | Maps Urgent, High, Medium, Low to the field's options. An option outside the map is left alone and reported |
+| `in_review_status_id` | No | status id; default none | The id of the In review status. Absent, triage takes the first `started` status as In progress and the second as In review, and refuses any other layout. A set id outside the two `started` statuses makes every issue's status "unknown" (your move); `adopt-check` reports it |
 | `areas` | No | list | `label` with `paths` (path prefixes found in the issue, its PRs and forms) and `description`; or `label_pattern` with `{name}` for each directory matching `from_directories` |
 
 Cover the file with CODEOWNERS where the repository has them.
