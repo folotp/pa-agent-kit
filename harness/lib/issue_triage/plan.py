@@ -165,7 +165,8 @@ def direct_writes(validated, current, mode):
         value, set_by = current.get(field, (None, None))
         if choice["value"] == value:
             continue
-        direct = choice["confidence"] == "HIGH" and set_by != "human" and mode == "apply"
+        direct = (choice["confidence"] == "HIGH" and mode == "apply"
+                  and (value is None or set_by == "machine"))  # an unknown setter is not permission to overwrite
         if direct:
             writes.append(Write("set_" + field, {"value": choice["value"], "rationale": choice["rationale"],
                                                  "confidence": choice["confidence"]}, judgment=True))

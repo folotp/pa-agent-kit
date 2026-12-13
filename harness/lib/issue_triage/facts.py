@@ -174,19 +174,19 @@ def build(bundle, extra, configuration):
     pa_assigned = owner_login.casefold() in {login.casefold() for login in issue["assignees"]}
     blockers = [link for link in relations.get("blocked_by", []) if link.get("state") == "OPEN" or not link.get("readable", True)]
     steps = relations.get("sub_issues", [])
+    open_steps = [s for s in steps if s.get("state") == "OPEN" or not s.get("readable", True)]  # hidden counts as open
     facts = Facts(
         status=status, closed=issue["state"] == "closed", mapping=mapping_of(issue["type"], configuration),
         request=request.get("state") if request.get("state") in derive.REQUESTS else "none",
         request_reason=request.get("reason"), pa_assigned=pa_assigned,
         pa_assigned_by_writer=bool(record.get("pa_assigned_by_writer")) and pa_assigned,
-        blocked_by_open=bool(blockers), sub_issues_open=any(s.get("state") == "OPEN" for s in steps),
+        blocked_by_open=bool(blockers), sub_issues_open=bool(open_steps),
         claim=claim, pr=pr, deliverable=deliverable,
         review_evidence=derive.review_evidence(deliverable, pr, bool(record.get("design_artifact")),
                                                results[-1].get("result") if results else None),
         triaged=bool(bundle["triaged"]), reopened=reopened_since(extra["timeline"], bundle.get("summary")),
         readiness=verdict, unknown_status=status_error is not None,
         scheduled_recorded=(record.get("scheduling") or {}).get("revision") == bundle["revision"])
-    open_steps = [s for s in steps if s.get("state") == "OPEN"]
     context = {"blockers": [int(b["ref"].rsplit("#", 1)[1]) for b in blockers if b.get("ref")] or
                [int(s["ref"].rsplit("#", 1)[1]) for s in open_steps if s.get("ref")],
                "done": len(steps) - len(open_steps), "total": len(steps), "reason": request.get("reason"),

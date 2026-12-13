@@ -411,8 +411,8 @@ def row9_ready(facts, event):
     """G: a PR (or a design PR) marked ready. It moves the issue to In review, then triage re-derives (row 9)."""
     if event.actor != GITHUB:
         return refuse("only GitHub marks a pull request ready", 9)
-    if not derivation.has_claim(facts):
-        return refuse("a ready PR with no claim is not a transition", 9)
+    if state_of(facts) != "in-progress" or not derivation.has_claim(facts):
+        return refuse("a ready PR moves only an in-progress issue with a claim to review", 9)
     return Outcome(9, (Write("status", "In review"), Write("summary", {"review_evidence": True})))
 
 

@@ -54,6 +54,20 @@ def expected_request(facts, idle_days):
     return None
 
 
+def condition_gone(facts, derivation, idle_days):
+    """`"condition-gone"` when the open request was raised for a condition the facts no longer show (D4 row 4).
+
+    Only conditions the planner derives itself can disappear on their own; a question or a failure stays open
+    until PA answers it.
+    """
+    reason = facts.request_reason
+    if reason == "inconsistent":
+        return "condition-gone" if not derivation.inconsistent else None
+    if reason in ("unmapped-type", "owner-operation", "stale-claim"):
+        return "condition-gone" if expected_request(facts, idle_days) != reason else None
+    return None
+
+
 def fix_inconsistency(facts, code):
     """The write that fixes an inconsistent combination without judgment, or None for PA's move (D3)."""
     if code == "in-progress-without-claim":
@@ -84,7 +98,7 @@ def plan(facts, mode, idle_days=0, resolution=None, outsider=False, complete=Tru
         return finish(before, steps, mode, current)
 
     if facts.request == "open":
-        found = resolution or ("unassigned" if not facts.pa_assigned else None)
+        found = resolution or ("unassigned" if not facts.pa_assigned else None) or condition_gone(facts, before, idle_days)
         if found:
             add(transition(facts, Event("resolve", actor="triage", resolution=found)))
 
@@ -96,8 +110,10 @@ def plan(facts, mode, idle_days=0, resolution=None, outsider=False, complete=Tru
             add(raise_request(current, "inconsistent"))
 
     implied = expected_request(current, idle_days)
-    if implied and current.request == "none" and not any(o.request for o in steps if not o.refused):
-        add(transition(current, Event("raise", actor="triage", reason=implied, idle_days=idle_days)))
+    new_reason = current.request == "none" or (current.request == "answered" and current.request_reason != implied)
+    if implied and new_reason and not any(o.request for o in steps if not o.refused):
+        add(transition(current, Event("raise", actor="triage", reason=implied, idle_days=idle_days,
+                                      evidence_changed=current.request_reason != implied)))  # a new condition, not PA's answered one
 
     after = derive.derive(current)
     if after.state == "needs-triage" and not after.inconsistent and current.mapping != "unmapped":

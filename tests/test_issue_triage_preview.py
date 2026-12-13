@@ -384,6 +384,47 @@ class CodexRoundOneTests(unittest.TestCase):
                 config.load_remote = original
 
 
+class GreptileRoundTests(unittest.TestCase):
+    """Regressions from Greptile's review of the R3 pull request."""
+
+    def test_a_hidden_step_is_not_finished(self):
+        fixture, loaded = load("owner")
+        bundle = copy.deepcopy(fixture["bundle"])
+        bundle["relationships"] = {"blocked_by": [], "sub_issues": [{"ref": None, "state": None, "readable": False}]}
+        extra = {"statuses": None, "development": None, "timeline": [], "pulls": {}, "reviews": {}}
+        built = facts.build(bundle, extra, loaded)
+        self.assertTrue(built.facts.sub_issues_open)
+        self.assertEqual((built.context["done"], built.context["total"]), (0, 1))
+
+    def test_a_ready_pr_moves_only_an_in_progress_issue(self):
+        claimed = derive.Facts(status="Todo", mapping="managed", triaged=True, claim=True, pr="draft", deliverable="implementation")
+        ready = rules.Event("pr_ready", actor="github")
+        self.assertTrue(rules.transition(claimed.with_(status="Backlog"), ready).refused)
+        self.assertTrue(rules.transition(claimed.with_(closed=True), ready).refused)
+        self.assertFalse(rules.transition(claimed.with_(status="In progress"), ready).refused)
+
+    def test_the_planner_closes_a_request_whose_condition_is_gone_and_raises_a_new_one_after_an_answer(self):
+        from issue_triage import reconcile
+        mapped = derive.Facts(status="Todo", mapping="managed", triaged=True, request="open", request_reason="unmapped-type",
+                              pa_assigned=True, pa_assigned_by_writer=True)
+        plan = reconcile.plan(mapped, "apply")
+        self.assertIn(4, [o.row for o in plan.steps])
+        answered = derive.Facts(status="Todo", mapping="managed", triaged=True, request="answered", request_reason="question",
+                                deliverable="operation")
+        plan = reconcile.plan(answered, "apply")
+        self.assertEqual([o.request for o in plan.steps if o.request], ["owner-operation"])
+
+    def test_an_unknown_setter_is_not_permission_to_overwrite(self):
+        from issue_triage import plan as plan_module
+        chosen = {"type": {"value": "Bug", "confidence": "HIGH"}}
+        writes = plan_module.direct_writes(type("V", (), {"plan": chosen, "ok": True})(), {"type": ("Task", None)}, "apply")
+        self.assertEqual([w for w in writes[0] if w.kind == "set_type"], [])
+
+    def test_an_outsiders_preview_is_the_stub(self):
+        view = replay("outsider")[3]
+        self.assertIn('"stub"', view["summary"])
+
+
 def facts_plan(fact_values):
     from issue_triage import reconcile
     return reconcile.plan(fact_values, "apply")

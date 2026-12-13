@@ -66,8 +66,9 @@ def build(bundle, built, configuration, today=None):
         "lint": lint.lint(bundle, configuration)._asdict() if not outsider else None,
         "candidates": [{"number": c["number"], "score": c["score"], "band": c["band"]} for c in bundle["candidates"]],
         "incomplete": bundle["incomplete"] or ["%s was cut at its page limit" % name for name in built.incomplete],
-        "summary": summary.render(after, context, rev=((bundle.get("summary") or {}).get("rev") or 0) + 1,
-                                  since=since, details={"revision": bundle["revision"]}),
+        "summary": bundle["stub_summary"] or summary.render(  # an outsider's issue gets the D8 stub, never a real summary
+            after, context, rev=((bundle.get("summary") or {}).get("rev") or 0) + 1, since=since,
+            details={"revision": bundle["revision"]}),
     }
 
 
