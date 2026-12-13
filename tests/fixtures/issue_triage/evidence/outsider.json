@@ -255,17 +255,6 @@
     "items": [],
     "next": null
    }
-  },
-  {
-   "operation": "issue-comment-editors",
-   "repo": "folotp/test-repo",
-   "options": {
-    "number": 36
-   },
-   "result": {
-    "items": [],
-    "next": null
-   }
   }
  ],
  "repo": "folotp/test-repo"

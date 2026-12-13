@@ -351,8 +351,7 @@ class EditedTextTest(unittest.TestCase):
         self.assertNotIn("edited_by", done["comments"][0]["author"])
 
     def test_an_edit_by_nobody_known_is_untrusted(self):
-        for gone in ({"lastEditedAt": "2026-12-13T09:00:00Z", "editor": None},):
-            self.assertEqual("outsider", self.built(issue_edit=gone)["issue"]["author"]["provenance"])
+        self.assertEqual("outsider", self.built(issue_edit=edit(None))["issue"]["author"]["provenance"])
 
     def test_a_summary_edited_by_an_outsider_is_a_spoof_and_the_previous_one_stands(self):
         done = self.built(comments=[comment(100, BOT, MARKER % 1), comment(101, BOT, MARKER % 2 + "\ninjected")],
@@ -396,6 +395,30 @@ class EditedTextTest(unittest.TestCase):
         done = evidence.gather(Reader(), REPO, 10, {"machine_identities": [BOT["login"]]})
         self.assertIn(("issue-comment-editors", "C2"), made)
         self.assertEqual(["outsider", "owner"], [c["author"]["provenance"] for c in done["comments"]])
+
+
+class CursorPagingTest(unittest.TestCase):
+    def test_a_repeated_cursor_is_an_error_not_an_endless_read(self):
+        class Looping:
+            def read(self, operation, repo, **options):
+                return {"items": [], "next": "SAME"}
+
+        with self.assertRaises(evidence.EvidenceError):
+            evidence.read_pages(Looping(), "issue-comment-editors", REPO, by_cursor=True, number=10)
+
+    def test_no_comment_means_no_editor_read(self):
+        made = []
+
+        class Reader:
+            def read(self, operation, repo, **options):
+                made.append(operation)
+                answers = {"repository": {"full_name": REPO, "owner": OWNER}, "issue": issue(), "user": BOT,
+                           "issue-editor": {"number": 10, "lastEditedAt": None, "editor": None},
+                           "issue-comments": [], "issue-relationships": {}, "issues": [issue()]}
+                return {"items": answers[operation], "next": None}
+
+        evidence.gather(Reader(), REPO, 10, {"machine_identities": [BOT["login"]]})
+        self.assertNotIn("issue-comment-editors", made)
 
 
 class RecorderTest(unittest.TestCase):

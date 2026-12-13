@@ -111,11 +111,8 @@ def person(user, trust, edit=None):
     identity = {"login": user.get("login"), "id": user.get("id"), "type": user.get("type"),
                 "provenance": trust.of(user)}
     if edit:
-        editor = edit["editor"] if isinstance(edit["editor"], dict) else {}
-        edited_by = {"login": editor.get("login"), "id": editor.get("id"), "type": editor.get("type"),
-                     "provenance": trust.of(editor), "at": edit["at"]}
-        identity["edited_by"] = edited_by
-        if edited_by["provenance"] == OUTSIDER:
+        identity["edited_by"] = dict(person(edit["editor"], trust), at=edit["at"])
+        if identity["edited_by"]["provenance"] == OUTSIDER:
             identity["provenance"] = OUTSIDER
     return identity
 
@@ -176,36 +173,28 @@ def resolve_identities(reader, repo, logins):
     return resolved, unresolved
 
 
-def read_pages(reader, operation, repo, limit=None, enough=None, **options):
-    """Every item of a paged REST read, in order; `(items, complete)`.
+def read_pages(reader, operation, repo, limit=None, enough=None, by_cursor=False, **options):
+    """Every item of a paged read, in order; `(items, complete)`.
 
-    Reading stops after `limit` pages, or once `enough(items)` is true. `complete` is False only when the
-    page limit stopped it with more pages left, so the caller can say the result was cut.
+    A REST read pages by number (`page=1, 2, …`); with `by_cursor` a GraphQL read pages by the cursor of its
+    previous result. Reading stops after `limit` pages, or once `enough(items)` is true. `complete` is False
+    only when the page limit stopped it with more pages left, so the caller can say the result was cut.
+    A cursor that repeats would never end, so it is EvidenceError.
     """
-    items, page, pages = [], 1, 0
-    while page is not None and not (enough and enough(items)):
+    items, page, pages, seen = [], None if by_cursor else 1, 0, set()
+    while (pages == 0 or page is not None) and not (enough and enough(items)):
         if limit is not None and pages == limit:
             return items, False
-        result = reader.read(operation, repo, page=page, **options)
+        paging = {} if by_cursor and page is None else {"cursor" if by_cursor else "page": page}
+        result = reader.read(operation, repo, **paging, **options)
         if not isinstance(result.get("items"), list):
             raise EvidenceError("GitHub did not return a list for %s" % operation)
         items.extend(result["items"])
         page, pages = result.get("next"), pages + 1
+        if by_cursor and page in seen:
+            raise EvidenceError("GitHub repeated a page cursor for %s" % operation)
+        seen.add(page)
     return items, True
-
-
-def read_cursor_pages(reader, operation, repo, **options):
-    """Every item of a GraphQL read paged by cursor, in order. Unlike `read_pages` it is never cut:
-    a comment the read skipped would keep a provenance that an outsider's edit should have taken."""
-    items, cursor = [], None
-    while True:
-        result = reader.read(operation, repo, **options, **({"cursor": cursor} if cursor else {}))
-        if not isinstance(result.get("items"), list):
-            raise EvidenceError("GitHub did not return a list for %s" % operation)
-        items.extend(result["items"])
-        cursor = result.get("next")
-        if not cursor:
-            return items
 
 
 def is_issue(item):
@@ -228,8 +217,10 @@ def gather(reader, repo, number, configuration):
     trust = Trust(owner_of(reads["repository"]), reads["identities"].values())
     reads["issue_edit"] = editor_of(reader.read("issue-editor", repo, number=number)["items"])
     reads["comments"], _ = read_pages(reader, "issue-comments", repo, number=number)
-    editors = read_cursor_pages(reader, "issue-comment-editors", repo, number=number)
-    reads["comment_edits"] = {node.get("databaseId"): editor_of(node) for node in editors if editor_of(node)}
+    editors = read_pages(reader, "issue-comment-editors", repo, by_cursor=True, number=number)[0] \
+        if reads["comments"] else []  # no comment, nothing to ask GitHub about
+    edits = ((node.get("databaseId"), editor_of(node)) for node in editors)
+    reads["comment_edits"] = {comment_id: edit for comment_id, edit in edits if edit}
     if person((reads["issue"] or {}).get("user"), trust, reads["issue_edit"])["provenance"] == OUTSIDER:
         reads["relationships"], reads["issues"], reads["scan_complete"] = None, [], True
     else:

@@ -482,17 +482,6 @@
    }
   },
   {
-   "operation": "issue-comment-editors",
-   "repo": "folotp/test-repo",
-   "options": {
-    "number": 34
-   },
-   "result": {
-    "items": [],
-    "next": null
-   }
-  },
-  {
    "operation": "issue-relationships",
    "options": {
     "number": 34
