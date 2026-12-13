@@ -10,7 +10,6 @@ import dataclasses
 from datetime import date
 
 from . import derive, facts as facts_module, lint, reconcile, rules, summary
-from .text import days_since
 from .rules import SCHEDULED, Event
 
 
@@ -45,11 +44,12 @@ def build(bundle, built, configuration, today=None):
     today = today or date.today()
     facts = built.facts
     outsider = bundle["issue"]["author"]["provenance"] == "outsider"
-    claim_at = facts_module.claim_of(facts_module.summary_record(bundle)).get("at")
-    idle = days_since(claim_at, today)
+    activity = built.claim_activity
+    unread = activity.unread if activity else ()
+    idle = facts_module.idle_days(facts_module.summary_record(bundle), activity, today)
     now = derive.derive(facts)
-    plan = reconcile.plan(facts, configuration["mode"], idle_days=idle, outsider=outsider,
-                          complete=not (bundle["incomplete"] or built.incomplete))
+    plan = reconcile.plan(facts, configuration["mode"], idle_days=idle or 0, outsider=outsider,
+                          complete=not (bundle["incomplete"] or built.incomplete or unread))
     after = derive.derive(plan.facts)
     reason = next((o.request for o in reversed(plan.steps) if o.request), None) or plan.facts.request_reason
     context = dict(built.context, reason=reason, closure=bundle["issue"].get("state_reason") or "done")
@@ -69,7 +69,9 @@ def build(bundle, built, configuration, today=None):
         "scheduling": _described(schedule_attribution(built, configuration)),
         "lint": lint.lint(bundle, configuration)._asdict() if not outsider else None,
         "candidates": [{"number": c["number"], "score": c["score"], "band": c["band"]} for c in bundle["candidates"]],
-        "incomplete": bundle["incomplete"] or ["%s was cut at its page limit" % name for name in built.incomplete],
+        "incomplete": bundle["incomplete"] or (
+            ["%s was cut at its page limit" % name for name in built.incomplete]
+            + ["the claim's activity was not read, so it is not treated as idle: %s" % ", ".join(unread)] * bool(unread)),
         "summary": bundle["stub_summary"] or summary.render(  # an outsider's issue gets the D8 stub, never a real summary
             after, context, rev=((bundle.get("summary") or {}).get("rev") or 0) + 1, since=since,
             details={"revision": bundle["revision"]}),
