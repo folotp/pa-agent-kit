@@ -1418,6 +1418,18 @@ Probe numbers are never reused; a number that is missing was retired.
 - **An outsider's issue is held and ignored** until the owner files their own.
 - **Engineering limits change only through a core release.**
 
+## Known limitations
+
+Gaps that were weighed and left open (PA, 2026-12-13). No one is expected to
+fix one unless it causes a problem; a problem reopens it.
+
+- **Edits are checked on the evidence path only (#272).** The last-editor
+  rule of D8 applies to the issue under triage and its comments. `queue`
+  (its recorded summaries and claimant comments) and the duplicate
+  candidates take provenance from the author alone, so an outsider's edit of
+  a trusted comment or issue body is not seen there. Closing it costs one
+  editor read per listed issue, against the read budget.
+
 ## Pros and cons of the options
 
 ### Phase representation
