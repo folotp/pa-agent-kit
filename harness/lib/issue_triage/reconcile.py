@@ -40,6 +40,12 @@ def project(facts, outcome):
             changes["status"] = write.value
     if "unassign_pa" in kinds:
         changes.update(pa_assigned=False, pa_assigned_by_writer=False)
+    elif "assign_pa" in kinds and not facts.pa_assigned and "pa_assigned" not in changes:
+        changes.update(pa_assigned=True, pa_assigned_by_writer=True)
+    if "reopen" in kinds:   # row 13's revert of an unauthorized closure
+        changes["closed"] = False
+    elif "close" in kinds:  # row 13's duplicate, row 14's parent
+        changes["closed"] = True
     return facts.with_(**changes) if changes else facts
 
 

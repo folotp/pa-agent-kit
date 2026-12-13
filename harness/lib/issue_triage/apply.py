@@ -76,25 +76,30 @@ def actor_of(account, owner, machines):
     return MACHINE if login in machines else HUMAN
 
 
-def project(facts, outcome):
-    """`facts` after `outcome`: what `reconcile.project` tracks, plus the closures and reopens of row 13 and 14."""
-    before = facts
-    facts = reconcile.project(facts, outcome)
-    for write in outcome.writes:
-        if write.kind == "assign_pa" and not facts.pa_assigned:
-            facts = facts.with_(pa_assigned=True, pa_assigned_by_writer=not before.pa_assigned)
-        elif write.kind == "reopen":
-            facts = facts.with_(closed=False)
-        elif write.kind == "close":
-            facts = facts.with_(closed=True)
-    return facts
+project = reconcile.project
+UNREADABLE = (403, 404, 410)  # the reader cannot see the issue: an end D7 does not link
 
 
 def ref_number(ref, repo):
     """The issue number of `owner/repo#n` when it is in `repo`, else None."""
-    if not ref or ref.rsplit("#", 1)[0].casefold() != repo.casefold():
-        return None
-    return int(ref.rsplit("#", 1)[1])
+    found = plan_module.parse_ref(ref or "", repo)
+    return found[1] if found and found[0].casefold() == repo.casefold() else None
+
+
+def steps_of(bundle, repo):
+    """The issue numbers of the steps (sub-issues) of `bundle`'s issue that are in `repo`."""
+    links_read = bundle.get("relationships") or {}
+    return [n for n in (ref_number(s.get("ref"), repo) for s in links_read.get("sub_issues", [])) if n]
+
+
+def request_of(record):
+    """PA's request the summary records (`{reason, state, ...}`), or `{}`."""
+    return record.get("request") if isinstance(record.get("request"), dict) else {}
+
+
+def add_to(record, key, item):
+    """Add `item` to the sorted list `record[key]`."""
+    record[key] = sorted(set(record.get(key) or ()) | {item})
 
 
 class Writer:
@@ -119,14 +124,18 @@ class Writer:
             options["number"] = number
         return self.reader.read(operation, repo or self.repo, **options)["items"]
 
-    def raw_issue(self, number, repo=None):
-        """The REST issue, or None when the reader cannot see it."""
+    def visible(self, operation, number, repo=None):
+        """One read, or None when the reader cannot see its target (`UNREADABLE`)."""
         try:
-            item = self.read("issue", number, repo)
+            return self.read(operation, number, repo)
         except RequestFailed as exc:
-            if exc.status in (403, 404, 410):
+            if exc.status in UNREADABLE:
                 return None
             raise
+
+    def raw_issue(self, number, repo=None):
+        """The REST issue, or None when the reader cannot see it."""
+        item = self.visible("issue", number, repo)
         return item if isinstance(item, dict) and not item.get("pull_request") else None
 
     def adapter(self, statuses_read=None):
@@ -141,35 +150,43 @@ class Writer:
         return self.adapter(read).canonical(read.get("status"))
 
     def relationships(self, number, repo=None):
-        try:
-            return self.read("issue-relationships", number, repo)
-        except RequestFailed as exc:
-            if exc.status in (403, 404, 410):
-                return None
-            raise
+        return self.visible("issue-relationships", number, repo)
+
+    def load(self, number):
+        """`(bundle, issue, extra, built, record)` of one issue: the reads every run of it starts with."""
+        bundle = evidence.gather(self.reader, self.repo, number, self.configuration)
+        issue = self.raw_issue(number)
+        if issue is None:
+            raise evidence.EvidenceError("issue #%d cannot be read" % number)
+        extra = facts_module.gather(self.reader, self.repo, number, bundle, self.configuration)
+        if bundle["issue"]["state"] == "closed" and bundle["issue"]["author"]["provenance"] != OUTSIDER:
+            extra["development"] = self.read("issue-development", number)  # who closed it, and was a PR merged
+            extra["timeline"] = self.read("issue-timeline", number) or []
+        built = facts_module.build(bundle, extra, self.configuration)
+        return bundle, issue, extra, built, dict(facts_module.summary_record(bundle))
+
+    def finish(self, client, number, bundle, built, record, final, report, outcomes, issue, live=False):
+        """Make `outcomes`' writes on one issue, then upsert its summary for the state they leave."""
+        self.execute(client, number, issue, outcomes, record, report)
+        derivation = derive.derive(final)
+        report.state_after = derivation.state
+        if not final.closed:
+            record["status_seen"] = final.status
+        self.upsert(client, number, bundle, self.render(bundle, built, record, derivation, final, report, live), report)
 
     # -- one run -------------------------------------------------------------------------------------------
 
     def apply(self, number, plan_raw=None):
         """Run triage's writer on issue `number`; `plan_raw` is the model's plan text, if one ran (D16)."""
         report = Applied(number, self.mode)
-        bundle = evidence.gather(self.reader, self.repo, number, self.configuration)
-        issue = self.raw_issue(number)
-        if issue is None:
-            raise evidence.EvidenceError("issue #%d cannot be read" % number)
+        bundle, issue, extra, built, record = self.load(number)
         outsider = bundle["issue"]["author"]["provenance"] == OUTSIDER
-        extra = facts_module.gather(self.reader, self.repo, number, bundle, self.configuration)
         closed = bundle["issue"]["state"] == "closed"
-        if closed and not outsider:
-            extra["development"] = self.read("issue-development", number)
-            extra["timeline"] = self.read("issue-timeline", number) or []
-        built = facts_module.build(bundle, extra, self.configuration)
-        relations = bundle.get("relationships") or {}
-        steps = [n for n in (ref_number(s.get("ref"), self.repo) for s in relations.get("sub_issues", [])) if n]
-        parent = ref_number((relations.get("parent") or {}).get("ref"), self.repo)
+        steps = steps_of(bundle, self.repo)
+        parent = ref_number(((bundle.get("relationships") or {}).get("parent") or {}).get("ref"), self.repo)
         self.scope = Scope(self.repo, number, steps, parent)
+        self.duplicate_settled = False
         client = self.make_client(self.scope)
-        record = dict(facts_module.summary_record(bundle))
         report.state_before = derive.derive(built.facts).state
 
         self.revision, self.owner_id = bundle["revision"], bundle["trust"]["owner_id"]
@@ -186,7 +203,7 @@ class Writer:
             return report
 
         machines = {login.casefold() for login in bundle["trust"]["machine_identities"]}
-        detected, resolution, step_issues = self.detect(number, bundle, built, extra, issue, record, steps, machines)
+        detected, resolution = self.detect(number, bundle, built, extra, issue, record, steps, machines)
         current = built.facts
         for label, outcome in detected:
             report.rows.append(described(label, outcome))
@@ -280,8 +297,7 @@ class Writer:
             return None
         closing = [o for o in validated.operations if o["op"] == "close_duplicate"]
         target = self.end(self.repo, chosen["of"])
-        run = {"repo": self.repo, "number": number, "issue": issue, "relationships": bundle.get("relationships"),
-               "provenance": bundle["issue"]["author"]["provenance"]}
+        run = self.run_end(number, issue, bundle)
         action, why = links.duplicate(run, target, "exact", bundle["candidates"], closing,
                                       bool(record.get("suppress_duplicate")) or reopened)
         self.duplicate_settled = True
@@ -305,7 +321,7 @@ class Writer:
     # -- events ----------------------------------------------------------------------------------------------
 
     def detect(self, number, bundle, built, extra, issue, record, steps, machines):
-        """`(outcomes, resolution, step_issues)`: D4's rows for what happened since the summary was written."""
+        """`(outcomes, resolution)`: D4's rows for what happened since the summary was written."""
         facts, found = built.facts, []
         step_issues = {n: self.raw_issue(n) for n in steps}
         closure = CLOSURES.get(issue.get("state_reason"), "completed")
@@ -322,7 +338,7 @@ class Writer:
                 if open_steps:  # row 14: a parent closed with open steps makes each step PA's move
                     found.append(("parent closed with open steps", Outcome(14, (Write(
                         "raise_on_steps", {"reason": "parent-closed", "steps": open_steps}),))))
-            return found, None, step_issues
+            return found, None
 
         all_steps_closed = bool(step_issues) and all(s and s.get("state") == "closed" for s in step_issues.values())
         if recorded:
@@ -334,10 +350,7 @@ class Writer:
             if links.reopened_after_machine_duplicate(extra.get("timeline") or [], machines):
                 found.append(("duplicate reopened by a person", Outcome(13, (Write("summary", {"suppress_duplicate": True}),))))
         elif all_steps_closed and not self.already(record, "parent-complete", "step-not-planned", "parent-reopened"):
-            reasons = [CLOSURES.get(s.get("state_reason")) for s in step_issues.values()]
-            event = Event("steps_changed", mode=self.mode, step_not_planned="not_planned" in reasons,
-                          steps_done=all(r in MERGEABLE_TERMINAL for r in reasons))
-            found.append(("steps closed", rules.transition(facts, event)))
+            found.append(("steps closed", self.steps_closed(facts, step_issues)))
 
         revision = record.get("revision")
         if revision and revision != bundle["revision"] and record.get("stale_revision") != bundle["revision"]:
@@ -349,11 +362,11 @@ class Writer:
                           attributed["outcome"]))
         found += self.unscheduled(facts, extra, record, step_issues)
         found += self.merged_after_reopen(number, facts, extra, record)
-        return found, self.answer(bundle, record, facts), step_issues
+        return found, self.answer(bundle, record, facts)
 
     def already(self, record, *reasons):
         """Whether the summary already holds a request (open or answered) for one of `reasons`."""
-        request = record.get("request") if isinstance(record.get("request"), dict) else {}
+        request = request_of(record)
         return request.get("reason") in reasons and request.get("state") in ("open", "answered")
 
     def unscheduled(self, facts, extra, record, step_issues):
@@ -397,7 +410,7 @@ class Writer:
 
     def answer(self, bundle, record, facts):
         """Row 4's `comment` answer: PA commented after the question was asked."""
-        request = record.get("request") if isinstance(record.get("request"), dict) else {}
+        request = request_of(record)
         if facts.request != "open" or request.get("reason") != "question":
             return None
         after = request.get("after") or 0
@@ -431,8 +444,8 @@ class Writer:
             return []
         chosen, writes = validated.plan, []
         made = self.mode == "apply"
-        current = {"type": (bundle["issue"]["type"], self.setter("type", bundle, record)),
-                   "priority": (self.priority_value(number), self.setter("priority", bundle, record))}
+        current = {"type": (bundle["issue"]["type"], self.setter("type", record)),
+                   "priority": (self.priority_value(number), self.setter("priority", record))}
         direct, proposals = plan_module.direct_writes(validated, current, self.mode)
         writes += direct
         report.proposed += proposals
@@ -453,11 +466,11 @@ class Writer:
             writes += self.plan_edge(number, operation, made, report)
         duplicate = chosen.get("duplicate")
         closing = [o for o in validated.operations if o["op"] == "close_duplicate"]
-        if duplicate and duplicate["verdict"] != "none" and not getattr(self, "duplicate_settled", False):
+        if duplicate and duplicate["verdict"] != "none" and not self.duplicate_settled:
             writes += self.plan_duplicate(number, bundle, issue, duplicate, closing, made, record, report)
         return [Outcome(2, tuple(writes))] if writes else []
 
-    def setter(self, field, bundle, record):
+    def setter(self, field, record):
         """Who set the current type or priority: `machine` only where this writer recorded the write (D10)."""
         return "machine" if field in (record.get("set_by_writer") or ()) else None
 
@@ -479,6 +492,11 @@ class Writer:
         return {"repo": repo, "number": number, "issue": issue,
                 "relationships": self.relationships(number, repo) if issue is not None else None,
                 "provenance": provenance}
+
+    def run_end(self, number, issue, bundle):
+        """The run's issue as an end of an edge or a duplicate pair (`links`), from the reads already made."""
+        return {"repo": self.repo, "number": number, "issue": issue, "relationships": bundle.get("relationships"),
+                "provenance": bundle["issue"]["author"]["provenance"]}
 
     def chain(self, other):
         """The `issue-relationships` reads of the open issues `other` is transitively blocked by (cycle check).
@@ -522,8 +540,7 @@ class Writer:
 
     def plan_duplicate(self, number, bundle, issue, duplicate, closing, made, record, report):
         target = self.end(self.repo, duplicate["of"])
-        run = {"repo": self.repo, "number": number, "issue": issue,
-               "relationships": bundle.get("relationships"), "provenance": bundle["issue"]["author"]["provenance"]}
+        run = self.run_end(number, issue, bundle)
         suppressed = bool(record.get("suppress_duplicate"))
         action, why = links.duplicate(run, target, duplicate["verdict"], bundle["candidates"], closing, suppressed)
         if action == links.WRITE and made:
@@ -622,8 +639,7 @@ class Writer:
             self.send(client.set_type, number, value["value"])
             if (self.raw_issue(number).get("type") or {}).get("name") != value["value"]:
                 return "failed: read-back shows another type"
-            record.setdefault("set_by_writer", [])
-            record["set_by_writer"] = sorted(set(record["set_by_writer"]) | {"type"})
+            add_to(record, "set_by_writer", "type")
             return "done"
         if kind == "set_priority":
             return self.set_priority(client, number, issue, value["value"], record)
@@ -663,7 +679,7 @@ class Writer:
         self.send(client.set_field, number, issue["node_id"], field_id, option_id)
         if self.priority_value(number) != option_name:
             return "failed: read-back shows another priority"
-        record["set_by_writer"] = sorted(set(record.get("set_by_writer") or ()) | {"priority"})
+        add_to(record, "set_by_writer", "priority")
         return "done"
 
     def field_option(self, field, option):
@@ -743,80 +759,66 @@ class Writer:
         there_read = self.relationships(other[1], other[0])
         there = mine in links.refs(there_read, "blocking" if kind == "add_blocked_by" else "relates_to")
         if here and there:
-            record.setdefault("edges", [])
-            record["edges"] = sorted(set(record["edges"]) | {"%s %s %s" % (mine, name, target)})
+            add_to(record, "edges", "%s %s %s" % (mine, name, target))
             return "done"
         return "failed: read-back shows %s at %s and %s at %s" % (here, mine, there, target)
 
     # -- steps and parent (rows 6 and 14) -------------------------------------------------------------------------
 
     def cascade(self, flat):
-        """Row 6 and row 14's writes on the steps: Backlog, a void claim, and a request to PA on each."""
-        done = []
+        """Row 6 and row 14's writes on the steps: Backlog and a void claim, and a request to PA where it applies.
+
+        One nested run per step, whatever it gets, so each step is read once."""
+        changes = {}
         for outcome in flat:
             for write in outcome.writes:
                 if write.kind == "steps_status":
                     for step in write.value["steps"]:
-                        done.append(self.raise_on(step, None, status="Backlog", record={"void_claim": True}))
+                        changes.setdefault(step, {}).update(status="Backlog", void=True)
                 elif write.kind == "raise_on_steps":
-                    with_work = write.value.get("with_work", write.value["steps"])
-                    reason = write.value.get("reason", "parent-unscheduled")
-                    for step in with_work:
-                        done.append(self.raise_on(step, reason, row=outcome.row))
-        return done
+                    for step in write.value.get("with_work", write.value["steps"]):
+                        changes.setdefault(step, {}).update(reason=write.value.get("reason", "parent-unscheduled"),
+                                                            row=outcome.row)
+        return [self.raise_on(step, **change) for step, change in sorted(changes.items())]
 
-    def raise_on(self, number, reason, status=None, record=None, row=6):
-        """A step or the parent: record `reason` as PA's request, assign PA, set `status` (rows 6, 14). Nothing else."""
+    def raise_on(self, number, reason=None, status=None, void=False, row=6):
+        """A step: set `status`, void its claim (D6), record `reason` as PA's request and assign PA (rows 6, 14).
+        Nothing else of the step is written."""
         report = Applied(number, self.mode)
-        bundle = evidence.gather(self.reader, self.repo, number, self.configuration)
-        issue = self.raw_issue(number)
-        extra = facts_module.gather(self.reader, self.repo, number, bundle, self.configuration)
-        built = facts_module.build(bundle, extra, self.configuration)
-        held = dict(facts_module.summary_record(bundle))
-        held.update(record or {})
-        outcomes = []
-        if status:
-            outcomes.append(Outcome(6, (Write("status", status),)))
-        if reason and not self.already(held, reason):
+        bundle, issue, extra, built, record = self.load(number)
+        if void:  # the claim stops counting: its branches are released (D6)
+            record.pop("claim", None)
+            for branch in (extra.get("development") or {}).get("linked_branches", []):
+                add_to(record, "released", branch["name"])
+        outcomes = [Outcome(6, (Write("status", status),))] if status else []
+        if reason and not self.already(record, reason):
             outcomes.append(rules.raise_request(built.facts.with_(status=status or built.facts.status), reason, row))
         final = built.facts
         for outcome in outcomes:
             report.rows.append(described("cascade", outcome))
             final = project(final, outcome)
-        client = self.make_client(self.scope)
-        self.execute(client, number, issue, outcomes, held, report)
-        derivation = derive.derive(final)
-        report.state_after = held["state"] = derivation.state
-        held["status_seen"] = final.status
-        self.upsert(client, number, bundle, self.render(bundle, built, held, derivation, final, report), report)
+        self.finish(self.make_client(self.scope), number, bundle, built, record, final, report, outcomes, issue)
         return report
+
+    def steps_closed(self, facts, step_issues):
+        """Row 14 for a parent whose steps are all closed: complete, or a step Not planned (D5)."""
+        reasons = [CLOSURES.get(s.get("state_reason")) for s in step_issues.values()]
+        return rules.transition(facts, Event("steps_changed", mode=self.mode, step_not_planned="not_planned" in reasons,
+                                             steps_done=all(r in MERGEABLE_TERMINAL for r in reasons)))
 
     def reconcile_parent(self, parent):
         """A step closed: the same run reconciles its parent's row 14 (D5), and nothing else of the parent."""
         report = Applied(parent, self.mode)
-        bundle = evidence.gather(self.reader, self.repo, parent, self.configuration)
-        issue = self.raw_issue(parent)
-        extra = facts_module.gather(self.reader, self.repo, parent, bundle, self.configuration)
-        built = facts_module.build(bundle, extra, self.configuration)
-        record = dict(facts_module.summary_record(bundle))
-        relations = bundle.get("relationships") or {}
-        steps = [n for n in (ref_number(s.get("ref"), self.repo) for s in relations.get("sub_issues", [])) if n]
-        step_issues = {n: self.raw_issue(n) for n in steps}
-        if built.facts.closed or not steps or not all(s and s.get("state") == "closed" for s in step_issues.values()):
+        bundle, issue, _, built, record = self.load(parent)
+        step_issues = {n: self.raw_issue(n) for n in steps_of(bundle, self.repo)}
+        if (built.facts.closed or not step_issues or self.already(record, "parent-complete", "step-not-planned")
+                or not all(s and s.get("state") == "closed" for s in step_issues.values())):
             return report
-        if self.already(record, "parent-complete", "step-not-planned"):
-            return report
-        reasons = [CLOSURES.get(s.get("state_reason")) for s in step_issues.values()]
-        outcome = rules.transition(built.facts, Event("steps_changed", mode=self.mode,
-                                                      step_not_planned="not_planned" in reasons,
-                                                      steps_done=all(r in MERGEABLE_TERMINAL for r in reasons)))
+        outcome = self.steps_closed(built.facts, step_issues)
         report.rows.append(described("steps closed", outcome))
-        final = project(built.facts, outcome) if not outcome.refused else built.facts
-        client = self.make_client(self.scope)
-        self.execute(client, parent, issue, [] if outcome.refused else [outcome], record, report)
-        derivation = derive.derive(final)
-        report.state_after = record["state"] = derivation.state
-        self.upsert(client, parent, bundle, self.render(bundle, built, record, derivation, final, report), report)
+        outcomes = [] if outcome.refused else [outcome]
+        final = project(built.facts, outcome) if outcomes else built.facts
+        self.finish(self.make_client(self.scope), parent, bundle, built, record, final, report, outcomes, issue)
         return report
 
     # -- the summary ----------------------------------------------------------------------------------------------
@@ -872,9 +874,8 @@ class Writer:
         context = dict(built.context, reason=(record.get("request") or {}).get("reason"))
         if live:
             links_now = self.relationships(number) or {}
-            open_blockers = [link["ref"] for link in links_now.get("blocked_by", [])
-                             if link.get("state") == "OPEN" or not link.get("readable", True)]
-            context["blockers"] = [facts_module.number_of(ref) for ref in open_blockers if ref] or context["blockers"]
+            context["blockers"] = sorted(facts_module.number_of(ref) for ref in links.open_refs(links_now, "blocked_by")) \
+                or context["blockers"]
         reason = (current or bundle["issue"]).get("state_reason")
         context["closure"] = CLOSURES.get(reason) if final.closed else None
         if record.get("state") != derivation.state or not record.get("since"):
@@ -929,7 +930,7 @@ class Writer:
                 known = {"comment_id": posted["id"], "rev": 1, "body": posted.get("body"), "node": posted.get("node_id")}
                 report.summary = "posted" if posted.get("body") == body else "failed: the posted summary differs"
             elif known["body"] == body:
-                report.summary = report.summary if report.summary != "unchanged" else "unchanged"
+                pass  # the text is already there: nothing to write
             else:
                 try:
                     edited = client.edit_comment(number, known["comment_id"], body)
@@ -950,9 +951,12 @@ class Writer:
             report.summary = "failed: %s" % exc
 
     def pin(self, client, number, known, report):
-        pinned = (self.raw_issue(number) or {}).get("pinned_comment")
-        if pinned:
-            return  # D10: pinned only when no other comment is; ours already pinned stays so
+        """Pin the summary when no comment is pinned (D10). Checked once per issue and run."""
+        if known.get("pin_checked"):
+            return
+        known["pin_checked"] = True
+        if (self.raw_issue(number) or {}).get("pinned_comment"):
+            return  # another comment, or ours already, is pinned
         comment_id, node = known["comment_id"], known["node"]
         if node is None:
             comments = self.read("issue-comments", number, page=1) or []
@@ -974,10 +978,6 @@ def describe_withheld(entry):
     if "field" in entry:
         return "%s %s: %s" % (entry["field"], entry["value"], entry["reason"])
     return "%s %s %s: %s" % (entry["op"], entry["subject"], entry["other"], entry["reason"])
-
-
-def detected_refused_only(detected):
-    return bool(detected) and all(o.refused for _, o in detected)
 
 
 def shown(value):
