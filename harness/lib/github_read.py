@@ -285,8 +285,11 @@ GRAPHQL = {
 }
 GQL_PAGED = {"categories", "discussions", "discussion-comments", "discussion-replies", "search-discussions",
              "issue-timeline"}
-# Paged from the end: `items` are newest first, and `next` is the cursor of the page of older items.
-GQL_BACKWARD = {"issue-timeline"}
+# How each GraphQL list pages: the cursor variable and the `pageInfo` fields that say whether another page
+# exists and where it starts. A list paged from the end returns `items` newest first, and `next` is the
+# cursor of the page of older items.
+FORWARD = ("after", "hasNextPage", "endCursor")
+BACKWARD = {"issue-timeline": ("before", "hasPreviousPage", "startCursor")}
 ISSUE_OPERATIONS = {"issue-timeline", "issue-relationships", "issue-development"}
 WEB_PAGES = {"issue-chooser": "/issues/new/choose", "discussion-chooser": "/discussions/new/choose"}
 
@@ -524,8 +527,8 @@ class Reader:
             query = GRAPHQL_OF_ISSUE.get(operation, query)
         variables = {"owner": owner, "name": name} if query.startswith("query($owner:") else {}
         if operation in GQL_PAGED:
-            cursor = bounded(options["cursor"], 512, "cursor") if "cursor" in options else None
-            variables["before" if operation in GQL_BACKWARD else "after"] = cursor
+            variable = BACKWARD.get(operation, FORWARD)[0]
+            variables[variable] = bounded(options["cursor"], 512, "cursor") if "cursor" in options else None
         if "number" in options:
             variables["number"] = number(options["number"])
         if "id" in options:
@@ -549,9 +552,9 @@ class Reader:
         if operation not in GQL_PAGED:
             return {"items": data, "next": None}
         items = descend(data, ("nodes",))
-        more, at = ("hasNextPage", "endCursor") if operation not in GQL_BACKWARD else ("hasPreviousPage", "startCursor")
-        if operation in GQL_BACKWARD:  # GitHub returns a `last:` page oldest first: turn it newest first
-            items = list(reversed(items))
+        _, more, at = BACKWARD.get(operation, FORWARD)
+        if operation in BACKWARD:  # GitHub returns a `last:` page oldest first: turn it newest first
+            items = items[::-1]
         cursor = descend(data, ("pageInfo", at)) if descend(data, ("pageInfo", more)) else None
         if operation == "search-discussions":
             if any(descend(item, ("repository", "nameWithOwner")).lower() != repo.lower() for item in items):

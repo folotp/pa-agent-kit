@@ -109,17 +109,12 @@ def read_timeline(reader, repo, number, since, attribute):
 
 def timeline_covers(events, since, attribute):
     """Whether `events`, newest first, already reach back past everything `build` reads from them."""
+    horizons = [moment(since)] if since else []  # a reopen after the last summary (none: nothing to reach)
+    if attribute:  # the newest status change, and the assignment that may have caused it
+        changed_at = moment((newest_status_change(events) or {}).get("createdAt"))
+        horizons.append(changed_at and changed_at - ASSIGNMENT_WINDOW)
     oldest = moment(events[-1].get("createdAt")) if events else None
-    if oldest is None:
-        return False
-    since_moment = moment(since) if since else None
-    if since and (since_moment is None or oldest > since_moment):
-        return False  # a reopen after the last summary may be older than what was read
-    if not attribute:
-        return True
-    change = newest_status_change(events)
-    changed_at = moment(change.get("createdAt")) if change else None
-    return changed_at is not None and oldest < changed_at - ASSIGNMENT_WINDOW
+    return oldest is not None and all(horizon is not None and oldest <= horizon for horizon in horizons)
 
 
 def moment(stamp):
@@ -132,7 +127,8 @@ def moment(stamp):
 
 def summary_since(summary):
     """When the summary was last written: its edit time, else its creation time, else "" (no summary)."""
-    return (summary or {}).get("updated_at") or (summary or {}).get("created_at") or ""
+    summary = summary or {}
+    return summary.get("updated_at") or summary.get("created_at") or ""
 
 
 def canonical_status(statuses_read, configuration):
@@ -206,13 +202,10 @@ def causing_assignment(timeline, change):
     changed_at = moment(change.get("createdAt"))
     if not change.get("wasAutomated") or changed_at is None:
         return None
-    best = None
-    for event in timeline:
-        at = moment(event.get("createdAt")) if event.get("__typename") == "AssignedEvent" else None
-        if at is not None and abs(at - changed_at) <= ASSIGNMENT_WINDOW and (
-                best is None or abs(at - changed_at) < abs(best[0] - changed_at)):
-            best = (at, event)
-    return best[1] if best else None
+    gaps = [(abs(moment(event.get("createdAt")) - changed_at), index, event) for index, event in enumerate(timeline)
+            if event.get("__typename") == "AssignedEvent" and moment(event.get("createdAt")) is not None]
+    gap, _, event = min(gaps, key=lambda found: found[:2], default=(None, None, None))
+    return event if gap is not None and gap <= ASSIGNMENT_WINDOW else None
 
 
 def schedule_event(timeline, bundle):
@@ -258,7 +251,6 @@ def reopened_since(timeline, summary):
     """
     since = summary_since(summary)
     return any(event.get("__typename") == "ReopenedEvent" and event.get("createdAt", "") > since for event in timeline)
-
 
 
 def build(bundle, extra, configuration):

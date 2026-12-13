@@ -26,6 +26,11 @@ EXPECTED = {  # case: (author, state now, state after reconcile, the move that r
     "long-body": ("machine", "needs-triage", "ready-to-schedule", None),
     "outsider": ("outsider", "needs-triage", "waiting-pa", "untrusted-unreviewed"),
 }
+STATUS_DEFINITIONS = [  # one repository's seven native statuses, ids a to g (`planning-statuses`)
+    {"id": "a", "name": "Backlog", "category": {"key": "backlog"}}, {"id": "b", "name": "Todo", "category": {"key": "planned"}},
+    {"id": "c", "name": "In progress", "category": {"key": "started"}}, {"id": "d", "name": "In review", "category": {"key": "started"}},
+    {"id": "e", "name": "Done", "category": {"key": "completed"}}, {"id": "f", "name": "Not planned", "category": {"key": "not_planned"}},
+    {"id": "g", "name": "Duplicate", "category": {"key": "duplicate"}}]
 
 
 def load(case):
@@ -175,11 +180,7 @@ class FactsTests(unittest.TestCase):
         self.bundle = copy.deepcopy(self.fixture["bundle"])
         self.bundle["triaged"] = True  # the derivation tests start from a triaged issue
         self.extra = {"statuses": None, "development": None, "timeline": [], "pulls": {}, "reviews": {}}
-        self.statuses = {"definitions": [
-            {"id": "a", "name": "Backlog", "category": {"key": "backlog"}}, {"id": "b", "name": "Todo", "category": {"key": "planned"}},
-            {"id": "c", "name": "In progress", "category": {"key": "started"}}, {"id": "d", "name": "In review", "category": {"key": "started"}},
-            {"id": "e", "name": "Done", "category": {"key": "completed"}}, {"id": "f", "name": "Not planned", "category": {"key": "not_planned"}},
-            {"id": "g", "name": "Duplicate", "category": {"key": "duplicate"}}]}
+        self.statuses = {"definitions": copy.deepcopy(STATUS_DEFINITIONS)}
 
     def build(self, status=None, **extra):
         self.extra = {"statuses": None, "development": None, "timeline": [], "pulls": {}, "reviews": {}, **extra}
@@ -588,13 +589,6 @@ class TimelineReplayTests(unittest.TestCase):
     """
 
     REPO, NUMBER = "folotp/test-repo", 35
-    DEFINITIONS = [{"id": "a", "name": "Backlog", "category": {"key": "backlog"}},
-                   {"id": "b", "name": "Todo", "category": {"key": "planned"}},
-                   {"id": "c", "name": "In progress", "category": {"key": "started"}},
-                   {"id": "d", "name": "In review", "category": {"key": "started"}},
-                   {"id": "e", "name": "Done", "category": {"key": "completed"}},
-                   {"id": "f", "name": "Not planned", "category": {"key": "not_planned"}},
-                   {"id": "g", "name": "Duplicate", "category": {"key": "duplicate"}}]
 
     def setUp(self):
         self.fixture, self.config = load("owner")
@@ -621,7 +615,7 @@ class TimelineReplayTests(unittest.TestCase):
         pages = [newest_first[start:start + 50] for start in range(0, len(newest_first), 50)] or [[]]
         entries = [
             {"operation": "planning-statuses", "repo": self.REPO, "options": {"number": self.NUMBER},
-             "result": {"items": {"definitions": self.DEFINITIONS, "status": {"id": status}}, "next": None}},
+             "result": {"items": {"definitions": STATUS_DEFINITIONS, "status": {"id": status}}, "next": None}},
             {"operation": "issue-development", "repo": self.REPO, "options": {"number": self.NUMBER},
              "result": {"items": {"linked_branches": [], "pull_requests": []}, "next": None}}]
         for index, page in enumerate(pages):
@@ -677,9 +671,9 @@ class TimelineReplayTests(unittest.TestCase):
         self.assertIn("timeline", built.incomplete)
         self.assertIn("timeline was cut at its page limit", " ".join(view["incomplete"]))
         self.assertTrue(view["withheld"])
-        self.assertEqual(view["scheduling"]["withheld"], preview.TIMELINE_CUT)
+        self.assertIsNone(view["scheduling"])  # row 5 attributes nothing on a cut timeline
         self.assertEqual(self.all_writes(view), [])
-        self.assertIn("scheduling: row 5 withheld", preview.render(view))
+        self.assertIn("incomplete: timeline was cut at its page limit", preview.render(view))
 
     def test_a_long_timeline_on_a_backlog_issue_needs_no_status_change(self):
         """Attribution is read only for a scheduled status: a Backlog issue stops at the summary."""
