@@ -1,7 +1,7 @@
 # 0007 — GitHub access, identities and approvals in every client and session kind
 
-- **Status:** Proposed (PA's decisions of 2026-12-14 recorded below; acceptance waits
-  for the probes)
+- **Status:** Proposed (PA's decisions and the probe results of 2026-12-14 recorded
+  below; awaiting PA's acceptance)
 - **Date:** 2026-12-14
 - **Deciders:** PA (repository owner)
 - **Consulted:** Claude, author of this record (design session for
@@ -10,10 +10,10 @@
 
 This record proposes a design for PA's decision. It changes no code, skill,
 setting or test. It recommends [Option D](#option-d-one-agent-account), which PA
-chose on 2026-12-14 pending the [probes](#probes-before-acceptance).
+chose on 2026-12-14 and the [probes](#probe-results) confirmed.
 
 Beyond the template's sections, it carries the dated facts the options rest on,
-the probes that must confirm them, PA's decisions and open questions, and an
+the probe results that confirm them, PA's decisions and open questions, and an
 implementation outline, as #298 asked. The facts are a snapshot: correcting one
 later is a clarification of this record, not a new decision.
 
@@ -72,8 +72,8 @@ Out of scope: parity of restrictions and checks, which #262 tracks.
 ## Facts this design rests on
 
 From vendor and GitHub documentation read on 2026-12-14 ([Links](#links)).
-**Unverified** marks what the documentation does not state; the
-[probes](#probes-before-acceptance) check it in real sessions.
+**Unverified** marks what neither the documentation nor the
+[probes](#probe-results) established.
 
 ### Claude Code
 
@@ -103,8 +103,10 @@ From vendor and GitHub documentation read on 2026-12-14 ([Links](#links)).
     environment.
   - Network secrets are attached outside the VM, but never to GitHub, which the
     proxy authenticates instead.
-  - Review-thread replies are "posted using your GitHub account". Who authors
-    commits and opens PRs: **unverified**.
+  - Review-thread replies are "posted using your GitHub account". PRs and API
+    calls act as the connected account; commits carry `Claude
+    <noreply@anthropic.com>`; only the repositories attached to the session are
+    reachable (probe G1).
   - The session reads the repository's committed `.claude/settings.json` (hooks,
     `deny`, `ask`; `allow` needs workspace trust, which a cloud session lacks) and
     server-managed settings, not `~/.claude/settings.json`.
@@ -120,9 +122,12 @@ From vendor and GitHub documentation read on 2026-12-14 ([Links](#links)).
   sends eligible requests to a reviewer agent first. Exec-policy rules are
   `prefix_rule(…, decision = "allow" | "prompt" | "forbidden")`, most restrictive
   wins, loaded from a trusted project's `.codex/rules/`; the docs call them
-  "experimental". Approving a local request from a phone: **unverified** [S4].
-- **Cloud.** "Connect GitHub if prompted"; the App and the identity of branches,
-  commits and PRs: **unverified**; reviews post as `chatgpt-codex-connector`.
+  "experimental". Approving a local request from a phone: **unverified** [S4]. The
+  default sandbox has no network (probe G5).
+- **Cloud.** "Connect GitHub if prompted"; reviews post as
+  `chatgpt-codex-connector`. API calls act as the connected account; the task
+  view's Commit and Push buttons commit as the ChatGPT user's own GitHub identity,
+  and it offers no Create PR button (probe G3).
   Environment variables are visible to the task. A network secret gives programs
   "a placeholder; the proxy substitutes the real value for allowed destinations"
   (HTTPS, port 443, during setup and tasks). Agent-phase internet access is off by
@@ -242,7 +247,7 @@ as `deny`):
 
 ## Decision outcome
 
-**Option D, with building block P** (PA, 2026-12-14, pending the probes).
+**Option D, with building block P** (PA, 2026-12-14, confirmed by the probes).
 
 Why, beyond the [scores](#scoring):
 
@@ -259,7 +264,7 @@ Why, beyond the [scores](#scoring):
 
 ### PA's decisions of 2026-12-14
 
-1. **Option D**, pending probes G1, G3 and G5.
+1. **Option D**, confirmed by the [probes](#probe-results).
 2. **No GitHub Pro.** The private repositories keep no server-side protection.
 3. **No owner token.** The harness holds no credential of PA's: owner mode of
    `gh-token.sh`, its Keychain item and `/dev-run-with-owner-token` go.
@@ -277,6 +282,13 @@ Why, beyond the [scores](#scoring):
 7. **#268's merge path** (approved, recorded on #268): an agent PR's approval
    becomes a required check from a trusted App, not a review; see
    [Autonomy](#autonomy-268).
+8. **No `/steward` or `/ship` in local Claude Code sessions** (option (a)); see
+   [`/steward` and the guard](#steward-and-the-guard). Cloud sessions use the
+   platform's own PR watch.
+9. **The agent token keeps its read-only extras** (`notifications`,
+   `read:packages`, `read:repo_hook`, `read:user`) beside `repo`, `workflow`,
+   `read:org` and `gist`, so agents can help with those areas. No other write or
+   admin scope.
 
 ### Identity
 
@@ -288,9 +300,39 @@ the triage writer and #268's distinct acceptor.
 
 Agents stay distinct from PA: everything they do shows as the agent account, never
 `folotp`, so PA's code-owner approval of agent PRs keeps working. What GitHub's views
-no longer show is which client acted; commit trailers and PR footers keep it. Each
-client's session environment sets the agent account's noreply address as commit
-author and committer, so that an agent commit never carries PA's git identity.
+no longer show is which client acted; commit trailers and PR footers keep it.
+
+**The commit author must be set in every client and session kind.** The probes
+showed that the vendors stamp their own: Claude Code cloud commits as
+`Claude <noreply@anthropic.com>` (G1), and Codex cloud's Commit and Push buttons
+commit as PA (G3). Each client's session environment therefore sets
+`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and
+`GIT_COMMITTER_EMAIL` to the agent account and its noreply address: the Claude Code
+settings' `env` (local and cloud), Codex's shell environment policy and its cloud
+environment's variables or setup script, and Antigravity's equivalent. Environment
+variables, because the agent sandbox refuses writes to `.git/config` (G6). An agent
+commit then never carries PA's identity.
+
+### `/steward` and the guard
+
+Claude Code's `/steward` (and `/ship`, which watches the same way) refuses to start in
+a checkout whose `.claude/settings.json` sets a `PreToolUse` or `PermissionRequest`
+hook on shell commands, skills, its timer, or messages and questions to the user:
+such a hook could answer "allow" or change a call while nobody watches (G6, message
+of 2026-12-14). Every repository that uses the harness core has exactly such a hook,
+`harness/guard`. Narrowing the guard's matcher to leave Bash out would remove its
+shell refusals (merges, force pushes, pushes to `main`), a protection loss the review
+guidelines rank P0; moving those refusals to `permissions.deny` rules would keep
+`/steward` running but lose the guard's parsing in Claude Code only, a client
+difference, and is unverified.
+
+PA chose (2026-12-14) to keep the guard and do without `/steward` and `/ship` in
+local sessions. In cloud sessions, the platform's own PR subscription starts when the
+session opens a PR and follows CI, reviews and conflicts until it closes, which is
+`/steward`'s job (G1; `/steward` itself does not exist there). A local watcher under
+the guard (#254, option 1) stays possible later. `/steward` also needs the PR's head
+branch checked out in the session's directory and refuses a PR authored by another
+account than `gh`'s.
 
 ### Initial policy content
 
@@ -323,8 +365,8 @@ Free, autonomous merging rests on the agents following the policy.
 
 ### Positive consequences
 
-- Every client and session kind reaches GitHub with the Mac off; plain `gh`,
-  `/steward` locally and the vendors' integrations work.
+- Every client and session kind reaches GitHub with the Mac off; plain `gh` and the
+  vendors' integrations work, including the cloud PR watch.
 - No private key or credential of PA's exists in a session or a cloud VM; the
   Keychain prompts disappear.
 - PA's own acts (releases, upstream posts) take one tap on a prepared link, from any
@@ -342,6 +384,13 @@ Free, autonomous merging rests on the agents following the policy.
 - On the private repositories the agent account can push to `main` or merge, as
   today's bots can; the guard and the `pre-push` hook stay early warnings.
 - GraphQL-only operations stay unavailable in Claude Code cloud sessions.
+- A Claude Code cloud session reaches only the repositories attached to it; reading
+  or writing issues in another one needs it attached at the start or through the
+  session's `add_repo` (G1).
+- Codex's default local sandbox has no network: plain `gh` needs network access to
+  `api.github.com` and `github.com` in Codex's permission profile, or one escalation
+  per call (G5).
+- `/steward` and `/ship` do not run in local Claude Code sessions (decision 8).
 - GitHub's views no longer show which client acted.
 - PA's own use of the vendors' GitHub connections acts as the agent account.
 
@@ -351,8 +400,11 @@ Free, autonomous merging rests on the agents following the policy.
   when" states for X1 and X2 and #265 for X3. A record amending 0003 adds one
   approved exception, scoped to GraphQL-only APIs: they are unavailable in Claude
   Code cloud sessions. Harness code uses REST wherever REST exists, in every client,
-  so no other path forks; exit condition: Anthropic's proxy allows GraphQL.
-  Antigravity remote agents join the cloud session kind.
+  so no other path forks; exit condition: Anthropic's proxy allows GraphQL. A second
+  approved exception: `/steward` and `/ship` do not run in local Claude Code sessions
+  ([`/steward` and the guard](#steward-and-the-guard)); exit condition: `/steward`
+  accepts a repository whose hook only denies. Antigravity remote agents join the
+  cloud session kind; PA's plan does not include them (G4).
 - **Harness ADR 0001** (Proposed, edited in place): "No new credentials" (Appendix
   A, row 45) gains the agent account's token and loses the owner token; "Where loops
   run" names the agent account in cloud sessions.
@@ -368,8 +420,9 @@ Free, autonomous merging rests on the agents following the policy.
   shows the agent account"; "/dev-run-with-owner-token" and the owner-operation
   escalations go.
 - **Harness review guidelines**: add as P0 or P1 "a session or an automation gains a
-  credential of PA's" and "the agent account's token gains a scope beyond `repo`,
-  `workflow`, `read:org` and `gist`".
+  credential of PA's", "the agent account's token gains a write or admin scope beyond
+  `repo` and `workflow`", and "the guard's Claude Code matcher stops covering shell
+  commands" (the trade-off of decision 8).
 - **Workshop review guidelines**: "each token stays limited to one repository"
   becomes "the agent account is a collaborator on PA's repositories only"; "each
   owner action still gets a separate prompt" becomes "PA's own acts reach PA as
@@ -488,24 +541,24 @@ Keychain keys, per-client bots locally, nothing in cloud sessions, `gh` logged o
 the owner token behind a Keychain prompt. It fails priority 1 in every cloud
 session and keeps #254.
 
-## Probes before acceptance
+## Probe results
 
-By the #262 method: a local session writes the steps on #298, a cloud session of
-each client runs them and posts the raw results. They start once PA has created the
-agent account, signed `gh` in as it, and sent its login and noreply address. Each
-probe that switches a vendor connection says how to switch it back.
+Run on 2026-12-14 by the #262 method, with the agent account `folotp-agent`
+(collaborator on `pa-agent-kit`, `ha-config`, `network-config` and `test-repo`) and
+`gh` signed in as it on the Mac. Writes went to `test-repo`. The raw results are on
+#298.
 
-| ID | Probe | Gates | When |
-|---|---|---|---|
-| G1 | Claude Code cloud, connected as the agent account: who authors a commit, a push and a PR; whether its collaborator access reaches PA's private repositories | D | first |
-| G3 | Codex cloud: identity of a task's branch and PR; `gh api` and an HTTPS push with the token as a network secret | D | first |
-| G5 | Codex local: `gh` reads its login inside the Codex sandbox, or needs `GH_TOKEN` from the shell environment policy (#144) | D | first |
-| G6 | `/steward` and `/ship` with `gh` signed in as the agent account, locally and in a Claude Code cloud session | D, #254 | first |
-| G10 | A pre-filled release link and a pre-filled upstream issue link with a long body, opened on the web and on a phone | decisions 5 and 6 | first |
-| G4 | Antigravity remote agent: identity of a push; `gh` with a network secret; whether `.agents/hooks.json` and project rules load | D, P | after G1 |
-| G7 | A Claude Code cloud session's permission prompt answered from the web and from the mobile app | P, #264 | any time |
-| G9 | Where Antigravity keeps project permission rules, and whether a repository file sets them | P | with the policy work |
-| G2 | Claude Code cloud: a push with a token the session supplies, through the proxy | B | only if D fails |
+| ID | Where | Result |
+|---|---|---|
+| — | Claude Code, local | `gh` signed in as `folotp-agent` through the keyring, readable inside Claude Code's Bash sandbox; push on all four repositories, no maintain or admin; GraphQL and `gh pr list` work. Git already routed github.com credentials to `gh`, so a local push authenticates as the agent account |
+| G1 | Claude Code cloud, connected through `/web-setup` | The API and a draft PR act as `folotp-agent`; `GH_TOKEN` is the `proxy-injected` placeholder; GraphQL refused (403); another private repository refused until attached ("not enabled for this session"); the commit author is `Claude <noreply@anthropic.com>` |
+| G3 | Codex cloud, connected as `folotp-agent`, token as an HTTP secret | API, GraphQL and another private repository work as `folotp-agent`; the session posted its results on #298 itself; a PR opened through the REST API is the agent's. Codex's Commit and Push buttons (no Create PR button) commit as PA (`folotp`, PA's personal address) |
+| G4 | Antigravity remote agents | Not on PA's plan; not used |
+| G5 | Codex local | The default sandbox has no network (DNS fails); escalated, plain `gh` reads as `folotp-agent`, another private repository included |
+| G6 | Claude Code local | `/steward` refuses: the guard hook in `.claude/settings.json` (see [`/steward` and the guard](#steward-and-the-guard)), the head branch not checked out in the session's directory, or a PR authored by another account. Writing `.git/config` is refused by the sandbox. In the cloud, `/steward` does not exist; the platform's PR subscription does its job |
+| G7 | Claude Code cloud, Accept Edits | `touch` ran with no prompt: without an `ask` rule, the cloud session does not ask. Whether a prompt from a committed `ask` rule reaches the phone moves to the policy work |
+| G10 | Phone | The pre-filled release and issue links (a 3,000-character body) opened with every field filled |
+| G2, G9 | — | G2 not needed (D holds); G9 with the policy work |
 
 ## Questions for PA
 
@@ -522,8 +575,9 @@ parallel.
 1. **Agent account** (PA's steps, instructions given on 2026-12-14): the account,
    2FA, private email, collaborator invitations, the classic token, `gh` signed in
    on the Mac.
-2. **Probes G1, G3, G5, G6, G10**, then G4; the vendor connections switched as the
-   probes confirm them; then acceptance of this record.
+2. **Probes** (done 2026-12-14): the claude.ai and ChatGPT connections now act as
+   `folotp-agent`, and the token is an HTTP secret of the Codex `test-repo`
+   environment. Then acceptance of this record.
 3. In parallel, once accepted:
    - **Policy and renderers** (block P): the policy file, the renderers, the drift
      check in `./dev check`, the guard trimmed to what clients and GitHub cannot
@@ -536,11 +590,13 @@ parallel.
      #268's acceptor; `pa-agent-kit`'s secrets moved into environments.
 4. **Credential path**: `github-read` and the helpers on the session's credential;
    the bot modes of `gh-token.sh` retired from sessions; the commit author set in
-   each client's session environment; the network secrets;
+   each client's session environment, cloud ones included; network access to the two
+   GitHub hosts in Codex's permission profile; the network secrets;
    `scripts/cloud-env-setup.sh` and the cloud docs per client (#259); the settings
    baseline's invitation.
 5. **Docs and records**: the AGENTS.md shared block, both review guidelines,
-   `harness/gh-token.md` (renamed for GitHub access), `docs/harness-core.md`,
+   `harness/gh-token.md` (renamed for GitHub access), `docs/harness-core.md` (with a
+   'Guard' note on why `/steward` and `/ship` refuse the core's repositories),
    `README.md`, and the [effects](#effects-on-existing-records) on other records.
 6. **Evidence**: every operation of `harness/gh-token.md` and every GitHub skill, in a
    local and a cloud session of each client, posted on #298.
