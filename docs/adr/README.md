@@ -121,7 +121,7 @@ Execution work for a decision already recorded goes in an issue, not a new ADR.
 | [0004](../../harness/docs/adr/0004-branch-and-worktree-cleanup-without-pas-terminal.md) | Branch and worktree cleanup without PA's terminal | Accepted; amended by 0005 |
 | [0005](../../harness/docs/adr/0005-chat-approval-before-an-unsandboxed-handoff.md) | PA's chat approval before an unsandboxed handoff | Accepted |
 | [0006](../../harness/docs/adr/0006-cross-repository-issue-work-and-reads.md) | Cross-repository reads and issue work across PA's repositories | Proposed |
-| [0007](../../harness/docs/adr/0007-github-access-identities-and-approvals.md) | GitHub access, identities and approvals in every client and session kind | Proposed |
+| [0007](../../harness/docs/adr/0007-github-access-identities-and-approvals.md) | GitHub access, identities and approvals in every client and session kind | Proposed (edited in place until production) |
 
 ### Plugin logs (`plugins/<name>/docs/adr/`)
 
