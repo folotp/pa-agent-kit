@@ -66,7 +66,10 @@ class Applied:
 
     @property
     def failed(self):
-        return [w for w in self.writes if w["result"].startswith("failed")] + [
+        """Every failed write of this run and its nested runs, a failed summary of a nested run included."""
+        nested_summaries = [{"write": "summary", "target": n.number, "value": None, "result": n.summary}
+                            for n in self.nested if n.summary.startswith("failed")]
+        return [w for w in self.writes if w["result"].startswith("failed")] + nested_summaries + [
             w for n in self.nested for w in n.failed]
 
 
@@ -176,9 +179,15 @@ class Writer:
         return bundle, issue, extra, built, dict(facts_module.summary_record(bundle))
 
     def finish(self, client, number, bundle, built, record, final, report, outcomes, issue, live=False):
-        """Make `outcomes`' writes on one issue, then upsert its summary for the state they leave."""
-        self.execute(client, number, issue, outcomes, record, report)
+        """Make `outcomes`' writes on one issue, then upsert its summary for the state they leave. Status and field
+        writes are recorded `pending` first, as on the run's own issue (D9)."""
         derivation = derive.derive(final)
+        if self.track(outcomes, record):
+            self.upsert(client, number, bundle, self.render(bundle, built, record, derivation, final, report), report)
+        self.execute(client, number, issue, outcomes, record, report)
+        for entry in record.get("writes") or ():
+            if entry["state"] == "pending":
+                entry["state"] = "failed"
         report.state_after = derivation.state
         if not final.closed:
             record["status_seen"] = final.status
@@ -268,6 +277,7 @@ class Writer:
         for outcome in planned.steps:
             if not outcome.refused:
                 final = project(final, outcome)
+        triaged_before = record.get("revision")
         self.triage_record(record, bundle, validated, flat)
         outcomes = flat + self.expand_plan(number, bundle, issue, validated, flat, record, report)
         derivation = derive.derive(final)
@@ -286,6 +296,12 @@ class Writer:
         for entry in record.get("writes") or ():
             if entry["state"] == "pending":  # withheld or never reached: not made
                 entry["state"] = "failed"
+        plan_kinds = ("set_type", "set_priority", "add_label", "add_blocked_by", "add_relates_to", "close")
+        if self.triaged_now.get(number) and any(
+                w["write"] in plan_kinds and w["result"].startswith("failed") for w in report.writes):
+            record["revision"] = triaged_before  # a failed classification write: the revision stays to triage
+            self.triaged_now[number] = False
+            report.withheld.append("triage: a write of the plan failed, so the revision stays to triage")
         report.state_after = derivation.state
         record["status_seen"] = final.status if not final.closed else record.get("status_seen")
         body = self.render(bundle, built, record, derivation, final, report, live=True)
@@ -293,9 +309,13 @@ class Writer:
         # The steps and the parent come after the run's own summary, so a failure there leaves this issue's
         # record true; the failure is reported (exit 1) and the next run of that step or parent picks it up.
         self.nested(report, self.cascade, flat)
-        if parent and closed:
+        if parent and (closed or self.closed_now(number, report)):
             self.nested(report, lambda: [self.reconcile_parent(parent)])
         return report
+
+    def closed_now(self, number, report):
+        """Whether this run closed the issue (a duplicate closure, row 13), as its read-back shows."""
+        return any(w["write"] == "close" and w["target"] == number and w["result"] == "done" for w in report.writes)
 
     def nested(self, report, run, *args):
         """Run the nested runs `run(*args)` returns; a failure is reported as a failed write, not raised."""
@@ -360,7 +380,8 @@ class Writer:
                         "raise_on_steps", {"reason": "parent-closed", "steps": open_steps}),))))
             return found, None
 
-        all_steps_closed = bool(step_issues) and all(s and s.get("state") == "closed" for s in step_issues.values())
+        all_steps_closed = self.steps_complete(bundle, step_issues) and all(
+            s.get("state") == "closed" for s in step_issues.values())
         if recorded:
             if all_steps_closed and not self.already(record, "parent-reopened"):
                 found.append(("parent reopened", rules.transition(facts, Event("steps_changed", reopened_parent=True))))
@@ -465,8 +486,9 @@ class Writer:
             return []
         chosen, writes = validated.plan, []
         made = self.mode == "apply"
-        current = {"type": (bundle["issue"]["type"], self.setter("type", record)),
-                   "priority": (self.priority_value(number), self.setter("priority", record))}
+        priority = self.priority_value(number)
+        current = {"type": (bundle["issue"]["type"], self.setter("type", record, bundle["issue"]["type"])),
+                   "priority": (priority, self.setter("priority", record, priority))}
         direct, proposals = plan_module.direct_writes(validated, current, self.mode)
         writes += direct
         report.proposed += proposals
@@ -492,9 +514,15 @@ class Writer:
             writes += self.plan_duplicate(number, bundle, issue, duplicate, closing, made, record, report)
         return [Outcome(2, tuple(writes))] if writes else []
 
-    def setter(self, field, record):
-        """Who set the current type or priority: `machine` only where this writer recorded the write (D10)."""
-        return "machine" if field in (record.get("set_by_writer") or ()) else None
+    def setter(self, field, record, value):
+        """Who set the current type or priority: `machine` only while the live value is still the one this writer
+        wrote (D10). Once a person changes it, it is theirs, and triage only proposes."""
+        written = record.get("set_by_writer")
+        return "machine" if isinstance(written, dict) and value is not None and written.get(field) == value else None
+
+    def written_fields(self, record):
+        found = record.get("set_by_writer")
+        return found if isinstance(found, dict) else {}
 
     def priority_value(self, number):
         name = self.configuration["priority"]["field"]
@@ -668,7 +696,7 @@ class Writer:
             self.send(client.set_type, number, value["value"])
             if (self.live_issue(number).get("type") or {}).get("name") != value["value"]:
                 return "failed: read-back shows another type"
-            add_to(record, "set_by_writer", "type")
+            record["set_by_writer"] = dict(self.written_fields(record), type=value["value"])
             return "done"
         if kind == "set_priority":
             return self.set_priority(client, number, issue, value["value"], record)
@@ -709,7 +737,7 @@ class Writer:
         self.send(client.set_field, number, issue["node_id"], field_id, option_id)
         if self.priority_value(number) != option_name:
             return "failed: read-back shows another priority"
-        add_to(record, "set_by_writer", "priority")
+        record["set_by_writer"] = dict(self.written_fields(record), priority=option_name)
         return "done"
 
     def field_option(self, field, option):
@@ -793,6 +821,11 @@ class Writer:
         target = ("%s#%d" % other[:2]).casefold()  # `links.refs` are casefolded: GitHub's spelling may differ
         if target in links.refs(before, name):
             return "skipped: already"
+        ends = [self.end(*subject), self.end(*other[:2])]  # D7 again on the graph as it is now: an earlier write
+        chain = self.chain(ends[1]) if kind == "add_blocked_by" and ends[1]["relationships"] else ()  # may conflict
+        action, why = links.edge(kind, ends[0], ends[1], chain)
+        if action != links.WRITE:
+            return "withheld: %s" % why
         self.send(client.add_blocked_by if kind == "add_blocked_by" else client.add_relates_to, subject, other)
         mine = ("%s#%d" % subject).casefold()
         here = target in links.refs(self.relationships(subject[1], subject[0]), name)
@@ -843,9 +876,24 @@ class Writer:
         self.finish(self.make_client(self.scope), number, bundle, built, record, final, report, outcomes, issue)
         return report
 
+    def steps_complete(self, bundle, step_issues):
+        """Whether the writer sees every step: none hidden, in another repository or past the page limit."""
+        read = bundle.get("relationships") or {}
+        listed = read.get("sub_issues", [])
+        return (bool(listed) and "sub_issues" not in (read.get("truncated") or ())
+                and len(listed) == len(step_issues) and all(step_issues.values()))
+
+    def accepted(self, step):
+        """A step's closure as row 14 counts it: Done only from the owner (or a merge the owner made), a
+        duplicate as it is; a machine's or another person's Done is not done yet (row 13 reverts it)."""
+        reason = CLOSURES.get(step.get("state_reason"))
+        if reason == "completed" and ((step.get("closed_by") or {}).get("login") or "").casefold() != self.owner.casefold():
+            return "unaccepted"
+        return reason
+
     def steps_closed(self, facts, step_issues):
         """Row 14 for a parent whose steps are all closed: complete, or a step Not planned (D5)."""
-        reasons = [CLOSURES.get(s.get("state_reason")) for s in step_issues.values()]
+        reasons = [self.accepted(s) for s in step_issues.values()]
         return rules.transition(facts, Event("steps_changed", mode=self.mode, step_not_planned="not_planned" in reasons,
                                              steps_done=all(r in MERGEABLE_TERMINAL for r in reasons)))
 
@@ -857,8 +905,9 @@ class Writer:
             report.withheld.append("#%d is an outsider's issue: triage writes only its stub" % parent)
             return report
         step_issues = {n: self.raw_issue(n) for n in steps_of(bundle, self.repo)}
-        if (built.facts.closed or not step_issues or self.already(record, "parent-complete", "step-not-planned")
-                or not all(s and s.get("state") == "closed" for s in step_issues.values())):
+        if (built.facts.closed or not self.steps_complete(bundle, step_issues)
+                or self.already(record, "parent-complete", "step-not-planned")
+                or not all(s.get("state") == "closed" for s in step_issues.values())):
             return report
         outcome = self.steps_closed(built.facts, step_issues)
         report.rows.append(described("steps closed", outcome))
@@ -955,7 +1004,9 @@ class Writer:
                                      history=record.get("history") or (), details=details)
 
     def rev(self, bundle):
-        return (bundle.get("summary") or {}).get("rev") or 1
+        """The summary's rev: the one this run posted, else the newest valid summary's, else 1 (D10)."""
+        known = self.summaries.get(bundle["issue"]["number"])
+        return (known or {}).get("rev") or (bundle.get("summary") or {}).get("rev") or 1
 
     def upsert(self, client, number, bundle, body, report):
         """Edit the newest valid summary in place, or post one; pin it when no other comment is pinned (D10).
@@ -985,8 +1036,9 @@ class Writer:
                 except RequestFailed as exc:
                     if exc.status not in (403, 404):
                         raise
-                    marker = "rev=%d -->" % known["rev"]
-                    body = body.replace(marker, "rev=%d -->" % (known["rev"] + 1), 1)
+                    rev = known["rev"] + 1  # the marker and the JSON both carry the new rev
+                    body = body.replace("rev=%d -->" % known["rev"], "rev=%d -->" % rev, 1)
+                    body = body.replace('"rev": %d' % known["rev"], '"rev": %d' % rev, 1)
                     posted = client.comment(number, body)
                     known = {"comment_id": posted["id"], "rev": known["rev"] + 1, "body": posted.get("body"),
                              "node": posted.get("node_id")}

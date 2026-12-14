@@ -13,7 +13,7 @@ import triage_github as gh
 from triage_ids import covers
 
 from github_http import GitHub, Refusal
-from issue_triage import client as client_module, links
+from issue_triage import apply as apply_module, client as client_module, links
 
 
 def plan(number, **extra):
@@ -728,6 +728,66 @@ class ReviewFindings(Base):
         report = self.sim.run(50)
         self.assertIsNone(self.sim.summary_of(52))
         self.assertTrue(any("outsider" in w for n in report.nested for w in n.withheld))
+
+
+class GreptileFindings(Base):
+    """Greptile's review of PR #292: each test pins one fixed comment."""
+
+    mode = "apply"
+
+    def test_a_priority_pa_changed_is_not_overwritten(self):
+        self.sim.issue(91, author=gh.OWNER)
+        self.sim.run(91, plan(91, priority={"value": "Medium", "rationale": "r", "confidence": "HIGH"}))
+        self.assertEqual(self.sim.issues[91]["priority"], "Medium")
+        self.sim.issues[91]["priority"] = "High"  # PA's choice
+        self.sim.act(gh.OWNER, 91, "edit", body=self.sim.issues[91]["body"] + "\nMore detail.")
+        report = self.sim.run(91, plan(91, priority={"value": "Low", "rationale": "r", "confidence": "HIGH"}))
+        self.assertEqual(self.sim.issues[91]["priority"], "High")
+        self.assertTrue(any("Low" in p for p in report.proposed), report.proposed)
+
+    def test_steps_closed_by_a_machine_do_not_complete_the_parent(self):
+        parent, *_ = ParentAndSteps.family(self)
+        self.sim.run(50)
+        for step in (51, 52):
+            self.sim.act(gh.CODEX, step, "close", reason="completed")
+        self.sim.run(50)
+        self.assertEqual(parent["state"], "open")
+
+    def test_a_step_the_writer_cannot_see_keeps_the_parent_open(self):
+        parent, *_ = ParentAndSteps.family(self)
+        self.sim.run(50)
+        self.sim.issue(53)
+        self.sim.link_parent(50, 53)
+        self.sim.hidden = {53}  # a step the reader cannot see
+        for step in (51, 52):
+            self.sim.act(gh.OWNER, step, "close", reason="completed")
+        self.sim.run(50)
+        self.assertEqual(parent["state"], "open")
+
+    def test_a_step_closed_as_a_duplicate_reconciles_its_parent(self):
+        Duplicates.pair(self)
+        self.sim.issue(50)
+        self.sim.link_parent(50, 81)
+        self.sim.run(50)
+        report = self.sim.run(81, Duplicates.exact(self))
+        self.assertEqual([n.number for n in report.nested], [50])
+
+    def test_two_edges_of_one_plan_that_make_a_cycle_write_only_the_first(self):
+        self.sim.issue(70)
+        self.sim.issue(71, title="Other work", body="Another body.")
+        report = self.sim.run(70, plan(70, operations=[
+            {"op": "add_blocked_by", "subject": "#70", "other": "#71"},
+            {"op": "add_blocked_by", "subject": "#71", "other": "#70"}]))
+        self.assertEqual(self.sim.issues[70]["blocked_by"], [gh.REPO + "#71"])
+        self.assertEqual(self.sim.issues[71]["blocked_by"], [])
+        self.assertTrue(self.written(report, "add_blocked_by")[1]["result"].startswith("withheld"))
+
+    def test_a_failed_nested_summary_fails_the_run(self):
+        report = apply_module.Applied(1, "apply")
+        nested = apply_module.Applied(2, "apply")
+        nested.summary = "failed: refused"
+        report.nested.append(nested)
+        self.assertEqual(report.failed[0]["target"], 2)
 
 
 class Scope(unittest.TestCase):

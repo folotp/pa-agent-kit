@@ -143,6 +143,9 @@ class Sim:
             "status": {"name": issue["status"]} if issue["status"] else None}
 
     def link_state(self, number):
+        """One relationship entry; an issue in `hidden` is listed as GitHub lists one the reader cannot see."""
+        if number in getattr(self, "hidden", ()):
+            return {"ref": None, "state": None, "readable": False}
         issue = self.issues.get(number)
         return {"ref": self.ref(number), "state": issue["state"].upper(), "readable": True}
 

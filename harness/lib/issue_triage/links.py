@@ -70,7 +70,8 @@ def edge(op, subject, other, chain=()):
         return SKIP, "already blocked by %s" % theirs
     if mine in refs(other["relationships"], "blocked_by"):
         return PROPOSE, "%s is already blocked by %s: the direction conflicts" % (theirs, mine)
-    family = refs(subject["relationships"], "sub_issues") | {(subject["relationships"].get("parent") or {}).get("ref")}
+    family = refs(subject["relationships"], "sub_issues") | {
+        ((subject["relationships"].get("parent") or {}).get("ref") or "").casefold()}
     if theirs in family:
         return PROPOSE, "%s is the parent or a step of %s: a blocked-by link between them conflicts" % (theirs, mine)
     for read in chain:
