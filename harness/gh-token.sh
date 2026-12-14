@@ -121,7 +121,7 @@ resolve_repo() {
 reader_repo() {
   local repo
   repo=$(printf '%s' "$1" | jq -er '.repo | strings' 2>/dev/null) || return 0
-  [[ $repo =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ && ${repo#*/} != . && ${repo#*/} != .. ]] || return 0
+  [[ $repo =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ && ${repo#*/} != . && ${repo#*/} != .. && $repo != *.git ]] || return 0
   [[ $(printf '%s' "${repo%%/*}" | tr '[:upper:]' '[:lower:]') == "$OWNER_ACCOUNT" ]] || return 0
   printf '%s' "$repo"
 }
@@ -296,7 +296,15 @@ main() {
 
   jwt=$(app_jwt "$client_id" "$pem")
   unset pem
-  install_json=$(api GET "/repos/$repo/installation" Bearer "$jwt")
+  # A PA repository the App is not installed on falls back to the current checkout, as a read did before #267.
+  if [[ $mode == reader && -n $repo && $repo != "$(resolve_repo "")" ]]; then
+    install_json=$(api GET "/repos/$repo/installation" Bearer "$jwt" 2>/dev/null) || {
+      repo=$(resolve_repo "")
+      install_json=$(api GET "/repos/$repo/installation" Bearer "$jwt")
+    }
+  else
+    install_json=$(api GET "/repos/$repo/installation" Bearer "$jwt")
+  fi
   local request
   request=$(token_request "${repo#*/}" "$install_json" "$read_only") ||
     die "invalid installation or permissions; no token requested"

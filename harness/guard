@@ -339,7 +339,10 @@ merge_re="${gh}pr${flags}[[:space:]]+(merge|ready)${end}|${gh}api[[:space:]].*pu
 # A command that writes contents and names another repository (--repo or -R, which gh-token.sh and gh
 # both take, or a GitHub URL after git push) is refused; issue commands and reads pass.
 contents_pr_re="${gh}pr${flags}[[:space:]]+(create|edit|merge|ready|review|close|reopen)${end}"
-contents_api_re="${gh}api[[:space:]].*(/contents|git/refs|/pulls|/branches)"
+# The endpoint, not any text of the command: an issue body that mentions /pulls is not a contents write.
+contents_api_re="${gh}api[[:space:]].*repos/[^[:space:]/]+/[^[:space:]/]+/(contents|git/refs|pulls|branches)"
+# A command whose words are prose about other commands (an issue or a PR comment body).
+prose_command_re="${gh}(issue|pr${flags}[[:space:]]+comment)${end}|${gh}api[[:space:]].*repos/[^[:space:]/]+/[^[:space:]/]+/issues"
 repo_flag_re="[[:space:]](--repo[[:space:]=]+|-R[[:space:]=]*)([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
 repo_url_re="github[.]com[:/]([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
 repo_path_re="repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/"
@@ -377,11 +380,12 @@ owner_skill_target() {
 current_repo() {
   local cwd url
   cwd="$(printf '%s' "$payload" | jq -r '(.cwd // .toolCall.args.Cwd // empty) | strings' 2>/dev/null)" || return 0
+  [[ -n "$cwd" ]] || cwd=$PWD
   [[ "$cwd" = /* && -d "$cwd" ]] || return 0
   url="$(git -C "$cwd" remote get-url origin 2>/dev/null)" || return 0
   url=${url%.git}
   case "$url" in
-    https://github.com/*) url=${url#https://github.com/} ;;
+    https://github.com/* | https://*@github.com/*) url=${url#*github.com/} ;;
     git@github.com:*) url=${url#git@github.com:} ;;
     ssh://git@github.com/*) url=${url#ssh://git@github.com/} ;;
     *) return 0 ;;
@@ -407,6 +411,7 @@ repos_matching() {
 # named. With no readable origin every named repository counts as another one: the rule fails closed.
 other_repo_written() {
   local part=$1 named current="" looked=""
+  [[ ! "$part" =~ $prose_command_re ]] || return 1
   if [[ ! "$part" =~ $push_re && ! "$part" =~ $contents_pr_re ]] &&
      { [[ ! "$part" =~ $contents_api_re ]] || [[ ! "$part" =~ $api_write_re ]]; }; then
     return 1

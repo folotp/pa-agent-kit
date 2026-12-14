@@ -67,7 +67,7 @@ class ReaderRepoTest(unittest.TestCase):
 
     def test_an_unreadable_request_falls_back_to_the_current_checkout(self):
         for request in ('not json', '{}', '{"repo":3}', '{"repo":"folotp"}', '{"repo":"folotp/.."}',
-                        '{"repo":"folotp/a b"}', '{"repo":"folotp/x/y"}'):
+                        '{"repo":"folotp/a b"}', '{"repo":"folotp/ha-config.git"}', '{"repo":"folotp/x/y"}'):
             with self.subTest(request):
                 self.assertEqual(self.repo_for(request), "")
 

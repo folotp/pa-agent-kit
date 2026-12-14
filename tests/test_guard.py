@@ -673,6 +673,9 @@ class GuardTest(unittest.TestCase):
             "gh pr view 3 --repo folotp/ha-config",
             "gh pr comment 3 --repo folotp/ha-config --body-file b",
             "harness/github-read claude '{\"operation\":\"repository\",\"repo\":\"folotp/ha-config\"}'",
+            # Prose that mentions a contents verb is still an issue write.
+            "harness/gh-token.sh claude --repo folotp/ha-config -- gh api -X POST repos/folotp/ha-config/issues -f body=fails after gh pr create see repos/folotp/ha-config/pulls",
+            "harness/gh-token.sh claude --repo folotp/ha-config -- gh issue comment 5 --body-file b git push gh pr create",
         ):
             with self.subTest(command):
                 self.assertAllowed(run_guard("claude", self.in_checkout(command, root)))
@@ -690,6 +693,10 @@ class GuardTest(unittest.TestCase):
             ):
                 with self.subTest(origin=origin, command=command):
                     self.assertAllowed(run_guard("claude", self.in_checkout(command, root)))
+
+    def test_a_credentialed_origin_is_the_current_repository(self):
+        root = self.checkout("https://x-access-token@github.com/folotp/pa-agent-kit.git")
+        self.assertAllowed(run_guard("claude", self.in_checkout("gh pr create --repo folotp/pa-agent-kit --draft", root)))
 
     def test_the_cross_repository_rule_fails_closed_without_a_readable_origin(self):
         self.assertDenied(run_guard("claude", claude(self.CROSS_REPO_WRITES[1])), "only in this checkout's repository")
