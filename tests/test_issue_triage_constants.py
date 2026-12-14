@@ -29,7 +29,7 @@ class DecisionRecordAgreementTest(unittest.TestCase):
 
     def test_reason_codes_are_the_adr_list_in_order(self):
         self.assertEqual(support.adr_reason_codes(), list(reasons.REASON_CODES))
-        self.assertEqual(24, len(reasons.REASON_CODES))
+        self.assertEqual(23, len(reasons.REASON_CODES))
 
     def test_categories_deliverables_and_rubric_are_the_adr_tables(self):
         self.assertEqual([[support.plain(r[0]), r[1], r[2]] for r in support.adr_table("Category", "Meaning")],

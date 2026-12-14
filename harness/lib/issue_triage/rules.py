@@ -71,7 +71,7 @@ class Event:
     matches_record: bool = False     # a write by the writer's own identity that the summary recorded
     via_assignment: bool = False     # GitHub moved the status because a person (the owner) was assigned
     from_non_owner_pr: bool = False
-    local: bool = False              # a local run, where an unexplained Todo cannot be attributed
+    local: bool = False              # a local run, where an unexplained status change cannot be attributed
     autonomy_above_off: bool = False
     split_uncreated: bool = False
     split_changed: bool = False
@@ -199,14 +199,16 @@ def unauthorized_reason(event):
     if event.from_non_owner_pr or (event.actor == GITHUB and event.status_to in ("In progress", "In review")
                                    and not event.via_assignment):
         return "started-before-scheduling"
-    if event.local and event.autonomy_above_off and event.actor == "unattributed":
-        return "confirm-scheduling"
     return "unauthorized-schedule"
 
 
 def row5(facts, event):
     if event.actor == WRITER and event.matches_record:  # PA's assignment moved a Backlog issue (AT-SM-80)
         return Outcome(5, (Write("status", event.status_from), Write("summary", {"restored": event.status_from})))
+    if event.local and event.autonomy_above_off and event.actor == "unattributed":
+        # GitHub keeps no event for a native status change (#289): a local run cannot say who moved it, so above
+        # `off` it neither reverts the move nor counts it as the owner's scheduling act.
+        return refuse("a local run cannot attribute this status change; it is left alone", 5)
     owner_act = (event.actor == OWNER or (event.actor == GITHUB and event.via_assignment
                                           and not event.from_non_owner_pr)
                  or (event.actor == "unattributed" and event.local and not event.autonomy_above_off))
