@@ -13,7 +13,7 @@ setting or test. It recommends [Option D](#option-d-one-agent-account), which PA
 chose on 2026-12-14 and the [probes](#probe-results) confirmed.
 
 Beyond the template's sections, it carries the dated facts the options rest on,
-the probe results that confirm them, PA's decisions and open questions, and an
+the probe results that confirm them, PA's decisions, and an
 implementation outline, as #298 asked. The facts are a snapshot: correcting one
 later is a clarification of this record, not a new decision.
 
@@ -276,9 +276,9 @@ Why, beyond the [scores](#scoring):
    a discussion, where pre-filling is not documented. The agent then reads PA's post
    back, records the permalink and posts the tracker backlink. This settles #265 in
    every session kind.
-6. **Release tags from a pre-filled release link.** The `release-tags` ruleset
-   stays; the release skills hand PA a link with the tag, target, title and notes,
-   which PA publishes on the web or a phone.
+6. **Release tags from a pre-filled release link** where the agent cannot create
+   them: the release skills hand PA a link with the tag, target, title and notes,
+   which PA publishes on the web or a phone. Decision 13 makes this the fallback.
 7. **#268's merge path** (approved, recorded on #268): an agent PR's approval
    becomes a required check from a trusted App, not a review; see
    [Autonomy](#autonomy-268).
@@ -289,13 +289,29 @@ Why, beyond the [scores](#scoring):
    `read:packages`, `read:repo_hook`, `read:user`) beside `repo`, `workflow`,
    `read:org` and `gist`, so agents can help with those areas. No other write or
    admin scope.
+10. **The upstream posting token goes too** (`github-upstream-token`): every upstream
+    post is PA's own act (decision 5), so the harness holds no credential of PA's.
+11. **Codex cloud agents commit and push with git, as `folotp-agent`**, never through
+    the task view's Commit and Push buttons, which committed as PA.
+12. **An `ask` that cannot be asked is queued to PA**: in a Claude Code cloud session
+    where a committed `ask` rule does not prompt, as in every unattended session, the
+    agent comments the request on the issue and assigns PA instead of running it.
+13. **Release tags and releases are `ask`**: after PA's yes, the agent creates the tag
+    and publishes the release itself. Where it cannot ask (decision 12) it queues the
+    request with the pre-filled release link of decision 6. This needs two changes,
+    each PA's or reviewed: `pa-agent-kit`'s `release-tags` ruleset must let the agent
+    account create `*/v*` tags (today only PA can; whether a personal repository's
+    ruleset accepts a collaborator or the write role as bypass actor is
+    **unverified**: if it cannot, tags stay on the link of decision 6), and the guard's
+    refusal of a non-draft release becomes an `ask` rule. Claude Code cloud's proxy
+    refuses tag pushes, so there the tag comes from the release API, not `git push`.
 
 ### Identity
 
 In every client and session kind, the agent account does the agent's work, and the
 vendors' native features act as it too, because it is the connected account; Codex
-reviews stay `chatgpt-codex-connector[bot]`. Releases and upstream posts are PA's,
-from links. The three `folotp-*` Apps leave the sessions and keep the Actions roles:
+reviews stay `chatgpt-codex-connector[bot]`. Releases are the agent's after PA's yes
+(decision 13); upstream posts are PA's, from links. The three `folotp-*` Apps leave the sessions and keep the Actions roles:
 the triage writer and #268's distinct acceptor.
 
 Agents stay distinct from PA: everything they do shows as the agent account, never
@@ -336,7 +352,8 @@ account than `gh`'s.
 
 ### Initial policy content
 
-For question 2 below; once implemented, the policy file is the single copy. Rows
+Accepted by PA on 2026-12-14, with release tags and releases moved to `ask`; once
+implemented, the policy file is the single copy. Rows
 already decided elsewhere stay as decided: reads and issue work across PA's
 repositories, and the guard's refusal of contents writes to another repository
 ([0006](0006-cross-repository-issue-work-and-reads.md), decisions 1 to 3).
@@ -347,7 +364,8 @@ repositories, and the guard's refusal of contents writes to another repository
 | Change a file under `.github/workflows/` | ask |
 | Close or delete an issue or PR the agent did not open | ask |
 | Merge, mark ready, push to `main`, force push, delete a remote branch | deny, until #268's merge policy |
-| Create a release tag, publish a release, post or comment in a repository PA does not own | pa |
+| Create a release tag, create or publish a release | ask (decision 13) |
+| Post or comment in a repository PA does not own | pa |
 | Settings, rulesets, secrets, Apps, collaborators, repository deletion | deny; the collaborator level already refuses most, and PA does them |
 
 ### Autonomy (#268)
@@ -369,8 +387,8 @@ Free, autonomous merging rests on the agents following the policy.
   vendors' integrations work, including the cloud PR watch.
 - No private key or credential of PA's exists in a session or a cloud VM; the
   Keychain prompts disappear.
-- PA's own acts (releases, upstream posts) take one tap on a prepared link, from any
-  device; #264's queue is an issue assigned to PA.
+- PA's own acts (upstream posts, and releases the agent cannot ask about) take one
+  tap on a prepared link, from any device; #264's queue is an issue assigned to PA.
 
 ### Negative consequences and accepted trade-offs
 
@@ -413,7 +431,9 @@ Free, autonomous merging rests on the agents following the policy.
   constraint; #298 lifts it.
 - **Harness ADRs 0004 and 0005**: unchanged.
 - **Root ADRs 0001 and 0002**: unchanged by this record; #268's merge-policy ADR
-  amends them along the path above.
+  amends them along the path above. `docs/protected-main.md`'s "PA tags" rule
+  (session 25) changes with decision 13, if the `release-tags` ruleset can admit the
+  agent account.
 - **AGENTS.md shared block** (`harness/templates/AGENTS.shared.md`): "as your own
   bot identity" becomes "as the agent account"; the `github-read`, `gh-token.sh`,
   owner and Codex Keychain paragraphs become "plain `gh`, after `gh auth status`
@@ -522,8 +542,8 @@ means none in Claude Code cloud sessions ([Facts](#claude-code)).
   - Antigravity remote agents: the GitHub OAuth connection as the account, and the
     same network secret.
 - **Identity**: see [Identity](#identity).
-- **Approval**: block P. PA's own acts (release tags, releases, upstream posts)
-  are `pa`: links prepared by the agent. Cross-repository issue links no longer need
+- **Approval**: block P. Release tags and releases are `ask` (decision 13); upstream
+  posts are `pa`: links prepared by the agent. Cross-repository issue links no longer need
   PA: one account covers both repositories.
 - **Infrastructure and upkeep**: one machine account (an email alias, 2FA), one
   token to renew, each vendor connection authorized once. No hosted piece, wrapper
@@ -560,27 +580,22 @@ Run on 2026-12-14 by the #262 method, with the agent account `folotp-agent`
 | G10 | Phone | The pre-filled release and issue links (a 3,000-character body) opened with every field filled |
 | G2, G9 | — | G2 not needed (D holds); G9 with the policy work |
 
-**Still open after the probes**, each checked before the step that depends on it:
+**Settled after the probes** (PA, 2026-12-14; decisions 10 to 12). Two still need a
+probe before the step that depends on them, with the rule already decided:
 
-1. **Codex cloud commits.** If the Commit and Push buttons ignore the commit-author
-   variables, a Codex cloud agent commits and pushes with git itself, through the
-   HTTP secret, and never through the buttons. That push was not reached in G3 (the
-   repository's pre-push check stopped it); probe it with the credential-path step.
-2. **`ask` in Claude Code cloud.** Whether a committed `ask` rule prompts in a cloud
-   session, and whether that prompt reaches PA's phone (G7 showed only that nothing
-   asks without a rule). Probe it first in the policy work; block P's `ask` in cloud
-   sessions depends on it.
+1. **Codex cloud commits.** A Codex cloud agent commits and pushes with git itself,
+   as `folotp-agent`, through the HTTP secret; the task view's Commit and Push buttons
+   are not used for agent work (they committed as PA in G3). Probe the git push with
+   the credential-path step; G3 did not reach it, as the repository's pre-push check
+   stopped it.
+2. **`ask` in Claude Code cloud.** If a committed `ask` rule does not make a cloud
+   session prompt PA, an `ask` operation there is queued to PA instead: the agent
+   does not run it, comments the request on the issue and assigns PA, as an
+   unattended session does. Probe it first in the policy work (G7 showed only that
+   nothing asks without a rule).
 3. **PA's own pushes from the Mac.** Git routes github.com credentials to `gh`, now
-   signed in as the agent account, so a push PA makes in a terminal authenticates as
-   `folotp-agent` (with PA's name as author). Accepted while PA does not push by
-   hand; otherwise PA decides how to separate the two.
-
-## Questions for PA
-
-1. **Upstream token.** Decision 3 removes the owner token; this record also removes
-   the separate upstream posting token (`github-upstream-token`), since decision 5
-   makes every upstream post PA's own act. Confirm, or keep it for local use.
-2. **Policy.** Accept or edit the [initial policy content](#initial-policy-content).
+   signed in as the agent account, so a terminal push from the Mac authenticates as
+   `folotp-agent`. Accepted: PA does not push by hand.
 
 ## Implementation outline
 
@@ -597,8 +612,10 @@ parallel.
    - **Policy and renderers** (block P): the policy file, the renderers, the drift
      check in `./dev check`, the guard trimmed to what clients and GitHub cannot
      express, tests; then G7 and G9.
-   - **PA's links**: release links in `/dev-plugin-release` and
-     `/dev-harness-release`; upstream links and read-back in `/dev-file-upstream`
+   - **Releases and PA's links**: first, whether the `release-tags` ruleset can admit
+     the agent account (decision 13); `/dev-plugin-release` and
+     `/dev-harness-release` ask, then tag and publish, with the release link as the
+     queued fallback; upstream links and read-back in `/dev-file-upstream`
      (#265); owner lines of `/dev-merge-dependabot-prs`; `/dev-run-with-owner-token`
      and owner mode removed (#223).
    - **Actions identities**: App keys as Actions secrets for the triage writer and
