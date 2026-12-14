@@ -93,10 +93,10 @@ The commands that give the evidence above. A missing command never lowers the ti
 
 | Step | Claude Code | Codex | Antigravity |
 |---|---|---|---|
-| Cleanup before review | `/simplify` | to fill | to fill |
-| Local review, Normal | `/code-review medium` | to fill | to fill |
-| Local review, Sensitive | `/code-review high` | to fill | to fill |
-| Task-shaped review | `pr-review-toolkit:silent-failure-hunter` or `pr-test-analyzer` when the diff is mostly error handling or tests | to fill | to fill |
+| Cleanup before review | `/simplify` | Ask Codex in the implementation session to simplify the diff and remove duplication while preserving behavior. Apply the cleanup before running the independent review. [Reusable cleanup binding #296](https://github.com/folotp/pa-agent-kit/issues/296). | to fill |
+| Local review, Normal | `/code-review medium` | From a clean feature worktree, run `codex review --base origin/main` for the committed final diff, using the actual PR base ref. Run `codex review --uncommitted` when all changes to review are uncommitted and every staged, unstaged, and untracked change belongs to the review. For a mixed diff or a worktree with unrelated edits, use a custom prompt naming the PR base and the exact changes to include. The standalone reviewer gives one independent local review. Fix or answer each finding. | to fill |
+| Local review, Sensitive | `/code-review high` | Run `codex review -c model_reasoning_effort=high '…'` with custom instructions identifying the full final diff against the PR base. Have the reviewer apply the Normal checks, then trace affected protections and failure paths through their callers, client bindings and regression tests using the review guidelines in `AGENTS.md`. Fix or answer each finding and repeat after every code-changing push. The deepest review levels remain PA’s alone. | to fill |
+| Task-shaped review | `pr-review-toolkit:silent-failure-hunter` or `pr-test-analyzer` when the diff is mostly error handling or tests | Run `codex review '…'` with custom instructions identifying the final diff and asking the reviewer to trace swallowed errors and misleading success paths, or to find missing behavioral coverage and assertions that would pass despite a regression. Keep the required tier coverage. [Reusable specialist bindings #296](https://github.com/folotp/pa-agent-kit/issues/296). | to fill |
 
 ## Plugin and marketplace metadata
 
