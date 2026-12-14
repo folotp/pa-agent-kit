@@ -476,7 +476,7 @@ Delivery, checked by hand on 2026-11-17 (session 20) with `git push --dry-run or
 
 ## Token script
 
-`harness/gh-token.sh` mints a one-hour GitHub App installation token for one repository, runs one command as `<app>[bot]` and revokes the token; `owner -- <command>` releases PA's own token through a Keychain prompt for one command. It moved from `ha-config/scripts/` in session 20 with no change in behaviour: only two mentions of its documentation's path differ (checked by `diff`, and by a `--info` read-back from the new place). Setup, rights and failure behaviour: `harness/gh-token.md`. Until a live repository syncs the core, its own copy stays and either copy serves any repository. The gate's 'no GitHub token' refusal names it.
+`harness/gh-token.sh` mints a one-hour GitHub App installation token for one repository (`--repo`, default the current checkout), runs one command as `<app>[bot]` and revokes the token; `owner -- <command>` releases PA's own token through a Keychain prompt for one command. It moved from `ha-config/scripts/` in session 20 with no change in behaviour: only two mentions of its documentation's path differ (checked by `diff`, and by a `--info` read-back from the new place). Setup, rights and failure behaviour: `harness/gh-token.md`. Until a live repository syncs the core, its own copy stays and either copy serves any repository. The gate's 'no GitHub token' refusal names it.
 
 App authentication uses `/usr/bin/openssl`. The sync launcher and the workshop JSON hook use `/usr/bin/python3` in isolated mode.
 
@@ -629,6 +629,5 @@ existing repository-scoped App key and obtains a read-only token without exposin
 to caller-supplied commands. Trust applies to the reviewed local worktree.
 
 Sync installs the Codex rule as a root template and adds the narrow Claude entries to
-retained settings with a working guard. The App wrapper preserves the single-repository
-grant. The personal publishing item is distinct from the owner item and App key.
+retained settings with a working guard. The App wrapper keeps every token limited to one repository, and cross-repository issue work and reads follow [harness ADR 0006](../harness/docs/adr/0006-cross-repository-issue-work-and-reads.md): issues in any of PA's repositories through `--repo`, contents only in the current checkout (guard rule). The personal publishing item is distinct from the owner item and App key.
 See [the core token guide](../harness/gh-token.md) for setup and recovery.
