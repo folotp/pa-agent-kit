@@ -1,6 +1,7 @@
 # 0007 — GitHub access, identities and approvals in every client and session kind
 
-- **Status:** Proposed
+- **Status:** Proposed (PA's decisions of 2026-12-14 recorded below; acceptance waits
+  for the probes)
 - **Date:** 2026-12-14
 - **Deciders:** PA (repository owner)
 - **Consulted:** Claude, author of this record (design session for
@@ -8,13 +9,13 @@
 - **Amends, once accepted:** see [Effects on existing records](#effects-on-existing-records)
 
 This record proposes a design for PA's decision. It changes no code, skill,
-setting or test. It recommends [Option D](#option-d-one-agent-account-and-the-owner-gate).
-PA answers the [questions](#questions-for-pa) before anything is implemented.
+setting or test. It recommends [Option D](#option-d-one-agent-account), which PA
+chose on 2026-12-14 pending the [probes](#probes-before-acceptance).
 
 Beyond the template's sections, it carries the dated facts the options rest on,
-the probes that must confirm them, PA's questions and an implementation outline,
-as #298 asked. The facts are a snapshot: correcting one later is a clarification
-of this record, not a new decision.
+the probes that must confirm them, PA's decisions and open questions, and an
+implementation outline, as #298 asked. The facts are a snapshot: correcting one
+later is a clarification of this record, not a new decision.
 
 ## Context and problem statement
 
@@ -64,8 +65,7 @@ Requirements of #298:
 Kept from the existing rules: a person merges (until #268's merge policy); a
 refusal is final; a session never prints, logs or stores a token; an approval is
 PA's own, not a classifier's ([0005](0005-chat-approval-before-an-unsandboxed-handoff.md));
-each owner operation gets its own approval; private content never goes into a
-public repository.
+private content never goes into a public repository.
 
 Out of scope: parity of restrictions and checks, which #262 tracks.
 
@@ -134,10 +134,10 @@ From vendor and GitHub documentation read on 2026-12-14 ([Links](#links)).
 - **Local** (App, IDE extensions, `agy`). GitHub credentials: **unverified** (not
   stated). Presets Request Review, Auto, Turbo; rules `action(target)`, where deny
   wins over ask and ask over allow, unlisted actions Ask, with Project, Shared and
-  Global scopes in `/permissions`. Workspace hooks in `.agents/hooks.json`; user and workspace
-  `PreToolUse` hooks "fail open on execution errors". Remote Control, a browser
-  dashboard installable on a phone, sends "push notifications when agents complete
-  tasks or request input"; the host must stay on [S5].
+  Global scopes in `/permissions`. Workspace hooks in `.agents/hooks.json`; user
+  and workspace `PreToolUse` hooks "fail open on execution errors". Remote Control,
+  a browser dashboard installable on a phone, sends "push notifications when
+  agents complete tasks or request input"; the host must stay on [S5].
 - **Remote agents** (a Google-managed cloud, rolling out since App 2.29.0 of
   2026-11-03, for Google AI Pro and Ultra personal accounts). "Authorize GitHub with
   OAuth and select one or more repositories"; identity of commits and PRs:
@@ -152,24 +152,29 @@ From vendor and GitHub documentation read on 2026-12-14 ([Links](#links)).
 - **App installation tokens** last one hour and can be limited to listed
   repositories (up to 500) and to a subset of the App's permissions [S6]. The
   harness's own use is in [`harness/gh-token.md`](../../gh-token.md).
-- **Fine-grained personal access tokens** may have no expiry, but reach only the
-  selected owner's resources: a second account cannot use one on PA's repositories
-  as a collaborator. Workflow files need `workflows: write` [S7], or the `workflow`
-  scope on a classic token [S8].
+- **Personal access tokens.** A fine-grained token reaches only the selected
+  owner's resources: a second account cannot use one on PA's repositories as a
+  collaborator. A classic token works there; editing workflow files needs its
+  `workflow` scope [S7] [S8]. `gh auth login --with-token` needs at least `repo`,
+  `read:org` and `gist` [S14].
+- **Personal-account repositories** have two levels, the owner and collaborators;
+  a collaborator reads and writes (pushes) and cannot change the repository's
+  visibility or delete it [S15]. Finer roles need an organization.
 - **Environments** (required reviewers, environment secrets, branch rules) exist
-  on GitHub Free only for public repositories; GitHub Pro adds private ones. One of
-  up to six required reviewers approves; "Prevent self-review"; admin bypass can be
-  disallowed [S9]. GitHub Mobile approves or rejects waiting jobs and notifies about
-  them (changelog of 2021-04-01; today's menus unverified) [S10].
+  on GitHub Free only for public repositories [S9].
 - **Rulesets** on private repositories need GitHub Pro or above [S11]; root
   [ADR 0001](../../../docs/adr/0001-protect-main-with-a-ruleset.md) records that
-  ha-config and network-config enforce none today.
+  ha-config and network-config enforce none. `pa-agent-kit`'s `release-tags`
+  ruleset lets only PA create `*/v*` tags ([`docs/protected-main.md`](../../../docs/protected-main.md)).
+- **Pre-filled forms.** A new-release link takes `tag`, `target`, `title` and
+  `body` as query parameters [S10]; a new-issue link takes a title, a body and
+  other fields [S12]. Pre-filling a new discussion or a comment is not documented.
 - **`GITHUB_TOKEN`** events start no workflow run, except `workflow_dispatch` and
   `repository_dispatch` [S12].
 - **A machine account**: GitHub's terms allow one free machine account per person,
   "used exclusively for performing automated tasks" [S13].
-- **PA's repositories**: `pa-agent-kit` is public; `ha-config` and
-  `network-config` are private; all belong to PA's personal account.
+- **PA's repositories**: `pa-agent-kit` is public; `ha-config`, `network-config`
+  and `test-repo` are private; all belong to PA's personal account, on GitHub Free.
 
 ### What follows
 
@@ -182,13 +187,12 @@ From vendor and GitHub documentation read on 2026-12-14 ([Links](#links)).
   can only be a readable environment variable.
 - **The vendors' native GitHub features act as the connected account**, whatever
   identity the harness uses.
-- **A job waiting on an environment's required reviewer is a native, asynchronous
-  approval** that works with the Mac off, binds one run, and that no classifier can
-  answer. On GitHub Free it exists only in a public repository.
 - **Client permission rules are early warnings, not boundaries**: Claude Code's
   docs say so of Bash rules, and the guard's doc of the guard
-  ([`docs/harness-core.md`](../../../docs/harness-core.md), 'Guard'). A rule can
-  ask PA; it cannot guarantee that a session holding a capable credential asks.
+  ([`docs/harness-core.md`](../../../docs/harness-core.md), 'Guard').
+- **What only PA's identity can do, PA can do from a link**: GitHub's pre-filled
+  forms let an agent prepare a release or an issue that PA publishes in one tap,
+  on the web or a phone, with no credential of PA's in any session.
 
 ## Considered options
 
@@ -197,21 +201,28 @@ From vendor and GitHub documentation read on 2026-12-14 ([Links](#links)).
    each cloud environment.
 3. **C. A token broker**: a serverless function holds every key and enforces the
    policy.
-4. **D. One agent account and the owner gate**: a machine account through the
-   vendors' native connections; owner operations through GitHub environment
-   approvals.
+4. **D. One agent account**: a machine account through the vendors' native
+   connections; PA's own acts done by PA from links the agent prepares.
 5. **Status quo**, for reference.
 
 Each option settles custody (where keys live, how a session gets a credential),
-identity, approval and owner operations. B and D share two building blocks.
+identity, approval and owner operations. B and D share building block P.
 
 ### Building block P: one approval policy, rendered into each client
 
 A core policy file (name chosen in implementation, for example
 `harness/github-policy.toml`) gives each GitHub operation class one decision:
-`allow`, `ask`, `owner` or `deny`. It is the single copy of the policy. A
-generator renders it into each client's own configuration, committed so that cloud
-sessions read it:
+
+- `allow`: the agent does it.
+- `ask`: the agent does it after PA's yes in the client.
+- `pa`: only PA's identity may do it; the agent prepares it (a pre-filled link, or
+  the text and the target) and hands it to PA, in the session or as an issue
+  assigned to PA.
+- `deny`: the agent never does it.
+
+It is the single copy of the policy. A generator renders `ask` and `deny` into each
+client's own configuration, committed so that cloud sessions read it (`pa` renders
+as `deny`):
 
 | Client | Rendered into | `ask` | `deny` |
 |---|---|---|---|
@@ -219,130 +230,150 @@ sessions read it:
 | Codex | `.codex/rules/github.rules` | `prefix_rule(…, decision="prompt")` | `decision="forbidden"` |
 | Antigravity | the project scope of its rules (location **unverified**, probe G9) | Ask rule | Deny rule |
 
-- GitHub carries what it can enforce itself: a `deny` that the account's role or a
-  ruleset already refuses is not rendered.
+- GitHub carries what it can enforce itself: a `deny` that the collaborator level or
+  a ruleset already refuses is not rendered.
 - The guard keeps only what neither a client rule nor GitHub can express: the
-  content-dependent rules, such as ADR 0006's cross-repository contents writes and
-  the release-draft rules.
+  content-dependent rules, such as ADR 0006's cross-repository contents writes, the
+  release-draft rules, and writes to repositories PA does not own.
 - `./dev check` fails when a rendered file drifts from the policy.
 - Where nobody can answer a prompt (a Codex cloud task, an Antigravity remote agent
-  in Turbo, an unattended Claude Code run), `ask` never becomes `allow`: the session
-  files the request as a gate run (block O) or as an issue assigned to PA, which is
-  #264's queue.
-
-### Building block O: the owner gate
-
-A workflow, `owner-operation.yml`, runs one catalogued owner operation per run:
-
-1. The agent dispatches it (`workflow_dispatch`, REST, so it passes Claude Code's
-   proxy) with one catalog entry and its arguments: a repository, a number, a tag,
-   a draft's digest.
-2. A first job checks the request against the policy's `owner` class and writes
-   the exact operation into the run summary, without private content.
-3. A second job uses the environment `owner`: PA is the required reviewer, admin
-   bypass is off, only `main`'s workflow may deploy. Its secrets (PA's owner token;
-   the upstream posting token of `/dev-file-upstream`) are released only after PA
-   approves, on the web or in GitHub Mobile.
-4. The agent assigns PA on the tracking issue (`assignee:@me`, #268's queue) and
-   reads the result back.
-
-One run is one operation and one approval, as #223 and the review guidelines
-require; neither a classifier nor the session can approve it. The environment
-approval replaces the Keychain prompt and the chat yes. A catalog entry may be a
-declared batch (for example a plugin release's tag and publication) only if PA
-allows batching (#223 leaves that to PA; question 3).
-
-The gate lives where environments exist: public `pa-agent-kit` on Free, with
-identifier-only summaries; a private repository with GitHub Pro.
+  in Turbo, an unattended Claude Code run), `ask` never becomes `allow`: the agent
+  comments the request on the issue and assigns PA, which is #264's queue.
 
 ## Decision outcome
 
-**Proposed: Option D, with building blocks P and O.**
+**Option D, with building block P** (PA, 2026-12-14, pending the probes).
 
 Why, beyond the [scores](#scoring):
 
 - **Full access**: the only remaining gap, GraphQL in Claude Code cloud sessions,
   is the vendor's; only C removes it, at the highest upkeep.
-- **Simplicity**: one identity, one token, one gate, one policy file; plain `gh` is
-  the path, and the wrapper and Keychain items leave the sessions. A is simpler
-  still, but gives up security and PA's code-owner review of agent PRs.
-- **Security**: the credential never enters a cloud VM, GitHub's write role caps it
-  server-side, and the owner credential exists only behind PA's environment
-  approval.
+- **Simplicity**: one identity, one token, one policy file, no hosted piece; plain
+  `gh` is the path, and the wrapper and the Keychain items leave the sessions.
+  A is simpler still, but gives up security and PA's code-owner review of agent PRs.
+- **Security**: the credential never enters a cloud VM; no credential of PA's
+  exists in any session or any automation.
 - **Own identity**: owned by PA, not a vendor, but one account for all clients. B
   keeps per-client bots only by putting readable private keys in every cloud VM, and
   its sessions still show PA's identity in the vendors' own features.
 
-**Identity.** In every client and session kind, the agent account does the agent's
-work, and the vendors' native features act as it too, because it is the connected
-account; Codex reviews stay `chatgpt-codex-connector[bot]`. Owner operations run as
-PA, through the gate. The three `folotp-*` Apps leave the sessions and keep the
-Actions roles: the triage writer and #268's distinct acceptor.
+### PA's decisions of 2026-12-14
 
-**Initial policy content.** For question 4; once implemented, the policy file is
-the single copy. Rows already decided elsewhere stay as decided: reads and issue
-work across PA's repositories, and the guard's refusal of contents writes to another
-repository ([0006](0006-cross-repository-issue-work-and-reads.md), decisions 1 to
-3).
+1. **Option D**, pending probes G1, G3 and G5.
+2. **No GitHub Pro.** The private repositories keep no server-side protection.
+3. **No owner token.** The harness holds no credential of PA's: owner mode of
+   `gh-token.sh`, its Keychain item and `/dev-run-with-owner-token` go.
+4. **Workflow-file changes are `ask`.** The agent account's token carries the
+   `workflow` scope.
+5. **Upstream posts are PA's own.** The agent prepares the draft and its target
+   (`/dev-file-upstream`'s preview and digest); PA posts it from a pre-filled
+   new-issue link, or pastes the prepared text into GitHub's form for a comment or
+   a discussion, where pre-filling is not documented. The agent then reads PA's post
+   back, records the permalink and posts the tracker backlink. This settles #265 in
+   every session kind.
+6. **Release tags from a pre-filled release link.** The `release-tags` ruleset
+   stays; the release skills hand PA a link with the tag, target, title and notes,
+   which PA publishes on the web or a phone.
+7. **#268's merge path** (approved, recorded on #268): an agent PR's approval
+   becomes a required check from a trusted App, not a review; see
+   [Autonomy](#autonomy-268).
+
+### Identity
+
+In every client and session kind, the agent account does the agent's work, and the
+vendors' native features act as it too, because it is the connected account; Codex
+reviews stay `chatgpt-codex-connector[bot]`. Releases and upstream posts are PA's,
+from links. The three `folotp-*` Apps leave the sessions and keep the Actions roles:
+the triage writer and #268's distinct acceptor.
+
+Agents stay distinct from PA: everything they do shows as the agent account, never
+`folotp`, so PA's code-owner approval of agent PRs keeps working. What GitHub's views
+no longer show is which client acted; commit trailers and PR footers keep it. Each
+client's session environment sets the agent account's noreply address as commit
+author and committer, so that an agent commit never carries PA's git identity.
+
+### Initial policy content
+
+For question 2 below; once implemented, the policy file is the single copy. Rows
+already decided elsewhere stay as decided: reads and issue work across PA's
+repositories, and the guard's refusal of contents writes to another repository
+([0006](0006-cross-repository-issue-work-and-reads.md), decisions 1 to 3).
 
 | Class | Decision |
 |---|---|
 | Push a feature branch, open a draft PR, comment or request review in the current repository | allow |
-| Merge, mark ready, push to `main`, force push, delete a remote branch | deny, until #268's merge policy |
+| Change a file under `.github/workflows/` | ask |
 | Close or delete an issue or PR the agent did not open | ask |
-| Change a workflow file, push a tag, publish a release, post upstream, any other owner command | owner (gate) |
-| Settings, rulesets, secrets, Apps, repository creation or deletion | deny; the write role already refuses these, so nothing is rendered |
+| Merge, mark ready, push to `main`, force push, delete a remote branch | deny, until #268's merge policy |
+| Create a release tag, publish a release, post or comment in a repository PA does not own | pa |
+| Settings, rulesets, secrets, Apps, collaborators, repository deletion | deny; the collaborator level already refuses most, and PA does them |
+
+### Autonomy (#268)
+
+GitHub never lets a PR's author approve it, code owners must be users or teams, and
+PA can have only one free machine account, so no second identity can approve an
+agent PR natively. The approved path: a merge-policy job in Actions, running as a
+`folotp-*` App, publishes a required check that passes only when #268's conditions
+hold (Risk Low or Medium, CI green, an acceptance by an identity other than the
+claimant, a proven revert path) or after PA's approval for High risk. The `main`
+ruleset requires that check, pinned to the App, instead of today's approval and
+code-owner review; the agent account then merges. That ruleset change belongs to
+#268's merge-policy ADR. On the private repositories, which enforce no ruleset on
+Free, autonomous merging rests on the agents following the policy.
 
 ### Positive consequences
 
 - Every client and session kind reaches GitHub with the Mac off; plain `gh`,
   `/steward` locally and the vendors' integrations work.
-- Owner operations work from every session, approved from PA's phone; #264 gets
-  its blocking approval and #268 its queue and acceptor identity.
-- No private key or owner credential reaches a cloud VM.
+- No private key or credential of PA's exists in a session or a cloud VM; the
+  Keychain prompts disappear.
+- PA's own acts (releases, upstream posts) take one tap on a prepared link, from any
+  device; #264's queue is an issue assigned to PA.
 
 ### Negative consequences and accepted trade-offs
 
-- The agent account's token is long-lived. Locally it sits in `gh`'s store, readable
-  by local sessions as today's App keys are; a leak gives write access to PA's
-  repositories until PA revokes it.
-- On GitHub Free, ha-config and network-config enforce no ruleset: the account can
-  push to `main` or merge there, as today's bots can; the guard and the `pre-push`
-  hook stay early warnings. GitHub Pro removes this.
+- The agent account's token is long-lived and carries `repo` and `workflow`. Locally
+  it sits in `gh`'s store, readable by local sessions as today's App keys are; a leak
+  gives read and write access to PA's repositories until PA revokes it.
+- A workflow the agent pushes to a branch runs before PA reviews it, with the
+  repository's secrets. On public `pa-agent-kit`, moving those secrets into
+  environments restricted to `main` (free there) prevents that; on the private
+  repositories nothing does, as no environment exists there on Free.
+- On the private repositories the agent account can push to `main` or merge, as
+  today's bots can; the guard and the `pre-push` hook stay early warnings.
 - GraphQL-only operations stay unavailable in Claude Code cloud sessions.
-- GitHub's own views no longer show which client acted; commit trailers and PR
-  footers do.
+- GitHub's views no longer show which client acted.
 - PA's own use of the vendors' GitHub connections acts as the agent account.
 
 ### Effects on existing records
 
-- **Root ADR 0003** (Accepted): rows X1 and X2 are removed, as #298's "Done when"
-  states. A record amending 0003 adds one approved exception, scoped to
-  GraphQL-only APIs: they are unavailable in Claude Code cloud sessions. Harness
-  code uses REST wherever REST exists, in every client, so no other path forks; exit
-  condition: Anthropic's proxy allows GraphQL. Antigravity remote agents join the
-  cloud session kind.
+- **Root ADR 0003** (Accepted): rows X1, X2 and X3 are removed, as #298's "Done
+  when" states for X1 and X2 and #265 for X3. A record amending 0003 adds one
+  approved exception, scoped to GraphQL-only APIs: they are unavailable in Claude
+  Code cloud sessions. Harness code uses REST wherever REST exists, in every client,
+  so no other path forks; exit condition: Anthropic's proxy allows GraphQL.
+  Antigravity remote agents join the cloud session kind.
 - **Harness ADR 0001** (Proposed, edited in place): "No new credentials" (Appendix
-  A, row 45) gains the agent account and the gate's environment secrets; "Where
-  loops run" names the agent account in cloud sessions.
+  A, row 45) gains the agent account's token and loses the owner token; "Where loops
+  run" names the agent account in cloud sessions.
 - **Harness ADR 0006** (Proposed, edited in place): decision 1's reader uses the
   session's own credential. #267's "no new token kinds" was that issue's
   constraint; #298 lifts it.
-- **Harness ADRs 0004 and 0005**: unchanged; 0005's principle, PA's own approval,
-  extends to owner operations through the gate.
-- **Root ADRs 0001 and 0002**: unchanged; agent PRs keep a non-PA author, so PA's
-  code-owner approval still works.
+- **Harness ADRs 0004 and 0005**: unchanged.
+- **Root ADRs 0001 and 0002**: unchanged by this record; #268's merge-policy ADR
+  amends them along the path above.
 - **AGENTS.md shared block** (`harness/templates/AGENTS.shared.md`): "as your own
-  bot identity" becomes "as the agent account"; the `github-read`, `gh-token.sh`
-  and Codex Keychain paragraphs become "plain `gh`, after `gh auth status` shows
-  the agent account"; `/dev-run-with-owner-token` becomes the gate's command.
-- **Harness review guidelines**: add as P0 or P1 "a session gains a credential that
-  can perform an owner operation" and "the owner gate loses its required reviewer,
-  its admin-bypass block or its branch rule".
+  bot identity" becomes "as the agent account"; the `github-read`, `gh-token.sh`,
+  owner and Codex Keychain paragraphs become "plain `gh`, after `gh auth status`
+  shows the agent account"; "/dev-run-with-owner-token" and the owner-operation
+  escalations go.
+- **Harness review guidelines**: add as P0 or P1 "a session or an automation gains a
+  credential of PA's" and "the agent account's token gains a scope beyond `repo`,
+  `workflow`, `read:org` and `gist`".
 - **Workshop review guidelines**: "each token stays limited to one repository"
-  becomes "the agent account holds the write role on PA's repositories only, and
-  owner credentials exist only as the gate's environment secrets"; "a separate
-  prompt" becomes "one gate run and one approval".
+  becomes "the agent account is a collaborator on PA's repositories only"; "each
+  owner action still gets a separate prompt" becomes "PA's own acts reach PA as
+  prepared links, never as a credential".
 
 ## Pros and cons of the options
 
@@ -357,21 +388,21 @@ means none in Claude Code cloud sessions ([Facts](#claude-code)).
 | A Vendor-native, as PA | + (no GraphQL) | ++ | ++ | −− | −− |
 | B Own App bots | + (no GraphQL) | − | − | − | + |
 | C Token broker | ++ | −− | − | + | ++ |
-| **D Agent account and owner gate** | **+ (no GraphQL)** | **+** | **++** | **+** (`++` with GitHub Pro) | **0** |
+| **D Agent account** | **+ (no GraphQL)** | **+** | **++** | **+** | **0** |
 
 ### Option A: vendor-native, as PA
 
 - **Custody**: no harness keys. Cloud sessions use each vendor's connection;
   locally `gh` is logged in as PA with a fine-grained token.
 - **Identity**: PA everywhere; the Apps leave the sessions.
-- **Approval and owner operations**: block P; owner operations become `ask` rules
-  and run with PA's credential.
+- **Approval and owner operations**: block P; PA's own acts become `ask` rules and
+  run with PA's credential.
 - **Infrastructure and upkeep**: one token to renew.
 - **AGENTS.md, guidelines, ADRs**: the bot rule, the wrapper and the one-repository
   and separate-prompt checks go. An agent's PR is authored by PA, who cannot approve
   it as code owner, so every merge needs root ADR 0002's admin bypass.
 - **#264 and #268**: asynchronous approval only through Remote Control, with the Mac
-  on; no distinct machine identity for #268's acceptance.
+  on; no distinct identity for #268's acceptance or merges.
 - **Residual risks**: PA's full credential is readable by every local session and
   usable by every cloud session; only client rules, which are not a boundary, stand
   between an agent and a merge, a settings change or a deletion.
@@ -386,16 +417,15 @@ means none in Claude Code cloud sessions ([Facts](#claude-code)).
 - **Approval**: block P. Plain `gh` works through a shim first on `PATH` (set by a
   `SessionStart` hook, Codex's shell environment policy and the cloud setup scripts)
   that mints a token per call (#254, option 2); the shim needs a guard review.
-- **Owner operations**: block O. The Apps cannot dispatch it with their
-  [baseline](../../gh-token.md#app-permission-baseline); it needs Actions write
-  added, or `repository_dispatch` (the App permission it needs: **unverified**).
+- **Owner operations**: the Apps' [baseline](../../gh-token.md#app-permission-baseline)
+  excludes Workflows, so workflow changes need it widened, or stay PA's.
 - **Infrastructure and upkeep**: three keys in up to three cloud environments each,
-  rotated in every copy; the wrapper, the shim and their tests; the gate.
+  rotated in every copy; the wrapper, the shim and their tests.
 - **AGENTS.md, guidelines, ADRs**: the bot rule and the wrapper stay; "one
   repository" becomes "PA's repositories"; harness ADR 0001's "No new credentials"
   is amended.
-- **#264 and #268**: block O and follow-up issues; per-client bots keep #268's
-  acceptor distinct.
+- **#264 and #268**: follow-up issues; per-client bots as PR authors would let the
+  machine account approve as a code owner.
 - **Residual risks**: a long-lived private key, readable in every cloud VM, mints
   tokens for every installed repository until rotated; a prompt injection can
   exfiltrate it through GitHub itself. Whether a push with the bot's own token
@@ -404,15 +434,15 @@ means none in Claude Code cloud sessions ([Facts](#claude-code)).
 ### Option C: a token broker
 
 - **Custody**: a free-tier serverless function (for example Cloudflare Workers)
-  holds the App keys and the owner credential. A session holds only a broker
+  holds the App keys and any owner credential. A session holds only a broker
   credential: the Keychain locally, a network secret in every cloud kind (the broker
   is not GitHub, so Claude Code's network secrets apply). The broker mints scoped
   one-hour tokens.
 - **Identity**: the per-client bots.
 - **Approval**: enforced in the broker, which reads block P's policy; client rules
   become a courtesy layer.
-- **Owner operations**: held by the broker until PA approves (a comment by PA or a
-  push service), then run with the owner credential. The broker can relay GraphQL.
+- **Owner operations**: held by the broker until PA approves, then run. The broker
+  can relay GraphQL.
 - **Infrastructure and upkeep**: a security-critical service written and maintained
   by agents, with its platform account, secrets, logs and availability; the largest
   upkeep of all options.
@@ -423,13 +453,13 @@ means none in Claude Code cloud sessions ([Facts](#claude-code)).
   GraphQL relay works around a deliberate vendor restriction; a minted token still
   enters the VM.
 
-### Option D: one agent account and the owner gate
+### Option D: one agent account
 
-- **Custody**: a GitHub machine account (placeholder `<agent-account>`) is a
-  collaborator with the **write** role on PA's repositories, so GitHub caps it: no
-  settings, secrets, Apps or rulesets. Its credential is a classic token with `repo`
-  and without `workflow` (a fine-grained token cannot reach another account's
-  repositories). It reaches sessions natively:
+- **Custody**: a GitHub machine account (`folotp-agent` suggested) is a collaborator
+  on PA's repositories, so GitHub caps it: it cannot change a repository's
+  visibility or delete it, and only the owner manages access [S15]. Its credential is a classic token with `repo`, `workflow`, `read:org` and
+  `gist` (a fine-grained token cannot reach another account's repositories). It
+  reaches sessions natively:
   - local, every client: `gh auth login` as the account; plain `gh` and git work
     with no wrapper;
   - Claude Code cloud: the claude.ai GitHub connection as the account
@@ -438,21 +468,18 @@ means none in Claude Code cloud sessions ([Facts](#claude-code)).
     network secret for `api.github.com` and `github.com`;
   - Antigravity remote agents: the GitHub OAuth connection as the account, and the
     same network secret.
-- **Identity**: as in [Decision outcome](#decision-outcome).
-- **Approval**: block P; owner operations through block O, dispatched with
-  `workflow_dispatch`, which the write role allows. A workflow-file change goes
-  through the gate: the agent stages it outside `.github/workflows/` and the gate
-  moves it (question 3 offers the `workflow` scope instead). Tag pushes, upstream
-  publication (#265) and #223's owner commands become catalog entries;
-  cross-repository issue links no longer need the owner token.
+- **Identity**: see [Identity](#identity).
+- **Approval**: block P. PA's own acts (release tags, releases, upstream posts)
+  are `pa`: links prepared by the agent. Cross-repository issue links no longer need
+  PA: one account covers both repositories.
 - **Infrastructure and upkeep**: one machine account (an email alias, 2FA), one
-  token to renew, each vendor connection authorized once, the gate and its
-  environment. The settings baseline (`tools/new-repo/`) invites the account on new
+  token to renew, each vendor connection authorized once. No hosted piece, wrapper
+  or shim. The settings baseline (`tools/new-repo/`) invites the account on new
   repositories.
 - **AGENTS.md, guidelines, ADRs**: see [Effects](#effects-on-existing-records).
-- **#264 and #268**: block O is #264's blocking approval and follow-ups are issues
-  assigned to PA; #268 keeps a distinct App identity for acceptance, and its merge
-  policy can later let the account merge behind rulesets.
+- **#264 and #268**: requests go to PA as issues assigned to PA; #268 keeps a
+  distinct App identity for acceptance and merges through a required check
+  ([Autonomy](#autonomy-268)).
 - **Residual risks**: see [Negative consequences](#negative-consequences-and-accepted-trade-offs).
 
 ### Status quo
@@ -464,63 +491,52 @@ session and keeps #254.
 ## Probes before acceptance
 
 By the #262 method: a local session writes the steps on #298, a cloud session of
-each client runs them and posts the raw results. Run D's and O's probes first and in
-parallel, once the agent account exists (outline, step 1).
+each client runs them and posts the raw results. They start once PA has created the
+agent account, signed `gh` in as it, and sent its login and noreply address. Each
+probe that switches a vendor connection says how to switch it back.
 
 | ID | Probe | Gates | When |
 |---|---|---|---|
-| G1 | Claude Code cloud, connected as the agent account: who authors a commit, a push and a PR; whether the account's collaborator access reaches PA's private repositories | D | first |
+| G1 | Claude Code cloud, connected as the agent account: who authors a commit, a push and a PR; whether its collaborator access reaches PA's private repositories | D | first |
 | G3 | Codex cloud: identity of a task's branch and PR; `gh api` and an HTTPS push with the token as a network secret | D | first |
 | G5 | Codex local: `gh` reads its login inside the Codex sandbox, or needs `GH_TOKEN` from the shell environment policy (#144) | D | first |
-| G6 | `/steward` and `/ship` with a logged-in `gh`, locally and in a Claude Code cloud session | D, #254 | first |
-| G8 | A pending environment approval answered from GitHub Mobile today | O | first |
+| G6 | `/steward` and `/ship` with `gh` signed in as the agent account, locally and in a Claude Code cloud session | D, #254 | first |
+| G10 | A pre-filled release link and a pre-filled upstream issue link with a long body, opened on the web and on a phone | decisions 5 and 6 | first |
 | G4 | Antigravity remote agent: identity of a push; `gh` with a network secret; whether `.agents/hooks.json` and project rules load | D, P | after G1 |
-| G7 | A Claude Code cloud session's permission prompt answered from the web and from the mobile app | P, #264 | after question 4 |
-| G9 | Where Antigravity keeps project permission rules, and whether a repository file sets them | P | after question 4 |
+| G7 | A Claude Code cloud session's permission prompt answered from the web and from the mobile app | P, #264 | any time |
+| G9 | Where Antigravity keeps project permission rules, and whether a repository file sets them | P | with the policy work |
 | G2 | Claude Code cloud: a push with a token the session supplies, through the proxy | B | only if D fails |
 
 ## Questions for PA
 
-Question 1 is provisional until probes G1, G3 and G5 pass.
-
-1. **Identity.** Option D (one agent account for every client, no private key in any
-   VM, the vendors' connections switched to it, GraphQL-only APIs accepted as an
-   exception in Claude Code cloud sessions), or Option B (per-client App bots,
-   private keys readable in cloud VMs, the vendors' features still as PA)?
-2. **GitHub Pro** (about USD 4 a month): rulesets enforced and environments on the
-   private repositories, and the gate in a private repository? Without it, the gate
-   lives in public `pa-agent-kit` and the private repositories keep no server-side
-   protection.
-3. **The gate's credentials and batching.** Workflow-file changes through the gate
-   (default), or the `workflow` scope for the agent account, accepting that a pushed
-   workflow runs on its branch with the repository's non-environment secrets? Which
-   permissions and expiry for PA's owner token in the gate? Declared batches for
-   fixed sequences such as a plugin release, or one approval per operation?
-4. **Policy.** Accept or edit the [initial policy content](#decision-outcome).
-
-The recommendation also replaces the local Keychain owner flow with the gate (one
-path); say so if a local fast path should stay.
+1. **Upstream token.** Decision 3 removes the owner token; this record also removes
+   the separate upstream posting token (`github-upstream-token`), since decision 5
+   makes every upstream post PA's own act. Confirm, or keep it for local use.
+2. **Policy.** Accept or edit the [initial policy content](#initial-policy-content).
 
 ## Implementation outline
 
 Candidate sub-issues of #298, not created yet. Steps on one line can run in
 parallel.
 
-1. **Agent account basics** (PA's owner steps): the account, 2FA, collaborator
-   invitations, the token, the vendor connections.
-2. **Probes G1, G3, G5, G6, G8**, then G4; answers to the questions.
-3. In parallel, once the questions are answered:
+1. **Agent account** (PA's steps, instructions given on 2026-12-14): the account,
+   2FA, private email, collaborator invitations, the classic token, `gh` signed in
+   on the Mac.
+2. **Probes G1, G3, G5, G6, G10**, then G4; the vendor connections switched as the
+   probes confirm them; then acceptance of this record.
+3. In parallel, once accepted:
    - **Policy and renderers** (block P): the policy file, the renderers, the drift
      check in `./dev check`, the guard trimmed to what clients and GitHub cannot
      express, tests; then G7 and G9.
-   - **Owner gate** (block O): the workflow, the environment, the catalog, a
-     `dev-owner-operation-run` skill replacing `/dev-run-with-owner-token`, and the
-     owner lines of `/dev-plugin-release`, `/dev-harness-release`,
-     `/dev-merge-dependabot-prs` and `/dev-file-upstream` (#223, #265).
+   - **PA's links**: release links in `/dev-plugin-release` and
+     `/dev-harness-release`; upstream links and read-back in `/dev-file-upstream`
+     (#265); owner lines of `/dev-merge-dependabot-prs`; `/dev-run-with-owner-token`
+     and owner mode removed (#223).
    - **Actions identities**: App keys as Actions secrets for the triage writer and
-     #268's acceptor.
+     #268's acceptor; `pa-agent-kit`'s secrets moved into environments.
 4. **Credential path**: `github-read` and the helpers on the session's credential;
-   the bot modes of `gh-token.sh` retired from sessions; the network secrets;
+   the bot modes of `gh-token.sh` retired from sessions; the commit author set in
+   each client's session environment; the network secrets;
    `scripts/cloud-env-setup.sh` and the cloud docs per client (#259); the settings
    baseline's invitation.
 5. **Docs and records**: the AGENTS.md shared block, both review guidelines,
@@ -566,13 +582,16 @@ Sources, read on 2026-12-14. Codex's `developers.openai.com` pages redirect to
 - [S8] GitHub, OAuth scopes (`workflow`):
   <https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/scopes-for-oauth-apps>.
 - [S9] GitHub, managing environments:
-  <https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments>;
-  reviewing deployments:
-  <https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments>.
-- [S10] GitHub changelog, reviewing deployments on GitHub Mobile (2021-04-01):
-  <https://github.blog/changelog/2021-04-01-reviewing-deployments-on-github-mobile>.
+  <https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments>.
+- [S10] GitHub, release forms with query parameters:
+  <https://docs.github.com/en/repositories/releasing-projects-on-github/automation-for-release-forms-with-query-parameters>.
 - [S11] GitHub, rulesets: <https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets>;
   plan availability as stated on the Enterprise Server copy:
   <https://docs.github.com/en/enterprise-server@3.21/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets>.
-- [S12] GitHub, `GITHUB_TOKEN`: <https://docs.github.com/en/actions/concepts/security/github_token>.
+- [S12] GitHub, issues and pull requests with query parameters (Enterprise Server
+  copy): <https://docs.github.com/en/enterprise-server@2.20/github/managing-your-work-on-github/about-automation-for-issues-and-pull-requests-with-query-parameters>;
+  `GITHUB_TOKEN`: <https://docs.github.com/en/actions/concepts/security/github_token>.
 - [S13] GitHub Terms of Service: <https://docs.github.com/en/site-policy/github-terms/github-terms-of-service>.
+- [S14] GitHub CLI, `gh auth login`: <https://cli.github.com/manual/gh_auth_login>.
+- [S15] GitHub, permission levels for a personal account repository (Enterprise
+  Server copy): <https://docs.github.com/en/enterprise-server@3.17/repositories/managing-your-repositorys-settings-and-features/repository-access-and-collaboration/permission-levels-for-a-personal-account-repository>.
