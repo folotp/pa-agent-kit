@@ -170,6 +170,26 @@ class TimelineTest(unittest.TestCase):
         self.assertEqual("CrossReferencedEvent", events[newest_first]["__typename"])
         self.assertEqual(len(nodes), len(events))
 
+    def test_an_apps_bot_keeps_its_rest_spelling_in_actor_and_assignee(self):
+        """#290: GraphQL names an App's bot `folotp-claude`; REST and the configuration say `folotp-claude[bot]`."""
+        query = GRAPHQL["issue-timeline"][0]
+        self.assertIn("actor { __typename login }", query)
+        self.assertIn("assignee { __typename", query)
+        payload = recorded("timeline-166")
+        nodes = payload["data"]["repository"]["issue"]["timelineItems"]["nodes"]
+        for event in nodes:  # the recording predates `__typename` on actors: tag the App's bot as GraphQL now does
+            account = event["actor"]
+            account["__typename"] = "Bot" if account["login"] == "folotp-claude" else "User"
+        nodes[0]["assignee"] = {"__typename": "Bot", "login": "folotp-claude[bot]"}  # never doubled
+        nodes[1]["assignee"] = {"__typename": "User", "login": "folotp"}
+        events = reader_for(payload)[0].read("issue-timeline", REPO, number=166)["items"]
+        bots = {event["actor"]["login"] for event in events if event["actor"]["__typename"] == "Bot"}
+        people = {event["actor"]["login"] for event in events if event["actor"]["__typename"] == "User"}
+        self.assertEqual({"folotp-claude[bot]"}, bots)
+        self.assertEqual({"folotp"}, people)
+        assignees = [event["assignee"]["login"] for event in events if "assignee" in event]
+        self.assertCountEqual(["folotp-claude[bot]", "folotp"], assignees)
+
     def test_events_come_newest_first_from_the_end_of_the_timeline(self):
         """#277: a long timeline is read from its end, so a page limit cuts the oldest events, never the newest."""
         query = GRAPHQL["issue-timeline"][0]
