@@ -326,7 +326,7 @@ profile, outside any repository, so that triage trusts a machine identity by its
 | Operation | Arguments | `items` |
 |---|---|---|
 | `labels` | `page` | GitHub's REST label objects: `name`, `description`, `color`, `archived_at` |
-| `issue-timeline` | `number`, `cursor` | Events, newest first, 50 a page, read from the end of the timeline: `next` is the cursor of the page of older events. Each has `__typename`, `createdAt`, `actor.login` and the event's own fields (below) |
+| `issue-timeline` | `number`, `cursor` | Events, newest first, 50 a page, read from the end of the timeline: `next` is the cursor of the page of older events. Each has `__typename`, `createdAt`, `actor.login` and the event's own fields (below). A bot's `actor.login` and `assignee.login` carry the `[bot]` suffix as REST spells it, which GraphQL omits (#290) |
 | `issue-relationships` | `number` | `parent`, `sub_issues`, `blocked_by`, `blocking`, `relates_to`, `truncated`, and the issue's `number` and `state` |
 | `issue-editor` | `number` | Who last edited the issue body: `number`, `lastEditedAt` and `editor` (`__typename`, `login`, numeric `databaseId`), both null for a body never edited. REST carries no editor; triage uses it so an outsider's edit does not keep the author's trust (ADR 0001, D8) |
 | `issue-comment-editors` | `number`, `cursor` | The same pair for each comment, 100 a page, oldest first, each with the comment's `databaseId`; `next` is the cursor of the next page |

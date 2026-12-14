@@ -116,7 +116,7 @@ def duplicate(run, target, verdict, candidates, operations, suppressed):
 def reopened_after_machine_duplicate(timeline, machines):
     """Whether a person reopened the issue after a machine identity closed it as a duplicate (D7)."""
     closed_by_machine = False
-    # GitHub's GraphQL timeline names an App's bot without its `[bot]` suffix (live, 2026-12-13)
+    # The reader restores the `[bot]` suffix GraphQL drops (#290); the bare spelling stays accepted for old recordings
     machines = set(machines) | {login[:-len("[bot]")] for login in machines if login.endswith("[bot]")}
     for event in sorted(timeline, key=lambda e: e.get("createdAt") or ""):
         login = ((event.get("actor") or {}).get("login") or "").casefold()

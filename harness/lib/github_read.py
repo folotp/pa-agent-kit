@@ -81,7 +81,9 @@ DISCUSSION_SEARCH = (
 
 # Issue triage reads (ADR 0001, D11). Shapes are normalized below, after the queries.
 ISSUE_REF = "number state repository { nameWithOwner }"
-ACTOR = "createdAt actor { login }"
+# `__typename` lets the reader restore the `[bot]` suffix GraphQL drops from an App's bot (#290).
+ACTOR = "createdAt actor { __typename login }"
+ASSIGNEE = "assignee { __typename ... on User { login } ... on Bot { login } }"
 TIMELINE_EVENTS = (
     "LABELED_EVENT", "UNLABELED_EVENT", "ISSUE_TYPE_ADDED_EVENT", "ISSUE_TYPE_CHANGED_EVENT",
     "ISSUE_TYPE_REMOVED_EVENT", "ISSUE_FIELD_ADDED_EVENT", "ISSUE_FIELD_CHANGED_EVENT",
@@ -106,8 +108,8 @@ TIMELINE = repo_query(
     f"previousOptions {OPTION_NAMES} newOptions {OPTION_NAMES} }} "
     f"... on IssueFieldRemovedEvent {{ {ACTOR} {FIELD_NAME} options {OPTION_NAMES} }} "
     f"... on ProjectV2ItemStatusChangedEvent {{ {ACTOR} previousStatus status wasAutomated }} "
-    f"... on AssignedEvent {{ {ACTOR} assignee {{ ... on User {{ login }} ... on Bot {{ login }} }} }} "
-    f"... on UnassignedEvent {{ {ACTOR} assignee {{ ... on User {{ login }} ... on Bot {{ login }} }} }} "
+    f"... on AssignedEvent {{ {ACTOR} {ASSIGNEE} }} "
+    f"... on UnassignedEvent {{ {ACTOR} {ASSIGNEE} }} "
     f"... on ClosedEvent {{ {ACTOR} stateReason }} "
     f"... on ReopenedEvent {{ {ACTOR} stateReason }} "
     f"... on CrossReferencedEvent {{ {ACTOR} isCrossRepository willCloseTarget "
@@ -197,6 +199,22 @@ def shape_relationships(issue):
     shaped["truncated"] = sorted(name for name, (connection, _) in relations.items()
                                  if connection["pageInfo"]["hasNextPage"])
     return shaped
+
+
+def rest_login(account):
+    """Name an account as REST does: GraphQL omits the `[bot]` suffix that REST gives an App's bot (#290)."""
+    if isinstance(account, dict) and account.get("__typename") == "Bot":
+        login = account.get("login")
+        if isinstance(login, str) and not login.endswith("[bot]"):
+            account["login"] = login + "[bot]"
+    return account
+
+
+def spell_timeline_logins(events):
+    for event in events:
+        for key in ("actor", "assignee"):
+            rest_login(event.get(key))
+    return events
 
 
 def shape_development(subject):
@@ -569,6 +587,8 @@ class Reader:
         _, more, at = BACKWARD.get(operation, FORWARD)
         if operation in BACKWARD:  # GitHub returns a `last:` page oldest first: turn it newest first
             items = items[::-1]
+        if operation == "issue-timeline":
+            spell_timeline_logins(items)
         cursor = descend(data, ("pageInfo", at)) if descend(data, ("pageInfo", more)) else None
         if operation == "search-discussions":
             if any(descend(item, ("repository", "nameWithOwner")).lower() != repo.lower() for item in items):
