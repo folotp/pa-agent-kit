@@ -560,6 +560,21 @@ Run on 2026-12-14 by the #262 method, with the agent account `folotp-agent`
 | G10 | Phone | The pre-filled release and issue links (a 3,000-character body) opened with every field filled |
 | G2, G9 | — | G2 not needed (D holds); G9 with the policy work |
 
+**Still open after the probes**, each checked before the step that depends on it:
+
+1. **Codex cloud commits.** If the Commit and Push buttons ignore the commit-author
+   variables, a Codex cloud agent commits and pushes with git itself, through the
+   HTTP secret, and never through the buttons. That push was not reached in G3 (the
+   repository's pre-push check stopped it); probe it with the credential-path step.
+2. **`ask` in Claude Code cloud.** Whether a committed `ask` rule prompts in a cloud
+   session, and whether that prompt reaches PA's phone (G7 showed only that nothing
+   asks without a rule). Probe it first in the policy work; block P's `ask` in cloud
+   sessions depends on it.
+3. **PA's own pushes from the Mac.** Git routes github.com credentials to `gh`, now
+   signed in as the agent account, so a push PA makes in a terminal authenticates as
+   `folotp-agent` (with PA's name as author). Accepted while PA does not push by
+   hand; otherwise PA decides how to separate the two.
+
 ## Questions for PA
 
 1. **Upstream token.** Decision 3 removes the owner token; this record also removes
