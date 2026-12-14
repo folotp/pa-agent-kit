@@ -782,6 +782,18 @@ class GreptileFindings(Base):
         self.assertEqual(self.sim.issues[71]["blocked_by"], [])
         self.assertTrue(self.written(report, "add_blocked_by")[1]["result"].startswith("withheld"))
 
+    def test_a_step_triage_closed_as_a_finished_parent_counts_as_done(self):
+        # #60 is a step of #70 and the parent of #61, #62 (Greptile, second round).
+        ParentAndSteps.family(self, 60, (61, 62))
+        self.sim.issue(70)
+        self.sim.link_parent(70, 60)
+        for step in (61, 62):
+            self.sim.act(gh.OWNER, step, "close", reason="completed")
+        self.sim.run(62)  # the step's run closes #60 (row 14)
+        self.assertEqual(self.sim.issues[60]["state"], "closed")
+        self.sim.run(70)
+        self.assertEqual(self.sim.issues[70]["state"], "closed")
+
     def test_a_failed_nested_summary_fails_the_run(self):
         report = apply_module.Applied(1, "apply")
         nested = apply_module.Applied(2, "apply")

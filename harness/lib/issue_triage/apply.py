@@ -884,12 +884,15 @@ class Writer:
                 and len(listed) == len(step_issues) and all(step_issues.values()))
 
     def accepted(self, step):
-        """A step's closure as row 14 counts it: Done only from the owner (or a merge the owner made), a
-        duplicate as it is; a machine's or another person's Done is not done yet (row 13 reverts it)."""
+        """A step's closure as row 14 counts it: Done from the owner (or a merge the owner made) or from triage's
+        own row-14 closure of a step that is itself a parent; a duplicate as it is. A machine's or another
+        person's Done is not done yet (row 13 reverts it)."""
         reason = CLOSURES.get(step.get("state_reason"))
-        if reason == "completed" and ((step.get("closed_by") or {}).get("login") or "").casefold() != self.owner.casefold():
-            return "unaccepted"
-        return reason
+        if reason != "completed" or ((step.get("closed_by") or {}).get("login") or "").casefold() == self.owner.casefold():
+            return reason
+        bundle = evidence.gather(self.reader, self.repo, step["number"], self.configuration)
+        closed = facts_module.summary_record(bundle).get("closed") or {}
+        return reason if closed.get("by") == "triage" and closed.get("reason") == "completed" else "unaccepted"
 
     def steps_closed(self, facts, step_issues):
         """Row 14 for a parent whose steps are all closed: complete, or a step Not planned (D5)."""
