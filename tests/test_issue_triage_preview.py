@@ -310,7 +310,8 @@ class FactsTests(unittest.TestCase):
         owner = preview.schedule_attribution(self.build("b", timeline=change("folotp")), self.config)
         self.assertIsNone(owner["outcome"].request)
         none = preview.schedule_attribution(self.build("b"), dict(self.config, autonomy="medium"))
-        self.assertEqual(none["outcome"].request, "confirm-scheduling")  # unattributable, above `off`
+        self.assertEqual((none["outcome"].request, none["outcome"].writes), (None, ()))  # unattributable, above `off`: left alone
+        self.assertTrue(none["outcome"].refused)
         quiet = preview.schedule_attribution(self.build("b"), dict(self.config, autonomy="off"))
         self.assertIsNone(quiet["outcome"].request)
         self.assertIsNone(preview.schedule_attribution(self.build("a"), self.config))  # Backlog: nothing to attribute

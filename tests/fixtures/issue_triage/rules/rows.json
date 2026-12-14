@@ -842,25 +842,10 @@
   },
   "expect": {
    "proposed": [],
-   "refused": null,
-   "request": "confirm-scheduling",
+   "refused": "a local run cannot attribute this status change; it is left alone",
+   "request": null,
    "row": 5,
-   "writes": [
-    [
-     "summary",
-     {
-      "request": "confirm-scheduling"
-     }
-    ],
-    [
-     "assign_pa",
-     null
-    ],
-    [
-     "status",
-     "Backlog"
-    ]
-   ]
+   "writes": []
   },
   "facts": {
    "status": "Backlog",

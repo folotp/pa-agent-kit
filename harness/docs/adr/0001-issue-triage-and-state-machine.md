@@ -376,16 +376,19 @@ Attribution stays as the guard for autonomy:
   reaches that status change, the timeline is incomplete evidence (D11) and
   row 5 neither attributes nor reverts the move (#277, #278).
 - Locally, an unexplained Todo counts as the owner's only while the effective
-  autonomy level is `off` (D15). Above `off`, it does not: row 5 reverts it
-  and asks for confirmation (`confirm-scheduling`).
+  autonomy level is `off` (D15). Above `off`, it does not: row 5 leaves it
+  alone, neither reverting it nor counting it as the owner's act (#289).
 - **GitHub keeps no event for a native status change** (live, R4,
-  2026-12-13; #289, PA's decision pending): neither the GraphQL timeline nor
+  2026-12-13; #289, PA's decision 2026-12-13): neither the GraphQL timeline nor
   REST's events show who set a status, GitHub's own move after an assignment
   included. Locally, every status change is therefore unexplained, and
   `matches_record` cannot hold. The writer finds a move back to Backlog (row
   6) by comparing the status with the one its summary recorded
   (`status_seen`), and counts it as the owner's only at autonomy `off`, as for
-  an unexplained Todo.
+  an unexplained Todo. A local run does not attribute a native status change:
+  attribution comes only from the Actions `status_changed` sender (R8, if V24
+  holds), the writer's own records and GitHub's documented automations (the
+  `AssignedEvent` link). Above `off`, an unexplained move is left alone.
 - A Todo or later set by anyone else, a machine identity included, is reverted
   by the writer to its previous status, and the move becomes PA's
   (`unauthorized-schedule`).
@@ -474,8 +477,7 @@ act or condition that resolves it (row 4). It is used in the headline, by
 `queue owner`, and to avoid re-raising an answered request:
 
 - `unmapped-type`, `owner-operation`, `inconsistent`, `conflict`, `question`;
-- `unauthorized-schedule`, `unauthorized-close`, `started-before-scheduling`,
-  `confirm-scheduling`;
+- `unauthorized-schedule`, `unauthorized-close`, `started-before-scheduling`;
 - `untrusted-unreviewed`, `schema-rejected`;
 - `pr-merged-after-reopen`, `pr-closed-unmerged`;
 - `step-not-planned`, `parent-closed`, `parent-reopened`, `parent-unscheduled`,
@@ -510,7 +512,7 @@ assignment and the I rows write in either mode.
 | 2 | `needs-triage` | `ready-to-schedule`, or its derived state | T | Full summary, including the split proposal; Backlog where no status; PA assigned where the move is PA's. An outsider's issue gets the stub summary and row 3 (`untrusted-unreviewed`) | Readiness evidence. A human-written issue gets the model pass (D16); an agent-created one gets deterministic validation and the duplicate check (D7) |
 | 3 | any open | `waiting-pa` | T or I | Record the reason code in the summary; assign PA; a question is also a comment | A reason in the table applies, and the summary records no answer to the same condition with unchanged evidence (`inconsistent` is exempt). `stale-claim` after 14 days without activity; `repeated-failure` at 2 failed results of one verification |
 | 4 | `waiting-pa` | its derived state | T | Record the answer; unassign PA where the writer assigned them | The reason is resolved: the act its reason code names, a comment by PA on a question, or PA unassigning themself ("seen, leave it"); or its condition no longer holds. An edit alone is not an answer |
-| 5 | status none or Backlog | status Todo or later | O, or G by O's assignment; else H, G by someone else, or G from a non-owner's PR | The owner's act: record the scheduler and the revision, unassign PA. Any other: revert to the previous status and row 3 (`unauthorized-schedule`, `started-before-scheduling` or `confirm-scheduling`) | The revision equals the analyzed one. A machine identity never schedules |
+| 5 | status none or Backlog | status Todo or later | O, or G by O's assignment; else H, G by someone else, or G from a non-owner's PR | The owner's act: record the scheduler and the revision, unassign PA. Any other: revert to the previous status and row 3 (`unauthorized-schedule` or `started-before-scheduling`). A local run above autonomy `off` leaves an unattributable move alone | The revision equals the analyzed one. A machine identity never schedules |
 | 6 | status Todo or later | Backlog | O | Record it. Every open step of a parent returns to Backlog and its claim becomes void (D6). A step with an assignee, a linked branch or an open linked PR also gets row 3 (`parent-unscheduled`) | Unscheduling |
 | 7 | `ready-for-implementation`, or any open for `take` | `in-progress` | I `claim`, or I `take` | `claim`: create the issue's linked branch (D6), record the claimant in the summary, In progress. `take`: the directive, Todo, the steps (row 14), then the same claim | `claim`: no active claim, no open blocker or step, and a machine identity stays within the autonomy level and the issue's Risk (D15). `take`: the owner's directive after a permission prompt |
 | 8 | `in-progress` | `ready-for-implementation` | I `release` | Record the release in the summary: the branch stays and stops counting as a claim; Todo | None |

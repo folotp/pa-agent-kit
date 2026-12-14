@@ -88,6 +88,8 @@ def _described(found):
 def _scheduling_note(scheduling):
     if scheduling["request"]:
         return " → " + scheduling["request"]
+    if scheduling["refused"]:
+        return " (left alone: " + scheduling["refused"] + ")"
     if (scheduling["event"] or {}).get("matches_record"):
         return " (the writer's own assignment: the status is restored)"
     return " (the owner's act)"
