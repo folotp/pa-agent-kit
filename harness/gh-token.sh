@@ -49,6 +49,7 @@ usage() {
   gh-token.sh <app> [--repo OWNER/NAME] [--read-only] -- CMD...  run CMD as the bot, then revoke
   gh-token.sh <app> [--repo OWNER/NAME] [--read-only] --info     print expiry and scope, no token
   gh-token.sh <app> --read-request JSON             fixed GitHub reader with a read-only App token
+                                                    (for the request'\''s repository when PA owns it, else the current one)
   gh-token.sh <app> [--repo OWNER/NAME] [--read-only] --print    print a token on stdout (never revoked here)
   gh-token.sh owner -- CMD...                      run CMD with PA'\''s token (prompts)
   gh-token.sh upstream-preview DRAFT
@@ -108,6 +109,20 @@ resolve_repo() {
     repo=${repo%.git}
   fi
   [[ $repo =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ && ${repo#*/} != . && ${repo#*/} != .. ]] || die "not an OWNER/NAME repository"
+  printf '%s' "$repo"
+}
+
+# reader_repo REQUEST_JSON: the repository the reader's read-only token is minted for. A request for
+# a repository owned by PA (OWNER_ACCOUNT) mints for that repository, so a session reads every one of
+# PA's repositories (issue #267) with the same read-only installation token, narrowed to that one
+# repository. Any other request, and a request this function cannot read, prints nothing: the caller
+# then falls back to the current checkout's repository, and a third party's public repository stays
+# readable (anonymously, or through that token for GraphQL). No new credential or token kind.
+reader_repo() {
+  local repo
+  repo=$(printf '%s' "$1" | jq -er '.repo | strings' 2>/dev/null) || return 0
+  [[ $repo =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ && ${repo#*/} != . && ${repo#*/} != .. ]] || return 0
+  [[ $(printf '%s' "${repo%%/*}" | tr '[:upper:]' '[:lower:]') == "$OWNER_ACCOUNT" ]] || return 0
   printf '%s' "$repo"
 }
 
@@ -245,6 +260,7 @@ main() {
     [[ $# == 2 ]] || usage
     mode="reader"
     read_only=1
+    repo=$(reader_repo "$2")
     shift
   fi
 

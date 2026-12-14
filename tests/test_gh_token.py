@@ -47,6 +47,31 @@ class TokenRequestTest(unittest.TestCase):
         )
 
 
+@unittest.skipUnless(shutil.which("jq", path=SYSTEM_PATH), "jq not on the system PATH")
+class ReaderRepoTest(unittest.TestCase):
+    """Issue #267: the reader's token is minted for the requested repository when PA owns it."""
+
+    def repo_for(self, request):
+        result = bash(f"reader_repo '{request}'")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_a_repository_owned_by_pa_is_the_requested_one(self):
+        self.assertEqual(self.repo_for('{"operation":"issues","repo":"folotp/ha-config"}'), "folotp/ha-config")
+        self.assertEqual(self.repo_for('{"operation":"issues","repo":"FoloTP/network-config"}'), "FoloTP/network-config")
+
+    def test_any_other_owner_falls_back_to_the_current_checkout(self):
+        for request in ('{"repo":"someone/else"}', '{"repo":"folotp-evil/x"}', '{"repo":"folotpx/x"}'):
+            with self.subTest(request):
+                self.assertEqual(self.repo_for(request), "")
+
+    def test_an_unreadable_request_falls_back_to_the_current_checkout(self):
+        for request in ('not json', '{}', '{"repo":3}', '{"repo":"folotp"}', '{"repo":"folotp/.."}',
+                        '{"repo":"folotp/a b"}', '{"repo":"folotp/x/y"}'):
+            with self.subTest(request):
+                self.assertEqual(self.repo_for(request), "")
+
+
 @unittest.skipUnless(shutil.which("git", path=SYSTEM_PATH), "git not on the system PATH")
 class CredentialHelperTest(unittest.TestCase):
     """Issue #160: under the wrapper, no credential helper but the bot's runs, for any URL.

@@ -98,7 +98,7 @@ Push with the explicit refspec, not `git push -u`: `-u` writes the upstream
 into `.git/config`, which the agent sandbox refuses. Commit inside the wrapper,
 so that the commit carries the bot identity.
 
-The wrapper mints a token for that one repository, sets the bot as git author
+The wrapper mints a token for that one repository (`--repo`, default the current checkout), sets the bot as git author
 and committer, points git and `gh` at the token (no credential helper other
 than the bot's runs for any URL, so a stored credential such as osxkeychain is
 neither read nor written, a sandbox proxy's own credential included;
@@ -261,11 +261,14 @@ Run the fixed reader from the checkout root with your own bot and a JSON request
 ```
 
 Use `./.harness/github-read` in a synced consumer. The command mints a read-only token
-using the existing App key, verifies its single-repository scope, passes it over a pipe
+using the existing App key, verifies its one-repository scope, passes it over a pipe
 to a fixed reader and revokes it at exit. It takes no executable, URL or GraphQL document
 from the caller. Public REST starts anonymously. Authenticated public GraphQL and private
-reads use the current checkout's App grant. Private reads are therefore limited to the
-repository in that grant, and GitHub also applies the grant's permission levels. A bot key
+reads use an App token: for a repository owned by PA, the read-only token minted for that
+repository (`{"repo":"folotp/ha-config",…}` reads it from any of PA's checkouts, private
+included); for any other owner, the current checkout's grant. GitHub also applies the grant's
+permission levels, and a PA repository where the App is not installed is refused at the
+installation lookup. A bot key
 must already have noninteractive Keychain access. No additional credential is needed.
 Other clients can set HARNESS_GITHUB_READER_APP to their bot name before starting a session
 so publisher preflight and reconciliation use that same read-only identity.
@@ -320,7 +323,7 @@ next page, including for operations that do not paginate.
 
 Issue triage ([ADR 0001](docs/adr/0001-issue-triage-and-state-machine.md), D11) reads
 through ten more operations. Each takes the issue `number` where the table names one, and
-nothing else widens the grant: the reader still sees one repository. `user` reads one public
+nothing else widens the grant: each read sees the one repository the request names. `user` reads one public
 profile, outside any repository, so that triage trusts a machine identity by its numeric ID (D8).
 
 | Operation | Arguments | `items` |

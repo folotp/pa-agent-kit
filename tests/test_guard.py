@@ -619,6 +619,81 @@ class GuardTest(unittest.TestCase):
                 self.assertAllowed(run_guard("claude", claude(command)))
                 self.assertAllowed(run_guard("antigravity", antigravity(command)))
 
+    def checkout(self, origin="https://github.com/folotp/pa-agent-kit.git"):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        subprocess.run(["git", "init", "-q", root], check=True, env={"PATH": SYSTEM_PATH})
+        subprocess.run(["git", "-C", root, "remote", "add", "origin", origin], check=True, env={"PATH": SYSTEM_PATH})
+        return root
+
+    def in_checkout(self, command, root):
+        return {**claude(command), "cwd": root}
+
+    CROSS_REPO_WRITES = [
+        "harness/gh-token.sh claude --repo folotp/ha-config -- git push origin HEAD:refs/heads/x",
+        "harness/gh-token.sh claude --repo folotp/ha-config -- gh pr create --draft --title t",
+        "harness/gh-token.sh claude --repo=folotp/ha-config -- gh pr edit 3 --title t",
+        "gh -R folotp/ha-config pr review 3 --approve",
+        "gh pr create --repo folotp/network-config --title t",
+        "gh pr close 3 -R folotp/network-config",
+        "gh api -X PUT repos/folotp/ha-config/contents/a.txt -f message=m",
+        "gh api -X POST repos/folotp/ha-config/git/refs -f ref=refs/heads/x",
+        "gh api -X POST repos/folotp/ha-config/pulls -f title=t",
+        "git push https://github.com/folotp/ha-config.git HEAD:refs/heads/x",
+        "git push git@github.com:folotp/ha-config.git HEAD:refs/heads/x",
+        "harness/gh-token.sh claude --repo folotp/pa-agent-kit -- git push https://github.com/folotp/ha-config HEAD:refs/heads/x",
+    ]
+
+    def test_contents_are_not_written_in_another_repository(self):
+        """Issue #267: files, branches and PRs only in the current checkout's repository."""
+        root = self.checkout()
+        for command in self.CROSS_REPO_WRITES:
+            with self.subTest(command):
+                self.assertDenied(run_guard("claude", self.in_checkout(command, root)), "only in this checkout's repository")
+                self.assertDenied(run_guard("antigravity", {"toolCall": {"name": "run_command",
+                                  "args": {"CommandLine": command, "Cwd": root}}, "conversationId": "c"}),
+                                  "only in this checkout's repository", agent="antigravity")
+
+    def test_the_cross_repository_refusal_names_the_issue_path(self):
+        root = self.checkout()
+        self.assertDenied(run_guard("claude", self.in_checkout(self.CROSS_REPO_WRITES[0], root)),
+                          "gh-token.sh <bot> --repo folotp/ha-config -- gh issue create")
+
+    def test_issue_work_and_reads_in_another_repository_pass(self):
+        root = self.checkout()
+        for command in (
+            "harness/gh-token.sh claude --repo folotp/ha-config -- gh issue create --title t --body-file b",
+            "harness/gh-token.sh claude --repo folotp/ha-config -- gh issue comment 5 --body-file b",
+            "harness/gh-token.sh claude --repo folotp/ha-config -- gh issue edit 5 --add-label bug",
+            "gh -R folotp/ha-config issue list",
+            "gh api -X POST repos/folotp/ha-config/issues/5/comments -f body=x",
+            "gh api -X POST repos/folotp/ha-config/issues/5/labels -f labels[]=bug",
+            "gh api repos/folotp/ha-config/contents/README.md",
+            "gh api repos/folotp/ha-config/pulls",
+            "gh pr view 3 --repo folotp/ha-config",
+            "gh pr comment 3 --repo folotp/ha-config --body-file b",
+            "harness/github-read claude '{\"operation\":\"repository\",\"repo\":\"folotp/ha-config\"}'",
+        ):
+            with self.subTest(command):
+                self.assertAllowed(run_guard("claude", self.in_checkout(command, root)))
+
+    def test_contents_in_the_current_repository_pass_however_it_is_named(self):
+        for origin in ("https://github.com/folotp/pa-agent-kit.git", "git@github.com:folotp/pa-agent-kit.git",
+                       "ssh://git@github.com/folotp/pa-agent-kit"):
+            root = self.checkout(origin)
+            for command in (
+                "harness/gh-token.sh claude --repo folotp/pa-agent-kit -- git push origin HEAD:refs/heads/x",
+                "harness/gh-token.sh claude --repo FoloTP/PA-Agent-Kit -- gh pr create --draft --title t",
+                "gh -R folotp/pa-agent-kit pr edit 3 --title t",
+                "gh pr create --draft --title t",
+                "git push origin HEAD:refs/heads/x",
+            ):
+                with self.subTest(origin=origin, command=command):
+                    self.assertAllowed(run_guard("claude", self.in_checkout(command, root)))
+
+    def test_the_cross_repository_rule_fails_closed_without_a_readable_origin(self):
+        self.assertDenied(run_guard("claude", claude(self.CROSS_REPO_WRITES[1])), "only in this checkout's repository")
+
     def test_the_push_refusal_names_the_token_script_where_it_is(self):
         """The workshop's guard names harness/gh-token.sh, a consumer's .harness/gh-token.sh."""
         self.assertDenied(run_guard("claude", claude("git push origin main")), "`harness/gh-token.sh <bot> -- git push origin HEAD:refs/heads/<branch>`")

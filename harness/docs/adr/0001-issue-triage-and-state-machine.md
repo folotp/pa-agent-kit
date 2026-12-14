@@ -188,7 +188,8 @@ Facts that shaped it:
 - **Harness and credential limits.**
   - Core scripts use the Python 3.9 standard library.
   - Codex needs one approval per wrapped command.
-  - The reader's private grant covers the current checkout only.
+  - The reader's private grant covers the repository the request names when PA owns it,
+    and the current checkout's otherwise ([0006](0006-cross-repository-issue-work-and-reads.md)).
   - `CLAUDE_CODE_OAUTH_TOKEN` is meant for Claude Code itself, not for
     direct API calls.
 

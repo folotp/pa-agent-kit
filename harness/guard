@@ -18,6 +18,8 @@
 #     call asks PA in a permission prompt instead;
 #   - where nobody answers a prompt (a Claude Code cloud session, a permission mode that does not
 #     ask, or a mode the hook cannot see): the release verbs and baseline recovery.
+#   - a contents write (git push, a PR written, a gh api write on contents, refs, pulls or branches)
+#     that names another repository than the current checkout's (issue #267; issues pass);
 # The agent-guard helper checks protected paths and forwards repository hooks after these rules.
 # Each denial names the sanctioned way instead (24i's refusal rule): a `/dev-` command or the exact
 # command to run, so that an agent never has to guess and never retries the refusal another way.
@@ -333,6 +335,14 @@ commit_n_re="[[:space:]]-[^-[:space:]mCcFtuS=]*n"
 # matched without case, as git reads the keys.
 config_re="[[:space:]](-c[[:space:]]*|--config-env[[:space:]=]+)(alias\.|core\.hookspath)"
 merge_re="${gh}pr${flags}[[:space:]]+(merge|ready)${end}|${gh}api[[:space:]].*pulls/[0-9]+/merge${end}"
+# Issue #267: contents (files, branches, PRs) are written only in the current checkout's repository.
+# A command that writes contents and names another repository (--repo or -R, which gh-token.sh and gh
+# both take, or a GitHub URL after git push) is refused; issue commands and reads pass.
+contents_pr_re="${gh}pr${flags}[[:space:]]+(create|edit|merge|ready|review|close|reopen)${end}"
+contents_api_re="${gh}api[[:space:]].*(/contents|git/refs|/pulls|/branches)"
+repo_flag_re="[[:space:]](--repo[[:space:]=]+|-R[[:space:]=]*)([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
+repo_url_re="github[.]com[:/]([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
+repo_path_re="repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/"
 release_create_re="${gh}release${flags}[[:space:]]+(create|new)${end}"
 release_edit_re="${gh}release${flags}[[:space:]]+edit${end}"
 api_release_re="${gh}api[[:space:]].*releases"
@@ -361,6 +371,51 @@ owner_skill_target() {
     [ -d "$cwd/$directory" ] && [ ! -L "$cwd/$directory" ] || return 1
   done
   [ -f "$cwd/$owner_skill" ] && [ ! -L "$cwd/$owner_skill" ] && [ ! -x "$cwd/$owner_skill" ]
+}
+
+# The repository the working directory's origin names (lower case, OWNER/NAME), or nothing.
+current_repo() {
+  local cwd url
+  cwd="$(printf '%s' "$payload" | jq -r '(.cwd // .toolCall.args.Cwd // empty) | strings' 2>/dev/null)" || return 0
+  [[ "$cwd" = /* && -d "$cwd" ]] || return 0
+  url="$(git -C "$cwd" remote get-url origin 2>/dev/null)" || return 0
+  url=${url%.git}
+  case "$url" in
+    https://github.com/*) url=${url#https://github.com/} ;;
+    git@github.com:*) url=${url#git@github.com:} ;;
+    ssh://git@github.com/*) url=${url#ssh://git@github.com/} ;;
+    *) return 0 ;;
+  esac
+  lower "$url"
+}
+
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# repos_matching REGEX GROUP TEXT: every OWNER/NAME that REGEX captures (in GROUP) in TEXT, one per line.
+repos_matching() {
+  local rest=$3 found
+  while [[ "$rest" =~ $1 ]]; do
+    found=${BASH_REMATCH[$2]}
+    rest=${rest#*"${BASH_REMATCH[0]}"}
+    printf '%s\n' "${found%.git}"
+  done
+}
+
+# Succeeds, printing the repository, when PART writes contents (a push, a PR written, a gh api write on
+# contents, refs, pulls or branches) and names a repository other than the current checkout's, through
+# --repo or -R, a GitHub URL or a repos/OWNER/NAME/ path. The origin is read only once a repository is
+# named. With no readable origin every named repository counts as another one: the rule fails closed.
+other_repo_written() {
+  local part=$1 named current="" looked=""
+  if [[ ! "$part" =~ $push_re && ! "$part" =~ $contents_pr_re ]] &&
+     { [[ ! "$part" =~ $contents_api_re ]] || [[ ! "$part" =~ $api_write_re ]]; }; then
+    return 1
+  fi
+  while IFS= read -r named; do
+    [ -n "$looked" ] || { current="$(current_repo)"; looked=1; }
+    if [ "$(lower "$named")" != "$current" ]; then printf '%s' "$named"; return 0; fi
+  done < <(repos_matching "$repo_flag_re" 2 "$part"; repos_matching "$repo_url_re" 1 "$part"; repos_matching "$repo_path_re" 1 "$part")
+  return 1
 }
 
 # Parse the entire request as standalone cat writes with literal input. A header
@@ -464,6 +519,9 @@ while IFS= read -r part; do
       fi
     fi
     deny "the release verbs are not available in $unattended: PA runs them in a terminal; tell PA, who runs /dev-check-release-readiness, then the command it prints"
+  fi
+  if named="$(other_repo_written "$part")"; then
+    deny "files, branches and PRs are written only in this checkout's repository, not in $named: open or comment on an issue there instead (\`$core/gh-token.sh <bot> --repo $named -- gh issue create\`), or tell PA to make the change in that repository's own session"
   fi
   [[ ! "$part" =~ $mutation_re ]] || deny "PA merges PRs and marks them ready: tell PA the PR number; /dev-status lists it"
   if [[ "$part" =~ $git_re ]]; then
