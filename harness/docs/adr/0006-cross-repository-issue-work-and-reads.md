@@ -38,8 +38,12 @@ and nothing refused a file, branch or PR write to another repository.
    checkout's token for GraphQL. No new credential, token kind or minting scheme.
 2. **Issue work.** Creating, editing, commenting on, labelling and linking issues
    in any of PA's repositories is allowed, through
-   `<core>/gh-token.sh <bot> --repo OWNER/NAME -- gh issue …` (or `gh api` on
-   issues).
+   `<core>/gh-token.sh <bot> --repo OWNER/NAME -- gh api -X POST
+   repos/OWNER/NAME/issues -f title=… -f body=…` and the matching `issues/N/comments`
+   and `issues/N/labels` paths. The `gh issue` subcommands are not used: on
+   2026-12-13 `gh issue create` against `folotp/ha-config` failed with GraphQL
+   "Resource not accessible by integration (createIssue)" although the token holds
+   Issues write, while the REST call succeeded (cause not established).
 3. **Contents stay local.** Files, branches and PRs are written only in the
    current checkout's repository. The instructions say so, and a guard rule
    refuses a command that writes contents (`git push`, `gh pr create|edit|merge|

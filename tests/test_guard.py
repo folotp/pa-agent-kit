@@ -657,7 +657,7 @@ class GuardTest(unittest.TestCase):
     def test_the_cross_repository_refusal_names_the_issue_path(self):
         root = self.checkout()
         self.assertDenied(run_guard("claude", self.in_checkout(self.CROSS_REPO_WRITES[0], root)),
-                          "gh-token.sh <bot> --repo folotp/ha-config -- gh issue create")
+                          "gh-token.sh <bot> --repo folotp/ha-config -- gh api -X POST repos/folotp/ha-config/issues")
 
     def test_issue_work_and_reads_in_another_repository_pass(self):
         root = self.checkout()

@@ -521,7 +521,7 @@ while IFS= read -r part; do
     deny "the release verbs are not available in $unattended: PA runs them in a terminal; tell PA, who runs /dev-check-release-readiness, then the command it prints"
   fi
   if named="$(other_repo_written "$part")"; then
-    deny "files, branches and PRs are written only in this checkout's repository, not in $named: open or comment on an issue there instead (\`$core/gh-token.sh <bot> --repo $named -- gh issue create\`), or tell PA to make the change in that repository's own session"
+    deny "files, branches and PRs are written only in this checkout's repository, not in $named: open or comment on an issue there instead (\`$core/gh-token.sh <bot> --repo $named -- gh api -X POST repos/$named/issues -f title=…\`), or tell PA to make the change in that repository's own session"
   fi
   [[ ! "$part" =~ $mutation_re ]] || deny "PA merges PRs and marks them ready: tell PA the PR number; /dev-status lists it"
   if [[ "$part" =~ $git_re ]]; then
