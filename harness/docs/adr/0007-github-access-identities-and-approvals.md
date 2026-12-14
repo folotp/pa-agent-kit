@@ -277,14 +277,21 @@ Why, beyond the [scores](#scoring):
    a discussion, where pre-filling is not documented. The agent then reads PA's post
    back, records the permalink and posts the tracker backlink. This settles #265 in
    every session kind.
-6. **Release tags and releases are `ask`** if `pa-agent-kit`'s `release-tags`
-   ruleset can admit the agent account (today only PA creates `*/v*` tags; whether a
-   personal repository's ruleset accepts a collaborator as bypass actor is
-   **unverified**). Otherwise they are `pa`: the release skills hand PA a pre-filled
-   release link (tag, target, title, notes) to publish on the web or a phone. The
-   agent creates a tag through the release API in every client, since Claude Code
-   cloud's proxy refuses tag pushes, and the guard's refusal of a non-draft release
-   gives way to the `ask` rule.
+6. **Release tags and releases are `ask`.** The release flow of
+   [`docs/releases.md`](../../../docs/releases.md) stays: tag, the release workflow
+   drafts the release and uploads the archives, the skill checks the assets, then
+   publication. After PA's yes, the agent creates the tag through the REST refs API in
+   every client (Claude Code cloud's proxy refuses tag pushes), and after a second
+   yes it publishes the checked draft. The guard's refusal of a non-draft release
+   gives way to the `ask` rule. Creating the tag needs `pa-agent-kit`'s
+   `release-tags` ruleset to admit the agent account (today only PA creates `*/v*`
+   tags; whether a personal repository's ruleset accepts a collaborator as bypass
+   actor is **unverified**). If it cannot, only the tag is PA's act, and the path is
+   chosen with the ruleset check: an App bypass used by a dispatched workflow, or
+   lifting the creation restriction because the release job already refuses a tag
+   off `main` or with a mismatched version. Never the new-release form: publishing
+   from it skips the draft and its archives, and the release job then refuses the
+   tag as already published.
 7. **#268's merge path** (approved, recorded on #268): an agent PR's approval
    becomes a required check from a trusted App, not a review; see
    [Autonomy](#autonomy-268).
@@ -343,7 +350,7 @@ repositories, and the guard's refusal of contents writes to another repository
 | Change a file under `.github/workflows/` | ask |
 | Close or delete an issue or PR the agent did not open | ask |
 | Merge, mark ready, push to `main`, force push, delete a remote branch | deny, until #268's merge policy |
-| Create a release tag, create or publish a release | ask, or pa if the ruleset cannot admit the agent (decision 6) |
+| Create a release tag; publish a checked release draft | ask (the tag is pa if the ruleset cannot admit the agent; decision 6) |
 | Post or comment in a repository PA does not own | pa |
 | Settings, rulesets, secrets, Apps, collaborators, repository deletion | deny; the collaborator level already refuses most, and PA does them |
 
@@ -366,8 +373,8 @@ Free, autonomous merging rests on the agents following the policy.
   vendors' integrations work, including the cloud PR watch.
 - No private key or credential of PA's exists in a session or a cloud VM; the
   Keychain prompts disappear.
-- PA's own acts (upstream posts, and releases the agent cannot ask about) take one
-  tap on a prepared link, from any device; #264's queue is an issue assigned to PA.
+- Upstream posts, PA's own act, take one tap on a prepared link from any device;
+  #264's queue is an issue assigned to PA.
 
 ### Negative consequences and accepted trade-offs
 
@@ -375,9 +382,14 @@ Free, autonomous merging rests on the agents following the policy.
   it sits in `gh`'s store, readable by local sessions as today's App keys are; a leak
   gives read and write access to PA's repositories until PA revokes it.
 - A workflow the agent pushes to a branch runs before PA reviews it, with the
-  repository's secrets. On public `pa-agent-kit`, moving those secrets into
-  environments restricted to `main` (free there) prevents that; on the private
-  repositories nothing does, as no environment exists there on Free.
+  repository's secrets. On public `pa-agent-kit`, a secret that only `main`'s jobs
+  use moves into an environment restricted to `main` (free there). A secret that a
+  `pull_request` job needs cannot: `CLAUDE_CODE_OAUTH_TOKEN`, used by
+  `claude-code-review.yml` on every PR and by `claude.yml`, stays a repository secret,
+  so a workflow pushed to a branch can read it. Accepted: it is a Claude subscription
+  token, not a GitHub credential, and it is rotated if a branch workflow ever touches
+  it. On the private repositories no environment exists on Free, so every secret
+  stays reachable from a branch workflow.
 - On the private repositories the agent account can push to `main` or merge, as
   today's bots can; the guard and the `pre-push` hook stay early warnings.
 - GraphQL-only operations stay unavailable in Claude Code cloud sessions.
@@ -585,12 +597,15 @@ parallel.
      drift check in `./dev check`, the guard trimmed to what clients and GitHub
      cannot express, tests; then G9, and G6 again.
    - **Releases and PA's links**: `/dev-plugin-release` and `/dev-harness-release`
-     on the branch the ruleset check chose (decision 6); upstream links and read-back
+     keep the tag, draft, upload, asset check and publish steps, with the tag path the
+     ruleset check chose (decision 6); upstream links and read-back
      in `/dev-file-upstream` (#265); owner lines of `/dev-merge-dependabot-prs`;
      `/dev-run-with-owner-token` and owner mode removed (#223). Each skill's docs
      change with it.
    - **Actions identities**: App keys as Actions secrets for the triage writer and
-     #268's acceptor; `pa-agent-kit`'s secrets moved into environments.
+     #268's acceptor; in `pa-agent-kit`, the secrets that only `main`'s jobs use moved
+     into environments, the PR reviewer's token staying a repository secret
+     (negative consequences).
 4. **Credential path**: first the Codex cloud git push (decision 10); then
    `github-read` and the helpers on the session's credential; the bot modes of
    `gh-token.sh` retired from sessions; the commit-author variables in each client's
