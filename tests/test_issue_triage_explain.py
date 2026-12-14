@@ -45,7 +45,8 @@ class ExplainCommandTest(unittest.TestCase):
         self.assertEqual(list(vocabulary.STATE_NAMES), [r[1] for r in rows])
 
     def test_an_unknown_topic_or_operation_is_refused_with_status_2(self):
-        for args in (("explain", "bogus"), ("apply", "1"), (), ("explain", "states", "extra")):
+        for args in (("explain", "bogus"), ("claim", "1"), ("apply", "1", "--config", "x"), (),
+                     ("explain", "states", "extra")):
             done = run(*args)
             self.assertEqual(2, done.returncode, args)
             self.assertEqual("", done.stdout, args)

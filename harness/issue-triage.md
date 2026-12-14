@@ -86,8 +86,10 @@ States are written with `-`. Precedence runs from the top of the table.
   an issue's history is too long to read back to its newest status change,
   triage leaves the status alone and `preview` says the timeline is
   incomplete.
-- **The assignee is your queue.** Triage assigns you when the move becomes
-  yours and unassigns you only where it assigned you. Assigning you also
+- **The assignee is your queue.** Triage assigns you when something needs your
+  direct action (a question, an exception, your review) and unassigns you only
+  where it assigned you. An issue ready to schedule is not assigned: it waits
+  in the Backlog until you pull it. Assigning you also
   makes GitHub move a Backlog issue to Todo; triage restores the status in
   the same run and records it.
 - **Multi-step work** is a parent issue with steps (sub-issues): design,
@@ -137,7 +139,7 @@ States are written with `-`. Precedence runs from the top of the table.
 | `queue [owner\|review\|implement\|triage\|stale] [--json] [--repo OWNER/NAME] [--config PATH]` | Open issues by who acts next, each with the state its newest summary records. `owner` (the default) is the `assignee:@me` list: what waits for you. It reads each issue's comments (every page) and stops at 40 issues, or when the listing was cut, saying so; busy threads can use much of the 150-read budget. `--cost` arrives with the Actions jobs (R8) | Nothing |
 | `lint <n> [--repo OWNER/NAME] [--config PATH]` | Checks an issue against the creation contract (5.6) with no model: exit 0 when it conforms, 1 with each finding. A conforming issue by a machine identity needs no model; one a person wrote always gets the full pass | Nothing |
 | `evidence <n> [--for-model] [--repo OWNER/NAME] [--config PATH]` | Prints the evidence bundle as JSON: every item tagged owner, machine or outsider, the revision, the newest valid summary and any spoofed marker, the duplicate candidates with their score, and an outsider's stub summary. `--for-model` prints the judgment projection instead, with its `input_hash` per task and why no model would run. It reads with a read-only token: `gh-token.sh <bot> --read-only --repo OWNER/NAME -- issue-triage evidence <n>`, or `GITHUB_TOKEN` in Actions. `--config` reads a local configuration for inspection | Nothing |
-| `apply <n>` | Triages one issue (R4) | According to `mode` (4.1) |
+| `apply <n> [--plan PATH] [--json] [--repo OWNER/NAME]` | The only writer. It works out what happened to #n since its summary (a closure or reopen, an edit, a scheduling act, an unscheduling, a parent's steps, your answer), makes the writes of the configured `mode`, re-reading each value first and reading it back after, and updates the summary. `--plan` is the AI step's plan from the Actions job; without one, an issue whose triage needs judgment stays pending. A second run of the same state writes nothing. Run it as one wrapped command, `gh-token.sh <bot> --repo OWNER/NAME -- issue-triage apply <n>`; the configuration is always the default branch's (no `--config`). Exits 1 when a write failed | According to `mode` (4.1): your assignment for a request or a review, statuses, the type, the Priority field, area labels, relationships, a duplicate closure, the summary |
 | `claim <n>`, `release <n>` | Take or give back a ready issue (R5) | The linked branch, the summary, status |
 | `request-review <n> [--artifact <comment-url>]` | Send claimed work to review; finds the PR itself, or records a design comment (R5) | Status, summary |
 | `complete <n> --result pass\|fail --evidence <url>…` | Finish a verification step; evidence is required (a CI run, PR, comment or committed `/verify` recipe); a failure creates the fix steps (R5) | Result, status, steps |

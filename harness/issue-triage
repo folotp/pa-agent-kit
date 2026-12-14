@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -IB
 """Issue triage command of the harness core (ADR 0001, D1).
 
-Operations so far, all read-only:
+Operations so far (all read-only but apply):
   explain [topic]     prints the core's tables (offline);
   validate [path]     checks a configuration file (guide section 4.1): the file at `path`, or with no path
                       `.github/issue-triage.json` as it is on origin's default branch, which is where triage
@@ -24,6 +24,14 @@ Operations so far, all read-only:
   lint <n> [--repo OWNER/NAME] [--config PATH]
                       checks an agent-created issue against the creation contract, with no model: exit 0 when it
                       conforms, 1 with the findings otherwise.
+  apply <n> [--plan PATH] [--json] [--repo OWNER/NAME]
+                      the only writer (ADR D4, D7, D9): works out what happened to #n since its summary, makes
+                      D4's writes for the configured mode, each re-read first and read back after, and upserts
+                      the summary. --plan is the model's plan from the Actions judge job (D16); without one, an
+                      issue whose triage needs judgment stays pending. It writes with the token in GH_TOKEN, set
+                      by `gh-token.sh <bot> --repo OWNER/NAME -- harness/issue-triage apply <n>` (one wrapped
+                      command, D11), or GITHUB_TOKEN in Actions. The configuration is always the one on the
+                      repository's default branch: apply takes no --config. Exit 1 when a write failed.
 Exit status: 0 accepted (or inactive), 1 refused, 2 misuse. Later sessions add the other operations of
 harness/issue-triage.md.
 """
@@ -35,13 +43,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from github_http import Refusal
-from issue_triage import config, evidence, explain, facts, lint, preview, projection, queue
+from issue_triage import plan as plan_module
+from issue_triage import apply as writer, client, config, evidence, explain, facts, lint, preview, projection, queue
 
 USAGE = ("Usage: issue-triage explain [%s] | issue-triage validate [path]\n"
          "       issue-triage evidence <n> [--for-model] [--repo OWNER/NAME] [--config PATH]\n"
          "       issue-triage preview <n> [--json] [--repo OWNER/NAME] [--config PATH]\n"
          "       issue-triage queue [%s] [--json] [--repo OWNER/NAME] [--config PATH]\n"
-         "       issue-triage lint <n> [--repo OWNER/NAME] [--config PATH]"
+         "       issue-triage lint <n> [--repo OWNER/NAME] [--config PATH]\n"
+         "       issue-triage apply <n> [--plan PATH] [--json] [--repo OWNER/NAME]"
          % ("|".join(explain.TOPICS), "|".join(queue.VIEWS)))
 
 
@@ -132,8 +142,10 @@ def open_issue(args, command, flags=()):
         print("issue-triage: configuration refused: %s" % exc, file=sys.stderr)
         return 1
     except evidence.NoToken:
-        print("issue-triage: %s needs a read-only token and its repository: run it as "
-              "`gh-token.sh <bot> --read-only --repo OWNER/NAME -- harness/issue-triage %s %d`" % (command, command, number),
+        token = "a write token" if command == "apply" else "a read-only token"
+        wrapper = "gh-token.sh <bot>" + ("" if command == "apply" else " --read-only")
+        print("issue-triage: %s needs %s and its repository: run it as "
+              "`%s --repo OWNER/NAME -- harness/issue-triage %s %d`" % (command, token, wrapper, command, number),
               file=sys.stderr)
         return 1
     except Refusal as exc:
@@ -222,10 +234,52 @@ def queue_command(args):
     return 0
 
 
+def apply_command(args):
+    """`apply <n>`: the writer. Its configuration is always the default branch's, never a local file (D11)."""
+    plan_path, rest = None, list(args)
+    if "--plan" in rest:
+        at = rest.index("--plan")
+        if at + 1 >= len(rest):
+            print(USAGE, file=sys.stderr)
+            return 2
+        plan_path = rest.pop(at + 1)
+        rest.pop(at)
+    if "--config" in rest:
+        print("issue-triage: apply reads the configuration from the default branch only (no --config)", file=sys.stderr)
+        return 2
+    started = open_issue(rest, "apply", flags=("--json",))
+    if isinstance(started, int):
+        return started
+    reader, repo, loaded, number, flags = started
+    try:
+        plan_raw = read_plan(plan_path) if plan_path else None
+    except OSError as exc:
+        print("issue-triage: cannot read the plan: %s" % (exc.strerror or exc), file=sys.stderr)
+        return 1
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    owner = repo.split("/")[0]
+    run = writer.Writer(reader, lambda scope: client.Client(token, repo, owner, scope), repo, loaded)
+    try:
+        report = run.apply(number, plan_raw)
+    except (Refusal, evidence.EvidenceError) as exc:
+        print("issue-triage: apply stopped: %s" % exc, file=sys.stderr)
+        return 1
+    print(json.dumps(report.as_dict(), indent=2, sort_keys=True, ensure_ascii=False) if "--json" in flags
+          else writer.render_report(report))
+    return 1 if report.failed or report.summary.startswith("failed") else 0
+
+
+def read_plan(path):
+    """The plan file's text, at most a little over the plan cap (`plan.validate` refuses a larger one)."""
+    with open(path, "rb") as handle:
+        return handle.read(plan_module.MAX_PLAN_BYTES + 1).decode("utf-8", "replace")
+
+
 def main(args):
     if args and args[0] == "validate":
         return validate(args[1:])
-    handlers = {"evidence": evidence_command, "preview": preview_command, "queue": queue_command, "lint": lint_command}
+    handlers = {"evidence": evidence_command, "preview": preview_command, "queue": queue_command, "lint": lint_command,
+                "apply": apply_command}
     if args and args[0] in handlers:
         return handlers[args[0]](args[1:])
     if not args or args[0] != "explain" or len(args) > 2:

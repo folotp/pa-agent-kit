@@ -136,7 +136,8 @@ def derive(facts):
 
 
 def is_pa_move(derivation):
-    """True when the move is PA's (D3): `waiting-pa`, `ready-to-schedule`, or `in-review` with the owner next."""
-    if derivation.state in ("waiting-pa", "ready-to-schedule"):
+    """True when the move needs PA's direct action, so PA is assigned (D3): `waiting-pa`, or `in-review` with the
+    owner next. `ready-to-schedule` is not: PA pulls from the Backlog when PA chooses (PA, 2026-12-13, #237)."""
+    if derivation.state == "waiting-pa":
         return True
     return derivation.state == "in-review" and derivation.next_actor.actor == OWNER_ACTOR
