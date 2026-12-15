@@ -361,6 +361,8 @@ class Work(apply.Writer):
                 self.advance_claim_transition(record)
                 self.save(client, loaded, current, confirm_summary=True)
                 raise Refusal("PA returned this review to In progress")
+            if current.status == "In progress":
+                raise Refusal("review is pending and In progress may be PA's rework decision; ask PA before retrying")
         else:
             self.require_settled_claim(loaded)
             require(rules.transition(current, rules.Event("request_review", evidence=True)))
@@ -787,8 +789,9 @@ class Work(apply.Writer):
 
     def recover_assignment(self, loaded, pending):
         """Recover a confirmed bot assignment without claiming an owner-made assignment."""
-        _, _, extra, _, record = loaded
-        assigned = next((event for event in extra["timeline"]
+        _, issue, _, _, record = loaded
+        timeline = self.read("issue-timeline", issue["number"])
+        assigned = next((event for event in timeline
                          if event.get("__typename") in ("AssignedEvent", "UnassignedEvent")
                          and facts.login_of(event.get("assignee")) == self.owner.casefold()), None)
         if (assigned and assigned.get("__typename") == "AssignedEvent"
@@ -810,6 +813,8 @@ class Work(apply.Writer):
                 return
         pending = record.get("question_handoff")
         if pending:
+            if pending["by"] != self.identity:
+                raise Refusal("the writer that reserved the question must resume it")
             if record.get("questions") != [question]:
                 raise Refusal("finish the recorded question before asking a different one")
             self.confirm_claim(loaded)
@@ -862,9 +867,11 @@ class Work(apply.Writer):
             pending = record["question_handoff"]
             assigned = self.recover_assignment(loaded, pending)
             move = facts.newest_status_change(loaded[2]["timeline"])
-            if (assigned and status == "Todo" and pending["status"] in (None, "Backlog") and move
-                    and move.get("previousStatus") == pending["status"] and move.get("status") == "Todo"
-                    and facts.causing_assignment(loaded[2]["timeline"], move) == assigned):
+            if status == "Todo" and pending["status"] in (None, "Backlog"):
+                if (not assigned or not move or move.get("previousStatus") != pending["status"]
+                        or move.get("status") != "Todo"
+                        or facts.causing_assignment(loaded[2]["timeline"], move) != assigned):
+                    raise Refusal("the question is pending because the move to Todo cannot be attributed; ask PA")
                 status = pending["status"]
         if status in (None, "Backlog"):
             require_write(self.set_status(client, number, issue, status or "Backlog", settle=True))

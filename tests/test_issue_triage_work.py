@@ -316,6 +316,36 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.sim.issues[42]["status"], "In progress")
         self.assertNotIn("pending", record(self.sim, 42)["review"])
 
+    def test_review_retry_refuses_in_progress_without_attributed_status_history(self):
+        self.schedule("design")
+        self.run_work().take(42)
+        comment = self.sim.add_comment(42, gh.CLAUDE, "Design proposal")
+        url = "https://github.com/%s/issues/42#issuecomment-%d" % (gh.REPO, comment["id"])
+        reviewing = self.run_work()
+        reviewing.save_review = Mock(side_effect=Refusal("transient finalization failure"))
+        with self.assertRaisesRegex(Refusal, "transient finalization failure"):
+            reviewing.request_review(42, url)
+        self.sim.issues[42]["status"] = "In progress"
+        before = self.sim.writes()
+        with self.assertRaisesRegex(Refusal, "may be PA's rework"):
+            self.run_work().request_review(42, url)
+        self.assertEqual(self.sim.writes(), before)
+
+    def test_ask_retry_leaves_an_unattributed_todo_pending(self):
+        from test_issue_triage_apply import plan, record
+
+        self.sim.run(42, plan(42))
+        asking = self.run_work()
+        asking.set_status = Mock(side_effect=Refusal("interrupted before restoring Backlog"))
+        with self.assertRaisesRegex(Refusal, "interrupted before restoring Backlog"):
+            asking.request_pa(42, "Can we proceed?")
+        issue = self.sim.issues[42]
+        issue["timeline"] = [event for event in issue["timeline"] if not event.get("wasAutomated")]
+        with self.assertRaisesRegex(Refusal, "move to Todo cannot be attributed"):
+            self.run_work().request_pa(42, "Can we proceed?")
+        self.assertEqual(issue["status"], "Todo")
+        self.assertIn("question_handoff", record(self.sim, 42))
+
     def test_ask_retry_recovers_assignment_and_restores_backlog(self):
         from test_issue_triage_apply import plan, record
 
