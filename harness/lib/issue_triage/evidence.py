@@ -202,7 +202,7 @@ def is_issue(item):
     return isinstance(item, dict) and not item.get("pull_request")
 
 
-def gather(reader, repo, number, configuration):
+def gather(reader, repo, number, configuration, *, scan_duplicates=True):
     """Read everything the bundle needs for issue `number` of `repo`, through `reader`, and build it.
 
     The author's provenance is settled first. For an outsider's issue (D8) only what versions its stub is
@@ -225,9 +225,11 @@ def gather(reader, repo, number, configuration):
         reads["relationships"], reads["issues"], reads["scan_complete"] = None, [], True
     else:
         reads["relationships"] = reader.read("issue-relationships", repo, number=number)["items"]
-        reads["issues"], reads["scan_complete"] = read_pages(
-            reader, "issues", repo, limit=CANDIDATE_PAGES,
-            enough=lambda items: sum(map(is_issue, items)) >= CANDIDATE_ISSUES)
+        reads["issues"], reads["scan_complete"] = [], True
+        if scan_duplicates:
+            reads["issues"], reads["scan_complete"] = read_pages(
+                reader, "issues", repo, limit=CANDIDATE_PAGES,
+                enough=lambda items: sum(map(is_issue, items)) >= CANDIDATE_ISSUES)
     return build(repo, number, reads)
 
 

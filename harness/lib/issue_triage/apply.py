@@ -32,7 +32,7 @@ from datetime import date
 
 from github_http import Refusal, RequestFailed
 
-from . import assignment, derive, evidence, facts as facts_module, links, lint, plan as plan_module, preview, reconcile, rules
+from . import artifacts, assignment, autonomy, derive, evidence, facts as facts_module, links, lint, plan as plan_module, preview, reconcile, rules
 from . import statuses, summary as summary_module
 from .client import OutOfScope, Scope, WriteRefused
 from .rules import HUMAN, SCHEDULED, TRIAGE, Event, Outcome, Write
@@ -165,9 +165,9 @@ class Writer:
     def relationships(self, number, repo=None):
         return self.visible("issue-relationships", number, repo)
 
-    def load(self, number):
+    def load(self, number, *, scan_duplicates=True):
         """`(bundle, issue, extra, built, record)` of one issue: the reads every run of it starts with."""
-        bundle = evidence.gather(self.reader, self.repo, number, self.configuration)
+        bundle = evidence.gather(self.reader, self.repo, number, self.configuration, scan_duplicates=scan_duplicates)
         issue = self.raw_issue(number)
         if issue is None:
             raise evidence.EvidenceError("issue #%d cannot be read" % number)
@@ -368,13 +368,20 @@ class Writer:
         recorded = (record.get("closed") or {}).get("reason")
         if facts.closed:
             if recorded != closure:
+                if self.linked_branches:
+                    found.append(("closure ended the claim", Outcome(13, (Write("summary", {"release": True}),))))
                 actor = actor_of(issue.get("closed_by"), self.owner, machines)
                 merged = any(p.get("merged") for p in (extra.get("development") or {}).get("pull_requests", []))
+                acceptor = (closure == "completed" and actor == MACHINE and not merged
+                            and self.machine_acceptance(number, issue, record, facts, bundle))
                 # the status to reopen with is the one the writer last left; none recorded keeps GitHub's (Backlog)
-                event = Event("closed", actor=actor, closure=closure, merged=merged,
+                event = Event("closed", actor=actor, closure=closure, merged=merged, acceptor=acceptor,
                               status_from=record.get("status_seen"))
                 found.append(("closed by %s (%s)" % (actor, closure), rules.transition(facts, event)))
                 open_steps = [n for n, s in step_issues.items() if s and s.get("state") == "open"]
+                if acceptor:
+                    found.append(("machine acceptance", Outcome(11, (Write(
+                        "summary", {"acceptance": {"by": issue["closed_by"]["login"], "at": issue.get("closed_at")}}),))))
                 if open_steps:  # row 14: a parent closed with open steps makes each step PA's move
                     found.append(("parent closed with open steps", Outcome(14, (Write(
                         "raise_on_steps", {"reason": "parent-closed", "steps": open_steps}),))))
@@ -387,7 +394,7 @@ class Writer:
                 found.append(("parent reopened", rules.transition(facts, Event("steps_changed", reopened_parent=True))))
             else:
                 found.append(("reopened", rules.transition(facts, Event("reopened", status_to=facts.status))))
-            found.append(("reopen recorded", Outcome(13, (Write("summary", {"reopened": True}),))))
+            found.append(("reopen recorded", Outcome(13, (Write("summary", {"reopened": True, "release": True, "void_claim": True}),))))
             if links.reopened_after_machine_duplicate(extra.get("timeline") or [], machines):
                 found.append(("duplicate reopened by a person", Outcome(13, (Write("summary", {"suppress_duplicate": True}),))))
         elif all_steps_closed and not self.already(record, "parent-complete", "step-not-planned", "parent-reopened"):
@@ -399,11 +406,57 @@ class Writer:
 
         attributed = preview.schedule_attribution(built, self.configuration)
         if attributed:
-            found.append(("status set to %s by %s" % (facts.status, (attributed["event"] or {}).get("actor", "someone")),
-                          attributed["outcome"]))
+            event = attributed["event"] or {}
+            outcome = attributed["outcome"]
+            writes = tuple(Write(w.kind, dict(w.value, scheduling_event=event)) if w.kind == "summary"
+                           and (w.value or {}).get("scheduled_by") else w for w in outcome.writes)
+            found.append(("status set to %s by %s" % (facts.status, event.get("actor", "someone")),
+                          Outcome(outcome.row, writes, outcome.refusal, outcome.request)))
+        change = facts_module.newest_status_change(extra.get("timeline") or [])
+        if facts_module.owner_reset(change, record, self.owner, facts.status):
+            found.append(("owner reset the claim", Outcome(6, (Write("summary", {"release": True,
+                                                                                "void_claim": True}),))))
         found += self.unscheduled(facts, extra, record, step_issues)
         found += self.merged_after_reopen(number, facts, extra, record)
         return found, self.answer(bundle, record, facts)
+
+    def machine_acceptance(self, number, issue, record, current, bundle):
+        """Only a distinct machine may accept reviewed design or passing verification (D8, D15)."""
+        if not bundle["triaged"] or record.get("status_seen") != "In review":
+            return False
+        login = (issue.get("closed_by") or {}).get("login") or ""
+        review = record.get("review") or {}
+        claim = facts_module.claim_of(record)
+        results = list(record.get("results") or [])
+        deliverable = current.deliverable
+        if deliverable == "design":
+            if not review.get("by") or not record.get("design_artifact") or not artifacts.design_comment(
+                record["design_artifact"], self.repo, bundle, review["by"]
+            ):
+                return False
+            producer = review["by"]
+        elif deliverable == "verification":
+            if not results or results[-1].get("result") != "pass" or not results[-1].get("identity"):
+                return False
+            producer = results[-1]["identity"]
+        else:
+            return False
+        known = evidence.Trust(bundle["trust"]["owner_id"], bundle["trust"]["machine_identities"].values())
+        if known.of(issue.get("closed_by")) != MACHINE or not claim.get("identity"):
+            return False
+        participants = [claim["identity"], producer]
+        try:
+            if deliverable == "verification":
+                urls = results[-1].get("evidence") or []
+                if not urls:
+                    return False
+                for url in urls:
+                    artifacts.resolve(self.reader, self.repo, url)
+            risk = autonomy.risk(self.reader, self.repo, number, self.owner)
+            level = autonomy.level(self.reader, self.repo, self.configuration)
+        except Refusal:
+            return False  # Row 13 reopens a closure the writer cannot authorize.
+        return autonomy.can_accept(login, deliverable, level, risk, participants)
 
     def already(self, record, *reasons):
         """Whether the summary already holds a request (open or answered) for one of `reasons`."""
@@ -427,13 +480,14 @@ class Writer:
         else:
             actor = OWNER if self.configuration["autonomy"] == "off" else "unattributed"
         open_steps = [n for n, s in step_issues.items() if s and s.get("state") == "open"]
-        with_work = [n for n in open_steps if step_issues[n].get("assignees")]
         outcome = rules.transition(facts, Event("status_changed", actor=actor, status_from=record["status_seen"],
                                                 status_to="Backlog", has_steps=bool(open_steps),
-                                                steps_with_work=bool(with_work)))
+                                                steps_with_work=bool(open_steps)))
+        if not outcome.refused:
+            outcome = Outcome(6, outcome.writes + (Write("summary", {"release": True, "void_claim": True}),))
         if not outcome.refused and open_steps:
             outcome = Outcome(6, tuple(
-                Write(w.kind, {"steps": open_steps, "with_work": with_work}) if w.kind in ("steps_status", "raise_on_steps")
+                Write(w.kind, {"steps": open_steps}) if w.kind in ("steps_status", "raise_on_steps")
                 else w for w in outcome.writes))
         return [("unscheduled by %s" % actor, outcome)]
 
@@ -525,8 +579,11 @@ class Writer:
         return found if isinstance(found, dict) else {}
 
     def priority_value(self, number):
+        return self.priority_from(self.read("issue-fields", number))
+
+    def priority_from(self, fields):
         name = self.configuration["priority"]["field"]
-        values = self.read("issue-fields", number).get("values") or []
+        values = fields.get("values") or []
         for value in values:
             if value.get("field") == name:
                 return value.get("value")
@@ -713,7 +770,7 @@ class Writer:
         return self.owner.casefold() in {a.get("login", "").casefold()
                                          for a in self.live_issue(number).get("assignees") or []}
 
-    def set_status(self, client, number, issue, name, settle=False):
+    def set_status(self, client, number, issue, name, settle=False, verify_wait=False):
         if settle:  # GitHub moves Backlog to Todo after PA's assignment; wait for it before restoring (D3)
             for pause in STATUS_SETTLE:
                 if self.live_status(number) != name:
@@ -723,6 +780,11 @@ class Writer:
             return "skipped: already"
         self.send(client.set_status, number, issue["node_id"], self.adapter().status_id(name))
         found = self.live_status(number)
+        for pause in STATUS_SETTLE if verify_wait else ():
+            if found == name:
+                break
+            self.sleep(pause)
+            found = self.live_status(number)
         return "done" if found == name else "failed: read-back shows %s" % found
 
     def set_priority(self, client, number, issue, level, record):
@@ -863,13 +925,16 @@ class Writer:
             report.withheld.append("#%d is an outsider's issue: triage writes only its stub" % number)
             return report
         if void:  # the claim stops counting: its branches are released (D6)
+            if not (bundle["issue"]["assignees"] or built.facts.claim or built.facts.pr != "none"
+                    or (extra.get("development") or {}).get("linked_branches")):
+                reason = None  # row 6 asks PA only when the step had work
             record.pop("claim", None)
             for branch in (extra.get("development") or {}).get("linked_branches", []):
                 add_to(record, "released", branch["name"])
         outcomes = [Outcome(6, (Write("status", status),))] if status else []
         if reason and not self.already(record, reason):
             outcomes.append(rules.raise_request(built.facts.with_(status=status or built.facts.status), reason, row))
-        final = built.facts
+        final = built.facts.with_(claim=False) if void else built.facts
         for outcome in outcomes:
             report.rows.append(described("cascade", outcome))
             final = project(final, outcome)
@@ -891,7 +956,13 @@ class Writer:
         if reason != "completed" or ((step.get("closed_by") or {}).get("login") or "").casefold() == self.owner.casefold():
             return reason
         bundle = evidence.gather(self.reader, self.repo, step["number"], self.configuration)
-        closed = facts_module.summary_record(bundle).get("closed") or {}
+        record = facts_module.summary_record(bundle)
+        closed = record.get("closed") or {}
+        accepted = record.get("acceptance") or {}
+        actor = (step.get("closed_by") or {}).get("login") or ""
+        if (bundle["triaged"] and accepted.get("by") == actor and step.get("closed_at")
+                and step["closed_at"] == accepted.get("at") and closed.get("reason") == "completed"):
+            return reason
         return reason if closed.get("by") == "triage" and closed.get("reason") == "completed" else "unaccepted"
 
     def steps_closed(self, facts, step_issues):
@@ -939,7 +1010,9 @@ class Writer:
         if "pa_assigned_by_writer" in value:
             record["pa_assigned_by_writer"] = value["pa_assigned_by_writer"]
         if value.get("scheduled_by"):
-            record["scheduling"] = {"by": value["scheduled_by"], "revision": self.revision}
+            event = value.get("scheduling_event") or {}
+            record["scheduling"] = {"by": value["scheduled_by"], "revision": self.revision,
+                                    "attributed": bool(event), "at": event.get("at"), "login": event.get("login")}
             self.history(record, "%s: scheduled by the owner" % today)
         if value.get("revision") == "stale" and record.get("revision") != self.revision:
             record["stale_revision"] = self.revision
@@ -948,10 +1021,13 @@ class Writer:
             self.history(record, "%s: unscheduled by the owner" % today)
         if "restored" in value:
             self.history(record, "%s: status restored to %s" % (today, value["restored"] or "Backlog"))
+        if "acceptance" in value:
+            record["acceptance"] = value["acceptance"]
         if "closed" in value:
             record["closed"] = {"reason": value["closed"]}
             self.history(record, "%s: closed (%s)" % (today, value["closed"]))
         if value.get("reopened"):
+            record.pop("acceptance", None)
             record.pop("closed", None)
             self.history(record, "%s: reopened" % today)
         if value.get("suppress_duplicate"):
@@ -980,7 +1056,17 @@ class Writer:
             record["since"] = str(self.today)
         if report.proposed or record.get("revision") == bundle["revision"] and self.triaged_now.get(bundle["issue"]["number"]):
             record["proposed"] = sorted(set(report.proposed))  # a new triage replaces the proposals; else they stay
-        proposed = record.get("proposed") or []
+        proposed = list(record.get("proposed") or [])
+        risk = None
+        if live and not final.closed:
+            fields = self.read("issue-fields", number)
+            priority = self.priority_from(fields)
+            if any(field.get("name") == "Risk" for field in fields["definitions"]):
+                risk = autonomy.risk(self.reader, self.repo, number, self.owner, fields=fields)
+                if risk is None:
+                    proposed.append("Risk High until PA confirms the risk in the issue sidebar.")
+        else:
+            priority = self.priority_value(number) if live else None
         sections = []
         if record.get("scope"):
             sections.append(("Scope", record["scope"]))
@@ -992,7 +1078,8 @@ class Writer:
         labels = [l["name"] for l in (current or {}).get("labels") or []] if live else bundle["issue"]["labels"]
         areas = {a["label"].casefold() for a in self.configuration["areas"] if "label" in a}
         values = {"Type": (type_name or "—", None),
-                  "Priority": ((self.priority_value(number) if live else None) or "—", None),
+                  "Priority": (priority or "—", None),
+                  "Risk": (risk.title() if risk else "—", None),
                   "Area": (", ".join(l for l in labels if l.casefold() in areas) or "—", None),
                   "Delivers": (record.get("deliverable") or "—", None),
                   "Steps": ("%d of %d done" % (built.context["done"], built.context["total"]), None)
@@ -1071,6 +1158,12 @@ class Writer:
             report.withheld.append("pin: %s" % exc)
             return
         found = ((self.raw_issue(number) or {}).get("pinned_comment") or {}).get("id")
+        for pause in STATUS_SETTLE:
+            if found is not None:
+                break
+            # The pin mutation may be visible in GraphQL before the issue REST response.
+            self.sleep(pause)
+            found = ((self.raw_issue(number) or {}).get("pinned_comment") or {}).get("id")
         report.writes.append({"write": "pin_summary", "target": number, "value": comment_id,
                               "result": "done" if found == comment_id else "failed: read-back shows %s" % found})
 

@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -IB
 """Issue triage command of the harness core (ADR 0001, D1).
 
-Operations so far (all read-only but apply):
+Read-only commands, reconcile (apply), and the explicit implementer commands (D4–D6):
   explain [topic]     prints the core's tables (offline);
   validate [path]     checks a configuration file (guide section 4.1): the file at `path`, or with no path
                       `.github/issue-triage.json` as it is on origin's default branch, which is where triage
@@ -25,26 +25,34 @@ Operations so far (all read-only but apply):
                       checks an agent-created issue against the creation contract, with no model: exit 0 when it
                       conforms, 1 with the findings otherwise.
   apply <n> [--plan PATH] [--json] [--repo OWNER/NAME]
-                      the only writer (ADR D4, D7, D9): works out what happened to #n since its summary, makes
+                      the only reconcile writer (ADR D4, D7, D9): works out what happened to #n since its summary, makes
                       D4's writes for the configured mode, each re-read first and read back after, and upserts
                       the summary. --plan is the model's plan from the Actions judge job (D16); without one, an
                       issue whose triage needs judgment stays pending. It writes with the token in GH_TOKEN, set
                       by `gh-token.sh <bot> --repo OWNER/NAME -- harness/issue-triage apply <n>` (one wrapped
                       command, D11), or GITHUB_TOKEN in Actions. The configuration is always the one on the
                       repository's default branch: apply takes no --config. Exit 1 when a write failed.
+  claim <n> | release <n> | split <n>
+  request-review <n> [--artifact URL] | complete <n> --result pass|fail --evidence URL [--redeploy]
+  ask <n> --question TEXT | take <n> [--no-split] [--reset-claim]
+                      explicit commands run with the configured App for the checkout's repository.
+                      take requires one interactive owner confirmation, including any reopening.
 Exit status: 0 accepted (or inactive), 1 refused, 2 misuse. Later sessions add the other operations of
 harness/issue-triage.md.
 """
+import argparse
 import json
 import os
+import re
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from github_http import Refusal
 from issue_triage import plan as plan_module
-from issue_triage import apply as writer, client, config, evidence, explain, facts, lint, preview, projection, queue
+from issue_triage import apply as writer, client, config, evidence, explain, facts, lint, preview, projection, queue, statuses, work
 
 USAGE = ("Usage: issue-triage explain [%s] | issue-triage validate [path]\n"
          "       issue-triage evidence <n> [--for-model] [--repo OWNER/NAME] [--config PATH]\n"
@@ -52,6 +60,7 @@ USAGE = ("Usage: issue-triage explain [%s] | issue-triage validate [path]\n"
          "       issue-triage queue [%s] [--json] [--repo OWNER/NAME] [--config PATH]\n"
          "       issue-triage lint <n> [--repo OWNER/NAME] [--config PATH]\n"
          "       issue-triage apply <n> [--plan PATH] [--json] [--repo OWNER/NAME]"
+         "\n       issue-triage claim|release|split|take|ask|request-review|complete <n> [options]"
          % ("|".join(explain.TOPICS), "|".join(queue.VIEWS)))
 
 
@@ -269,6 +278,77 @@ def apply_command(args):
     return 1 if report.failed or report.summary.startswith("failed") else 0
 
 
+WORK_COMMANDS = ("claim", "release", "request-review", "complete", "split", "take", "ask")
+
+
+def work_command(command, args):
+    parser = argparse.ArgumentParser(prog="issue-triage " + command)
+    parser.add_argument("number", type=int)
+    if command == "take":
+        parser.add_argument("--no-split", action="store_true")
+        parser.add_argument("--reset-claim", action="store_true")
+    if command == "request-review":
+        parser.add_argument("--artifact")
+    if command == "ask":
+        parser.add_argument("--question", required=True)
+    if command == "complete":
+        parser.add_argument("--result", choices=("pass", "fail"), required=True)
+        parser.add_argument("--evidence", action="append", nargs="+", required=True)
+        parser.add_argument("--redeploy", action="store_true")
+    options = parser.parse_args(args)
+    number = options.number
+    if not 0 < number < 2**31:
+        parser.error("use a positive GitHub issue number")
+    token = os.environ.get("GH_TOKEN")
+    identity = os.environ.get("GIT_AUTHOR_NAME")
+    bot = os.environ.get("HARNESS_BOT")
+    scoped = os.environ.get("HARNESS_BOT_REPO")
+    if not (token and identity and bot and scoped):
+        print("issue-triage: run the command through the configured local bot's gh-token.sh wrapper",
+              file=sys.stderr)
+        return 1
+    origin = subprocess.run(["git", "remote", "get-url", "origin"], text=True, capture_output=True)
+    match = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+?)(?:\.git)?",
+                         origin.stdout.strip())
+    if origin.returncode or not match or match[1].casefold() != scoped.casefold():
+        print("issue-triage: work commands write only in the current checkout's repository", file=sys.stderr)
+        return 1
+    started = open_issue([str(number), "--repo", scoped], command)
+    if isinstance(started, int):
+        return started or 1
+    reader, repo, loaded, number, _ = started
+    owner = repo.split("/")[0]
+    run = work.Work(reader, lambda scope: client.WorkClient(token, repo, owner, scope), repo, loaded, identity, bot)
+    try:
+        if command == "take":
+            result = run.take(number, lambda n, closed: work.confirm_take(n, closed, sys.stdin, sys.stderr,
+                                                               reset=options.reset_claim),
+                              options.no_split, options.reset_claim)
+        elif command == "claim":
+            branch, _ = run.claim(number)
+            result = "Claimed #%d on %s." % (number, branch)
+        elif command == "release":
+            run.release(number)
+            result = "Released #%d." % number
+        elif command == "request-review":
+            run.request_review(number, options.artifact)
+            result = "Requested review on #%d." % number
+        elif command == "complete":
+            urls = [url for group in options.evidence for url in group]
+            run.complete(number, options.result, urls, options.redeploy)
+            result = "Recorded %s on #%d." % (options.result, number)
+        elif command == "split":
+            result = "Steps for #%d: %s" % (number, ", ".join("#%d" % n for n in run.split(number)))
+        else:
+            run.request_pa(number, options.question)
+            result = "Asked PA on #%d." % number
+    except (Refusal, evidence.EvidenceError, statuses.UnknownStatus) as exc:
+        print("issue-triage: %s stopped: %s" % (command, exc), file=sys.stderr)
+        return 1
+    print(result)
+    return 0
+
+
 def read_plan(path):
     """The plan file's text, at most a little over the plan cap (`plan.validate` refuses a larger one)."""
     with open(path, "rb") as handle:
@@ -276,6 +356,8 @@ def read_plan(path):
 
 
 def main(args):
+    if args and args[0] in WORK_COMMANDS:
+        return work_command(args[0], args[1:])
     if args and args[0] == "validate":
         return validate(args[1:])
     handlers = {"evidence": evidence_command, "preview": preview_command, "queue": queue_command, "lint": lint_command,

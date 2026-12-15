@@ -54,6 +54,7 @@ class Sim:
         self.ids = itertools.count(7_000_000_001)
         self.clock = itertools.count(1)
         self.foreign = {}  # "owner/repo#n" -> issue of another repository the reader can see
+        self.variable, self.reservations = None, set()
         self.pulls = {}  # number -> pull request (REST)
 
     # -- setup ------------------------------------------------------------------------------------------------
@@ -89,7 +90,7 @@ class Sim:
             issue["status"] = detail["to"]
             issue["timeline"].append(event)
         elif kind == "close":
-            issue.update(state="closed", state_reason=detail.get("reason", "completed"), closed_by=actor)
+            issue.update(state="closed", state_reason=detail.get("reason", "completed"), closed_by=actor, closed_at=at)
             issue["status"] = {"completed": "Done", "not_planned": "Not planned", "duplicate": "Duplicate"}[issue["state_reason"]]
             issue["timeline"].append({"__typename": "ClosedEvent", "actor": {"login": actor["login"]},
                                       "stateReason": issue["state_reason"].upper(), "createdAt": at})
@@ -137,7 +138,8 @@ class Sim:
 
     def raw(self, issue):
         return {key: issue[key] for key in ("number", "id", "node_id", "title", "body", "user", "state", "state_reason",
-                                            "type", "created_at", "updated_at", "closed_by")} | {
+                                             "type", "created_at", "updated_at", "closed_by")} | {
+            "closed_at": issue.get("closed_at"),
             "labels": [{"name": n} for n in issue["labels"]], "assignees": [dict(a) for a in issue["assignees"]],
             "pinned_comment": {"id": issue["pinned"]} if issue["pinned"] else None,
             "status": {"name": issue["status"]} if issue["status"] else None}
@@ -161,7 +163,9 @@ class Sim:
         issue = self.issues.get(number) if number is not None else None
         if number is not None and issue is None and operation not in ("pull",):
             raise RequestFailed(404)
-        if operation == "repository":
+        if operation == "repo-variable":
+            items = {"name": options["name"], "value": self.variable, "set": self.variable is not None}
+        elif operation == "repository":
             items = {"full_name": REPO, "owner": OWNER}
         elif operation == "user":
             items = next((u for u in (CLAUDE, CODEX, OWNER, OUTSIDER) if u["login"] == options["login"]), None)
@@ -203,6 +207,9 @@ class Sim:
             items = {"definitions": [PRIORITY_FIELD], "truncated": False,
                      "values": [{"field": "Priority", "type": "IssueFieldSingleSelectValue", "value": issue["priority"]}]
                      if issue["priority"] else []}
+            if issue.get("risk"):
+                items["values"].append({"field": "Risk", "type": "IssueFieldSingleSelectValue",
+                                        "value": issue["risk"]})
         else:
             raise AssertionError("the simulation has no read %s" % operation)
         return {"items": items, "next": None}
@@ -222,7 +229,15 @@ class Sim:
         if "duplicateOf" in query:
             of = self.issues[variables["n"]]["duplicate_of"]
             return {"repository": {"issue": {"duplicateOf": {"number": of} if of else None}}}
+        if "defaultBranchRef" in query:
+            return {"repository": {"id": "R_example", "nameWithOwner": REPO,
+                                   "defaultBranchRef": {"target": {"oid": "a" * 40}}}}
         raise AssertionError("the simulation has no query %s" % query)
+
+    def rest(self, path, repo, **kwargs):
+        if repo == REPO and path == "/repos/%s/actions/runs/123" % REPO:
+            return {"id": 123}, {}
+        raise RequestFailed(404)
 
     # -- the write transport (the real `client.Client` sends here) ---------------------------------------------
 
@@ -231,6 +246,10 @@ class Sim:
         self.log.append(("write", verb, path))
         if path == "/graphql":
             return self.mutation(data["query"], data["variables"]), {}
+        if path == "/repos/%s/issues" % REPO:
+            number = max(self.issues, default=0) + 1
+            return self.raw(self.issue(number, title=data["title"], body=data["body"],
+                                       type_name=data["type"], status="Backlog", created=self.now())), {}
         match = re.fullmatch(r"/repos/([^/]+/[^/]+)/issues/(\d+)(/.*)?", path)
         comment = re.fullmatch(r"/repos/[^/]+/[^/]+/issues/comments/(\d+)", path)
         if comment:
@@ -253,6 +272,10 @@ class Sim:
             return [{"name": n} for n in issue["labels"]], {}
         if rest == "/comments":
             return dict(self.add_comment(number, CLAUDE, data["body"])), {}
+        if rest == "/sub_issues":
+            step = int(self.by_id(data["sub_issue_id"]).rsplit("#", 1)[1])
+            self.link_parent(number, step)
+            return self.raw(issue), {}
         if rest == "/dependencies/blocked_by":
             other = self.by_id(data["issue_id"])
             issue["blocked_by"].append(other)
@@ -290,6 +313,19 @@ class Sim:
 
     def mutation(self, query, variables):
         number = int(variables.get("issue", "I_0").split("_")[1]) if "issue" in variables else None
+        if "createRef" in query:
+            ref = variables["ref"]
+            if ref in self.reservations:
+                return {"errors": [{"message": "Reference already exists"}]}
+            self.reservations.add(ref)
+            return {"data": {"createRef": {"ref": {"name": ref.removeprefix("refs/heads/")}}}}
+        if "createLinkedBranch" in query:
+            branches = self.issues[number]["development"]["linked_branches"]
+            name = variables["name"]
+            if any(b["name"] == name for b in branches):
+                return {"data": {"createLinkedBranch": {"linkedBranch": None}}}
+            branches.append({"name": name, "committed_at": self.now(), "oid": variables["oid"]})
+            return {"data": {"createLinkedBranch": {"linkedBranch": {"ref": {"name": name}}}}}
         if "setIssueStatus" in query:
             name = next(n for i, n, _ in STATUSES if i == variables["status"])
             issue = self.issues[number]

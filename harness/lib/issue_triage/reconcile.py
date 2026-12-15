@@ -36,6 +36,8 @@ def project(facts, outcome):
             changes.update(request="none", request_reason=None) if gone else changes.update(request="answered")
         if write.kind == "summary" and (write.value or {}).get("state") == "triaged":
             changes.update(triaged=True, reopened=False)  # the summary for the current revision (a stub never counts, D3)
+        if write.kind == "summary" and (write.value or {}).get("release"):
+            changes["claim"] = False
         if write.kind in ("status", "restore_status"):
             changes["status"] = write.value
     if "unassign_pa" in kinds:

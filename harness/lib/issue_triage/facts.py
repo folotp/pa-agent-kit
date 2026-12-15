@@ -348,6 +348,15 @@ def reopened_since(timeline, summary):
     return any(event.get("__typename") == "ReopenedEvent" and event.get("createdAt", "") > since for event in timeline)
 
 
+def owner_reset(change, record, owner, status):
+    """An attributed reset after a recorded claim, excluding the command's own Todo writes."""
+    claim = claim_of(record)
+    return bool(change and status == change.get("status") == "Todo"
+                and login_of(change.get("actor")) == owner.casefold()
+                and change.get("previousStatus") in ("In progress", "In review")
+                and claim.get("at") and change.get("createdAt", "") > claim["at"])
+
+
 def build(bundle, extra, configuration):
     """`Built(facts, context, status_error, schedule_event)` for one issue. Pure."""
     issue, relations = bundle["issue"], bundle.get("relationships") or {}
@@ -357,6 +366,10 @@ def build(bundle, extra, configuration):
     development = extra.get("development") or {}
     released = set(record.get("released") or [])
     claim = any(branch["name"] not in released for branch in development.get("linked_branches", []))
+    if reopened_since(extra["timeline"], bundle.get("summary")) or owner_reset(
+        newest_status_change(extra["timeline"]), record, owner_login, status
+    ):
+        claim = False
     linked = trusted_linked_pull(extra, bundle, repo)
     pr = "none" if linked is None else ("draft" if linked[1] else "ready")
     results = [r for r in record.get("results") or [] if isinstance(r, dict)]

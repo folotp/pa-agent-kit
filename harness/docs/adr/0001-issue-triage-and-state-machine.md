@@ -562,7 +562,13 @@ stricter, never add one.
 - **The writer never creates issues** (PA, 2026-12-12). Agents create the
   steps and the Fix steps through the command (`split`, `complete`), from the
   recorded split, once the owner scheduled the parent. Triage's Actions jobs
-  only write the issue and its links.
+  only write the issue and its links. Before creating missing steps, an
+  implementer reserves the source and split revision through GitHub's unique
+  ref creation. Concurrent runs cannot create separate copies of the same
+  steps. The reservation is an unlinked ref under `triage-reservations/`.
+  On interruption, a retry can reuse steps that already exist. If only
+  part of the split exists, PA checks the reservation before authorizing
+  recovery of the missing steps.
 - `claim` refuses any parent with a recorded split: the work is in its steps.
   For an uncreated split it points to `split` or `take`.
 - **Inheritance.** Each step records its own scheduling in its summary: the
@@ -602,10 +608,11 @@ stricter, never add one.
 
 **A claim is the atomic creation of the issue's linked branch** (PA,
 2026-12-12), through `createLinkedBranch`. The core derives the branch name
-from the issue number, so two claimants create the same ref and GitHub
-refuses the second. V27
-confirms that the refusal is atomic and that no second branch can link to the
-issue; until it passes, autonomous claims stay off and only `take` claims.
+from the issue number and recorded releases, so two claimants try to create
+the same ref. V27 on folotp/test-repo #102 returned one link and one
+`linkedBranch: null` response. An independent read found one linked branch.
+A null result ends the attempt before any claim record or status write,
+even when the winning ref is visible in a subsequent read.
 
 1. **Preconditions** of `claim`:
    - `ready-for-implementation`;
@@ -622,8 +629,11 @@ issue; until it passes, autonomous claims stay off and only `take` claims.
    - A claim ends when its branch is deleted, its PR closes or merges, it is
      released, the issue is closed or reopened, the owner moves the issue to
      Backlog or back to Todo, or the parent is unscheduled.
-4. **Release** is recorded in the summary. The branch stays for the next
-   implementer to reuse or delete, and no longer counts.
+4. **Release** is recorded in the summary. The branch stays available for
+   the next implementer and no longer counts. Since an existing ref cannot
+   win an atomic creation, a later claim uses the next deterministic suffix
+   (`issue-42-2`, then `issue-42-3`). The previous branch remains linked as
+   released work.
 5. **Staleness.** A claim with no activity for 14 days assigns PA
    (`stale-claim`). It is never released automatically.
 
@@ -665,7 +675,10 @@ run, it:
 
 `take` reports each guard that still fails, in the chat, with the owner's
 choices. For example, against another active claim: stop, wait, or move the
-issue back to Todo, which voids that claim. It refuses an outsider's issue. The
+issue back to Todo where GitHub supplies its owner attribution, or confirm
+`take --reset-claim` to void a branch claim explicitly. The reset also
+recovers a linked branch whose claimant record was interrupted. An open PR
+keeps its claim until it closes. It refuses an outsider's issue. The
 `@claude` comment path is not in v1.
 
 ### D7. Duplicates and relationships
@@ -902,7 +915,7 @@ Do next: <the one action, and where>
 Since: <YYYY-MM-DD>
 Proposed: <any proposal, with how to apply it>
 
-| Type | Priority | Area | Delivers | Steps | Blocked by | Duplicates |
+| Type | Priority | Risk | Area | Delivers | Steps | Blocked by | Duplicates |
 <one row, plain words; who set each value>
 
 Scope … Acceptance criteria … Questions …
@@ -1445,7 +1458,7 @@ Probe numbers are never reused; a number that is missing was retired.
 | V10 | A form `type` on a user repository, with the author as actor | Triage proposes the type |
 | V11 | The automatic statuses and the `status_changed` sender, including the status after the writer's own assignment of PA | **Documented.** Probe the sender per row; until then, no scheduling without attribution. Live (R4): the move to Todo after an assignment happens, and no timeline or REST event records any native status change (#289) |
 | V12 | Manual links and the Apps' PRs in `closedByPullRequestsReferences`; `state_reason` on merge | Manual links documented; fallback: timeline events |
-| V13 | `createLinkedBranch` with the App tokens, then with the agent account's token | A claim cannot be made; only `take` through a PR link |
+| V13 | `createLinkedBranch` with the App tokens, then with the agent account's token | Passed for the Codex App on folotp/test-repo in V27. The agent-account probe is pending. |
 | V14 | A `GITHUB_TOKEN` dispatch starts a run | **Documented** |
 | V15 | The auto-close setting is on | `adopt-check` |
 | V21 | `claude-code-action` runs with D16's flags from `$RUNNER_TEMP`, with no tools, in one turn | A pinned CLI |
@@ -1454,7 +1467,7 @@ Probe numbers are never reused; a number that is missing was retired.
 | V24 | `typed`, `untyped`, `status_changed` and `assigned` fire for `GITHUB_TOKEN` and App writes | Runs from #218's dispatch and the owner's comments |
 | V25 | Status descriptions and saved views can be set by API | The owner sets them in the UI; the guide gives the text |
 | V26 | Each cloud session kind reads a repository variable as the agent account (REST) | Cloud loops stay off in that kind |
-| V27 | **An atomic linked-branch claim:** two concurrent `createLinkedBranch` calls for one issue and one branch name give exactly one winner, and no second branch links to the issue | Autonomous claims stay off; `take` claims alone, one prompt at a time |
+| V27 | **An atomic linked-branch claim:** two concurrent `createLinkedBranch` calls for one issue and one branch name give exactly one winner, and no second branch links to the issue | Passed on folotp/test-repo #102. One returned `issue-102`, the other returned `linkedBranch: null`. The read-back found one linked branch. |
 | V28 | **A bot's assignment notifies PA:** the assignment of the owner by an App or by `GITHUB_TOKEN` reaches the owner's notifications | PA reads the assignee queue; a notification channel is a new decision for PA |
 | V29 | **App bots cannot be assignees:** assigning an App identity is refused or dropped | The branch and the summary stay the claim's record |
 | V30 | **A cross-repository `blocked_by` to a repository outside PA's account:** the link can be written and read back | A local tracking issue is the `blocked_by` target |

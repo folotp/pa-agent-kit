@@ -73,11 +73,12 @@ def why(derivation, context):
 def table(values):
     """The one-row table: `values` maps each column to `(text, who set it)`; a missing value is a dash."""
     cells = []
-    for column in phrases.TABLE_COLUMNS:
+    columns = [column for column in phrases.TABLE_COLUMNS if column != "Risk" or column in values]
+    for column in columns:
         text, setter = values.get(column, ("—", None))
         cells.append("%s (%s)" % (text, setter) if setter else text)
-    header = "| " + " | ".join(phrases.TABLE_COLUMNS) + " |"
-    return [header, "|" + "---|" * len(phrases.TABLE_COLUMNS), "| " + " | ".join(cells) + " |"]
+    header = "| " + " | ".join(columns) + " |"
+    return [header, "|" + "---|" * len(columns), "| " + " | ".join(cells) + " |"]
 
 
 def render(derivation, context, rev=1, since="", proposed=(), values=None, sections=(), history=(), details=None):

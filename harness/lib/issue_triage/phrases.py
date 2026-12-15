@@ -58,7 +58,7 @@ WHY = {
     "in-review": "The work is done and waits for a review.",
 }
 # The columns of the summary's one-row table (D10).
-TABLE_COLUMNS = ("Type", "Priority", "Area", "Delivers", "Steps", "Blocked by", "Duplicates")
+TABLE_COLUMNS = ("Type", "Priority", "Risk", "Area", "Delivers", "Steps", "Blocked by", "Duplicates")
 
 # The stub of an outsider's issue (D8): no model, no untrusted text.
 STUB_SUMMARY = ("Outsider's issue. Triage does not read it, and no agent will work on it. "

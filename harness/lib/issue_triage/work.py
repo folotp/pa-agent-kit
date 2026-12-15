@@ -1,0 +1,684 @@
+"""The explicit implementer's commands (D4 rows 3, 7–10 and 14, D5–D6).
+
+A linked-branch mutation is the sole winner election. The loser must never write
+a claim summary or status. Commands that change a step's state use the same status
+adapter and read-back as reconcile. Only these commands can create issues.
+"""
+
+from datetime import datetime, timezone
+from hashlib import sha256
+import re
+
+from github_http import Refusal
+
+from . import apply, artifacts, autonomy, derive, evidence, facts, links, rules, text
+from .client import Scope
+from .sanitize import sanitize
+
+BASE = (
+    "query($owner:String!,$name:String!) { repository(owner:$owner,name:$name) {"
+    " id nameWithOwner defaultBranchRef { target { oid } } } }"
+)
+TAKE_CHOICES = "Stop, wait, or ask PA to explicitly reset the claim with take --reset-claim."
+
+
+def timestamp():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def confirm_take(number, closed, stdin, stderr, reset=False):
+    """An explicit, attended prompt, with reopening included in the same confirmation."""
+    if not stdin.isatty():
+        raise Refusal("take always requires an interactive owner confirmation")
+    action = "Reopen, schedule and claim" if closed else "Schedule and claim"
+    if reset:
+        action = "Void the existing branch claim, schedule and claim"
+    print("%s #%d (or its first unblocked step)? [yes/NO]" % (action, number), file=stderr, flush=True)
+    if stdin.readline().strip() != "yes":
+        raise Refusal("take declined")
+
+
+def require(outcome):
+    if outcome.refused:
+        raise Refusal(outcome.refusal)
+    return outcome
+
+
+def require_write(result):
+    if result not in ("done", "skipped: already") and not result.startswith("done ("):
+        raise Refusal(result)
+
+
+def branch_name(number, released):
+    """All contenders use the same next ref. Retain old released branches for their implementers."""
+    name = "issue-%d" % number
+    generation = 1
+    candidate = name
+    while candidate in released:
+        generation += 1
+        candidate = "%s-%d" % (name, generation)
+    return candidate
+
+
+class Work(apply.Writer):
+    """An explicit run as the configured bot identity supplied by the local App wrapper."""
+
+    def __init__(self, reader, make_client, repo, configuration, identity, client_name):
+        super().__init__(reader, make_client, repo, configuration)
+        self.identity, self.client_name = identity.casefold(), client_name
+
+    def open_work(self, number):
+        loaded = self.load(number, scan_duplicates=False)
+        bundle, issue, _, built, _ = loaded
+        if bundle["issue"]["author"]["provenance"] == "outsider":
+            raise Refusal("work commands refuse an outsider's issue")
+        if self.identity not in {login.casefold() for login in bundle["trust"]["machine_identities"]}:
+            raise Refusal("work commands need a configured machine identity")
+        if built.incomplete or any(name in (bundle["relationships"] or {}).get("truncated", ())
+                                   for name in ("blocked_by", "sub_issues")):
+            raise Refusal("the issue's workflow evidence is incomplete")
+        if facts.mapping_of(bundle["issue"]["type"], self.configuration) != "managed":
+            raise Refusal("the issue needs a managed type")
+        self.revision = bundle["revision"]
+        self.owner_id = bundle["trust"]["owner_id"]
+        self.machine_ids = tuple(bundle["trust"]["machine_identities"].values())
+        return loaded
+
+    def client_for(self, number):
+        return self.make_client(Scope(self.repo, number))
+
+    def unchanged(self, bundle, closed=None):
+        number = bundle["issue"]["number"]
+        found = self.live_issue(number)
+        if text.revision(found["title"], found.get("body") or "") != bundle["revision"]:
+            raise Refusal("the issue changed after its revision was read")
+        if closed is not None and (found.get("state") == "closed") != closed:
+            raise Refusal("the issue opened or closed while the command was running")
+        return found
+
+    def save(self, client, loaded, final):
+        bundle, issue, _, built, record = loaded
+        number = issue["number"]
+        report = apply.Applied(number, self.mode)
+        if not final.closed:
+            record["status_seen"] = final.status
+        context = dict(built.context, claimant=(record.get("claim") or {}).get("identity"))
+        body = self.render(bundle, built._replace(context=context), record, derive.derive(final), final, report)
+        self.upsert(client, number, bundle, body, report)
+        if report.summary.startswith("failed") or report.failed:
+            reason = report.failed[0]["result"] if report.failed else report.summary
+            raise Refusal("summary for #%d could not be confirmed: %s" % (number, reason))
+        summary_id = self.summaries[number]["comment_id"]
+        selected = self.latest_summary(number)
+        if selected.get("id") != summary_id or selected.get("body") != self.summaries[number]["body"]:
+            raise Refusal("the summary for #%d did not read back from a machine identity" % number)
+
+    def latest_summary(self, number):
+        comments, _ = evidence.read_pages(self.reader, "issue-comments", self.repo, number=number)
+        return max((
+            c for c in comments if (c.get("user") or {}).get("id") in self.machine_ids
+            and evidence.SUMMARY_MARKER.fullmatch((c.get("body") or "").partition("\n")[0])
+        ), key=lambda c: c["id"], default={})
+
+    def confirm_claim(self, loaded):
+        bundle, issue, extra, built, _ = loaded
+        number = issue["number"]
+        self.unchanged(bundle, closed=False)
+        summary = bundle.get("summary") or {}
+        live = self.latest_summary(number)
+        expected = {branch["name"] for branch in (extra.get("development") or {}).get("linked_branches", [])}
+        if (live.get("id") != summary.get("comment_id") or live.get("updated_at") != summary.get("updated_at")
+                or set(self.linked_names(number)) != expected or self.live_status(number) != built.facts.status):
+            raise Refusal("claim, summary or status changed while the command was running")
+
+    def status(self, client, issue, name):
+        require_write(self.set_status(client, issue["number"], issue, name, verify_wait=True))
+
+    def owns_claim(self, loaded):
+        bundle, _, extra, built, record = loaded
+        claim = facts.claim_of(record)
+        names = [b["name"] for b in (extra.get("development") or {}).get("linked_branches", [])]
+        if (built.facts.claim and claim.get("branch") in names and claim["branch"] not in (record.get("released") or ())
+                and (claim.get("identity") or "").casefold() == self.identity):
+            return
+        linked = facts.trusted_linked_pull(extra, bundle, self.repo)
+        if not built.facts.claim and linked and (
+            extra["pulls"][linked[0]].get("user") or {}
+        ).get("login", "").casefold() == self.identity:
+            return
+        raise Refusal("this command needs your active claim")
+
+    def claim(self, number, directed=False, no_split=False):
+        loaded = self.open_work(number)
+        bundle, issue, extra, built, record = loaded
+        if (record.get("split") and not no_split) or apply.steps_of(bundle, self.repo):
+            raise Refusal("the work is in the steps: use split or take")
+        current = built.facts
+        if not current.scheduled_recorded:
+            raise Refusal("the owner's scheduling is not recorded for this revision")
+        scheduling = record.get("scheduling") or {}
+        if not directed and not (scheduling.get("by") == "directive" or scheduling.get("attributed") is True
+                                 or self.attributed_schedule(built.schedule_event)):
+            raise Refusal("owner scheduling is unattributable; use take")
+        if current.deliverable == "operation":
+            raise Refusal("this operation is the owner's move")
+        if derive.has_claim(current):
+            raise Refusal("an active claim or trusted linked PR already exists. " + TAKE_CHOICES)
+        if current.blocked_by_open:
+            raise Refusal("an open blocker remains. " + TAKE_CHOICES)
+        if directed and record.get("directive"):
+            current = current.with_(reopened=False)
+        require(rules.transition(current, rules.Event("claim", actor=rules.MACHINE,
+                                                         author_trusted=True, autonomy_ok=True)))
+        repository, oid = self.branch_base()
+        issue = self.unchanged(bundle, closed=False)
+        if self.live_status(number) != "Todo":
+            raise Refusal("the issue is no longer Todo")
+        relations = self.relationships(number)
+        if (not relations or links.hidden(relations, "blocked_by") or links.open_refs(relations, "blocked_by")
+                or relations.get("sub_issues")):
+            raise Refusal("the issue's blockers or steps changed")
+        self.require_parent(relations)
+        fresh_development = self.read("issue-development", number)
+        fresh_pull = facts.read_pulls(self.reader, self.repo, fresh_development)
+        live_refs = {branch["name"] for branch in fresh_development["linked_branches"]}
+        if (fresh_development["truncated"] or live_refs - set(record.get("released") or ())
+                or facts.trusted_linked_pull({"pulls": fresh_pull}, bundle, self.repo)):
+            raise Refusal("a linked branch or pull request appeared before the claim")
+        if not directed:
+            risk = autonomy.risk(self.reader, self.repo, number, self.owner)
+            issue = self.unchanged(bundle, closed=False)
+            level = autonomy.level(self.reader, self.repo, self.configuration)
+            if not autonomy.allows(level, risk):
+                raise Refusal("autonomy %s does not allow Risk %s" % (level, risk or "unset or unattributed"))
+        client = self.client_for(number)
+        branch = branch_name(number, record.get("released") or [])
+        client.create_linked_branch(number, issue["node_id"], repository, oid, branch)
+        if branch not in self.linked_names(number):
+            raise Refusal("the winning branch did not read back on the issue")
+        record["claim"] = {"identity": self.identity, "client": self.client_name, "at": timestamp(), "branch": branch}
+        self.history(record, "%s: claimed %s" % (self.today, branch))
+        self.save(client, loaded, current.with_(claim=True))
+        self.status(client, issue, "In progress")
+        self.save(client, loaded, current.with_(claim=True, status="In progress"))
+        return branch, issue
+
+    def branch_base(self):
+        owner, name = self.repo.split("/")
+        base = self.reader.graphql(BASE, {"owner": owner, "name": name}, self.repo).get("repository") or {}
+        oid = ((base.get("defaultBranchRef") or {}).get("target") or {}).get("oid", "")
+        if base.get("nameWithOwner", "").casefold() != self.repo.casefold() or not re.fullmatch(r"[a-f0-9]{40}", oid):
+            raise Refusal("the default branch could not be resolved")
+        return base["id"], oid
+
+    def require_parent(self, relations):
+        link = (relations or {}).get("parent")
+        if not link:
+            return None
+        parent = apply.ref_number(link.get("ref"), self.repo)
+        if not link.get("readable") or not parent or link.get("state") != "OPEN":
+            raise Refusal("the parent needs to be open and readable in this repository")
+        bundle = evidence.gather(self.reader, self.repo, parent, self.configuration, scan_duplicates=False)
+        scheduling = facts.summary_record(bundle).get("scheduling") or {}
+        if (bundle["issue"]["author"]["provenance"] == "outsider" or bundle["issue"]["state"] != "open"
+                or scheduling.get("revision") != bundle["revision"] or self.live_status(parent) not in rules.SCHEDULED
+                or not (scheduling.get("by") == "directive" or scheduling.get("attributed") is True)):
+            raise Refusal("the parent needs trusted scheduling for its current revision")
+        return parent
+
+    @staticmethod
+    def attributed_schedule(event):
+        return bool(event and event.get("from") in ("Backlog", None) and event.get("to") == "Todo"
+                    and (event.get("actor") == rules.OWNER or event.get("via_assignment")))
+
+    def linked_names(self, number):
+        development = self.read("issue-development", number)
+        if development["truncated"]:
+            raise Refusal("GitHub did not return every linked branch")
+        return [entry["name"] for entry in development["linked_branches"]]
+
+    def release_record(self, record, branches):
+        record["released"] = sorted(set(record.get("released") or ()) | set(branches))
+        record.pop("claim", None)
+
+    def release(self, number):
+        loaded = self.open_work(number)
+        bundle, issue, _, built, record = loaded
+        self.owns_claim(loaded)
+        require(rules.transition(built.facts, rules.Event("release")))
+        if built.facts.pr != "none":
+            raise Refusal("close the linked PR before releasing; an open linked PR is an active claim")
+        client = self.client_for(number)
+        branch = facts.claim_of(record)["branch"]
+        self.reserve_operation(number, "release-" + sha256(branch.encode()).hexdigest()[:16])
+        self.confirm_claim(loaded)
+        # Todo with the branch still linked remains in-progress until the release is recorded.
+        self.status(client, issue, "Todo")
+        self.release_record(record, [branch])
+        self.history(record, "%s: released by %s" % (self.today, self.identity))
+        self.save(client, loaded, built.facts.with_(status="Todo", claim=False))
+
+    def request_review(self, number, artifact=None):
+        loaded = self.open_work(number)
+        bundle, issue, _, built, record = loaded
+        self.owns_claim(loaded)
+        current = built.facts
+        if current.deliverable not in ("design", "implementation"):
+            raise Refusal("request-review needs a design or implementation deliverable; use complete for verification")
+        if artifact and (current.deliverable != "design"
+                         or not artifacts.design_comment(artifact, self.repo, bundle, self.identity)):
+            raise Refusal("a design artifact must be a comment by the claimant on this issue")
+        if not (artifact or current.pr == "ready"):
+            raise Refusal("no ready, trusted pull request linked to this issue's default branch")
+        require(rules.transition(current, rules.Event("request_review", evidence=True)))
+        client = self.client_for(number)
+        self.confirm_claim(loaded)
+        if artifact:
+            record["design_artifact"] = artifact
+        record["review"] = {"by": self.identity, "at": timestamp(), "artifact": artifact,
+                            "pr": built.context["pr"]}
+        self.save(client, loaded, current.with_(review_evidence=True))
+        self.status(client, issue, "In review")
+        self.save(client, loaded, current.with_(status="In review", review_evidence=True))
+
+    def step_type(self, defect):
+        preferred, category = ("Bug", "defect") if defect else ("Task", "work")
+        mapped = [name for name, kind in self.configuration["types"].items() if kind == category]
+        if preferred in mapped:
+            return preferred
+        if len(mapped) == 1:
+            return mapped[0]
+        raise Refusal("configure an unambiguous %s issue type before creating steps" % category)
+
+    def step_from_plan(self, parent, index, spec):
+        """The stable marker lets retries find a step even if linking failed after creation."""
+        if (not isinstance(spec, dict) or spec.get("deliverable") not in ("design", "implementation", "operation",
+                                                                        "verification")
+                or not all(isinstance(spec.get(key), str) and spec[key].strip() for key in ("title", "scope"))
+                or not isinstance(spec.get("acceptance_criteria"), list)
+                or not all(isinstance(item, str) and item.strip() for item in spec["acceptance_criteria"])):
+            raise Refusal("the recorded split contains an invalid step")
+        marker = "<!-- harness-triage-step:%d:%s -->" % (parent, index)
+        title = " ".join(sanitize(spec["title"]).split())[:120]
+        criteria = "\n".join("- [ ] " + sanitize(" ".join(item.split())) for item in spec["acceptance_criteria"])
+        # Treat generated prose as text, so an embedded heading cannot change the deliverable.
+        scope = re.sub(r"^#", r"\\#", sanitize(" ".join(spec["scope"].split())))
+        body = ("## Scope\n%s\n\n## Acceptance criteria\n%s\n\n## Deliverable\n%s\n\n"
+                "## Duplicate candidates\nnone: recorded work for #%d\n"
+                % (scope, criteria, spec["deliverable"], parent))
+        if "failure_evidence" in spec:
+            body += "\n## Failure evidence\n%s\n\n## Regression test\n\n" % "\n".join(spec["failure_evidence"])
+        return marker, title, "%s\n\n%s" % (marker, body), self.step_type("failure_evidence" in spec)
+
+    def find_steps(self, source, expected, since):
+        """Resolve generated steps by a trusted author and a stable marker, including unlinked steps."""
+        items, complete = evidence.read_pages(
+            self.reader, "issues", self.repo,
+            enough=lambda page: bool(since and any((item.get("created_at") or "") < since for item in page)))
+        if not complete:
+            raise Refusal("could not check for previously created steps")
+        found = {}
+        prefix = "<!-- harness-triage-step:%d:" % source
+        for item in items:
+            marker = (item.get("body") or "").partition("\n")[0]
+            user = item.get("user") or {}
+            if (marker.startswith(prefix) and marker in expected and user.get("id") in self.machine_ids
+                    and evidence.is_issue(item)):
+                if marker in found:
+                    raise Refusal("two issues already exist for a recorded step; ask PA to resolve the duplicate")
+                found[marker] = item
+        return found
+
+    def link_step(self, parent, issue, created_here=False):
+        number = issue["number"]
+        ref = "%s#%d" % (self.repo, parent)
+        relation = {} if created_here else self.relationships(number)
+        linked = (relation.get("parent") or {}).get("ref")
+        if linked == ref:
+            return
+        if linked:
+            raise Refusal("#%d already belongs to %s" % (number, linked))
+        self.client_for(parent).add_step(parent, issue["id"])
+        if (self.relationships(number).get("parent") or {}).get("ref") != ref:
+            raise Refusal("the sub-issue link for #%d did not read back" % number)
+
+    def edge(self, subject, other, kind):
+        number, target = subject["number"], other["number"]
+        reverse = "blocking" if kind == "blocked_by" else kind
+        ref, reciprocal = "%s#%d" % (self.repo, target), "%s#%d" % (self.repo, number)
+        def linked(relations, edge, expected):
+            if not relations or links.hidden(relations, edge):
+                raise Refusal("the relationship could not be verified")
+            return expected.casefold() in links.refs(relations, edge)
+        outgoing = self.relationships(number)
+        if not linked(outgoing, kind, ref):
+            if kind == "blocked_by":
+                # A node with no reverse edges cannot be reached from the proposed blocker.
+                if (not outgoing or links.hidden(outgoing, "blocking") or outgoing.get("blocking")):
+                    end = {"relationships": self.relationships(target)}
+                    chain = self.chain(end)
+                    if any(item is None or reciprocal in links.open_refs(item, "blocked_by") for item in
+                           [end["relationships"], *chain]):
+                        raise Refusal("the new dependency could form a cycle")
+            call = getattr(self.client_for(number), "add_" + kind)
+            call((self.repo, number), (self.repo, target, other["id"]))
+        if not (linked(self.relationships(number), kind, ref)
+                and linked(self.relationships(target), reverse, reciprocal)):
+            raise Refusal("the relationship between #%d and #%d did not read back" % (number, target))
+
+    def reserve_operation(self, number, operation):
+        ref = "refs/heads/triage-reservations/issue-%d-%s" % (number, operation)
+        repository, oid = self.branch_base()
+        try:
+            self.client_for(number).reserve_operation(number, repository, oid, ref)
+        except Refusal as exc:
+            raise Refusal("could not reserve this operation; wait for its creator or ask PA to inspect %s (%s)"
+                          % (ref, exc)) from None
+
+    def create_steps(self, source, source_issue, parent, specs, identifiers, scheduling, verification=None):
+        planned = [self.step_from_plan(source, key, spec) for key, spec in zip(identifiers, specs)]
+        expected = {entry[0] for entry in planned}
+        existing = self.find_steps(source, expected, source_issue.get("created_at"))
+        if expected - existing.keys():
+            # GitHub issue bodies are not unique. Reserve this creation run at a deterministic ref
+            # before the first POST, then re-read to detect a previous or independently made step.
+            group = "split" if not verification else identifiers[0]
+            revision = text.revision(source_issue["title"], source_issue.get("body") or "")[:16]
+            self.reserve_operation(source, "%s-%s" % (group, revision))
+            existing = self.find_steps(source, expected, source_issue.get("created_at"))
+        steps = []
+        for (marker, title, body, type_name), spec in zip(planned, specs):
+            issue = existing.get(marker)
+            created_here = issue is None
+            if issue is not None and (issue.get("body") != body or (issue.get("type") or {}).get("name") != type_name):
+                raise Refusal("the existing step #%d differs from the recorded split; ask PA" % issue["number"])
+            if issue is None:
+                created = self.client_for(source).create_step(source, title, body, type_name)
+                issue = self.live_issue(created["number"])
+                if issue.get("body") != body or (issue.get("type") or {}).get("name") != type_name:
+                    raise Refusal("the new step did not read back with its recorded scope and type")
+            if parent:
+                self.link_step(parent, issue, created_here=created_here)
+            elif verification:
+                self.edge(verification, issue, "relates_to")
+            if steps:
+                self.edge(issue, steps[-1], "blocked_by")
+            if verification:
+                self.edge(verification, issue, "blocked_by")
+            if created_here:
+                previous = steps[-1] if steps else None
+                self.schedule_created_step(issue, parent, scheduling, spec, previous)
+            else:
+                self.schedule_step(issue["number"], parent, scheduling, generated=True)
+            steps.append(issue)
+        return [issue["number"] for issue in steps]
+
+    def schedule_created_step(self, issue, parent, scheduling, spec, previous):
+        """The newly created step's read-back already proves its author, scope and native type.
+
+        Build its initial summary from those values and the read-back of the dependency
+        just linked. The next command on the step uses the ordinary full evidence read.
+        """
+        number = issue["number"]
+        user = issue.get("user") or {}
+        if user.get("id") not in self.machine_ids or issue.get("state") != "open":
+            raise Refusal("the newly created step no longer has its expected author or state")
+        if self.latest_summary(number):
+            self.schedule_step(number, parent, scheduling, generated=True)
+            return
+        revision = text.revision(issue["title"], issue["body"])
+        record = {"revision": revision, "deliverable": spec["deliverable"], "scope": spec["scope"],
+                  "acceptance_criteria": spec["acceptance_criteria"],
+                  "scheduling": dict(scheduling, revision=revision, parent=parent)}
+        if scheduling.get("by") == "directive":
+            record["directive"] = {"parent": parent, "by": scheduling["by"]}
+        bundle = {"issue": {"number": number, "type": (issue.get("type") or {}).get("name"),
+                            "labels": [label["name"] for label in issue.get("labels") or []]},
+                  "revision": revision}
+        blockers = [previous["number"]] if previous and previous["state"] == "open" else []
+        current = derive.Facts(status="Todo", triaged=True, blocked_by_open=bool(blockers),
+                               deliverable=spec["deliverable"], scheduled_recorded=True)
+        built = facts.Built(current, {"blockers": blockers, "done": 0, "total": 0}, None, None)
+        client = self.client_for(number)
+        self.status(client, issue, "Todo")
+        self.save(client, (bundle, issue, None, built, record), current)
+
+    def schedule_step(self, number, parent, scheduling, generated=False):
+        loaded = self.open_work(number)
+        bundle, issue, _, built, record = loaded
+        current = built.facts
+        if current.closed:
+            return
+        inherited = (record.get("scheduling") or {}).get("parent") == parent
+        if current.scheduled_recorded and inherited and (derive.has_claim(current) or current.status == "Todo"):
+            return  # an existing scheduled step does not need another status or summary write
+        if derive.has_claim(current):
+            raise Refusal("step #%d has an active claim. %s" % (number, TAKE_CHOICES))
+        if current.status not in (None, "Backlog", "Todo"):
+            raise Refusal("step #%d cannot move from %s to Todo" % (number, current.status))
+        if not (current.triaged or generated):
+            raise Refusal("step #%d has no triage summary for its current revision" % number)
+        self.unchanged(bundle, closed=False)
+        client = self.client_for(number)
+        record["revision"] = bundle["revision"]
+        record["scheduling"] = dict(scheduling, revision=bundle["revision"], parent=parent)
+        if scheduling.get("by") == "directive":
+            record["directive"] = {"parent": parent, "by": scheduling["by"]}
+        if (record.get("request") or {}).get("reason") in ("parent-unscheduled", "parent-closed"):
+            record.pop("request", None)
+            if current.pa_assigned_by_writer:
+                require_write(self.write(client, number, issue, rules.Write("unassign_pa"), record))
+                current = current.with_(pa_assigned=False, pa_assigned_by_writer=False)
+            current = current.with_(request="none", request_reason=None)
+        record["deliverable"] = current.deliverable
+        self.status(client, issue, "Todo")
+        self.save(client, loaded, current.with_(status="Todo", triaged=True, scheduled_recorded=True))
+
+    def split(self, number, loaded=None):
+        loaded = loaded or self.open_work(number)
+        bundle, issue, _, built, record = loaded
+        current = built.facts
+        require(rules.transition(current, rules.Event("split")))
+        scheduled = record.get("scheduling") or {}
+        if not current.scheduled_recorded or not (scheduled.get("by") == "directive"
+                                                  or scheduled.get("attributed") is True
+                                                  or self.attributed_schedule(built.schedule_event)):
+            raise Refusal("split needs recorded owner scheduling for this revision")
+        self.unchanged(bundle, closed=False)
+        specs = record.get("split") or []
+        if not isinstance(specs, list) or len(specs) > 8:
+            raise Refusal("the recorded split is invalid")
+        previous = apply.steps_of(bundle, self.repo)
+        made = self.create_steps(number, issue, number, specs, range(1, len(specs) + 1), record["scheduling"]) if specs else []
+        for step in previous:
+            if step not in made and self.live_status(step) == "Backlog":
+                self.schedule_step(step, number, record["scheduling"])
+        all_steps = made + [n for n in previous if n not in made]
+        if not all_steps:
+            raise Refusal("the parent has no recorded split or existing steps")
+        read_back = self.relationships(number)
+        if not read_back or links.hidden(read_back, "sub_issues"):
+            raise Refusal("the resulting split is incomplete")
+        self.save(self.client_for(number), loaded,
+                  current.with_(sub_issues_open=bool(links.open_refs(read_back, "sub_issues"))))
+        return all_steps
+
+    def take(self, number, prompt, no_split=False, reset=False):
+        loaded = self.open_work(number)
+        bundle, _, _, built, record = loaded
+        current = built.facts
+        if not current.triaged:
+            raise Refusal("triage this revision first; ask PA about any unresolved scope in chat")
+        if current.blocked_by_open or (not current.closed and derive.has_claim(current) and not reset):
+            raise Refusal("an open blocker or active claim remains. " + TAKE_CHOICES)
+        if reset and (current.closed or not current.claim or current.pr != "none"):
+            raise Refusal("reset needs an open issue with a linked branch claim and no open trusted PR")
+        self.require_parent(bundle.get("relationships"))
+        if current.request == "open" or current.deliverable == "operation":
+            raise Refusal("the issue needs PA's move before it can be taken")
+        steps = apply.steps_of(bundle, self.repo)
+        for step in steps:
+            if self.live_issue(step)["state"] == "open" and derive.has_claim(self.open_work(step)[3].facts):
+                raise Refusal("step #%d already has an active claim. %s" % (step, TAKE_CHOICES))
+        has_split = bool(record.get("split") or steps)
+        if no_split and steps:
+            raise Refusal("existing steps must be completed through their own issues")
+        prompt(number, current.closed)
+        require(rules.transition(current, rules.Event("take", prompted=True, author_trusted=True,
+                                                       has_steps=bool(steps), split_uncreated=has_split)))
+        loaded = self.open_work(number)
+        fresh, issue, _, built, record = loaded
+        if (fresh["revision"] != bundle["revision"] or built.facts != current
+                or apply.steps_of(fresh, self.repo) != steps
+                or fresh.get("summary") != bundle.get("summary")):
+            raise Refusal("the issue changed during the prompt; read it again before taking it")
+        client = self.client_for(number)
+        if reset:
+            self.confirm_claim(loaded)
+            active = self.linked_names(number)
+            self.reserve_operation(number, "reset-" + sha256("\n".join(active).encode()).hexdigest()[:16])
+            self.confirm_claim(loaded)
+            self.release_record(record, active)
+        if current.closed:
+            self.release_record(record, self.linked_names(number))
+            require_write(self.write(client, number, issue, rules.Write("reopen"), record))
+            record.pop("closed", None)
+        record["directive"] = {"identity": self.identity, "client": self.client_name, "at": timestamp()}
+        record["scheduling"] = {"by": "directive", "revision": fresh["revision"], "at": record["directive"]["at"]}
+        self.history(record, "%s: PA directed take" % self.today)
+        if current.pa_assigned_by_writer:
+            require_write(self.write(client, number, issue, rules.Write("unassign_pa"), record))
+        self.status(client, issue, "Todo")
+        final = current.with_(status="Todo", closed=False, claim=False, reopened=False, scheduled_recorded=True)
+        self.save(client, loaded, final)
+        candidate = number
+        if has_split and not no_split:
+            options = self.split(number, (fresh, issue, loaded[2], built._replace(facts=final), record))
+            candidate = next((n for n in options if self.claimable_step(n)), None)
+            if candidate is None:
+                raise Refusal("there is no unblocked implementer step; check the step statuses with PA")
+        branch, step = self.claim(candidate, directed=True, no_split=no_split)
+        sections = text.sections(step.get("body") or "")
+        return "\n".join([
+            "#%d %s" % (candidate, " ".join(step["title"].split())),
+            "Scope: %s" % " ".join(sections.get("Scope", "").split())[:650],
+            "Acceptance criteria: %s" % " ".join(sections.get("Acceptance criteria", "").split())[:650],
+            "Deliverable: %s" % " ".join(sections.get("Deliverable", "").split())[:120],
+            "Branch: %s" % branch,
+            "Claim: %s" % self.identity,
+        ])
+
+    def claimable_step(self, number):
+        # Eligibility is checked again by claim, before the atomic mutation.
+        more = self.relationships(number)
+        return bool(more and more.get("state") == "OPEN"
+                    and not links.hidden(more, "blocked_by") and not links.open_refs(more, "blocked_by"))
+
+    def request_pa(self, number, question):
+        loaded = self.open_work(number)
+        bundle, issue, _, built, record = loaded
+        if not question or not question.strip():
+            raise Refusal("a question for PA is required")
+        if (record.get("questions") or []) == [question] and apply.request_of(record).get("reason") == "question":
+            require(rules.transition(built.facts, rules.Event("raise", reason="question")))
+            if apply.request_of(record).get("after") and built.facts.pa_assigned:
+                return
+        else:
+            record["questions"] = [question]
+            record.pop("request", None)
+        self.handoff(loaded, "question")
+
+    def handoff(self, loaded, reason):
+        bundle, issue, _, built, record = loaded
+        current = built.facts
+        request = apply.request_of(record)
+        if request.get("reason") != reason:
+            record["request"] = {"reason": reason, "state": "open"}
+            self.history(record, "%s: asked PA (%s)" % (self.today, reason))
+        number = issue["number"]
+        client = self.client_for(number)
+        self.unchanged(bundle, closed=False)
+        if reason == "question":
+            require_write(self.write(client, number, issue, rules.Write("comment"), record))
+        if not self.owner_assigned(number):
+            require_write(self.write(client, number, issue, rules.Write("assign_pa"), record))
+        status = current.status
+        if status in (None, "Backlog"):
+            require_write(self.set_status(client, number, issue, status or "Backlog", settle=True))
+        self.save(client, loaded, current.with_(status=status or "Backlog", request="open",
+                                                 request_reason=reason, pa_assigned=True))
+
+    def complete(self, number, result, urls, redeploy=False):
+        if not urls or len(urls) > 8 or not all(artifacts.location(url, self.repo, artifacts.EVIDENCE_PATH) for url in urls):
+            raise Refusal("use one to eight GitHub evidence URLs from this repository")
+        loaded = self.open_work(number)
+        bundle, issue, _, built, record = loaded
+        self.owns_claim(loaded)
+        results = list(record.get("results") or [])
+        claim = facts.claim_of(record)
+        epoch = "%s:%s" % (claim.get("branch") or built.context["pr"], claim.get("at"))
+        last = results[-1] if results and results[-1].get("claim") == epoch else None
+        prior = last if last and not last.get("settled") else None
+        key = prior["key"] if prior else sha256(("%s:%d" % (epoch, len(results))).encode()).hexdigest()[:20]
+        failures = sum(item.get("result") == "fail" for item in results if item is not prior)
+        current = built.facts
+        if (last and last.get("settled") and (current.status == "In review" or current.request_reason == "repeated-failure")
+                and last["result"] == result and last.get("evidence") == urls):
+            return
+        # An interrupted failure may already have linked blockers. Only the recorded result
+        # from this same, still-active claim can finish adding its fix steps.
+        if prior and result == prior["result"] == "fail" and current.status == "Todo" and not current.closed:
+            current = current.with_(blocked_by_open=False)
+        outcome = require(rules.transition(current, rules.Event(
+            "complete", result=result, evidence=True, failed_results=failures, needs_redeploy=redeploy)))
+        if prior and (prior["result"] != result or prior["evidence"] != urls or prior.get("redeploy") != redeploy):
+            raise Refusal("this claim already recorded a different result or evidence")
+        parent = self.require_parent(bundle.get("relationships")) if result == "fail" and not outcome.request else None
+        for url in urls:
+            artifacts.resolve(self.reader, self.repo, url)
+        self.confirm_claim(loaded)
+        client = self.client_for(number)
+        if not prior:
+            marker = "<!-- harness-triage-result:%s -->" % key
+            body = "%s\n\nVerification: %s\n\n%s" % (marker, result, "\n".join(urls))
+            matches = [c for c in bundle["comments"] if (c.get("body") or "").startswith(marker)
+                       and c["author"]["login"].casefold() == self.identity]
+            comment = matches[0]["id"] if matches and matches[0]["body"] == body else None
+            if matches and not comment:
+                raise Refusal("this claim already posted a different result")
+            if not comment:
+                self.reserve_operation(number, "result-" + key)
+                self.confirm_claim(loaded)
+                posted = client.comment(number, body)
+                if posted.get("body") != body:
+                    raise Refusal("GitHub did not confirm the verification result comment")
+                comment = posted["id"]
+            results.append({"key": key, "claim": epoch, "result": result, "evidence": urls, "identity": self.identity,
+                            "at": timestamp(), "comment": comment, "redeploy": redeploy})
+            record["results"] = results
+            self.save(client, loaded, built.facts.with_(review_evidence=result == "pass"))
+        if result == "pass":
+            self.status(client, issue, "In review")
+            results[-1]["settled"] = True
+            self.save(client, loaded, built.facts.with_(status="In review", review_evidence=True))
+            return
+        if outcome.request:
+            results[-1]["settled"] = True
+            self.handoff(loaded, "repeated-failure")
+            return
+        specs = [{"title": "Fix verification #%d" % number, "deliverable": "implementation",
+                  "scope": "Fix the failure recorded by verification #%d." % number,
+                  "acceptance_criteria": ["The failure is fixed and covered by a regression test."],
+                  "failure_evidence": urls}]
+        if redeploy:
+            specs.append({"title": "Redeploy after fixing verification #%d" % number, "deliverable": "operation",
+                          "scope": "Deploy the fix before retrying verification #%d." % number,
+                          "acceptance_criteria": ["The fix is deployed to the verification environment."]})
+        self.status(client, issue, "Todo")
+        self.create_steps(number, issue, parent, specs, ("fix-" + key, "redeploy-" + key),
+                          record["scheduling"], verification=issue)
+        branch = facts.claim_of(record).get("branch")
+        self.release_record(record, [branch] if branch else ())
+        results[-1]["settled"] = True
+        self.save(client, loaded, built.facts.with_(status="Todo", blocked_by_open=True,
+                                                    claim=False, review_evidence=False))
