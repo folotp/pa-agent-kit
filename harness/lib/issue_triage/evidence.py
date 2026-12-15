@@ -213,6 +213,11 @@ def read_pages(reader, operation, repo, limit=None, enough=None, by_cursor=False
 def latest_machine_summary(reader, repo, number, trust):
     """Read the newest valid summary when a work mutation needs to verify its input or output."""
     nodes, _ = read_pages(reader, "issue-comment-editors", repo, by_cursor=True, number=number)
+    return select_machine_summary(nodes, trust)
+
+
+def select_machine_summary(nodes, trust):
+    """Use the same machine-provenance and newest-comment rules as the evidence bundle."""
     candidates = []
     for node in nodes:
         comment = {"id": node.get("databaseId"), "body": node.get("body") or "",

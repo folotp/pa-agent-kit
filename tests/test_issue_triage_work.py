@@ -1,4 +1,5 @@
 """R5 work protocol tests. Use GitHub reply shapes and no network."""
+import base64
 import json
 from pathlib import Path
 import subprocess
@@ -10,7 +11,7 @@ import triage_github as gh
 from triage_ids import covers
 
 from github_http import Refusal, RequestFailed
-from issue_triage import autonomy, work
+from issue_triage import autonomy, config, work
 from issue_triage.client import Scope, WorkClient
 
 
@@ -355,19 +356,25 @@ class Commands(unittest.TestCase):
         self.schedule(split=[dict(title="Step %d" % n, scope="Scope.", deliverable="implementation",
                                   acceptance_criteria=["Done."]) for n in range(8)])
         budget = Budget()
-        # The CLI reads the default-branch configuration before executing the work command.
-        budget.spend()
+        configured = dict(self.sim.config, machine_identities=[*self.sim.config["machine_identities"], gh.AGENT["login"]])
+        encoded = base64.b64encode(json.dumps(configured).encode()).decode()
 
         def metered(call, *, paginate_issues=False):
             def read(*args, **kwargs):
                 budget.spend()
                 if paginate_issues and args[0] == "issues" and kwargs.get("page", 1) == 1:
                     return {"items": [], "next": 2}
+                if paginate_issues and args[0] == "file":
+                    path = kwargs["path"]
+                    entry = {"name": "issue-triage.json", "type": "file", "sha": "config-sha"}
+                    items = [entry] if path == ".github" else dict(entry, path=path, size=len(encoded), content=encoded)
+                    return {"items": items}
                 return call(*args, **kwargs)
             return read
 
         self.sim.read = metered(self.sim.read, paginate_issues=True)
         self.sim.graphql = metered(self.sim.graphql)
+        self.sim.config = config.load_remote(self.sim, gh.REPO)
         self.assertIn("issue-43", self.run_work().take(42))
         self.assertEqual(len(self.sim.issues[42]["sub_issues"]), 8)
 
@@ -571,6 +578,80 @@ class Commands(unittest.TestCase):
         with self.assertRaisesRegex(Refusal, "differs from the recorded split"):
             self.run_work().split(42)
         self.assertEqual(self.sim.writes()[before:], [])
+
+    def test_claim_reads_mixed_case_linked_prs_as_existing_claims(self):
+        self.schedule()
+        self.set_risk("low")
+        self.sim.config["autonomy"] = "low"
+        self.sim.issues[42]["development"]["pull_requests"] = [
+            {"ref": gh.REPO.upper() + "#90", "state": "OPEN", "merged": False}
+        ]
+        self.sim.pulls[90] = {"number": 90, "user": gh.CLAUDE, "draft": True,
+                              "base": {"ref": "main", "repo": {"default_branch": "main"}}}
+        before = self.sim.writes()
+        with self.assertRaisesRegex(Refusal, "active claim or trusted linked PR"):
+            self.run_work().claim(42)
+        self.assertEqual(self.sim.writes(), before)
+
+    def test_verification_closure_requires_owner_even_with_a_linked_merge(self):
+        self.schedule("verification")
+        self.run_work().take(42)
+        self.run_work().complete(42, "pass", ["https://github.com/%s/actions/runs/123" % gh.REPO])
+        self.sim.act(gh.CODEX, 42, "close")
+        issue = self.sim.issues[42]
+        issue["development"]["pull_requests"] = [
+            {"ref": gh.REPO + "#90", "state": "MERGED", "merged": True}
+        ]
+        self.sim.pulls[90] = {"number": 90, "merged_at": issue["closed_at"], "user": gh.CODEX,
+                              "base": {"ref": "main", "repo": {"default_branch": "main"}}}
+        self.sim.run(42)
+        self.assertEqual(issue["state"], "open")
+
+    def test_split_rechecks_parent_scope_between_new_steps(self):
+        self.schedule(split=[dict(title=name, scope="Scope.", deliverable="implementation",
+                                  acceptance_criteria=["Done."]) for name in ("First", "Second")])
+        run = self.run_work()
+        schedule = run.schedule_created_step
+
+        def edit_parent(*args):
+            schedule(*args)
+            self.sim.issues[42]["body"] += "\nNew scope."
+
+        run.schedule_created_step = edit_parent
+        with self.assertRaisesRegex(Refusal, "issue changed"):
+            run.split(42)
+        self.assertEqual(list(self.sim.issues), [42, 43])
+
+    def test_split_refuses_when_an_edit_removes_a_required_section_heading(self):
+        self.schedule(split=[dict(title="Step", scope="Scope.", deliverable="implementation",
+                                  acceptance_criteria=["Done."])])
+        self.run_work().split(42)
+        step = self.sim.issues[43]
+        step["body"] = step["body"].replace("\n\n## Acceptance criteria", " ## Acceptance criteria")
+        with self.assertRaisesRegex(Refusal, "differs from the recorded split"):
+            self.run_work().split(42)
+
+    def test_reconciliation_cannot_change_a_reserved_claim_transition(self):
+        self.schedule("verification")
+        self.run_work().take(42)
+        run = self.run_work()
+        reserve = run.reserve_operation
+        snapshots = []
+
+        def reserve_without_mutation(number, operation):
+            snapshots.append(operation)
+
+        run.reserve_operation = reserve_without_mutation
+        run.reserve_claim_transition(run.open_work(42))
+        comment = self.sim.issues[42]["comments"][-1]
+        comment["body"] = comment["body"].replace('"status_seen": "In progress"', '"status_seen": "Todo"')
+        self.sim.issues[42]["status"] = "Todo"
+        run.reserve_claim_transition(run.open_work(42))
+        self.assertEqual(snapshots[0], snapshots[1])
+        run.reserve_operation = reserve
+        reserve(42, snapshots[0])
+        with self.assertRaisesRegex(Refusal, "reserve"):
+            run.reserve_claim_transition(run.open_work(42))
 
     def test_inherited_todo_never_authorizes_a_claim_after_the_parent_is_backlog(self):
         self.schedule(split=[dict(title="Step", scope="Scope.", deliverable="implementation",

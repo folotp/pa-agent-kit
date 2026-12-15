@@ -180,12 +180,7 @@ class Sim:
         elif operation == "issue-comments":
             items = [dict(c) for c in issue["comments"]]
         elif operation == "issue-comment-editors":
-            items = [
-                dict(databaseId=c["id"], body=c["body"], createdAt=c["created_at"], updatedAt=c["updated_at"],
-                     author={"login": c["user"]["login"], "databaseId": c["user"]["id"],
-                             "__typename": c["user"]["type"]}, lastEditedAt=c.get("lastEditedAt"), editor=c.get("editor"))
-                for c in issue["comments"]
-            ]
+            items = self.graph_comments(issue)
         elif operation == "issue-relationships":
             items = {"number": number, "state": issue["state"].upper(), "truncated": [],
                      "sub_issues": [self.link_state(n) for n in issue["sub_issues"]],
@@ -229,6 +224,15 @@ class Sim:
         return {"ref": ref, "state": found["issue"]["state"].upper(), "readable": True} if found else \
             {"ref": None, "state": None, "readable": False}
 
+    @staticmethod
+    def graph_comments(issue):
+        return [
+            dict(databaseId=c["id"], body=c["body"], createdAt=c["created_at"], updatedAt=c["updated_at"],
+                 author={"login": c["user"]["login"], "databaseId": c["user"]["id"],
+                         "__typename": c["user"]["type"]}, lastEditedAt=c.get("lastEditedAt"), editor=c.get("editor"))
+            for c in issue["comments"]
+        ]
+
     def graphql(self, query, variables, repo):
         self.log.append(("read", "graphql", None))
         if "issueFields" in query:
@@ -236,6 +240,14 @@ class Sim:
         if "duplicateOf" in query:
             of = self.issues[variables["n"]]["duplicate_of"]
             return {"repository": {"issue": {"duplicateOf": {"number": of} if of else None}}}
+        if "comments(last:100)" in query:
+            issue = self.issues[variables["number"]]
+            status = next((definition for definition in DEFINITIONS if definition["name"] == issue["status"]), None)
+            comments = self.graph_comments(issue)
+            return {"repository": {"nameWithOwner": REPO, "issue": {
+                "title": issue["title"], "body": issue["body"], "state": issue["state"].upper(),
+                "status": status, "comments": {"nodes": comments[-100:], "pageInfo": {"hasPreviousPage": len(comments) > 100}},
+            }}}
         if "defaultBranchRef" in query:
             return {"repository": {"id": "R_example", "nameWithOwner": REPO,
                                    "defaultBranchRef": {"target": {"oid": "a" * 40}}}}

@@ -131,7 +131,7 @@ def gather(reader, repo, number, bundle, configuration):
     status, status_error = canonical_status(extra["statuses"], configuration)
     attribute = status_error is not None or status in SCHEDULED  # an unknown status is attributed, to be safe
     extra["timeline"], extra["timeline_cut"] = read_timeline(
-        reader, repo, number, summary_since(bundle.get("summary")), attribute)
+        reader, repo, number, claim_since(bundle.get("summary"), summary_record(bundle)), attribute)
     extra["pulls"] = read_pulls(reader, repo, extra["development"])
     winner = trusted_linked_pull(extra, bundle, repo)
     if winner and not winner[1]:  # a draft is not reviewed yet: its reviews decide nothing
@@ -151,7 +151,7 @@ def read_pulls(reader, repo, development, heads=None, tolerate=False):
     """
     pulls = {}
     for pull in development.get("pull_requests", []):
-        if pull.get("state") != "OPEN" or pull["merged"] or not pull.get("ref", "").startswith(repo + "#"):
+        if pull.get("state") != "OPEN" or pull["merged"] or pull.get("ref", "").rpartition("#")[0].casefold() != repo.casefold():
             continue
         if heads is not None and pull.get("head") not in heads:
             continue
@@ -348,13 +348,29 @@ def reopened_since(timeline, summary):
     return any(event.get("__typename") == "ReopenedEvent" and event.get("createdAt", "") > since for event in timeline)
 
 
-def owner_reset(change, record, owner, status):
-    """An attributed reset after a recorded claim, excluding the command's own Todo writes."""
-    claim = claim_of(record)
-    return bool(change and status == change.get("status") == "Todo"
-                and login_of(change.get("actor")) == owner.casefold()
-                and change.get("previousStatus") in ("In progress", "In review")
-                and claim.get("at") and change.get("createdAt", "") > claim["at"])
+def claim_since(summary, record):
+    """Keep reset and reopen evidence visible even after a later summary edit."""
+    observed = summary_since(summary)
+    claimed = claim_of(record).get("at")
+    return min(observed, claimed) if claimed else observed
+
+
+def claim_reopened(timeline, summary, record):
+    since = claim_since(summary, record)
+    return any(event.get("__typename") == "ReopenedEvent" and event.get("createdAt", "") > since
+               for event in timeline)
+
+
+def owner_reset(timeline, record, owner):
+    """An attributed reset after a claim, even if PA has already scheduled it again."""
+    claimed = claim_of(record).get("at")
+    return bool(claimed and any(
+        event.get("createdAt", "") > claimed
+        and login_of(event.get("actor")) == owner.casefold()
+        and ((event.get("status") == "Todo" and event.get("previousStatus") in ("In progress", "In review"))
+             or (event.get("status") == "Backlog" and event.get("previousStatus") in SCHEDULED))
+        for event in timeline if event.get("__typename") == "ProjectV2ItemStatusChangedEvent"
+    ))
 
 
 def build(bundle, extra, configuration):
@@ -366,8 +382,8 @@ def build(bundle, extra, configuration):
     development = extra.get("development") or {}
     released = set(record.get("released") or [])
     claim = any(branch["name"] not in released for branch in development.get("linked_branches", []))
-    if reopened_since(extra["timeline"], bundle.get("summary")) or owner_reset(
-        newest_status_change(extra["timeline"]), record, owner_login, status
+    if claim_reopened(extra["timeline"], bundle.get("summary"), record) or owner_reset(
+        extra["timeline"], record, owner_login
     ):
         claim = False
     linked = trusted_linked_pull(extra, bundle, repo)

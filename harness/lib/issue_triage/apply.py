@@ -372,7 +372,7 @@ class Writer:
                 if self.linked_branches:
                     found.append(("closure ended the claim", Outcome(13, (Write("summary", {"release": True}),))))
                 actor = actor_of(issue.get("closed_by"), self.owner, machines)
-                merged = any(p.get("merged") for p in (extra.get("development") or {}).get("pull_requests", []))
+                merged = self.qualifying_merge(issue, facts, extra, bundle)
                 # ADR D15 leaves acceptance with PA until #268 provides the dedicated acceptor.
                 # A qualifying merge still follows row 11.
                 # the status to reopen with is the one the writer last left; none recorded keeps GitHub's (Backlog)
@@ -387,7 +387,8 @@ class Writer:
 
         all_steps_closed = self.steps_complete(bundle, step_issues) and all(
             s.get("state") == "closed" for s in step_issues.values())
-        if recorded or (self.linked_branches and facts_module.reopened_since(extra["timeline"], bundle.get("summary"))):
+        reopened_claim = self.linked_branches and facts_module.claim_reopened(extra["timeline"], bundle.get("summary"), record)
+        if recorded or reopened_claim:
             if all_steps_closed and not self.already(record, "parent-reopened"):
                 found.append(("parent reopened", rules.transition(facts, Event("steps_changed", reopened_parent=True))))
             else:
@@ -410,13 +411,28 @@ class Writer:
                            and (w.value or {}).get("scheduled_by") else w for w in outcome.writes)
             found.append(("status set to %s by %s" % (facts.status, event.get("actor", "someone")),
                           Outcome(outcome.row, writes, outcome.refusal, outcome.request)))
-        change = facts_module.newest_status_change(extra.get("timeline") or [])
-        if facts_module.owner_reset(change, record, self.owner, facts.status):
+        if facts_module.owner_reset(extra.get("timeline") or [], record, self.owner):
             found.append(("owner reset the claim", Outcome(6, (Write("summary", {"release": True,
                                                                                 "void_claim": True}),))))
         found += self.unscheduled(facts, extra, record, step_issues)
         found += self.merged_after_reopen(number, facts, extra, record)
         return found, self.answer(bundle, record, facts)
+
+    def qualifying_merge(self, issue, facts, extra, bundle):
+        """Verification needs a separate owner acceptance. Design and implementation can close through a linked merge."""
+        if facts.deliverable not in ("design", "implementation") or not issue.get("closed_at"):
+            return False
+        for linked in (extra.get("development") or {}).get("pull_requests", []):
+            number = ref_number(linked.get("ref"), self.repo)
+            if not number or not linked.get("merged"):
+                continue
+            pull = self.visible("pull", number)
+            base = (pull or {}).get("base") or {}
+            default = (base.get("repo") or {}).get("default_branch")
+            if (pull and pull.get("merged_at") == issue["closed_at"] and default
+                    and base.get("ref") == default and facts_module.trusted_pull(pull, bundle["trust"])):
+                return True
+        return False
 
     def already(self, record, *reasons):
         """Whether the summary already holds a request (open or answered) for one of `reasons`."""
