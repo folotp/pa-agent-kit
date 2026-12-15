@@ -249,7 +249,7 @@ class Sim:
                 return {
                     "title": issue["title"], "body": issue["body"], "state": issue["state"].upper(),
                     "author": {"login": issue["user"]["login"], "databaseId": issue["user"]["id"], "__typename": issue["user"]["type"]},
-                    "status": status, "comments": {"nodes": comments[-100:], "pageInfo": {"hasPreviousPage": len(comments) > 100}},
+                    "issueType": issue["type"], "status": status, "comments": {"nodes": comments[-100:], "pageInfo": {"hasPreviousPage": len(comments) > 100}},
                 }
             repository = {"nameWithOwner": REPO, "issue": snapshot(variables["number"])}
             if "step" in variables:

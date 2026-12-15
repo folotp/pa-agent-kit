@@ -22,7 +22,7 @@ BASE = (
     " id nameWithOwner defaultBranchRef { target { oid } } } }"
 )
 WORK_ISSUE = (
-    f"title body state author {{ {COMMENT_ACTOR} }} lastEditedAt {EDITOR}"
+    f"title body state issueType {{ name }} author {{ {COMMENT_ACTOR} }} lastEditedAt {EDITOR}"
     f" status {{ {STATUS} }} comments(last:100) {{"
     f" nodes {{ databaseId body createdAt updatedAt author {{ {COMMENT_ACTOR} }} lastEditedAt {EDITOR} }}"
     " pageInfo { hasPreviousPage } }"
@@ -99,18 +99,21 @@ class Work(apply.Writer):
             raise Refusal("the issue opened or closed while the command was running")
         return found
 
-    def save(self, client, loaded, final, *, confirm_summary=False):
+    def save(self, client, loaded, final, *, confirm_summary=False, sidebar=None, pre_save=None):
         bundle, issue, extra, built, record = loaded
         number = issue["number"]
         report = apply.Applied(number, self.mode)
         if not final.closed:
             record["status_seen"] = final.status
         context = dict(built.context, claimant=(record.get("claim") or {}).get("identity"))
-        sidebar = self.sidebar(number, final.closed) if extra is not None else None
+        if sidebar is None and extra is not None:
+            sidebar = self.sidebar(number, final.closed)
         body = self.render(bundle, built._replace(context=context), record, derive.derive(final), final, report,
                            sidebar=sidebar)
         if confirm_summary and not self.same_summary(bundle, self.latest_summary(number)):
             raise Refusal("the summary changed before the handoff could be saved")
+        if pre_save:
+            pre_save()
         self.upsert(client, number, bundle, body, report)
         if report.summary.startswith("failed") or report.failed:
             reason = report.failed[0]["result"] if report.failed else report.summary
@@ -315,11 +318,15 @@ class Work(apply.Writer):
         self.history(record, "%s: released by %s (%s)" % (self.today, self.identity, self.client_name))
         self.save(client, loaded, built.facts.with_(status="Todo", claim=False))
 
-    def save_review(self, client, loaded, current):
+    def save_review(self, client, loaded, current, *, pending=None):
         """Record review evidence and apply the same assignment policy as reconciliation."""
         _, issue, _, _, record = loaded
         number = issue["number"]
-        final = current.with_(status="In review", review_evidence=True, pa_assigned=self.owner_assigned(number))
+        assigned = self.owner_assigned(number)
+        if assigned and pending:
+            self.recover_assignment(loaded, pending)
+        final = current.with_(status="In review", review_evidence=True, pa_assigned=assigned,
+                              pa_assigned_by_writer=bool(record.get("pa_assigned_by_writer")))
         for write in assignment.plan(final, derive.derive(final)):
             if write.kind != "summary":
                 require_write(self.write(client, number, issue, write, record))
@@ -346,6 +353,14 @@ class Work(apply.Writer):
                     or review.get("pr") != built.context["pr"] or current.status not in ("In progress", "In review")):
                 raise Refusal("finish the recorded review request before changing it")
             self.confirm_claim(loaded)
+            rework = facts.newest_status_change(loaded[2]["timeline"])
+            if (current.status == "In progress" and rework and rework.get("previousStatus") == "In review"
+                    and facts.login_of(rework.get("actor")) == self.owner.casefold()
+                    and (rework.get("createdAt") or "") > review.get("after", "")):
+                review.pop("pending")
+                self.advance_claim_transition(record)
+                self.save(client, loaded, current, confirm_summary=True)
+                raise Refusal("PA returned this review to In progress")
         else:
             self.require_settled_claim(loaded)
             require(rules.transition(current, rules.Event("request_review", evidence=True)))
@@ -353,13 +368,13 @@ class Work(apply.Writer):
             if artifact:
                 record["design_artifact"] = artifact
             review = {"by": self.identity, "at": timestamp(), "artifact": artifact,
-                      "pr": built.context["pr"], "pending": True}
+                      "pr": built.context["pr"], "pending": True, "after": self.timeline_checkpoint(loaded)}
             record["review"] = review
             self.save(client, loaded, current, confirm_summary=True)
         self.status(client, issue, "In review", expected=current.status)
         review.pop("pending")
         self.advance_claim_transition(record)
-        self.save_review(client, loaded, current)
+        self.save_review(client, loaded, current, pending=review)
 
     def step_type(self, defect):
         preferred, category = ("Bug", "defect") if defect else ("Task", "work")
@@ -637,9 +652,8 @@ class Work(apply.Writer):
         read_back = self.relationships(number)
         if not read_back or links.hidden(read_back, "sub_issues"):
             raise Refusal("the resulting split is incomplete")
-        check_scheduling()
         self.save(self.client_for(number), loaded,
-                  current.with_(sub_issues_open=bool(links.open_refs(read_back, "sub_issues"))))
+                  current.with_(sub_issues_open=bool(links.open_refs(read_back, "sub_issues"))), pre_save=check_scheduling)
         return all_steps
 
     def work_snapshot(self, number, step=None):
@@ -666,6 +680,8 @@ class Work(apply.Writer):
             raise Refusal("the issue changed after its revision was read")
         if self.snapshot_author(issue) == "outsider":
             raise Refusal("the issue no longer has trusted authorship")
+        if facts.mapping_of((issue.get("issueType") or {}).get("name"), self.configuration) != "managed":
+            raise Refusal("the issue no longer has a managed type")
         live = self.snapshot_summary(issue)
         if not self.same_summary(bundle, live):
             raise Refusal("the trusted scheduling summary changed or is no longer visible")
@@ -764,6 +780,24 @@ class Work(apply.Writer):
         return bool(more and more.get("state") == "OPEN"
                     and not links.hidden(more, "blocked_by") and not links.open_refs(more, "blocked_by"))
 
+    @staticmethod
+    def timeline_checkpoint(loaded):
+        return max((event.get("createdAt") or "" for event in loaded[2]["timeline"]),
+                   default=facts.summary_since(loaded[0].get("summary")))
+
+    def recover_assignment(self, loaded, pending):
+        """Recover a confirmed bot assignment without claiming an owner-made assignment."""
+        _, _, extra, _, record = loaded
+        assigned = next((event for event in extra["timeline"]
+                         if event.get("__typename") in ("AssignedEvent", "UnassignedEvent")
+                         and facts.login_of(event.get("assignee")) == self.owner.casefold()), None)
+        if (assigned and assigned.get("__typename") == "AssignedEvent"
+                and facts.login_of(assigned.get("actor")) == pending["by"]
+                and (assigned.get("createdAt") or "") > pending.get("after", "")):
+            record["pa_assigned_by_writer"] = True
+            return assigned
+        return None
+
     def request_pa(self, number, question):
         loaded = self.open_work(number)
         bundle, issue, _, built, record = loaded
@@ -794,13 +828,15 @@ class Work(apply.Writer):
         else:
             if derive.has_claim(built.facts):
                 self.require_settled_claim(loaded)
+            sidebar = self.sidebar(number, built.facts.closed)
             self.reserve_claim_transition(loaded)
             key = sha256(json.dumps([self.claim_epoch(loaded), record.get("claim_transition", 0), question]).encode())
-            record["question_handoff"] = {"key": key.hexdigest()[:20], "by": self.identity}
+            record["question_handoff"] = {"key": key.hexdigest()[:20], "by": self.identity,
+                                          "after": self.timeline_checkpoint(loaded), "status": built.facts.status}
             if (record.get("questions") or []) != [question] or apply.request_of(record).get("reason") != "question":
                 record["questions"] = [question]
                 record.pop("request", None)
-            self.save(self.client_for(number), loaded, built.facts, confirm_summary=True)
+            self.save(self.client_for(number), loaded, built.facts, confirm_summary=True, sidebar=sidebar)
         self.handoff(loaded, "question")
 
     def handoff(self, loaded, reason):
@@ -819,9 +855,17 @@ class Work(apply.Writer):
         if reason == "question":
             marker = "<!-- harness-work-question:%s -->" % record["question_handoff"]["key"]
             require_write(self.ask(client, number, record, marker=marker))
+        status = current.status
         if not self.owner_assigned(number):
             require_write(self.write(client, number, issue, rules.Write("assign_pa"), record))
-        status = current.status
+        elif reason == "question":
+            pending = record["question_handoff"]
+            assigned = self.recover_assignment(loaded, pending)
+            move = facts.newest_status_change(loaded[2]["timeline"])
+            if (assigned and status == "Todo" and pending["status"] in (None, "Backlog") and move
+                    and move.get("previousStatus") == pending["status"] and move.get("status") == "Todo"
+                    and facts.causing_assignment(loaded[2]["timeline"], move) == assigned):
+                status = pending["status"]
         if status in (None, "Backlog"):
             require_write(self.set_status(client, number, issue, status or "Backlog", settle=True))
         if reason == "question":

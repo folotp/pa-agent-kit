@@ -237,6 +237,17 @@ class Commands(unittest.TestCase):
         self.assertEqual(current["claim"]["branch"], "issue-42")
         self.assertEqual(current["request"]["reason"], "question")
 
+    def test_failed_question_sidebar_read_leaves_no_reservation(self):
+        self.schedule()
+        self.run_work().take(42)
+        asking = self.run_work()
+        before = self.sim.reservations.copy()
+        asking.sidebar = Mock(side_effect=Refusal("sidebar temporarily unreadable"))
+        with self.assertRaisesRegex(Refusal, "sidebar temporarily unreadable"):
+            asking.request_pa(42, "Can we proceed?")
+        self.assertEqual(before, self.sim.reservations)
+        self.run_work().request_pa(42, "Can we proceed?")
+
     def test_interrupted_ask_reuses_its_posted_question(self):
         from test_issue_triage_apply import record
 
@@ -287,6 +298,45 @@ class Commands(unittest.TestCase):
         self.assertNotIn("pending", record(self.sim, 42)["review"])
         self.assertIn("| Task | Low | High |", self.sim.summary_of(42))
         self.assertEqual(self.sim.issues[42]["assignees"], [{"login": gh.OWNER["login"]}])
+
+    def test_review_retry_honors_owner_rework(self):
+        from test_issue_triage_apply import record
+
+        self.schedule("design")
+        self.run_work().take(42)
+        comment = self.sim.add_comment(42, gh.CLAUDE, "Design proposal")
+        url = "https://github.com/%s/issues/42#issuecomment-%d" % (gh.REPO, comment["id"])
+        reviewing = self.run_work()
+        reviewing.save_review = Mock(side_effect=Refusal("transient finalization failure"))
+        with self.assertRaisesRegex(Refusal, "transient finalization failure"):
+            reviewing.request_review(42, url)
+        self.sim.act(gh.OWNER, 42, "status", to="In progress")
+        with self.assertRaisesRegex(Refusal, "PA returned this review"):
+            self.run_work().request_review(42, url)
+        self.assertEqual(self.sim.issues[42]["status"], "In progress")
+        self.assertNotIn("pending", record(self.sim, 42)["review"])
+
+    def test_ask_retry_recovers_assignment_and_restores_backlog(self):
+        from test_issue_triage_apply import plan, record
+
+        self.sim.run(42, plan(42))
+        asking = self.run_work()
+        original = asking.save
+
+        def fail_after_assignment(client, loaded, final, **options):
+            if final.pa_assigned:
+                raise Refusal("transient finalization failure")
+            return original(client, loaded, final, **options)
+
+        asking.save = fail_after_assignment
+        with self.assertRaisesRegex(Refusal, "transient finalization failure"):
+            asking.request_pa(42, "Can we proceed?")
+        self.assertEqual(self.sim.issues[42]["assignees"], [{"login": gh.OWNER["login"]}])
+        retry = self.run_work()
+        retry.sleep = lambda _: None
+        retry.request_pa(42, "Can we proceed?")
+        self.assertEqual(self.sim.issues[42]["status"], "Backlog")
+        self.assertTrue(record(self.sim, 42)["pa_assigned_by_writer"])
 
     def test_pr_only_verification_can_pass_after_fix_step_closes(self):
         from test_issue_triage_apply import record
