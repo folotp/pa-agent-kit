@@ -246,6 +246,7 @@ class Sim:
             comments = self.graph_comments(issue)
             return {"repository": {"nameWithOwner": REPO, "issue": {
                 "title": issue["title"], "body": issue["body"], "state": issue["state"].upper(),
+                "author": {"login": issue["user"]["login"], "databaseId": issue["user"]["id"], "__typename": issue["user"]["type"]},
                 "status": status, "comments": {"nodes": comments[-100:], "pageInfo": {"hasPreviousPage": len(comments) > 100}},
             }}}
         if "defaultBranchRef" in query:

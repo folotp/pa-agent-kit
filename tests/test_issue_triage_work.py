@@ -653,6 +653,65 @@ class Commands(unittest.TestCase):
         with self.assertRaisesRegex(Refusal, "reserve"):
             run.reserve_claim_transition(run.open_work(42))
 
+    def test_claim_refuses_scope_changes_before_linking(self):
+        self.schedule()
+        self.set_risk("low")
+        self.sim.config["autonomy"] = "low"
+        read = self.sim.read
+
+        def edit_during_autonomy_read(operation, repo, **options):
+            result = read(operation, repo, **options)
+            if operation == "repo-variable":
+                self.sim.issues[42]["body"] += "\nChanged scope."
+            return result
+
+        self.sim.read = edit_during_autonomy_read
+        with self.assertRaisesRegex(Refusal, "issue changed"):
+            self.run_work().claim(42)
+        self.assertEqual(self.sim.issues[42]["development"]["linked_branches"], [])
+
+    def test_verification_rework_refuses_a_different_parent(self):
+        self.schedule("verification")
+        self.run_work().take(42)
+        run = self.run_work()
+        run.require_parent = Mock(side_effect=[None, 43])
+        with self.assertRaisesRegex(Refusal, "parent changed"):
+            run.complete(42, "fail", ["https://github.com/%s/actions/runs/123" % gh.REPO])
+        self.assertEqual(list(self.sim.issues), [42])
+
+    def test_verification_results_follow_the_live_pr_after_branch_deletion(self):
+        from test_issue_triage_apply import record
+
+        self.schedule("verification")
+        self.run_work().take(42)
+        old = record(self.sim, 42)
+        claim = old["claim"]
+        url = "https://github.com/%s/actions/runs/123" % gh.REPO
+        old["results"] = [{"claim": "%s:%s" % (claim["branch"], claim["at"]), "key": "old",
+                           "result": "pass", "evidence": [url]}]
+        comment = self.sim.issues[42]["comments"][-1]
+        lead, payload = comment["body"].split("```json\n", 1)
+        comment["body"] = lead + "```json\n" + json.dumps(old) + "\n```" + payload.split("```", 1)[1]
+        development = self.sim.issues[42]["development"]
+        development["linked_branches"] = []
+        development["pull_requests"] = [{"ref": gh.REPO + "#90", "state": "OPEN", "merged": False}]
+        self.sim.pulls[90] = {"number": 90, "user": gh.CLAUDE, "draft": True,
+                              "base": {"ref": "main", "repo": {"default_branch": "main"}}}
+        self.run_work().complete(42, "pass", [url])
+        current = record(self.sim, 42)["results"]
+        self.assertEqual([r["claim"] for r in current], [old["results"][0]["claim"], "pr:90"])
+        self.assertTrue(current[-1]["settled"])
+
+    def test_fix_step_requires_the_empty_regression_test_heading(self):
+        run = self.run_work()
+        _, title, body, type_name = run.step_from_plan(42, "fix", dict(
+            title="Fix", scope="Scope.", deliverable="implementation", acceptance_criteria=["Done."],
+            failure_evidence=["https://github.com/%s/actions/runs/123" % gh.REPO]))
+        issue = {"title": title, "body": body, "type": {"name": type_name}}
+        self.assertTrue(run.matches_step(issue, title, body, type_name))
+        issue["body"] = body.replace("\n\n## Regression test", " ## Regression test")
+        self.assertFalse(run.matches_step(issue, title, body, type_name))
+
     def test_inherited_todo_never_authorizes_a_claim_after_the_parent_is_backlog(self):
         self.schedule(split=[dict(title="Step", scope="Scope.", deliverable="implementation",
                                   acceptance_criteria=["Done."])])

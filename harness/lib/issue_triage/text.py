@@ -75,26 +75,26 @@ def cut_utf8(text, limit):
     return raw[:max(limit, 0)].decode("utf-8", "ignore"), True
 
 
-def sections(body):
+def sections(body, *, names=CONTRACT_SECTIONS):
     """The contract sections of `body`, `{heading: text}` in `CONTRACT_SECTIONS` order.
 
     A section is a level-2 or level-3 heading with one of the contract's names (any case), up to the next
     heading of level 1 to 3. Headings inside a fenced code block do not count. HTML comments are removed
     first. The first occurrence of a heading wins; a missing section is absent from the result.
     """
-    names = {name.casefold(): name for name in CONTRACT_SECTIONS}
+    canonical_names = {name.casefold(): name for name in names}
     found, current = {}, None
     for line, code in markdown_lines(strip_comments(body).replace("\r\n", "\n")):
         heading = None if code else HEADING.match(line)
         if heading and len(heading.group(1)) <= 3:
-            name = names.get(heading.group(2).casefold()) if len(heading.group(1)) >= 2 else None
+            name = canonical_names.get(heading.group(2).casefold()) if len(heading.group(1)) >= 2 else None
             current = name if name and name not in found else None
             if current:
                 found[current] = []
             continue
         if current:
             found[current].append(line)
-    return {name: "\n".join(found[name]).strip() for name in CONTRACT_SECTIONS if name in found}
+    return {name: "\n".join(found[name]).strip() for name in names if name in found}
 
 
 def days_since(stamp, today):

@@ -23,7 +23,8 @@ BASE = (
 )
 SPLIT_SNAPSHOT = repo_query(
     ",$number:Int!",
-    f"issue(number:$number) {{ title body state status {{ {STATUS} }} comments(last:100) {{"
+    f"issue(number:$number) {{ title body state author {{ {COMMENT_ACTOR} }} lastEditedAt {EDITOR}"
+    f" status {{ {STATUS} }} comments(last:100) {{"
     f" nodes {{ databaseId body createdAt updatedAt author {{ {COMMENT_ACTOR} }} lastEditedAt {EDITOR} }}"
     " pageInfo { hasPreviousPage } } }",
 )
@@ -150,13 +151,22 @@ class Work(apply.Writer):
         self.confirm_claim(loaded)
 
     @staticmethod
-    def claim_epoch(loaded):
+    def live_claim_branch(loaded):
         _, _, extra, built, record = loaded
         claim = facts.claim_of(record)
-        ref = claim.get("branch") or built.context.get("pr")
-        if not ref:
-            ref = ",".join(sorted(branch["name"] for branch in (extra["development"] or {}).get("linked_branches", [])))
-        return "%s:%s" % (ref, claim.get("at"))
+        names = {branch["name"] for branch in (extra.get("development") or {}).get("linked_branches", [])}
+        branch = claim.get("branch")
+        return branch if built.facts.claim and branch in names and branch not in (record.get("released") or ()) else None
+
+    def claim_epoch(self, loaded):
+        _, _, extra, built, record = loaded
+        branch = self.live_claim_branch(loaded)
+        if branch:
+            return "%s:%s" % (branch, facts.claim_of(record).get("at"))
+        if not built.facts.claim and built.context.get("pr"):
+            return "pr:%s" % built.context["pr"]
+        names = sorted(branch["name"] for branch in (extra["development"] or {}).get("linked_branches", []))
+        return "unrecorded:%s" % ",".join(names)
 
     @staticmethod
     def advance_claim_transition(record):
@@ -172,9 +182,7 @@ class Work(apply.Writer):
     def owns_claim(self, loaded):
         bundle, _, extra, built, record = loaded
         claim = facts.claim_of(record)
-        names = [b["name"] for b in (extra.get("development") or {}).get("linked_branches", [])]
-        if (built.facts.claim and claim.get("branch") in names and claim["branch"] not in (record.get("released") or ())
-                and (claim.get("identity") or "").casefold() == self.identity):
+        if self.live_claim_branch(loaded) and (claim.get("identity") or "").casefold() == self.identity:
             return
         linked = facts.trusted_linked_pull(extra, bundle, self.repo)
         if not built.facts.claim and linked and (
@@ -224,8 +232,7 @@ class Work(apply.Writer):
                 or relations.get("sub_issues")):
             raise Refusal("the issue's blockers or steps changed")
         self.require_parent(relations)
-        if self.live_status(number) != "Todo":
-            raise Refusal("the issue is no longer Todo")
+        self.check_work_snapshot(bundle, ("Todo",), "the issue is no longer Todo")
         client = self.client_for(number)
         branch = branch_name(number, record.get("released") or [])
         client.create_linked_branch(number, issue["node_id"], repository, oid, branch)
@@ -467,12 +474,13 @@ class Work(apply.Writer):
     def matches_step(issue, title, body, type_name):
         found = issue.get("body") or ""
         normalize = text.normalize_text
-        fields = ("Scope", "Acceptance criteria", "Deliverable", "Duplicate candidates", "Failure evidence", "Regression test")
-        recorded, intended = text.sections(found), text.sections(body)
+        fields = (*text.CONTRACT_SECTIONS, "Failure evidence")
+        recorded, intended = text.sections(found, names=fields), text.sections(body, names=fields)
         return (
             normalize(issue.get("title")) == normalize(title)
             and normalize(found) == normalize(body)
-            and all(normalize(recorded.get(key)) == normalize(intended.get(key)) for key in fields)
+            and recorded.keys() == intended.keys()
+            and all(normalize(value) == normalize(intended[key]) for key, value in recorded.items())
             and (issue.get("type") or {}).get("name") == type_name
         )
 
@@ -588,6 +596,9 @@ class Work(apply.Writer):
             raise Refusal("the issue changed after its revision was read")
         comments = issue.get("comments") or {}
         trust = evidence.Trust(self.owner_id, self.machine_ids)
+        author = evidence.person(evidence.graph_account(issue.get("author")), trust, evidence.editor_of(issue))
+        if author["provenance"] == "outsider":
+            raise Refusal("the issue no longer has trusted authorship")
         live = evidence.select_machine_summary(comments.get("nodes") or [], trust)
         if (not live and (comments.get("pageInfo") or {}).get("hasPreviousPage")) or not self.same_summary(bundle, live):
             raise Refusal("the trusted scheduling summary changed or is no longer visible")
@@ -777,7 +788,8 @@ class Work(apply.Writer):
 
         def check_rework_scheduling():
             self.check_work_snapshot(bundle, ("Todo",), "the verification is no longer scheduled for rework")
-            self.require_parent(self.relationships(number))
+            if self.require_parent(self.relationships(number)) != parent:
+                raise Refusal("the verification's parent changed before rework")
 
         self.create_steps(number, issue, parent, specs, ("fix-" + key, "redeploy-" + key),
                           record["scheduling"], verification=issue, check_scheduling=check_rework_scheduling)
