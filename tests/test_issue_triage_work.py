@@ -795,29 +795,337 @@ class Commands(unittest.TestCase):
         self.run_work().release(42)
         self.assertEqual(self.sim.issues[42]["status"], "Todo")
 
-    def test_complete_finalizes_a_recorded_pass_after_status_already_changed(self):
+    def test_complete_retry_recovers_only_the_writers_review_assignment(self):
+        from test_issue_triage_apply import record
+
+        for owner_reassigned in (False, True):
+            with self.subTest(owner_reassigned=owner_reassigned):
+                self.setUp()
+                self.schedule("verification")
+                self.run_work().take(42)
+                completing = self.run_work()
+                save = completing.save
+
+                def fail_final_summary(client, loaded, final, **options):
+                    if final.status == "In review":
+                        raise Refusal("transient summary failure")
+                    save(client, loaded, final, **options)
+
+                if owner_reassigned:
+                    completing.save_review = Mock(side_effect=Refusal("transient summary failure"))
+                else:
+                    completing.save = fail_final_summary
+                url = "https://github.com/%s/actions/runs/123" % gh.REPO
+                with self.assertRaisesRegex(Refusal, "transient summary failure"):
+                    completing.complete(42, "pass", [url])
+                issue = self.sim.issues[42]
+                owner_assignee = [{"login": gh.OWNER["login"]}]
+                self.assertEqual(issue["status"], "In review")
+                self.assertFalse(record(self.sim, 42)["results"][-1].get("settled"))
+                if owner_reassigned:
+                    self.sim.run(42)
+                    self.assertTrue(record(self.sim, 42)["pa_assigned_by_writer"])
+                    self.assertEqual(issue["assignees"], owner_assignee)
+                    self.sim.act(gh.OWNER, 42, "unassign")
+                    self.sim.act(gh.OWNER, 42, "assign", login=gh.OWNER["login"])
+
+                self.assertEqual(issue["assignees"], owner_assignee)
+                comments = len(issue["comments"])
+                self.run_work().complete(42, "pass", [url])
+                saved = record(self.sim, 42)
+                self.assertEqual(len(issue["comments"]), comments)
+                self.assertTrue(saved["results"][-1]["settled"])
+                self.assertEqual(bool(saved.get("pa_assigned_by_writer")), not owner_reassigned)
+
+                self.sim.act(gh.OWNER, 42, "status", to="In progress")
+                self.sim.run(42)
+                self.assertEqual(issue["assignees"], owner_assignee if owner_reassigned else [])
+
+    def interrupt_verification_review(self, number=42):
+        url = "https://github.com/%s/actions/runs/123" % gh.REPO
+        completing = self.run_work()
+        completing.save_review = Mock(side_effect=Refusal("transient finalization failure"))
+        with self.assertRaisesRegex(Refusal, "transient finalization failure"):
+            completing.complete(number, "pass", [url])
+        return url
+
+    def test_interrupted_verification_honors_owner_rework(self):
         from test_issue_triage_apply import record
 
         self.schedule("verification")
         self.run_work().take(42)
-        completing = self.run_work()
-        save = completing.save
+        url = self.interrupt_verification_review()
+        issue = self.sim.issues[42]
+        issue["status"] = "In progress"
+        before = self.sim.writes()
+        with self.assertRaisesRegex(Refusal, "may be PA's rework decision"):
+            self.run_work().complete(42, "pass", [url])
+        self.assertEqual(self.sim.writes(), before)
 
-        def fail_final_summary(client, loaded, final, **options):
+        issue["status"] = "In review"
+        self.sim.act(gh.OWNER, 42, "status", to="In progress")
+        with self.assertRaisesRegex(Refusal, "submit a fresh result"):
+            self.run_work().complete(42, "pass", [url])
+        self.assertEqual(issue["status"], "In progress")
+        self.assertEqual(issue["assignees"], [])
+        self.assertTrue(record(self.sim, 42)["results"][-1]["superseded"])
+        with self.assertRaisesRegex(Refusal, "submit fresh evidence"):
+            self.run_work().complete(42, "pass", [url])
+        self.sim.pulls[90] = {"number": 90}
+        fresh = "https://github.com/%s/pull/90" % gh.REPO
+        self.run_work().complete(42, "pass", [fresh])
+        self.assertEqual(issue["status"], "In review")
+        self.assertEqual(record(self.sim, 42)["results"][-1]["evidence"], [fresh])
+
+    def test_verification_completion_refuses_an_unscheduled_parent(self):
+        self.schedule(split=[dict(title="Verify", scope="Scope.", deliverable="verification",
+                                  acceptance_criteria=["Done."])])
+        self.run_work().take(42)
+        self.assertEqual(self.sim.issues[43]["status"], "In progress")
+        url = self.interrupt_verification_review(43)
+        self.sim.act(gh.OWNER, 42, "status", to="Backlog")
+        before = self.sim.writes()
+        with self.assertRaisesRegex(Refusal, "parent needs trusted scheduling"):
+            self.run_work().complete(43, "pass", [url])
+        self.assertEqual(self.sim.writes(), before)
+
+    def test_verification_retry_does_not_assign_pa_after_a_competing_release(self):
+        self.schedule("verification")
+        self.run_work().take(42)
+        url = self.interrupt_verification_review()
+        slow = self.run_work()
+        settle = slow.settle_verification_review
+
+        def release_before_settling(*args):
+            self.run_work().complete(42, "pass", [url])
+            self.sim.act(gh.OWNER, 42, "status", to="In progress")
+            self.sim.run(42)
+            self.run_work().release(42)
+            return settle(*args)
+
+        slow.settle_verification_review = release_before_settling
+        with self.assertRaisesRegex(Refusal, "claim, summary or status changed"):
+            slow.complete(42, "pass", [url])
+        self.assertEqual(self.sim.issues[42]["status"], "Todo")
+        self.assertEqual(self.sim.issues[42]["assignees"], [])
+
+    def test_verification_retry_rechecks_parent_at_review_write(self):
+        self.schedule(split=[dict(title="Verify", scope="Scope.", deliverable="verification",
+                                  acceptance_criteria=["Done."])])
+        self.run_work().take(42)
+        url = self.interrupt_verification_review(43)
+        retry = self.run_work()
+        confirm = retry.confirm_claim
+
+        def unschedule_after_claim_check(loaded, **options):
+            confirm(loaded, **options)
+            if options.get("status") == "In review":
+                self.sim.act(gh.OWNER, 42, "status", to="Backlog")
+
+        retry.confirm_claim = unschedule_after_claim_check
+        before = self.sim.writes()
+        with self.assertRaisesRegex(Refusal, "parent needs trusted scheduling"):
+            retry.complete(43, "pass", [url])
+        self.assertEqual(self.sim.writes(), before)
+
+    def test_reconcile_preserves_a_manual_reassignment_before_verification_retry(self):
+        from test_issue_triage_apply import record
+
+        self.schedule("verification")
+        self.run_work().take(42)
+        self.interrupt_verification_review()
+        self.sim.run(42)
+        self.assertTrue(record(self.sim, 42)["pa_assigned_by_writer"])
+        self.sim.act(gh.OWNER, 42, "unassign")
+        self.sim.act(gh.OWNER, 42, "assign", login=gh.OWNER["login"])
+        self.sim.act(gh.OWNER, 42, "status", to="In progress")
+        self.sim.run(42)
+        self.assertEqual(self.sim.issues[42]["assignees"], [{"login": gh.OWNER["login"]}])
+        self.assertFalse(record(self.sim, 42).get("pa_assigned_by_writer"))
+
+    def test_reconcile_removes_an_assignment_made_by_a_different_writer(self):
+        self.schedule("verification")
+        self.run_work().take(42)
+        self.interrupt_verification_review()
+        self.sim.write_actor = gh.CODEX
+        self.sim.run(42)
+        self.assertEqual(self.sim.issues[42]["assignees"], [{"login": gh.OWNER["login"]}])
+        self.sim.act(gh.OWNER, 42, "status", to="In progress")
+        self.sim.run(42)
+        self.assertEqual(self.sim.issues[42]["assignees"], [])
+
+    def test_reconcile_rechecks_assignment_before_removing_it(self):
+        self.schedule("verification")
+        self.run_work().take(42)
+        run = self.run_work()
+        save = run.save
+
+        def fail_after_assignment(client, loaded, final, **options):
             if final.status == "In review":
-                raise Refusal("transient summary failure")
-            save(client, loaded, final, **options)
+                raise Refusal("summary failure")
+            return save(client, loaded, final, **options)
 
-        completing.save = fail_final_summary
+        run.save = fail_after_assignment
         url = "https://github.com/%s/actions/runs/123" % gh.REPO
-        with self.assertRaisesRegex(Refusal, "transient summary failure"):
-            completing.complete(42, "pass", [url])
-        self.assertEqual(self.sim.issues[42]["status"], "In review")
-        self.assertFalse(record(self.sim, 42)["results"][-1].get("settled"))
-        comments = len(self.sim.issues[42]["comments"])
-        self.run_work().complete(42, "pass", [url])
-        self.assertEqual(len(self.sim.issues[42]["comments"]), comments)
-        self.assertTrue(record(self.sim, 42)["results"][-1]["settled"])
+        with self.assertRaisesRegex(Refusal, "summary failure"):
+            run.complete(42, "pass", [url])
+        self.sim.act(gh.OWNER, 42, "status", to="In progress")
+        read = self.sim.read
+        reassigned = False
+
+        def replace_assignment_after_snapshot(operation, repo, **options):
+            nonlocal reassigned
+            result = read(operation, repo, **options)
+            if not reassigned and operation == "issue-timeline":
+                reassigned = True
+                self.sim.act(gh.OWNER, 42, "unassign")
+                self.sim.act(gh.OWNER, 42, "assign", login=gh.OWNER["login"])
+            return result
+
+        self.sim.read = replace_assignment_after_snapshot
+        self.sim.run(42)
+        self.assertEqual(self.sim.issues[42]["assignees"], [{"login": gh.OWNER["login"]}])
+
+    def test_reconcile_recovers_an_interrupted_bot_assignment_after_owner_rework(self):
+        self.schedule("verification")
+        self.run_work().take(42)
+        run = self.run_work()
+        save = run.save
+
+        def fail_after_assignment(client, loaded, final, **options):
+            if final.status == "In review":
+                raise Refusal("summary failure")
+            return save(client, loaded, final, **options)
+
+        run.save = fail_after_assignment
+        url = "https://github.com/%s/actions/runs/123" % gh.REPO
+        with self.assertRaisesRegex(Refusal, "summary failure"):
+            run.complete(42, "pass", [url])
+        self.assertEqual(self.sim.issues[42]["assignees"], [{"login": gh.OWNER["login"]}])
+        self.sim.act(gh.OWNER, 42, "status", to="In progress")
+        self.sim.run(42)
+        self.assertEqual(self.sim.issues[42]["assignees"], [])
+
+    def test_verification_pass_rechecks_status_after_saving_status_intent(self):
+        self.schedule("verification")
+        self.run_work().take(42)
+        run = self.run_work()
+        save = run.save
+
+        def reset_after_intent(client, loaded, final, **options):
+            save(client, loaded, final, **options)
+            if options.get("confirm_summary"):
+                self.sim.issues[42]["status"] = "Todo"
+
+        run.save = reset_after_intent
+        url = "https://github.com/%s/actions/runs/123" % gh.REPO
+        with self.assertRaisesRegex(Refusal, "claim, summary or status changed"):
+            run.complete(42, "pass", [url])
+        with self.assertRaisesRegex(Refusal, "no confirmed move to Todo"):
+            self.run_work().complete(42, "pass", [url])
+        self.assertEqual(self.sim.issues[42]["status"], "Todo")
+        self.assertEqual(self.sim.issues[42]["assignees"], [])
+
+    def test_verification_cannot_start_a_result_in_todo_after_native_reset(self):
+        self.schedule("verification")
+        self.run_work().take(42)
+        self.sim.issues[42]["status"] = "Todo"
+        self.sim.run(42)
+        before = self.sim.writes()
+        url = "https://github.com/%s/actions/runs/123" % gh.REPO
+        with self.assertRaisesRegex(Refusal, "no confirmed move to Todo"):
+            self.run_work().complete(42, "fail", [url])
+        self.assertEqual(self.sim.writes(), before)
+
+    def test_verification_failure_requires_a_confirmed_writer_move_to_todo(self):
+        for confirmed in (False, True):
+            with self.subTest(confirmed=confirmed):
+                self.setUp()
+                self.schedule("verification")
+                self.run_work().take(42)
+                run = self.run_work()
+                if confirmed:
+                    run.create_steps = Mock(side_effect=Refusal("step creation interrupted"))
+                else:
+                    save = run.save
+
+                    def interrupt_before_status(*args, **options):
+                        save(*args, **options)
+                        raise Refusal("result recorded before status write")
+
+                    run.save = interrupt_before_status
+                url = "https://github.com/%s/actions/runs/123" % gh.REPO
+                with self.assertRaises(Refusal):
+                    run.complete(42, "fail", [url])
+                self.assertEqual(list(self.sim.issues), [42])
+                self.sim.issues[42]["status"] = "Todo"
+                if confirmed:
+                    self.run_work().complete(42, "fail", [url])
+                    self.assertEqual(list(self.sim.issues), [42, 43])
+                else:
+                    with self.assertRaisesRegex(Refusal, "no confirmed move to Todo"):
+                        self.run_work().complete(42, "fail", [url])
+                    self.assertEqual(list(self.sim.issues), [42])
+
+    def test_new_todo_result_with_a_linked_pr_still_needs_closed_blockers(self):
+        self.schedule("verification")
+        self.run_work().take(42)
+        self.sim.issue(43)
+        self.sim.issues[42]["status"] = "Todo"
+        self.sim.issues[42]["blocked_by"].append(gh.REPO + "#43")
+        self.sim.issues[42]["development"]["pull_requests"] = [
+            {"ref": gh.REPO + "#90", "state": "OPEN", "merged": False}]
+        self.sim.pulls[90] = {"number": 90, "user": gh.CLAUDE, "draft": True, "state": "open",
+                              "base": {"ref": "main", "repo": {"default_branch": "main"}}}
+        before = self.sim.writes()
+        url = "https://github.com/%s/actions/runs/123" % gh.REPO
+        for result in ("pass", "fail"):
+            with self.assertRaisesRegex(Refusal, "complete needs a claimed verification step"):
+                self.run_work().complete(42, result, [url])
+        self.assertEqual(self.sim.writes(), before)
+
+    def test_interrupted_failure_resumes_from_todo_with_a_trusted_linked_pr(self):
+        self.schedule("verification")
+        self.run_work().take(42)
+        issue = self.sim.issues[42]
+        issue["status"] = "Todo"
+        issue["development"]["linked_branches"] = []
+        issue["development"]["pull_requests"] = [{"ref": gh.REPO + "#90", "state": "OPEN", "merged": False}]
+        self.sim.pulls[90] = {"number": 90, "user": gh.CLAUDE, "draft": True, "state": "open",
+                              "base": {"ref": "main", "repo": {"default_branch": "main"}}}
+        self.sim.run(42)
+        run = self.run_work()
+        run.create_steps = Mock(side_effect=Refusal("step creation interrupted"))
+        url = "https://github.com/%s/actions/runs/123" % gh.REPO
+        with self.assertRaisesRegex(Refusal, "step creation interrupted"):
+            run.complete(42, "fail", [url])
+        self.run_work().complete(42, "fail", [url])
+        self.assertEqual(list(self.sim.issues), [42, 43])
+
+    def test_verification_failure_keeps_status_when_scope_changes_after_checkpoint(self):
+        self.schedule("verification")
+        self.run_work().take(42)
+        run = self.run_work()
+        save = run.save
+
+        def edit_after_checkpoint(*args, **options):
+            save(*args, **options)
+            self.sim.issues[42]["body"] += "\nChanged verification scope."
+
+        run.save = edit_after_checkpoint
+        with self.assertRaisesRegex(Refusal, "issue changed"):
+            run.complete(42, "fail", ["https://github.com/%s/actions/runs/123" % gh.REPO])
+        self.assertEqual(self.sim.issues[42]["status"], "In progress")
+
+    def test_verification_retry_refuses_evidence_for_a_previous_revision(self):
+        self.schedule("verification")
+        self.run_work().take(42)
+        url = self.interrupt_verification_review()
+        self.sim.issues[42]["body"] += "\nChanged verification scope."
+        before = self.sim.writes()
+        with self.assertRaisesRegex(Refusal, "revision changed"):
+            self.run_work().complete(42, "pass", [url])
+        self.assertEqual(self.sim.writes(), before)
 
     def test_release_ignores_a_newer_summary_edited_by_an_outsider(self):
         self.schedule()
@@ -976,6 +1284,77 @@ class Commands(unittest.TestCase):
         current = record(self.sim, 42)["results"]
         self.assertEqual([r["claim"] for r in current], [old["results"][0]["claim"], "pr:90"])
         self.assertTrue(current[-1]["settled"])
+
+    def test_interrupted_verification_result_follows_a_linked_pr(self):
+        from test_issue_triage_apply import record
+
+        for status_attempted, owner_rework in ((False, False), (False, True), (True, False)):
+            with self.subTest(status_attempted=status_attempted, owner_rework=owner_rework):
+                self.setUp()
+                self.schedule("verification")
+                self.run_work().take(42)
+                if status_attempted:
+                    url = self.interrupt_verification_review()
+                else:
+                    url = "https://github.com/%s/actions/runs/123" % gh.REPO
+                    completing = self.run_work()
+                    save = completing.save
+
+                    def fail_before_status_attempt(client, loaded, final, **options):
+                        if options.get("confirm_summary"):
+                            raise Refusal("interrupted after recording result")
+                        return save(client, loaded, final, **options)
+
+                    completing.save = fail_before_status_attempt
+                    with self.assertRaisesRegex(Refusal, "interrupted after recording result"):
+                        completing.complete(42, "pass", [url])
+                development = self.sim.issues[42]["development"]
+                development["linked_branches"] = []
+                development["pull_requests"] = [{"ref": gh.REPO + "#90", "state": "OPEN", "merged": False}]
+                self.sim.pulls[90] = {"number": 90, "user": gh.CLAUDE, "draft": True,
+                                      "base": {"ref": "main", "repo": {"default_branch": "main"}}}
+                if owner_rework:
+                    self.sim.act(gh.OWNER, 42, "status", to="In review")
+                    self.sim.act(gh.OWNER, 42, "status", to="In progress")
+                    with self.assertRaisesRegex(Refusal, "submit a fresh result"):
+                        self.run_work().complete(42, "pass", [url])
+                    self.assertEqual(self.sim.issues[42]["status"], "In progress")
+                else:
+                    self.run_work().complete(42, "pass", [url])
+                results = record(self.sim, 42)["results"]
+                self.assertEqual(len(results), 1)
+                self.assertTrue(results[-1]["settled"])
+
+    def test_linked_pr_cannot_resume_a_reset_claim_or_close_during_finalization(self):
+        for reset in (True, False):
+            with self.subTest(reset=reset):
+                self.setUp()
+                self.schedule("verification")
+                self.run_work().take(42)
+                url = self.interrupt_verification_review()
+                issue = self.sim.issues[42]
+                issue["development"]["linked_branches"] = []
+                issue["development"]["pull_requests"] = [{"ref": gh.REPO + "#90", "state": "OPEN", "merged": False}]
+                self.sim.pulls[90] = {"number": 90, "user": gh.CLAUDE, "draft": True, "state": "open",
+                                      "base": {"ref": "main", "repo": {"default_branch": "main"}}}
+                retry = self.run_work()
+                if reset:
+                    self.sim.act(gh.OWNER, 42, "status", to="Todo")
+                    issue["timeline"][-1]["createdAt"] = "2099-01-01T00:00:00Z"
+                else:
+                    assigned = retry.owner_assigned
+
+                    def close_during_retry(number):
+                        self.sim.pulls[90]["state"] = "closed"
+                        return assigned(number)
+
+                    retry.owner_assigned = close_during_retry
+
+                before = self.sim.writes()
+                message = "reset or reopened" if reset else "no longer open and linked"
+                with self.assertRaisesRegex(Refusal, message):
+                    retry.complete(42, "pass", [url])
+                self.assertEqual(self.sim.writes(), before)
 
     def test_branch_to_pr_handoff_still_contends_for_the_same_reservation(self):
         self.schedule("verification")

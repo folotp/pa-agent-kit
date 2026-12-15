@@ -83,6 +83,7 @@ class Work(apply.Writer):
         self.revision = bundle["revision"]
         self.owner_id = bundle["trust"]["owner_id"]
         self.machine_ids = tuple(bundle["trust"]["machine_identities"].values())
+        self.machine_logins = {login.casefold() for login in bundle["trust"]["machine_identities"]}
         # The configuration and its resolved accounts are fixed for this command's read budget.
         self.identities = (bundle["trust"]["machine_identities"], bundle["trust"]["unresolved_identities"])
         return loaded
@@ -127,15 +128,25 @@ class Work(apply.Writer):
         trust = evidence.Trust(self.owner_id, self.machine_ids)
         return evidence.latest_machine_summary(self.reader, self.repo, number, trust)
 
-    def confirm_claim(self, loaded):
+    def confirm_claim(self, loaded, *, status=None):
         bundle, issue, extra, built, _ = loaded
         number = issue["number"]
         self.unchanged(bundle, closed=False)
         live = self.latest_summary(number)
         expected = {branch["name"] for branch in (extra.get("development") or {}).get("linked_branches", [])}
-        if (not self.same_summary(bundle, live) or set(self.linked_names(number)) != expected
-                or self.live_status(number) != built.facts.status):
+        development = self.read("issue-development", number)
+        linked = {branch["name"] for branch in development["linked_branches"]}
+        if (development["truncated"] or not self.same_summary(bundle, live) or linked != expected
+                or self.live_status(number) != (built.facts.status if status is None else status)):
             raise Refusal("claim, summary or status changed while the command was running")
+        pr = built.context.get("pr")
+        if pr and not built.facts.claim:
+            ref = "%s#%d" % (self.repo, pr)
+            links = [link for link in development.get("pull_requests", []) if link.get("ref", "").casefold() == ref.casefold()]
+            pulls = facts.read_pulls(self.reader, self.repo, {"pull_requests": links})
+            if (not facts.trusted_linked_pull({"pulls": pulls}, bundle, self.repo)
+                    or pulls[pr].get("state", "open") != "open"):
+                raise Refusal("the pull request carrying the claim is no longer open and linked")
 
     def same_summary(self, bundle, live):
         number = bundle["issue"]["number"]
@@ -156,14 +167,18 @@ class Work(apply.Writer):
         """Serialize explicit transitions from the same claim, summary and status snapshot."""
         self.confirm_claim(loaded)
         _, issue, _, _, record = loaded
-        # A live PR can replace a deleted branch as the result authorizer without changing
-        # the persisted claim transition that an already-running session reserved.
-        claim = facts.claim_of(record)
-        recorded_branch = claim.get("branch")
-        generation = "%s:%s" % (recorded_branch, claim.get("at")) if recorded_branch else self.claim_epoch(loaded)
-        snapshot = json.dumps([generation, record.get("claim_transition", 0)])
+        snapshot = json.dumps([self.claim_generation(loaded), record.get("claim_transition", 0)])
         self.reserve_operation(issue["number"], "transition-" + sha256(snapshot.encode()).hexdigest()[:20])
         self.confirm_claim(loaded)
+
+    def claim_generation(self, loaded):
+        # A trusted linked PR can carry a recorded branch claim after its branch disappears.
+        record = loaded[4]
+        claim = facts.claim_of(record)
+        branch = claim.get("branch")
+        if branch and branch not in (record.get("released") or ()):
+            return "%s:%s" % (branch, claim.get("at"))
+        return self.claim_epoch(loaded)
 
     @staticmethod
     def live_claim_branch(loaded):
@@ -183,20 +198,35 @@ class Work(apply.Writer):
         names = sorted(branch["name"] for branch in (extra["development"] or {}).get("linked_branches", []))
         return "unrecorded:%s" % ",".join(names)
 
+    def latest_verification_result(self, loaded):
+        results = loaded[4].get("results") or []
+        if not results:
+            return None
+        latest = results[-1]
+        if latest.get("claim") == self.claim_epoch(loaded):
+            return latest
+        if (latest.get("identity") == self.identity and latest.get("claim") == self.claim_generation(loaded)
+                and facts.claim_of(loaded[4]).get("identity") == self.identity):
+            return latest
+        return None
+
     @staticmethod
     def advance_claim_transition(record):
         record["claim_transition"] = record.get("claim_transition", 0) + 1
 
     def require_settled_claim(self, loaded):
         _, _, _, built, record = loaded
-        results = record.get("results") or []
-        pending = results and results[-1].get("claim") == self.claim_epoch(loaded) and not results[-1].get("settled")
+        latest = self.latest_verification_result(loaded)
+        pending = latest and not latest.get("settled")
         if (built.facts.status != record.get("status_seen") or pending or record.get("question_handoff")
                 or (record.get("review") or {}).get("pending")):
             raise Refusal("the claim has an unfinished transition; finish it before changing the claim")
 
     def owns_claim(self, loaded):
         bundle, _, extra, built, record = loaded
+        if (facts.claim_reopened(extra["timeline"], bundle.get("summary"), record)
+                or facts.owner_reset(extra["timeline"], record, self.owner)):
+            raise Refusal("the claim ended when the issue was reset or reopened")
         claim = facts.claim_of(record)
         if self.live_claim_branch(loaded) and (claim.get("identity") or "").casefold() == self.identity:
             return
@@ -318,13 +348,16 @@ class Work(apply.Writer):
         self.history(record, "%s: released by %s (%s)" % (self.today, self.identity, self.client_name))
         self.save(client, loaded, built.facts.with_(status="Todo", claim=False))
 
-    def save_review(self, client, loaded, current, *, pending=None):
+    def save_review(self, client, loaded, current, *, pending=None, pre_write=None):
         """Record review evidence and apply the same assignment policy as reconciliation."""
         _, issue, _, _, record = loaded
         number = issue["number"]
         assigned = self.owner_assigned(number)
         if assigned and pending:
             self.recover_assignment(loaded, pending)
+        self.confirm_claim(loaded, status="In review")
+        if pre_write:
+            pre_write()
         final = current.with_(status="In review", review_evidence=True, pa_assigned=assigned,
                               pa_assigned_by_writer=bool(record.get("pa_assigned_by_writer")))
         for write in assignment.plan(final, derive.derive(final)):
@@ -332,7 +365,7 @@ class Work(apply.Writer):
                 require_write(self.write(client, number, issue, write, record))
         self.save(client, loaded, final.with_(pa_assigned=self.owner_assigned(number),
                                              pa_assigned_by_writer=bool(record.get("pa_assigned_by_writer"))),
-                  confirm_summary=True)
+                  confirm_summary=True, pre_save=pre_write)
 
     def request_review(self, number, artifact=None):
         loaded = self.open_work(number)
@@ -789,7 +822,7 @@ class Work(apply.Writer):
 
     def recover_assignment(self, loaded, pending):
         """Recover a confirmed bot assignment without claiming an owner-made assignment."""
-        _, issue, _, _, record = loaded
+        bundle, issue, _, _, record = loaded
         owner = self.owner.casefold()
         since = pending.get("after", "")
 
@@ -805,11 +838,14 @@ class Work(apply.Writer):
         if not complete:
             raise Refusal("assignment history is incomplete; leave the handoff pending")
         assigned = next((event for event in timeline if owner_event(event)), None)
-        if (assigned and assigned.get("__typename") == "AssignedEvent"
-                and facts.login_of(assigned.get("actor")) == pending["by"]
-                and (assigned.get("createdAt") or "") > since):
-            record["pa_assigned_by_writer"] = True
-            return assigned
+        if assigned and assigned.get("__typename") == "AssignedEvent":
+            actor = facts.login_of(assigned.get("actor"))
+            if facts.checkpoint_assignment(assigned, pending):
+                record["pa_assigned_by_writer"] = True
+                return assigned
+            machines = {login.casefold() for login in bundle["trust"]["machine_identities"]}
+            if actor and actor not in machines:
+                record.pop("pa_assigned_by_writer", None)
         return None
 
     def request_pa(self, number, question):
@@ -892,40 +928,96 @@ class Work(apply.Writer):
         self.save(client, loaded, current.with_(status=status or "Backlog", request="open",
                                                  request_reason=reason, pa_assigned=True), confirm_summary=True)
 
+    def settle_verification_review(self, client, loaded, current, result, parent):
+        bundle, issue, _, _, record = loaded
+
+        def check_handoff():
+            self.confirm_verification_parent(issue["number"], parent)
+            self.check_work_snapshot(bundle, ("In review",), "the verification is no longer In review")
+
+        pending = result.pop("review_assignment", None)
+        result["settled"] = True
+        self.advance_claim_transition(record)
+        self.save_review(client, loaded, current, pending=pending, pre_write=check_handoff)
+
+    def retire_verification_pass(self, loaded, result):
+        # Retire the interrupted pass only when the timeline confirms PA requested rework.
+        _, issue, extra, built, record = loaded
+        pending = result.get("review_assignment") or {}
+        checkpoint = pending.get("after")
+        change = facts.newest_status_change(extra["timeline"]) or {}
+        changed_after = checkpoint is not None and (change.get("createdAt") or "") > checkpoint
+        if not changed_after and pending.get("status_attempted") is False:
+            return
+        if (not changed_after or change.get("previousStatus") != "In review"
+                or change.get("status") != "In progress" or facts.login_of(change.get("actor")) != self.owner.casefold()):
+            raise Refusal("verification is pending and In progress may be PA's rework decision; ask PA before retrying")
+        self.confirm_claim(loaded)
+        result.pop("review_assignment")
+        if built.facts.pa_assigned:
+            self.recover_assignment(loaded, pending)
+        result.update(settled=True, superseded=True)
+        self.advance_claim_transition(record)
+        self.save(self.client_for(issue["number"]), loaded, built.facts.with_(review_evidence=False),
+                  confirm_summary=True)
+        raise Refusal("PA returned this verification to In progress; submit a fresh result")
+
+    def confirm_verification_parent(self, number, parent):
+        relationships = self.relationships(number)
+        if not relationships or self.require_parent(relationships) != parent:
+            raise Refusal("the verification's parent changed")
+
     def complete(self, number, result, urls, redeploy=False):
         if not urls or len(urls) > 8 or not all(artifacts.location(url, self.repo, artifacts.EVIDENCE_PATH) for url in urls):
             raise Refusal("use one to eight GitHub evidence URLs from this repository")
         loaded = self.open_work(number)
-        bundle, issue, _, built, record = loaded
+        bundle, issue, extra, built, record = loaded
         self.owns_claim(loaded)
         results = list(record.get("results") or [])
         epoch = self.claim_epoch(loaded)
-        last = results[-1] if results and results[-1].get("claim") == epoch else None
+        last = self.latest_verification_result(loaded)
         prior = last if last and not last.get("settled") else None
+        recorded_revision = (record.get("scheduling") or {}).get("revision")
+        if prior and prior.get("revision", recorded_revision) != bundle["revision"]:
+            raise Refusal("the verification revision changed since this result was recorded")
+        if prior and facts.owner_reset_since(extra["timeline"], prior.get("after"), self.owner):
+            raise Refusal("PA reset the verification after this result was recorded")
         key = prior["key"] if prior else sha256(("%s:%d" % (epoch, len(results))).encode()).hexdigest()[:20]
         failures = sum(item.get("result") == "fail" for item in results if item is not prior)
         current = built.facts
-        if (last and last.get("settled") and (current.status == "In review" or current.request_reason == "repeated-failure")
+        if (last and last.get("settled") and not last.get("superseded")
+                and last.get("revision", recorded_revision) == bundle["revision"]
+                and (current.status == "In review" or current.request_reason == "repeated-failure")
                 and last["result"] == result and last.get("evidence") == urls):
             return
+        parent = self.require_parent(bundle.get("relationships"))
+        if prior and prior.get("parent", parent) != parent:
+            raise Refusal("the verification's parent changed since this result was recorded")
+        if (last and last.get("settled") and current.status == "In progress" and last["result"] == result == "pass"
+                and last["evidence"] == urls):
+            raise Refusal("PA returned this verification to In progress; submit fresh evidence")
+        if prior and prior["result"] == "pass" and not current.closed:
+            if current.status == "In progress":
+                self.retire_verification_pass(loaded, prior)
+            if (current.status == "In review" and result == "pass"
+                    and prior["evidence"] == urls and prior.get("redeploy") == redeploy):
+                self.settle_verification_review(self.client_for(number), loaded, current, prior, parent)
+                return
         # An interrupted failure may already have linked blockers. Only the recorded result
         # from this same, still-active claim can finish adding its fix steps.
-        if (prior and prior["result"] == result == "pass" and prior.get("evidence") == urls
-                and prior.get("redeploy") == redeploy and current.status == "In review" and not current.closed):
-            self.confirm_claim(loaded)
-            prior["settled"] = True
-            self.advance_claim_transition(record)
-            self.save_review(self.client_for(number), loaded, current)
-            return
-        if prior and result == prior["result"] == "fail" and current.status == "Todo" and not current.closed:
-            current = current.with_(blocked_by_open=False)
+        if current.status == "Todo":
+            retry_confirmed = prior and result == "fail" and prior.get("todo_confirmed")
+            if not retry_confirmed and (prior or current.pr == "none"):
+                raise Refusal("a pending result has no confirmed move to Todo; see interrupted reservation recovery")
+            if retry_confirmed:
+                current = current.with_(blocked_by_open=False)
         outcome = require(rules.transition(current, rules.Event(
             "complete", result=result, evidence=True, failed_results=failures, needs_redeploy=redeploy)))
         if prior and (prior["result"] != result or prior["evidence"] != urls or prior.get("redeploy") != redeploy):
             raise Refusal("this claim already recorded a different result or evidence")
-        parent = self.require_parent(bundle.get("relationships")) if result == "fail" and not outcome.request else None
         for url in urls:
             artifacts.resolve(self.reader, self.repo, url)
+        self.confirm_verification_parent(number, parent)
         if not prior:
             self.require_settled_claim(loaded)
             self.reserve_claim_transition(loaded)
@@ -946,16 +1038,33 @@ class Work(apply.Writer):
                     raise Refusal("GitHub did not confirm the verification result comment")
                 comment = posted["id"]
             results.append({"key": key, "claim": epoch, "result": result, "evidence": urls, "identity": self.identity,
-                            "client": self.client_name, "at": timestamp(), "comment": comment, "redeploy": redeploy})
+                            "client": self.client_name, "at": timestamp(), "comment": comment, "redeploy": redeploy,
+                            "revision": bundle["revision"], "parent": parent, "after": self.timeline_checkpoint(loaded)})
+            if result == "pass":
+                # Persist the attribution boundary before status or assignment writes.
+                results[-1]["review_assignment"] = {"by": self.identity, "after": results[-1]["after"],
+                                                    "status_attempted": False}
             record["results"] = results
             self.save(client, loaded, built.facts.with_(review_evidence=result == "pass"))
+        def confirm_status_write():
+            self.confirm_claim(loaded)
+            self.confirm_verification_parent(number, parent)
+            self.check_work_snapshot(bundle, (current.status,), "the verification's status changed")
+
         if result == "pass":
-            self.status(client, issue, "In review", expected=current.status)
-            results[-1]["settled"] = True
-            self.advance_claim_transition(record)
-            self.save_review(client, loaded, built.facts)
+            def checkpoint_status_attempt():
+                confirm_status_write()
+                # Persist the intent after preflight, immediately before attempting the status write.
+                results[-1]["review_assignment"]["status_attempted"] = True
+                self.save(client, loaded, built.facts.with_(review_evidence=True), confirm_summary=True)
+                confirm_status_write()
+
+            require_write(self.set_status(client, number, issue, "In review", expected=current.status,
+                                          verify_wait=True, pre_write=checkpoint_status_attempt))
+            self.settle_verification_review(client, loaded, built.facts, results[-1], parent)
             return
         if outcome.request:
+            confirm_status_write()
             results[-1]["settled"] = True
             self.advance_claim_transition(record)
             self.handoff(loaded, "repeated-failure")
@@ -968,7 +1077,14 @@ class Work(apply.Writer):
             specs.append({"title": "Redeploy after fixing verification #%d" % number, "deliverable": "operation",
                           "scope": "Deploy the fix before retrying verification #%d." % number,
                           "acceptance_criteria": ["The fix is deployed to the verification environment."]})
-        self.status(client, issue, "Todo", expected=current.status)
+        if current.status != "Todo":
+            require_write(self.set_status(client, number, issue, "Todo", expected=current.status,
+                                          verify_wait=True, pre_write=confirm_status_write))
+        else:
+            confirm_status_write()
+        if not results[-1].get("todo_confirmed"):
+            results[-1]["todo_confirmed"] = True
+            self.save(client, loaded, built.facts.with_(status="Todo", review_evidence=False), confirm_summary=True)
 
         def check_rework_scheduling():
             self.check_work_snapshot(bundle, ("Todo",), "the verification is no longer scheduled for rework")

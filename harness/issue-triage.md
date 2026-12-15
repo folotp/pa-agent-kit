@@ -143,10 +143,18 @@ States are written with `-`. Precedence runs from the top of the table.
 | `apply <n> [--plan PATH] [--json] [--repo OWNER/NAME]` | The reconcile writer. It works out what happened to #n since its summary (a closure or reopen, an edit, a scheduling act, an unscheduling, a parent's steps, your answer), makes the writes of the configured `mode`, re-reading each value first and reading it back after, and updates the summary. `--plan` is the AI step's plan from the Actions job; without one, an issue whose triage needs judgment stays pending. A second run of the same state writes nothing. Run it as one wrapped command, `gh-token.sh <bot> --repo OWNER/NAME -- issue-triage apply <n>`; the configuration is always the default branch's (no `--config`). Exits 1 when a write failed | According to `mode` (4.1): your assignment for a request or a review, statuses, the type, the Priority field, area labels, relationships, a duplicate closure, the summary |
 | `claim <n>`, `release <n>` | Take or give back a ready issue (R5) | The linked branch, the summary, status |
 | `request-review <n> [--artifact <comment-url>]` | Send claimed work to review; finds the PR itself, or records a design comment (R5) | Status, summary |
-| `complete <n> --result pass\|fail --evidence <url>…` | Finish a verification step; evidence is required (a CI run, PR, comment or committed `/verify` recipe); a failure creates the fix steps (R5) | Result, status, steps |
+| `complete <n> --result pass\|fail --evidence <url>…` | Finish a verification step; evidence is required (a CI run, PR, comment or committed `/verify` recipe); a failure creates the fix steps (R5) | Result, status, steps or PA's review assignment |
 | `split <n>` | Creates the steps of a scheduled parent from the proposed split (R5) | New issues, links |
 | `ask <n> --question TEXT` | Ask PA a question on a managed issue | A comment, PA's assignment and the request in the summary |
 | `adopt-check`, `migrate` | Adoption report ending with the next step; owner-approved migration (R7) | `migrate`: yes, after a permission prompt |
+
+If a passing `complete` moves the issue to In review but cannot save the final
+summary, retry with the same evidence. The retry reuses the recorded result and
+recovers the bot's review assignment when the issue timeline confirms it.
+When PA has returned the verification to In progress, record fresh evidence.
+If GitHub's native status history cannot tell whether PA requested rework,
+the command leaves the result pending. See the interrupted reservation
+recovery finding in the R5 handoff.
 
 Run the work commands from the issue repository's checkout through its local
 App wrapper. To add a Redeploy operation after a failed verification,

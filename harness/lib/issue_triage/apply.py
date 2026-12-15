@@ -224,6 +224,11 @@ class Writer:
             return report
 
         machines = {login.casefold() for login in bundle["trust"]["machine_identities"]}
+        self.machine_logins = machines
+        if built.facts.pa_assigned_by_writer:
+            record["pa_assigned_by_writer"] = True
+        elif built.facts.pa_assigned:
+            record.pop("pa_assigned_by_writer", None)
         detected, resolution = self.detect(number, bundle, built, extra, issue, record, steps, machines)
         current = built.facts
         for label, outcome in detected:
@@ -708,6 +713,24 @@ class Writer:
         if kind == "unassign_pa":
             if not self.owner_assigned(number):
                 return "skipped: already"
+            results = record.get("results") or []
+            last = results[-1] if results else {}
+            pending = last.get("review_assignment") if not last.get("settled") else None
+            if pending and record.get("pa_assigned_by_writer"):
+                def assignment_event(event):
+                    return (event.get("__typename") in ("AssignedEvent", "UnassignedEvent")
+                            and facts_module.login_of(event.get("assignee")) == self.owner.casefold())
+
+                events, complete = evidence.read_pages(
+                    self.reader, "issue-timeline", self.repo, number=number, by_cursor=True,
+                    limit=facts_module.TIMELINE_PAGES, enough=lambda items: any(map(assignment_event, items)))
+                latest = next((event for event in events if assignment_event(event)), {})
+                if not complete:
+                    return "failed: assignment history is incomplete"
+                if (latest.get("__typename") != "AssignedEvent"
+                        or facts_module.login_of(latest.get("actor")) not in self.machine_logins):
+                    record.pop("pa_assigned_by_writer", None)
+                    return "withheld: current review assignment is not attributable to the writer"
             self.send(client.unassign_owner, number)
             if self.owner_assigned(number):
                 return "failed: read-back shows PA assigned"
