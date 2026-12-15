@@ -702,6 +702,23 @@ class Commands(unittest.TestCase):
         self.assertEqual([r["claim"] for r in current], [old["results"][0]["claim"], "pr:90"])
         self.assertTrue(current[-1]["settled"])
 
+    def test_branch_to_pr_handoff_still_contends_for_the_same_reservation(self):
+        self.schedule("verification")
+        self.run_work().take(42)
+        first = self.run_work()
+        first.reserve_claim_transition(first.open_work(42))
+        development = self.sim.issues[42]["development"]
+        development["linked_branches"] = []
+        development["pull_requests"] = [{"ref": gh.REPO + "#90", "state": "OPEN", "merged": False}]
+        self.sim.pulls[90] = {"number": 90, "user": gh.CLAUDE, "draft": True,
+                              "base": {"ref": "main", "repo": {"default_branch": "main"}}}
+        second = self.run_work()
+        loaded = second.open_work(42)
+        second.owns_claim(loaded)
+        self.assertEqual(second.claim_epoch(loaded), "pr:90")
+        with self.assertRaisesRegex(Refusal, "reserve"):
+            second.reserve_claim_transition(loaded)
+
     def test_fix_step_requires_the_empty_regression_test_heading(self):
         run = self.run_work()
         _, title, body, type_name = run.step_from_plan(42, "fix", dict(

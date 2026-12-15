@@ -146,7 +146,12 @@ class Work(apply.Writer):
         """Serialize explicit transitions from the same claim, summary and status snapshot."""
         self.confirm_claim(loaded)
         _, issue, _, _, record = loaded
-        snapshot = json.dumps([self.claim_epoch(loaded), record.get("claim_transition", 0)])
+        # A live PR can replace a deleted branch as the result authorizer without changing
+        # the persisted claim transition that an already-running session reserved.
+        claim = facts.claim_of(record)
+        recorded_branch = claim.get("branch")
+        generation = "%s:%s" % (recorded_branch, claim.get("at")) if recorded_branch else self.claim_epoch(loaded)
+        snapshot = json.dumps([generation, record.get("claim_transition", 0)])
         self.reserve_operation(issue["number"], "transition-" + sha256(snapshot.encode()).hexdigest()[:20])
         self.confirm_claim(loaded)
 
@@ -373,7 +378,7 @@ class Work(apply.Writer):
                 found[marker] = item
         return found
 
-    def link_step(self, parent, issue, created_here=False):
+    def link_step(self, parent, issue, created_here=False, pre_write=None):
         number = issue["number"]
         ref = "%s#%d" % (self.repo.casefold(), parent)
         relation = {} if created_here else self.relationships(number)
@@ -382,6 +387,8 @@ class Work(apply.Writer):
             return relation
         if linked:
             raise Refusal("#%d already belongs to %s" % (number, linked))
+        if pre_write:
+            pre_write()
         self.client_for(parent).add_step(parent, issue["id"])
         relation = self.relationships(number)
         if (((relation or {}).get("parent") or {}).get("ref") or "").casefold() != ref:
@@ -452,10 +459,14 @@ class Work(apply.Writer):
                 if (issue.get("title") != title or issue.get("body") != body
                         or (issue.get("type") or {}).get("name") != type_name):
                     raise Refusal("the new step did not read back with its recorded title, scope and type")
+            # A create or a relink preflight can outlast the initial parent check.
             relation = None
             if parent:
-                relation = self.link_step(parent, issue, created_here=created_here)
+                relation = self.link_step(parent, issue, created_here=created_here,
+                                          pre_write=check_scheduling if verification else None)
             elif verification:
+                if check_scheduling:
+                    check_scheduling()
                 self.edge(verification, issue, "relates_to")
             if steps:
                 # Linking the parent just read the step's relationships. The dependency still reads back both ends.
@@ -585,12 +596,13 @@ class Work(apply.Writer):
         """Read the current revision, status and trusted summary together before another write."""
         owner, repo = self.repo.split("/")
         number = bundle["issue"]["number"]
+        adapter = self.adapter()
         result = self.reader.graphql(SPLIT_SNAPSHOT, {"owner": owner, "name": repo, "number": number}, self.repo)
         repository = result.get("repository") or {}
         issue = repository.get("issue") or {}
         if repository.get("nameWithOwner", "").casefold() != self.repo.casefold() or issue.get("state") != "OPEN":
             raise Refusal("the issue is no longer open and readable")
-        if self.adapter().canonical(issue.get("status")) not in allowed_statuses:
+        if adapter.canonical(issue.get("status")) not in allowed_statuses:
             raise Refusal(wrong_status)
         if text.revision(issue.get("title"), issue.get("body")) != bundle["revision"]:
             raise Refusal("the issue changed after its revision was read")
@@ -789,6 +801,12 @@ class Work(apply.Writer):
         def check_rework_scheduling():
             self.check_work_snapshot(bundle, ("Todo",), "the verification is no longer scheduled for rework")
             if self.require_parent(self.relationships(number)) != parent:
+                raise Refusal("the verification's parent changed before rework")
+            current_links = self.relationships(number)
+            current_parent = (current_links or {}).get("parent")
+            if (not current_links or bool(current_parent) != bool(parent)
+                    or (current_parent and (not current_parent.get("readable") or current_parent.get("state") != "OPEN"
+                                             or apply.ref_number(current_parent.get("ref"), self.repo) != parent))):
                 raise Refusal("the verification's parent changed before rework")
 
         self.create_steps(number, issue, parent, specs, ("fix-" + key, "redeploy-" + key),
