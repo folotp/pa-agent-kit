@@ -581,8 +581,9 @@ policy work.
 
 ## Implementation outline
 
-Candidate sub-issues of #298, not created yet. Steps on one line can run in
-parallel.
+The [implementation plan](../github-access-implementation-plan.md) splits these steps
+into sessions GA1 to GA13, sub-issues #300 to #312 of #298, with their order,
+prompts and tracking. Steps on one line can run in parallel.
 
 1. **Agent account** (PA's steps, instructions given on 2026-12-14): the account,
    2FA, private email, collaborator invitations, the classic token, `gh` signed in
