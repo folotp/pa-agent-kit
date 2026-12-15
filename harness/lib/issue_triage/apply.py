@@ -42,6 +42,7 @@ from .vocabulary import MACHINE, OUTSIDER, OWNER
 HISTORY_LENGTH = 12              # the summary keeps this many dated events
 # Seconds between reads while GitHub moves a status after PA's assignment (D3) or a duplicate closure, about 20
 # in all. Live, the moves came within seconds; a later one is unexplained on the next run (#289).
+UNREAD_STATUS = object()
 STATUS_SETTLE = (2, 3, 5, 10)
 DEFERRED = ("create_branch", "create_step", "create_steps", "steps_schedule")  # the agent commands' writes (R5)
 CLOSURES = {"completed": "completed", "not_planned": "not_planned", "duplicate": "duplicate", None: "completed"}
@@ -746,18 +747,22 @@ class Writer:
         return self.owner.casefold() in {a.get("login", "").casefold()
                                          for a in self.live_issue(number).get("assignees") or []}
 
-    def set_status(self, client, number, issue, name, settle=False, verify_wait=False, expected=None):
+    def set_status(self, client, number, issue, name, settle=False, verify_wait=False, expected=None,
+                   observed=UNREAD_STATUS, pre_write=None):
         if settle:  # GitHub moves Backlog to Todo after PA's assignment; wait for it before restoring (D3)
             for pause in STATUS_SETTLE:
                 if self.live_status(number) != name:
                     break
                 self.sleep(pause)
-        before = self.live_status(number)
+        before = self.live_status(number) if observed is UNREAD_STATUS else observed
         if expected is not None and before != expected:
             return "failed: expected %s, read %s before writing %s" % (expected, before, name)
+        status_id = self.adapter().status_id(name)
+        if pre_write:
+            pre_write()
         if before == name:
             return "skipped: already"
-        self.send(client.set_status, number, issue["node_id"], self.adapter().status_id(name))
+        self.send(client.set_status, number, issue["node_id"], status_id)
         found = self.live_status(number)
         for pause in STATUS_SETTLE if verify_wait else ():
             if found == name:
@@ -793,7 +798,7 @@ class Writer:
                 return (node["id"], found[0]) if found else (None, None)
         return None, None
 
-    def ask(self, client, number, record):
+    def ask(self, client, number, record, marker=None):
         """Row 3's question: one comment per request, holding the questions, then the assignment notifies PA."""
         request = record.get("request") or {}
         if request.get("after"):
@@ -802,6 +807,8 @@ class Writer:
                                                   "listed in the summary."]
         body = sanitize("A question about this issue:\n\n" + "\n".join("- %s" % q for q in questions)
                         + "\n\nAnswer with a comment here.")
+        if marker:
+            body = marker + "\n\n" + body
         posted = client.comment(number, body)
         request["after"] = posted["id"]
         record["request"] = request
@@ -1019,7 +1026,13 @@ class Writer:
     def history(self, record, line):
         record["history"] = (list(record.get("history") or []) + [line])[-HISTORY_LENGTH:]
 
-    def render(self, bundle, built, record, derivation, final, report, live=False):
+    def sidebar(self, number, closed=False):
+        fields = self.read("issue-fields", number)
+        offers_risk = not closed and any(field.get("name") == "Risk" for field in fields["definitions"])
+        risk = autonomy.risk(self.reader, self.repo, number, self.owner, fields=fields) if offers_risk else None
+        return self.priority_from(fields), risk, offers_risk
+
+    def render(self, bundle, built, record, derivation, final, report, live=False, sidebar=None):
         """The summary text. With `live`, the table and the headline use the issue as it is after the writes
         (one issue, one field and one relationships read), so a second run renders the same text (D10)."""
         number = bundle["issue"]["number"]
@@ -1036,16 +1049,9 @@ class Writer:
         if report.proposed or record.get("revision") == bundle["revision"] and self.triaged_now.get(bundle["issue"]["number"]):
             record["proposed"] = sorted(set(report.proposed))  # a new triage replaces the proposals; else they stay
         proposed = list(record.get("proposed") or [])
-        risk = None
-        if live and not final.closed:
-            fields = self.read("issue-fields", number)
-            priority = self.priority_from(fields)
-            if any(field.get("name") == "Risk" for field in fields["definitions"]):
-                risk = autonomy.risk(self.reader, self.repo, number, self.owner, fields=fields)
-                if risk is None:
-                    proposed.append("Risk High until PA confirms the risk in the issue sidebar.")
-        else:
-            priority = self.priority_value(number) if live else None
+        priority, risk, offers_risk = sidebar or (self.sidebar(number, final.closed) if live else (None, None, False))
+        if offers_risk and risk is None:
+            proposed.append("Risk High until PA confirms the risk in the issue sidebar.")
         sections = []
         if record.get("scope"):
             sections.append(("Scope", record["scope"]))

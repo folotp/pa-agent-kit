@@ -210,6 +210,7 @@ class Sim:
                      "values": [{"field": "Priority", "type": "IssueFieldSingleSelectValue", "value": issue["priority"]}]
                      if issue["priority"] else []}
             if issue.get("risk"):
+                items["definitions"].append({"name": "Risk", "__typename": "IssueFieldSingleSelect"})
                 items["values"].append({"field": "Risk", "type": "IssueFieldSingleSelectValue",
                                         "value": issue["risk"]})
         else:
@@ -241,14 +242,19 @@ class Sim:
             of = self.issues[variables["n"]]["duplicate_of"]
             return {"repository": {"issue": {"duplicateOf": {"number": of} if of else None}}}
         if "comments(last:100)" in query:
-            issue = self.issues[variables["number"]]
-            status = next((definition for definition in DEFINITIONS if definition["name"] == issue["status"]), None)
-            comments = self.graph_comments(issue)
-            return {"repository": {"nameWithOwner": REPO, "issue": {
-                "title": issue["title"], "body": issue["body"], "state": issue["state"].upper(),
-                "author": {"login": issue["user"]["login"], "databaseId": issue["user"]["id"], "__typename": issue["user"]["type"]},
-                "status": status, "comments": {"nodes": comments[-100:], "pageInfo": {"hasPreviousPage": len(comments) > 100}},
-            }}}
+            def snapshot(number):
+                issue = self.issues[number]
+                status = next((definition for definition in DEFINITIONS if definition["name"] == issue["status"]), None)
+                comments = self.graph_comments(issue)
+                return {
+                    "title": issue["title"], "body": issue["body"], "state": issue["state"].upper(),
+                    "author": {"login": issue["user"]["login"], "databaseId": issue["user"]["id"], "__typename": issue["user"]["type"]},
+                    "status": status, "comments": {"nodes": comments[-100:], "pageInfo": {"hasPreviousPage": len(comments) > 100}},
+                }
+            repository = {"nameWithOwner": REPO, "issue": snapshot(variables["number"])}
+            if "step" in variables:
+                repository["step"] = snapshot(variables["step"])
+            return {"repository": repository}
         if "defaultBranchRef" in query:
             return {"repository": {"id": "R_example", "nameWithOwner": REPO,
                                    "defaultBranchRef": {"target": {"oid": "a" * 40}}}}

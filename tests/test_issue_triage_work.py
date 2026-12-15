@@ -189,6 +189,165 @@ class Commands(unittest.TestCase):
             else:
                 self.run_work().request_review(42, url)
         self.assertEqual(self.sim.issues[42]["status"], "In review")
+        self.assertEqual(self.sim.issues[42]["assignees"], [{"login": gh.OWNER["login"]}])
+
+    def test_work_summaries_retain_priority_and_owner_confirmed_risk(self):
+        self.schedule()
+        self.sim.issues[42]["priority"] = "High"
+        self.set_risk("medium")
+        self.run_work().take(42)
+        body = self.sim.summary_of(42)
+        self.assertIn("| Task | High | Medium |", body)
+
+    def test_ask_cannot_overwrite_a_release_after_its_initial_read(self):
+        from test_issue_triage_apply import record
+
+        self.schedule()
+        self.run_work().take(42)
+        question = self.run_work()
+        load = question.open_work
+
+        def release_during_ask(number):
+            loaded = load(number)
+            self.run_work().release(number)
+            return loaded
+
+        question.open_work = release_during_ask
+        with self.assertRaisesRegex(Refusal, "summary or status changed"):
+            question.request_pa(42, "Can we proceed?")
+        self.assertEqual(record(self.sim, 42)["released"], ["issue-42"])
+        self.assertNotIn("claim", record(self.sim, 42))
+
+    def test_ask_and_release_contend_for_the_same_generation(self):
+        self.schedule()
+        self.run_work().take(42)
+        question = self.run_work()
+        reserve = question.reserve_operation
+
+        def release_during_ask(number, operation):
+            reserve(number, operation)
+            with self.assertRaisesRegex(Refusal, "reserve"):
+                self.run_work().release(number)
+
+        question.reserve_operation = release_during_ask
+        question.request_pa(42, "Can we proceed?")
+        from test_issue_triage_apply import record
+        current = record(self.sim, 42)
+        self.assertEqual(current["claim_transition"], 1)
+        self.assertEqual(current["claim"]["branch"], "issue-42")
+        self.assertEqual(current["request"]["reason"], "question")
+
+    def test_interrupted_ask_reuses_its_posted_question(self):
+        from test_issue_triage_apply import record
+
+        self.schedule()
+        self.run_work().take(42)
+        asking = self.run_work()
+        write = asking.write
+
+        def fail_assignment(client, number, issue, action, current):
+            if action.kind == "assign_pa":
+                return "failed: simulated assignment failure"
+            return write(client, number, issue, action, current)
+
+        asking.write = fail_assignment
+        with self.assertRaisesRegex(Refusal, "simulated assignment failure"):
+            asking.request_pa(42, "Can we proceed?")
+        marker = "<!-- harness-work-question:%s -->" % record(self.sim, 42)["question_handoff"]["key"]
+        self.run_work().request_pa(42, "Can we proceed?")
+        self.assertEqual(sum(c["body"].startswith(marker) for c in self.sim.issues[42]["comments"]), 1)
+        self.assertNotIn("question_handoff", record(self.sim, 42))
+
+    def test_interrupted_design_review_retains_evidence_and_refreshes_sidebar(self):
+        from test_issue_triage_apply import record
+
+        self.schedule("design")
+        self.run_work().take(42)
+        self.set_risk("medium")
+        self.sim.issues[42]["priority"] = "High"
+        comment = self.sim.add_comment(42, gh.CLAUDE, "Design proposal")
+        url = "https://github.com/%s/issues/42#issuecomment-%d" % (gh.REPO, comment["id"])
+        reviewing = self.run_work()
+        original = reviewing.write
+
+        def fail_assignment(client, number, issue, action, current):
+            if action.kind == "assign_pa":
+                self.set_risk("high")
+                self.sim.issues[42]["priority"] = "Low"
+                return "failed: simulated assignment failure"
+            return original(client, number, issue, action, current)
+
+        reviewing.write = fail_assignment
+        with self.assertRaisesRegex(Refusal, "simulated assignment failure"):
+            reviewing.request_review(42, url)
+        pending = record(self.sim, 42)
+        self.assertEqual(pending["design_artifact"], url)
+        self.assertTrue(pending["review"]["pending"])
+        self.run_work().request_review(42, url)
+        self.assertNotIn("pending", record(self.sim, 42)["review"])
+        self.assertIn("| Task | Low | High |", self.sim.summary_of(42))
+        self.assertEqual(self.sim.issues[42]["assignees"], [{"login": gh.OWNER["login"]}])
+
+    def test_pr_only_verification_can_pass_after_fix_step_closes(self):
+        from test_issue_triage_apply import record
+
+        self.schedule("verification")
+        self.run_work().take(42)
+        issue = self.sim.issues[42]
+        issue["development"]["linked_branches"] = []
+        issue["development"]["pull_requests"] = [{"ref": gh.REPO + "#90", "state": "OPEN", "merged": False}]
+        self.sim.pulls[90] = {"number": 90, "user": gh.CLAUDE, "draft": True,
+                              "base": {"ref": "main", "repo": {"default_branch": "main"}}}
+        url = "https://github.com/%s/actions/runs/123" % gh.REPO
+        self.run_work().complete(42, "fail", [url])
+        self.sim.act(gh.OWNER, 43, "close")
+        self.run_work().complete(42, "pass", [url])
+        current = record(self.sim, 42)
+        self.assertEqual([row["result"] for row in current["results"]], ["fail", "pass"])
+        self.assertTrue(current["pa_assigned_by_writer"])
+        self.assertEqual(issue["assignees"], [{"login": gh.OWNER["login"]}])
+
+    def test_split_checks_parent_again_after_creation_and_linking(self):
+        for stop_after_link in (False, True):
+            with self.subTest(stop_after_link=stop_after_link):
+                self.setUp()
+                self.schedule(split=[dict(title="Step", scope="Scope.", deliverable="implementation",
+                                          acceptance_criteria=["Done."])])
+                run = self.run_work()
+                update = run.link_step if stop_after_link else run.live_issue
+
+                def unschedule(*args, **options):
+                    result = update(*args, **options)
+                    if stop_after_link or args[0] == 43:
+                        self.sim.act(gh.OWNER, 42, "status", to="Backlog")
+                    return result
+
+                if stop_after_link:
+                    run.link_step = unschedule
+                else:
+                    run.live_issue = unschedule
+                with self.assertRaisesRegex(Refusal, "parent is no longer scheduled"):
+                    run.split(42)
+                self.assertEqual(self.sim.issues[42]["sub_issues"], [43] if stop_after_link else [])
+                self.assertEqual(self.sim.issues[43]["status"], "Backlog")
+
+    def test_split_rechecks_parent_before_dependency_write(self):
+        self.schedule(split=[dict(title=title, scope="Scope.", deliverable="implementation",
+                                  acceptance_criteria=["Done."]) for title in ("First", "Second")])
+        run = self.run_work()
+        link_step = run.link_step
+
+        def stop_during_read_back(parent, issue, **options):
+            result = link_step(parent, issue, **options)
+            if issue["number"] == 44:
+                self.sim.act(gh.OWNER, 42, "status", to="Backlog")
+            return result
+
+        run.link_step = stop_during_read_back
+        with self.assertRaisesRegex(Refusal, "parent is no longer scheduled"):
+            run.split(42)
+        self.assertEqual(self.sim.issues[44]["blocked_by"], [])
+        self.assertEqual(self.sim.issues[44]["status"], "Backlog")
 
     @covers("AT-SM-34", "AT-SM-56")
     def test_failure_creates_fix_and_redeploy_then_stops_at_two(self):
@@ -355,6 +514,7 @@ class Commands(unittest.TestCase):
 
         self.schedule(split=[dict(title="Step %d" % n, scope="Scope.", deliverable="implementation",
                                   acceptance_criteria=["Done."]) for n in range(8)])
+        self.set_risk("medium")
         budget = Budget()
         configured = dict(self.sim.config, machine_identities=[*self.sim.config["machine_identities"], gh.AGENT["login"]])
         encoded = base64.b64encode(json.dumps(configured).encode()).decode()
@@ -528,10 +688,10 @@ class Commands(unittest.TestCase):
         completing = self.run_work()
         save = completing.save
 
-        def fail_final_summary(client, loaded, final):
+        def fail_final_summary(client, loaded, final, **options):
             if final.status == "In review":
                 raise Refusal("transient summary failure")
-            save(client, loaded, final)
+            save(client, loaded, final, **options)
 
         completing.save = fail_final_summary
         url = "https://github.com/%s/actions/runs/123" % gh.REPO
