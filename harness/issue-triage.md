@@ -2,8 +2,8 @@
 
 > **Status: design, partly built**
 > ([#166](https://github.com/folotp/pa-agent-kit/issues/166)). This guide is
-> the contract the implementation must satisfy. Only `explain`, `validate` and
-> `evidence` exist so far; the other commands arrive with the sessions of the
+> the contract the implementation must satisfy. R5 adds the work commands
+> below. The remaining commands arrive with the sessions of the
 > [implementation plan](https://github.com/folotp/pa-agent-kit/blob/main/harness/docs/issue-triage-implementation-plan.md).
 > It is not in `core.files` yet, so it does not sync. The implementation PR
 > lists it and replaces this notice. From then on, this guide is normative for
@@ -28,7 +28,7 @@ command.
 | See what waits for me | Open your assigned issues (`assignee:@me`), or run `issue-triage queue owner` in one repository |
 | Know why an issue is where it is | Read the first lines of its triage summary comment. If it is missing: `issue-triage preview <n>` |
 | Schedule an issue | Move it to **Todo** (the status, or drag its board card). For a parent, agents then create its steps |
-| Have it done right now | Tell a session "fix issue #n now". Confirm the one permission prompt |
+| Have it done right now | From R6, tell a session "fix issue #n now" and confirm the client’s permission prompt |
 | Refuse an issue | Close it as Not planned |
 | Answer a question from triage | Reply in a comment. Triage unassigns you. Or unassign yourself to say "seen, leave it" |
 | Stop scheduled work | Move it back to Backlog. Its steps follow |
@@ -145,7 +145,6 @@ States are written with `-`. Precedence runs from the top of the table.
 | `complete <n> --result pass\|fail --evidence <url>…` | Finish a verification step; evidence is required (a CI run, PR, comment or committed `/verify` recipe); a failure creates the fix steps (R5) | Result, status, steps |
 | `split <n>` | Creates the steps of a scheduled parent from the proposed split (R5) | New issues, links |
 | `ask <n> --question TEXT` | Ask PA a question on a managed issue | A comment, PA's assignment and the request in the summary |
-| `take <n> [--no-split] [--reset-claim]` | "Fix issue #n now" (5.3) | Yes, after one interactive permission prompt |
 | `adopt-check`, `migrate` | Adoption report ending with the next step; owner-approved migration (R7) | `migrate`: yes, after a permission prompt |
 
 Run the work commands from the issue repository's checkout through its local
@@ -154,9 +153,9 @@ include `--redeploy` with `complete`. Evidence can be a same-repository
 Actions run, pull request, issue comment or a blob URL pinned to a commit.
 A released branch stays available. A new claim after release uses a new
 deterministic branch name so GitHub can decide who won its creation.
-When an earlier run linked a branch but could not record its claimant,
-use `take --reset-claim` with PA's explicit confirmation. Check the active
-claim and any open linked PR before resetting. When a run stops after
+R6 adds `take --reset-claim` for recovery when a run linked a branch before
+it recorded its claimant. Check the active claim and any open linked PR
+before approving that reset. When a run stops after
 reserving step creation or release, the error names the reservation ref.
 Inspect the issue and confirm that the creator stopped before repairing an
 incomplete operation.
@@ -242,9 +241,9 @@ names are compared without case.
 | Key | Required | Values and default | Meaning |
 |---|---|---|---|
 | `version` | Yes | integer | Schema version; `adopt-check` prints the accepted ones |
-| `mode` | No | `"propose"` (default), `"apply"` | `propose`: triage writes only its summary, your assignment, the initial Backlog and the undoing of unauthorized acts. `apply`: it writes its changes. The agent commands (`claim`, `release`, `request-review`, `complete`, `split`, `take`) write in both |
+| `mode` | No | `"propose"` (default), `"apply"` | `propose`: triage writes only its summary, your assignment, the initial Backlog and the undoing of unauthorized acts. `apply`: it writes its changes. The agent commands (`claim`, `release`, `request-review`, `complete`, `split`, `ask`) write in both |
 | `autonomy` | No | `"off"` (default), `"low"`, `"medium"`, `"high"` | The ceiling: the highest Risk on which a machine identity may claim or accept on its own. `off` allows nothing. The variable `TRIAGE_AUTONOMY` can only lower it. **Owner review** |
-| `machine_identities` | Yes | bot logins | Resolved to numeric IDs. Trusted with the owner; everyone else is an outsider. **Widens trust: owner review** |
+| `machine_identities` | Yes | Bot logins and the agent account `folotp-agent` | Resolved to numeric IDs. Trusted with the owner; everyone else is an outsider. **Widens trust: owner review** |
 | `types` | Yes | type → `defect`, `change`, `work`, `unmanaged` | An enabled type left out sends its issues to you ("unmapped type"); `adopt-check` warns |
 | `priority` | Yes | `{"field": NAME, "levels": {LEVEL: OPTION}}` | Maps Urgent, High, Medium, Low to the field's options. An option outside the map is left alone and reported |
 | `in_review_status_id` | No | status id; default none | The id of the In review status. Absent, triage takes the first `started` status as In progress and the second as In review, and refuses any other layout. A set id outside the two `started` statuses makes every issue's status "unknown" (your move); `adopt-check` reports it |
@@ -347,8 +346,8 @@ recorded in the summaries.
 - **Answer a "YOUR MOVE":** do what the headline asks, which resolves it;
   reply by comment to a question; or unassign yourself to say "seen, leave
   it". Editing the issue alone does not count as an answer.
-- **Fix it now:** tell a session "fix issue #n now". It runs
-  `issue-triage take <n>` and you confirm once. In one run it:
+- **Fix it now (R6):** tell a session "fix issue #n now". The client asks
+  you before it runs `issue-triage take <n>`. In one run the command:
   - asks you in the chat what triage would have asked, and runs no model;
   - records your directive and schedules it;
   - creates the steps if needed and claims the first one;

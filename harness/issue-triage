@@ -34,9 +34,8 @@ Read-only commands, reconcile (apply), and the explicit implementer commands (D4
                       repository's default branch: apply takes no --config. Exit 1 when a write failed.
   claim <n> | release <n> | split <n>
   request-review <n> [--artifact URL] | complete <n> --result pass|fail --evidence URL [--redeploy]
-  ask <n> --question TEXT | take <n> [--no-split] [--reset-claim]
+  ask <n> --question TEXT
                       explicit commands run with the configured App for the checkout's repository.
-                      take requires one interactive owner confirmation, including any reopening.
 Exit status: 0 accepted (or inactive), 1 refused, 2 misuse. Later sessions add the other operations of
 harness/issue-triage.md.
 """
@@ -60,7 +59,7 @@ USAGE = ("Usage: issue-triage explain [%s] | issue-triage validate [path]\n"
          "       issue-triage queue [%s] [--json] [--repo OWNER/NAME] [--config PATH]\n"
          "       issue-triage lint <n> [--repo OWNER/NAME] [--config PATH]\n"
          "       issue-triage apply <n> [--plan PATH] [--json] [--repo OWNER/NAME]"
-         "\n       issue-triage claim|release|split|take|ask|request-review|complete <n> [options]"
+         "\n       issue-triage claim|release|split|ask|request-review|complete <n> [options]"
          % ("|".join(explain.TOPICS), "|".join(queue.VIEWS)))
 
 
@@ -278,15 +277,12 @@ def apply_command(args):
     return 1 if report.failed or report.summary.startswith("failed") else 0
 
 
-WORK_COMMANDS = ("claim", "release", "request-review", "complete", "split", "take", "ask")
+WORK_COMMANDS = ("claim", "release", "request-review", "complete", "split", "ask")
 
 
 def work_command(command, args):
     parser = argparse.ArgumentParser(prog="issue-triage " + command)
     parser.add_argument("number", type=int)
-    if command == "take":
-        parser.add_argument("--no-split", action="store_true")
-        parser.add_argument("--reset-claim", action="store_true")
     if command == "request-review":
         parser.add_argument("--artifact")
     if command == "ask":
@@ -320,11 +316,7 @@ def work_command(command, args):
     owner = repo.split("/")[0]
     run = work.Work(reader, lambda scope: client.WorkClient(token, repo, owner, scope), repo, loaded, identity, bot)
     try:
-        if command == "take":
-            result = run.take(number, lambda n, closed: work.confirm_take(n, closed, sys.stdin, sys.stderr,
-                                                               reset=options.reset_claim),
-                              options.no_split, options.reset_claim)
-        elif command == "claim":
+        if command == "claim":
             branch, _ = run.claim(number)
             result = "Claimed #%d on %s." % (number, branch)
         elif command == "release":

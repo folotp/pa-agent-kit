@@ -3,8 +3,8 @@
 
 v27 creates a disposable issue and races two linked-branch mutations. prepare
 creates a closed parent with a current, reviewed split summary using apply.
-The operator then runs issue-triage take N exactly once and confirms its
-interactive prompt. See live_triage_work.md for the read-back commands.
+R6 runs issue-triage take after the client asks for approval.
+See live_triage_work.md for the read-back commands.
 """
 import concurrent.futures
 import os
@@ -93,7 +93,7 @@ def prepare():
         subprocess.run([str(command), "apply", str(number), "--plan", handle.name], check=True)
     closed = call(f"/repos/{repo}/issues/{number}", {"state": "closed", "state_reason": "not_planned"}, method="PATCH")
     assert closed["state"] == "closed"
-    print(f"Closed {repo}#{number}; ready for one attended take.", flush=True)
+    print(f"Closed {repo}#{number}; ready for the R6 client-approved take.", flush=True)
 
 
 if __name__ == "__main__":

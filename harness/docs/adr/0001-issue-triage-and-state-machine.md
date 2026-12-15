@@ -760,8 +760,9 @@ pass otherwise (D16). It no longer counts as written by PA (row 92).
 
 - **Trusted:**
   - the repository owner (OWNER);
-  - machine identities, by numeric ID, from the configuration. A repository
-    that installs the Actions jobs lists `github-actions[bot]`.
+  - machine identities, by numeric ID, from the configuration. These are
+    GitHub Bots and the agent account (`folotp-agent`, a GitHub User). A
+    repository that installs the Actions jobs lists `github-actions[bot]`.
 
   Everyone else is an **outsider**. Human approvers and outsider tiers are
   deferred (D15).
@@ -897,9 +898,8 @@ The writer may change its own machine-set values.
 
 **The marker.** One is defined: `<!-- harness-triage:summary v1 rev=N -->`,
 alone on the first line of a comment, where `N` is the summary's own count
-from 1. A summary counts only from a machine identity (numeric ID,
-`user.type == Bot`). **The newest valid summary wins**: the one with the
-highest comment ID, so an edit in place never reorders them. Anything else
+from 1. A summary counts only from a machine identity resolved by D8.
+**The newest valid summary wins**: the one with the highest comment ID, so an edit in place never reorders them. Anything else
 that claims the marker, a marker in the issue body included, is ignored,
 never folded in, and reported as spoofed (R2). The summary JSON holds
 everything else: provenance, directives, claims, releases, results, design

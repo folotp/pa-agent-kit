@@ -26,18 +26,6 @@ def timestamp():
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def confirm_take(number, closed, stdin, stderr, reset=False):
-    """An explicit, attended prompt, with reopening included in the same confirmation."""
-    if not stdin.isatty():
-        raise Refusal("take always requires an interactive owner confirmation")
-    action = "Reopen, schedule and claim" if closed else "Schedule and claim"
-    if reset:
-        action = "Void the existing branch claim, schedule and claim"
-    print("%s #%d (or its first unblocked step)? [yes/NO]" % (action, number), file=stderr, flush=True)
-    if stdin.readline().strip() != "yes":
-        raise Refusal("take declined")
-
-
 def require(outcome):
     if outcome.refused:
         raise Refusal(outcome.refusal)
@@ -255,7 +243,7 @@ class Work(apply.Writer):
         # Todo with the branch still linked remains in-progress until the release is recorded.
         self.status(client, issue, "Todo")
         self.release_record(record, [branch])
-        self.history(record, "%s: released by %s" % (self.today, self.identity))
+        self.history(record, "%s: released by %s (%s)" % (self.today, self.identity, self.client_name))
         self.save(client, loaded, built.facts.with_(status="Todo", claim=False))
 
     def request_review(self, number, artifact=None):
@@ -335,14 +323,16 @@ class Work(apply.Writer):
         relation = {} if created_here else self.relationships(number)
         linked = (relation.get("parent") or {}).get("ref")
         if linked == ref:
-            return
+            return relation
         if linked:
             raise Refusal("#%d already belongs to %s" % (number, linked))
         self.client_for(parent).add_step(parent, issue["id"])
-        if (self.relationships(number).get("parent") or {}).get("ref") != ref:
+        relation = self.relationships(number)
+        if ((relation or {}).get("parent") or {}).get("ref") != ref:
             raise Refusal("the sub-issue link for #%d did not read back" % number)
+        return relation
 
-    def edge(self, subject, other, kind):
+    def edge(self, subject, other, kind, outgoing=None):
         number, target = subject["number"], other["number"]
         reverse = "blocking" if kind == "blocked_by" else kind
         ref, reciprocal = "%s#%d" % (self.repo, target), "%s#%d" % (self.repo, number)
@@ -350,7 +340,8 @@ class Work(apply.Writer):
             if not relations or links.hidden(relations, edge):
                 raise Refusal("the relationship could not be verified")
             return expected.casefold() in links.refs(relations, edge)
-        outgoing = self.relationships(number)
+        if outgoing is None:
+            outgoing = self.relationships(number)
         if not linked(outgoing, kind, ref):
             if kind == "blocked_by":
                 # A node with no reverse edges cannot be reached from the proposed blocker.
@@ -390,19 +381,23 @@ class Work(apply.Writer):
         for (marker, title, body, type_name), spec in zip(planned, specs):
             issue = existing.get(marker)
             created_here = issue is None
-            if issue is not None and (issue.get("body") != body or (issue.get("type") or {}).get("name") != type_name):
+            if issue is not None and (issue.get("title") != title or issue.get("body") != body
+                                      or (issue.get("type") or {}).get("name") != type_name):
                 raise Refusal("the existing step #%d differs from the recorded split; ask PA" % issue["number"])
             if issue is None:
                 created = self.client_for(source).create_step(source, title, body, type_name)
                 issue = self.live_issue(created["number"])
-                if issue.get("body") != body or (issue.get("type") or {}).get("name") != type_name:
-                    raise Refusal("the new step did not read back with its recorded scope and type")
+                if (issue.get("title") != title or issue.get("body") != body
+                        or (issue.get("type") or {}).get("name") != type_name):
+                    raise Refusal("the new step did not read back with its recorded title, scope and type")
+            relation = None
             if parent:
-                self.link_step(parent, issue, created_here=created_here)
+                relation = self.link_step(parent, issue, created_here=created_here)
             elif verification:
                 self.edge(verification, issue, "relates_to")
             if steps:
-                self.edge(issue, steps[-1], "blocked_by")
+                # Linking the parent just read the step's relationships. The dependency still reads back both ends.
+                self.edge(issue, steps[-1], "blocked_by", outgoing=relation)
             if verification:
                 self.edge(verification, issue, "blocked_by")
             if created_here:
@@ -503,7 +498,8 @@ class Work(apply.Writer):
                   current.with_(sub_issues_open=bool(links.open_refs(read_back, "sub_issues"))))
         return all_steps
 
-    def take(self, number, prompt, no_split=False, reset=False):
+    def take(self, number, no_split=False, reset=False):
+        """Apply an approved directive. R6 must wire the CLI entry behind the client's ask rule."""
         loaded = self.open_work(number)
         bundle, _, _, built, record = loaded
         current = built.facts
@@ -523,7 +519,6 @@ class Work(apply.Writer):
         has_split = bool(record.get("split") or steps)
         if no_split and steps:
             raise Refusal("existing steps must be completed through their own issues")
-        prompt(number, current.closed)
         require(rules.transition(current, rules.Event("take", prompted=True, author_trusted=True,
                                                        has_steps=bool(steps), split_uncreated=has_split)))
         loaded = self.open_work(number)
@@ -531,7 +526,7 @@ class Work(apply.Writer):
         if (fresh["revision"] != bundle["revision"] or built.facts != current
                 or apply.steps_of(fresh, self.repo) != steps
                 or fresh.get("summary") != bundle.get("summary")):
-            raise Refusal("the issue changed during the prompt; read it again before taking it")
+            raise Refusal("the issue changed during preflight; read it again before taking it")
         client = self.client_for(number)
         if reset:
             self.confirm_claim(loaded)
@@ -654,7 +649,7 @@ class Work(apply.Writer):
                     raise Refusal("GitHub did not confirm the verification result comment")
                 comment = posted["id"]
             results.append({"key": key, "claim": epoch, "result": result, "evidence": urls, "identity": self.identity,
-                            "at": timestamp(), "comment": comment, "redeploy": redeploy})
+                            "client": self.client_name, "at": timestamp(), "comment": comment, "redeploy": redeploy})
             record["results"] = results
             self.save(client, loaded, built.facts.with_(review_evidence=result == "pass"))
         if result == "pass":

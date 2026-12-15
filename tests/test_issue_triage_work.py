@@ -1,7 +1,8 @@
 """R5 work protocol tests. Use GitHub reply shapes and no network."""
-import io
 import json
 from pathlib import Path
+import subprocess
+import sys
 import unittest
 from unittest.mock import Mock
 
@@ -13,23 +14,13 @@ from issue_triage import autonomy, work
 from issue_triage.client import Scope, WorkClient
 
 
-class Terminal(io.StringIO):
-    def isatty(self):
-        return True
-
-
-class PromptTests(unittest.TestCase):
-    @covers("AT-CD-08", "AT-CD-11", "AT-CD-12", "AT-AU-08")
-    def test_take_requires_an_attended_confirmation(self):
-        output = io.StringIO()
-        with self.assertRaisesRegex(Refusal, "interactive"):
-            work.confirm_take(42, True, io.StringIO("yes\n"), output)
-        with self.assertRaisesRegex(Refusal, "declined"):
-            work.confirm_take(42, True, Terminal("no\n"), output)
-        self.assertIn("Reopen", output.getvalue())
-        output = io.StringIO()
-        work.confirm_take(42, True, Terminal("yes\n"), output)
-        self.assertEqual(output.getvalue().count("[yes/NO]"), 1)
+class CommandRegistrationTests(unittest.TestCase):
+    def test_take_requires_a_future_cli_registration(self):
+        command = Path(__file__).resolve().parents[1] / "harness" / "issue-triage"
+        result = subprocess.run([sys.executable, str(command), "take", "42"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Usage: issue-triage", result.stderr)
+        self.assertNotIn("|take|", result.stderr)
 
 
 class AutonomyTests(unittest.TestCase):
@@ -70,6 +61,10 @@ class AutonomyTests(unittest.TestCase):
         self.assertFalse(accepts(gh.CODEX["login"], participants=[gh.CODEX["login"]]))
         self.assertFalse(accepts("github-actions[bot]"))
         self.assertFalse(accepts(gh.CODEX["login"], "approve_untrusted"))
+        for claimant, producer in ((gh.AGENT, gh.CODEX), (gh.CODEX, gh.AGENT)):
+            with self.subTest(claimant=claimant["login"], producer=producer["login"]):
+                self.assertFalse(accepts(gh.AGENT["login"], "verification",
+                                         [claimant["login"], producer["login"]]))
 
 
 class AtomicBranchTests(unittest.TestCase):
@@ -93,9 +88,9 @@ class Commands(unittest.TestCase):
         self.runs = []
         self.sim.issue(42, type_name="Task")
 
-    def run_work(self):
+    def run_work(self, identity=gh.CLAUDE, client_name="claude"):
         run = work.Work(self.sim, lambda scope: WorkClient("t", gh.REPO, gh.OWNER["login"], scope, api=self.sim),
-                        gh.REPO, self.sim.config, gh.CLAUDE["login"], "claude")
+                        gh.REPO, self.sim.config, identity["login"], client_name)
         self.runs.append(run)
         return run
 
@@ -132,8 +127,8 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.run_work().claim(42)[0], "issue-42")
         self.assertEqual(self.sim.issues[42]["status"], "In progress")
 
-    @covers("AT-CD-08", "AT-CD-11", "AT-SM-30")
-    def test_closed_parent_prompts_once_creates_steps_and_claims_the_first(self):
+    @covers("AT-SM-30")
+    def test_directive_reopens_parent_creates_steps_and_claims_the_first(self):
         from test_issue_triage_apply import record
         self.schedule(split=[
             {"title": "Implement", "scope": "The change.", "deliverable": "implementation",
@@ -142,9 +137,7 @@ class Commands(unittest.TestCase):
              "acceptance_criteria": ["Passes."]},
         ])
         self.sim.act(gh.OWNER, 42, "close", reason="not_planned")
-        prompted = Mock()
-        brief = self.run_work().take(42, prompted)
-        prompted.assert_called_once_with(42, True)
+        brief = self.run_work().take(42)
         parent, first, second = (self.sim.issues[n] for n in (42, 43, 44))
         self.assertEqual((parent["state"], parent["status"]), ("open", "Todo"))
         self.assertEqual(parent["sub_issues"], [43, 44])
@@ -158,17 +151,25 @@ class Commands(unittest.TestCase):
     @covers("AT-CD-05", "AT-CD-13", "AT-SM-73")
     def test_release_preserves_branch_and_next_claim_uses_the_next_ref(self):
         self.schedule()
-        self.run_work().take(42, Mock())
-        refused_prompt = Mock()
+        self.run_work().take(42)
         with self.assertRaisesRegex(Refusal, "active claim"):
-            self.run_work().take(42, refused_prompt)
-        refused_prompt.assert_not_called()
+            self.run_work().take(42)
         self.run_work().release(42)
         self.sim.config["autonomy"] = "low"
         self.set_risk("low")
         self.assertEqual(self.run_work().claim(42)[0], "issue-42-2")
         self.assertEqual([b["name"] for b in self.sim.issues[42]["development"]["linked_branches"]],
                          ["issue-42", "issue-42-2"])
+
+    @covers("AT-CD-13")
+    def test_directive_reports_an_open_blocker_without_writes(self):
+        self.schedule()
+        self.sim.issue(43, type_name="Task")
+        self.sim.issues[42]["blocked_by"] = [gh.REPO + "#43"]
+        before = len(self.sim.writes())
+        with self.assertRaisesRegex(Refusal, "open blocker.*Stop, wait"):
+            self.run_work().take(42)
+        self.assertEqual(self.sim.writes()[before:], [])
 
     @covers("AT-SM-31")
     def test_claim_refuses_work_that_belongs_to_steps(self):
@@ -183,15 +184,15 @@ class Commands(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.sim.issue(42, author=author, type_name=kind)
                 with self.assertRaisesRegex(Refusal, why):
-                    self.run_work().take(42, Mock())
+                    self.run_work().take(42)
         self.sim.config["types"] = dict(self.sim.config["types"], Other="unmanaged")
         with self.assertRaisesRegex(Refusal, "managed type"):
-            self.run_work().take(42, Mock())
+            self.run_work().take(42)
 
     @covers("AT-SM-28", "AT-SM-34")
     def test_design_evidence_has_to_be_the_claimants_comment(self):
         self.schedule("design")
-        self.run_work().take(42, Mock())
+        self.run_work().take(42)
         for author in (gh.OUTSIDER, gh.CLAUDE):
             comment = self.sim.add_comment(42, author, "Design proposal")
             url = "https://github.com/%s/issues/42#issuecomment-%d" % (gh.REPO, comment["id"])
@@ -206,7 +207,7 @@ class Commands(unittest.TestCase):
     def test_failure_creates_fix_and_redeploy_then_stops_at_two(self):
         from test_issue_triage_apply import record
         self.schedule("verification")
-        self.run_work().take(42, Mock())
+        self.run_work().take(42)
         url = "https://github.com/%s/actions/runs/123" % gh.REPO
         before = len(self.sim.writes())
         with self.assertRaisesRegex(Refusal, "evidence URLs"):
@@ -220,7 +221,7 @@ class Commands(unittest.TestCase):
         self.assertIn(url, self.sim.issues[43]["body"])
         for child in (43, 44):
             self.sim.act(gh.OWNER, child, "close")
-        self.run_work().take(42, Mock())
+        self.run_work().take(42)
         self.run_work().complete(42, "fail", [url])
         self.assertEqual(len(self.sim.issues), 3)
         self.assertEqual(record(self.sim, 42)["request"]["reason"], "repeated-failure")
@@ -231,7 +232,7 @@ class Commands(unittest.TestCase):
         from datetime import date
         from test_issue_triage_apply import record
         self.schedule()
-        self.run_work().take(42, Mock())
+        self.run_work().take(42)
         current = record(self.sim, 42)
         branch = current["claim"]["branch"]
         current["claim"]["at"] = "2026-12-01T00:00:00Z"
@@ -258,7 +259,7 @@ class Commands(unittest.TestCase):
             with self.subTest(closer=closer["login"], risk=risk):
                 self.setUp()
                 self.schedule("verification")
-                self.run_work().take(42, Mock())
+                self.run_work().take(42)
                 self.run_work().complete(42, "pass", ["https://github.com/%s/actions/runs/123" % gh.REPO])
                 self.set_risk(risk)
                 self.sim.config["autonomy"] = "medium"
@@ -267,6 +268,32 @@ class Commands(unittest.TestCase):
                 self.sim.run(42)
                 self.assertEqual("closed" == self.sim.issues[42]["state"], accepted)
                 self.assertEqual(bool(record(self.sim, 42).get("acceptance")), accepted)
+
+    def use_agent_account(self):
+        self.sim.config["machine_identities"] = [*self.sim.config["machine_identities"], gh.AGENT["login"]]
+        self.sim.write_actor = gh.AGENT
+
+    @covers("AT-AU-05")
+    def test_agent_account_cannot_accept_verification_from_its_other_clients(self):
+        from test_issue_triage_apply import record
+
+        self.use_agent_account()
+        self.schedule("verification")
+        self.set_risk("low")
+        self.sim.config["autonomy"] = "low"
+        self.run_work(gh.AGENT, "claude").claim(42)
+        self.run_work(gh.AGENT, "codex").complete(42, "pass", ["https://github.com/%s/actions/runs/123" % gh.REPO])
+        current = record(self.sim, 42)
+        self.assertEqual(current["claim"]["client"], "claude")
+        self.assertEqual(current["results"][-1]["client"], "codex")
+        self.assertEqual(current["results"][-1]["identity"], gh.AGENT["login"])
+        self.assertEqual(self.sim.issues[42]["status"], "In review")
+
+        self.sim.write_actor = gh.CLAUDE
+        self.sim.act(gh.AGENT, 42, "close")
+        self.sim.run(42)
+        self.assertEqual(self.sim.issues[42]["state"], "open")
+        self.assertFalse(record(self.sim, 42).get("acceptance"))
 
     def test_summary_pin_waits_for_the_read_back_without_repeating_the_mutation(self):
         original = self.sim.read
@@ -284,11 +311,13 @@ class Commands(unittest.TestCase):
         self.assertIn(42, delayed)
         self.assertEqual(len(self.sim.issues[42]["comments"]), 1)
 
-    @covers("AT-CD-01")
-    def test_two_claim_commands_have_one_winner_and_the_loser_writes_no_summary(self):
+    @covers("AT-CD-01", "AT-AU-09")
+    def test_two_clients_of_one_identity_have_one_winner_and_the_other_can_release(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier, Lock
+        from test_issue_triage_apply import record
 
+        self.use_agent_account()
         self.schedule()
         self.set_risk("low")
         self.sim.config["autonomy"] = "low"
@@ -303,7 +332,7 @@ class Commands(unittest.TestCase):
             return original(query, variables)
 
         self.sim.mutation = mutation
-        runs = [self.run_work(), self.run_work()]
+        runs = [self.run_work(gh.AGENT, name) for name in ("claude", "codex")]
 
         def attempt(run):
             try:
@@ -317,6 +346,18 @@ class Commands(unittest.TestCase):
         self.assertEqual(sum(bool(run.summaries) for run in runs), 1)
         self.assertIn("linked branch claim failed", " ".join(results))
         self.assertEqual(self.sim.issues[42]["status"], "In progress")
+        winner = results.index("issue-42")
+        claim = record(self.sim, 42)["claim"]
+        self.assertEqual((claim["identity"], claim["client"]), (gh.AGENT["login"], runs[winner].client_name))
+        self.assertEqual([b["name"] for b in self.sim.issues[42]["development"]["linked_branches"]], ["issue-42"])
+
+        other = self.run_work(gh.AGENT, runs[1 - winner].client_name)
+        other.release(42)
+        released = record(self.sim, 42)
+        self.assertNotIn("claim", released)
+        self.assertEqual(released["released"], ["issue-42"])
+        self.assertIn("released by %s (%s)" % (gh.AGENT["login"], other.client_name), " ".join(released["history"]))
+        self.assertEqual(self.sim.issues[42]["status"], "Todo")
 
     def test_a_maximum_size_take_can_finish_under_the_production_read_budget(self):
         from github_read import Budget
@@ -324,6 +365,8 @@ class Commands(unittest.TestCase):
         self.schedule(split=[dict(title="Step %d" % n, scope="Scope.", deliverable="implementation",
                                   acceptance_criteria=["Done."]) for n in range(8)])
         budget = Budget()
+        # The CLI reads the default-branch configuration before executing the work command.
+        budget.spend()
 
         def metered(call):
             def read(*args, **kwargs):
@@ -333,16 +376,14 @@ class Commands(unittest.TestCase):
 
         self.sim.read = metered(self.sim.read)
         self.sim.graphql = metered(self.sim.graphql)
-        prompted = Mock()
-        self.assertIn("issue-43", self.run_work().take(42, prompted))
-        prompted.assert_called_once()
+        self.assertIn("issue-43", self.run_work().take(42))
         self.assertEqual(len(self.sim.issues[42]["sub_issues"]), 8)
 
     def test_running_release_cannot_void_a_competing_claim(self):
         from test_issue_triage_apply import record
 
         self.schedule()
-        self.run_work().take(42, Mock())
+        self.run_work().take(42)
         stale = self.run_work()
         check = stale.confirm_claim
 
@@ -359,17 +400,27 @@ class Commands(unittest.TestCase):
         self.assertEqual(record(self.sim, 42)["claim"]["branch"], "issue-42-2")
         self.assertEqual(record(self.sim, 42)["released"], ["issue-42"])
 
+    def test_split_retry_refuses_a_step_whose_recorded_title_changed(self):
+        self.schedule(split=[dict(title="Step", scope="Scope.", deliverable="implementation",
+                                  acceptance_criteria=["Done."])])
+        self.run_work().split(42)
+        self.sim.issues[43]["title"] = "Edited"
+        before = len(self.sim.writes())
+        with self.assertRaisesRegex(Refusal, "differs from the recorded split"):
+            self.run_work().split(42)
+        self.assertEqual(self.sim.writes()[before:], [])
+
     def test_inherited_todo_never_authorizes_a_claim_after_the_parent_is_backlog(self):
         self.schedule(split=[dict(title="Step", scope="Scope.", deliverable="implementation",
                                   acceptance_criteria=["Done."])])
         self.run_work().split(42)
         self.sim.act(gh.OWNER, 42, "status", to="Backlog")
         with self.assertRaisesRegex(Refusal, "parent needs trusted scheduling"):
-            self.run_work().take(43, Mock())
+            self.run_work().take(43)
 
     def test_a_missing_evidence_target_refuses_without_recording_a_pass(self):
         self.schedule("verification")
-        self.run_work().take(42, Mock())
+        self.run_work().take(42)
         count = len(self.sim.writes())
         with self.assertRaises(RequestFailed):
             self.run_work().complete(42, "pass", ["https://github.com/%s/actions/runs/999" % gh.REPO])

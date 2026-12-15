@@ -17,28 +17,31 @@ return HTTP 200 with `linkedBranch: null`. Read the issue's Development
 links and require exactly one branch with that name. Issue #102 returned
 one named link, one null link and a read-back of `issue-102` alone.
 
-## Owner directive
+## Autonomous claim
+
+From the disposable checkout, try to claim #104 with its autonomy setting
+at `off`.
 
 ```sh
-cd /private/tmp/triage-r5-test-239 && ~/Developer/Worktrees/pa-agent-kit/triage-r5/harness/gh-token.sh codex -- python3 -B ~/Developer/Worktrees/pa-agent-kit/triage-r5/tools/workshop/live_triage_work.py prepare
+cd /private/tmp/triage-r5-test-239 && ~/Developer/Worktrees/pa-agent-kit/triage-r5/harness/gh-token.sh codex -- ~/Developer/Worktrees/pa-agent-kit/triage-r5/harness/issue-triage claim 104
 ```
 
-The recipe prints the closed parent's number. Issue #103 was the parent
-for this session. Substitute the printed number for a new run.
+The command must refuse before creating a branch. The offline tests also
+exercise `TRIAGE_AUTONOMY=low` against an owner-attributed High Risk and
+confirm that the configured ceiling still limits the effective level.
+
+## Owner directive (R6)
+
+Issue #107 is the closed parent prepared for the R6 live run. For a new
+disposable parent, run the recipe with `prepare` in place of `v27`. Once R6
+registers `take` behind the client's `ask` rule, approve the command from
+the client and read back the parent and its two steps.
 
 ```sh
-cd /private/tmp/triage-r5-test-239 && ~/Developer/Worktrees/pa-agent-kit/triage-r5/harness/gh-token.sh codex -- ~/Developer/Worktrees/pa-agent-kit/triage-r5/harness/issue-triage take 103
-cd /private/tmp/triage-r5-test-239 && ~/Developer/Worktrees/pa-agent-kit/triage-r5/harness/github-read codex '{"operation":"issue-relationships","repo":"folotp/test-repo","number":103}'
+cd /private/tmp/triage-r5-test-239 && ~/Developer/Worktrees/pa-agent-kit/triage-r5/harness/github-read codex '{"operation":"issue-relationships","repo":"folotp/test-repo","number":107}'
 ```
 
-At the one prompt, PA confirms reopening, scheduling and claiming with
-`yes`. Read back the parent and the two steps. The parent is open and Todo,
-and its summary records the directive. The first step is In progress, with
-one linked branch and a claim record. The second step is Todo, blocked by the
-first. The brief names the first step and its branch.
-
-To test the autonomous refusal at the test repository's `off` setting,
-release the first step, then run `claim` on that step. The command must stop
-before it creates another branch. The offline tests additionally exercise
-`TRIAGE_AUTONOMY=low` against an owner-attributed High Risk, and demonstrate
-that raising the variable permits a claim only within the reviewed ceiling.
+The parent should be open and Todo with a directive recorded in its
+summary. The first step should be In progress with one linked branch and a
+claim record. The second should be Todo, blocked by the first. The brief
+should name the first step and its branch.

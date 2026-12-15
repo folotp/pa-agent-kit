@@ -8,7 +8,7 @@ summary. `build` is pure, so a recorded set of reads always gives the same bundl
 Invariants (the trust boundary; tests prove each):
 
 - **Trust is by numeric ID** (D8). The owner is the repository's owning user; a machine identity is an
-  account whose numeric ID the configuration's logins resolve to, with `type == "Bot"`. Everyone else,
+  configured bot or the configured agent account, resolved to its numeric ID. Everyone else,
   a collaborator with write access included, is an outsider. A missing or deleted account is an outsider.
 - **An edit by an outsider** (D8) makes the text the outsider's. GitHub keeps the original author on an issue
   or a comment, so a collaborator could rewrite the owner's issue or a machine identity's summary and leave it
@@ -31,6 +31,7 @@ from github_http import RequestFailed, repo_name
 from github_read import Reader
 
 from . import scorer, text
+from .config import AGENT_ACCOUNT
 from .limits import CANDIDATE_ISSUES, CANDIDATE_PAGES
 from .sanitize import stub_summary
 from .vocabulary import MACHINE, MARKERS, OUTSIDER, OWNER
@@ -69,6 +70,13 @@ def run_reader(repo=None, environ=None):
     return Reader(credential=lambda _owner: token, token_first=True), repo_name(repo)
 
 
+def is_machine_account(user):
+    """Accept GitHub bots and the designated agent User, before checking the resolved numeric ID."""
+    return user.get("type") == "Bot" or (
+        user.get("type") == "User" and str(user.get("login", "")).casefold() == AGENT_ACCOUNT
+    )
+
+
 class Trust:
     """Who is trusted in one repository (D8): the owner and the resolved machine identities, by numeric ID."""
 
@@ -82,7 +90,7 @@ class Trust:
             return OUTSIDER
         if user["id"] == self.owner_id and user.get("type") == "User":
             return OWNER
-        if user["id"] in self.machine_ids and user.get("type") == "Bot":
+        if user["id"] in self.machine_ids and is_machine_account(user):
             return MACHINE
         return OUTSIDER
 
@@ -153,9 +161,9 @@ def classify_comment(comment, provenance, edited_by_outsider=False):
 def resolve_identities(reader, repo, logins):
     """`({login: id}, [unresolved logins])` for the configuration's machine identities.
 
-    A login resolves only to an account of type Bot with that exact login (case aside). One that GitHub does
-    not know (404) or that is not such a bot is left out of trust. Any other read failure propagates, so
-    the evidence is reported incomplete rather than built with fewer trusted authors.
+    A login must match the returned account (case aside). The agent login must resolve to a User.
+    Other configured logins must resolve to Bots. A 404 or mismatch leaves the identity untrusted.
+    Other read failures propagate and make the evidence incomplete.
     """
     resolved, unresolved = {}, []
     for login in logins:
@@ -165,7 +173,8 @@ def resolve_identities(reader, repo, logins):
             if exc.status != 404:
                 raise  # any other failure is incomplete evidence, never a silent loss of trust
             user = None
-        if (isinstance(user, dict) and user.get("type") == "Bot" and type(user.get("id")) is int
+        expected_type = "User" if login.casefold() == AGENT_ACCOUNT else "Bot"
+        if (isinstance(user, dict) and user.get("type") == expected_type and type(user.get("id")) is int
                 and str(user.get("login", "")).casefold() == login.casefold()):
             resolved[login] = user["id"]
         else:
