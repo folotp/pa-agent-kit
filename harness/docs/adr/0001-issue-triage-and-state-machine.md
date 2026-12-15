@@ -13,7 +13,9 @@
   convention"). Numbers 0002 and 0003 are retired. Their text stays in git
   history and on #166.
 - **Date:** 2026-12-07, simplified in place on 2026-12-12 (Appendix A, rows
-  62 to 88)
+  62 to 88), aligned in place with harness
+  [ADR 0007](0007-github-access-identities-and-approvals.md) on 2026-12-14
+  (row 92)
 - **Deciders:** PA (repository owner)
 - **Consulted:** Codex, author of the first design; Claude, author of the
   revised designs, the spikes #177 and #187, the field probes and this record;
@@ -46,8 +48,8 @@ implement what the owner scheduled, within a ceiling the owner sets.
   headline: who acts next, and what to do.
 - **Scheduling.** Triaged issues wait in Backlog. The owner moves an issue to
   Todo, which schedules it.
-- **"Fix issue #n now"**, said to a session, runs every step after one
-  permission prompt (D6).
+- **"Fix issue #n now"**, said to a session, runs every step after PA's yes
+  to one client permission prompt (D6).
 - **Multi-step work** is a parent issue with sub-issues: design, implement,
   deploy, verify, fix. Agents create the steps through the command. Each PR
   closes its own sub-issue, and the parent closes when every step is done (D5).
@@ -165,18 +167,25 @@ Facts that shaped it:
   - The cheapest suitable model, a bounded and scripted call, and no tools.
 - **The same behaviour in every client and session kind.** Model judgment is
   not local, so no client has a different path (AGENTS.md).
-- **No new credentials** (PA, 2026-12-08). GitHub access uses only:
-  - the existing `folotp-claude` App, locally through `gh-token.sh`;
+- **No credentials of its own** (PA, 2026-12-08; row 92). Triage creates and
+  stores no credential. GitHub access uses only:
+  - in sessions, local and cloud, in every client: the **agent account**
+    (`folotp-agent`) through the session's own credential (harness
+    [ADR 0007](0007-github-access-identities-and-approvals.md), Option D; the
+    transition is that ADR's [plan](../github-access-implementation-plan.md),
+    §2.1);
   - the official Claude App, through Claude Code workflows, existing or new:
     their Claude Code step acts with the Claude App's permissions, and they
     share the existing `CLAUDE_CODE_OAUTH_TOKEN` secret;
   - the `GITHUB_TOKEN` that GitHub issues to each Actions job and revokes at
     its end, which nobody creates or stores. The triage workflow's
-    deterministic job writes with it, as `github-actions[bot]`.
+    deterministic job writes with it, as `github-actions[bot]`;
+  - #268's acceptor App, in Actions only, once #268 builds it (D15).
 
-  The **owner token** serves only steps that are already attended: owner
-  operations (`/dev-run-with-owner-token`, one prompt each) where an API
-  exists. It is never used in an automated or autonomous path.
+  **No credential of PA's** exists in any session or automation (ADR 0007,
+  decision 3). **PA's acts** in this record (owner settings, the pause
+  variable, the forms repository) are ADR 0007's `pa` class: the agent
+  prepares a link or the exact setting, and PA does it in GitHub.
 - **GitHub's limits.**
   - Issues have no conditional write.
   - Relationship writes take the numeric REST `id`, not the number.
@@ -187,9 +196,20 @@ Facts that shaped it:
   - Free private repositories do not enforce rulesets.
 - **Harness and credential limits.**
   - Core scripts use the Python 3.9 standard library.
-  - Codex needs one approval per wrapped command.
-  - The reader's private grant covers the repository the request names when PA owns it,
-    and the current checkout's otherwise ([0006](0006-cross-repository-issue-work-and-reads.md)).
+  - Codex's local sandbox has no network until its permission profile admits
+    GitHub's two hosts (ADR 0007, G5); from then on a command needs no
+    escalation, and only the `ask` rows of the core's GitHub policy prompt.
+    Until then, Codex needs one approval per wrapped command.
+  - The reader uses the session's own credential (ADR 0007's effect on
+    [0006](0006-cross-repository-issue-work-and-reads.md)); until GA9, its
+    private grant covers the repository the request names when PA owns it,
+    and the current checkout's otherwise.
+  - **A Claude Code cloud session sends no GraphQL** (ADR 0007, G1; root
+    ADR 0003's approved exception). The reader's evidence operations and the
+    claim's `createLinkedBranch` are GraphQL, so **triage's commands refuse
+    there**, naming that exception, and write nothing; the skill keeps its
+    REST actions (create, comment, relate). This is the only statement of
+    the limit; the rest of this record cites it as "the GraphQL limit".
   - `CLAUDE_CODE_OAUTH_TOKEN` is meant for Claude Code itself, not for
     direct API calls.
 
@@ -256,8 +276,9 @@ category:
 | `work` | Chores, maintenance, migrations, investigations | A scope | Task |
 | `unmanaged` | Not triaged here | None | none |
 
-- PA adds the native type **Incident** with the owner token. Incident
-  response itself belongs to #268 (D15).
+- PA adds the native type **Incident** in GitHub's settings, from the
+  agent's prepared steps (ADR 0007's `pa` class). Incident response itself
+  belongs to #268 (D15).
 - Classification follows design v1:
   - by the requested outcome;
   - a type only when the evidence supports exactly one;
@@ -606,16 +627,34 @@ issue; until it passes, autonomous claims stay off and only `take` claims.
 5. **Staleness.** A claim with no activity for 14 days assigns PA
    (`stale-claim`). It is never released automatically.
 
-App bots cannot be assignees (V29), so the branch and the summary are the
-claim's record.
+App bots cannot be assignees (V29). The agent account, a user, could be
+one but never is: the assignee means PA's move (D3). The branch and the
+summary are the claim's record.
 
-**"Fix issue #n now"** (PA, 2026-12-07). The session runs
-`issue-triage take <n>`, which **always asks for the owner's permission**
-locally. `take` runs no model of its own. When the issue is not triaged for
-its revision, the session reads it and asks PA in the chat instead. Then, in
-one run, it:
+**One agent identity** (ADR 0007). Every client acts as the agent account,
+so the claim records the client beside the identity, for attribution only.
+Any session of the agent account may continue, release or complete its
+claim; the atomic branch creation still lets only one session win it. The
+agent account never accepts what it claimed or evidenced (D8, D15).
 
-1. offers to reopen the issue if it is closed;
+**"Fix issue #n now"** (PA, 2026-12-07; row 92). The session runs
+`issue-triage take <n>`, which **always needs PA's yes**: `take` is an `ask`
+row of ADR 0007's policy, so the client asks PA before it runs, and that yes
+is the directive. The command holds no prompt of its own, since an agent
+that controls the terminal could answer one (#239). The recorded directive
+is the client's assertion of PA's yes, not a proof: client rules are early
+warnings (ADR 0007), as the terminal prompt was, and the rendered rule covers
+every form that runs the command (a direct path, an interpreter, `./dev`).
+Where an `ask` cannot reach PA, block P's fallback applies: the session
+comments the request on the issue and assigns PA. `migrate` follows the same
+rule, and neither command is registered before its `ask` row is rendered.
+
+`take` runs no model of its own. When the issue is not triaged for its
+revision, the session reads it and asks PA in the chat instead. Then, in one
+run, it:
+
+1. reopens the issue if it is closed and the approved command says so (the
+   session asks PA in the chat first);
 2. records the directive (client, time) and sets Todo, which counts as
    scheduling;
 3. creates or re-schedules the steps (row 14), unless the owner says no
@@ -699,7 +738,10 @@ issue back to Todo, which voids that claim. It refuses an outsider's issue. The
 The forms use the same headings (D12). The deterministic validation reads
 them, so a conforming agent-created issue needs no model. The creating
 session runs no triage; the Actions jobs validate it. An issue created through
-PA's chat connector counts as written by PA, and gets the full pass (D16).
+a chat client's GitHub connection is the agent account's, since the
+vendors' connections act as it (ADR 0007): it is agent-created, validated
+deterministically when it follows the creation contract and given the full
+pass otherwise (D16). It no longer counts as written by PA (row 92).
 
 ### D8. Trust and untrusted text
 
@@ -738,6 +780,9 @@ PA's chat connector counts as written by PA, and gets the full pass (D16).
   so the previous valid summary stands. A trusted editor changes nothing.
   The editor comes from GraphQL (`issue-editor`, `issue-comment-editors`):
   the REST objects carry none.
+- **The agent account** (ADR 0007) is a machine identity in every repository
+  that uses triage, listed beside `github-actions[bot]`; the `folotp-*` App
+  bots stay listed only while something still writes as one.
 - **Sanitization.** It applies to every string the writer posts, quoted or
   model-written:
   - fences longer than any backtick run;
@@ -887,14 +932,16 @@ a comment plus the assignment (D3). The writer posts no notification comment.
 **Local runs.**
 
 - The configuration is read from `origin/<default>`.
-- Reads use the read-only App token within the core's read budget.
+- Reads use the session's own credential within the core's read budget.
   "Evidence incomplete" withholds dependent writes.
-- Writes run as one wrapped command: `gh-token.sh <bot> -- issue-triage
-  apply …`, which is one Codex escalation.
-  - `apply` is allowlisted exactly.
-  - `claim`, `release`, `request-review`, `complete` and `split` are allowed by
-    name.
-  - **`take` and `migrate` always prompt.**
+- Writes run as the agent account through the session's credential, with no
+  wrapper (ADR 0007). Until GA9 they run as one wrapped command,
+  `gh-token.sh <bot> -- issue-triage apply …`, with `apply` allowlisted
+  exactly.
+  - **`take` and `migrate` are `ask` rows** of ADR 0007's policy, rendered
+    into each client.
+  - Every other subcommand (`apply`, `claim`, `release`, `request-review`,
+    `complete`, `split`, the read-only ones) is `allow`.
 - **No model runs locally.** A session runs the deterministic command and the
   shared issue skill, which calls the command (below).
 - **Reader operations** (ten; R1 built seven, PA's record of 2026-12-12, R2 added `user`, and #272 added the two editor reads):
@@ -926,7 +973,8 @@ PA, complete, close, reopen, duplicate, and "what is waiting for me"
 (`assignee:@me`). Pull-request actions stay with #218.
 
 - **It works in PA's repositories.** For a repository outside them, it hands
-  off to `dev-file-upstream`, which requires approval, then links the upstream
+  off to `dev-file-upstream`: the agent prepares the post, PA publishes it
+  (ADR 0007, decision 5), and the agent reads it back and links the upstream
   issue locally.
 - **It reads each repository's triage configuration at runtime**, so it never
   contains the vocabulary. Where a shell exists, it calls the command. In every
@@ -935,11 +983,13 @@ PA, complete, close, reopen, duplicate, and "what is waiting for me"
   generates a PA Marketplace plugin containing `github-issues` and
   `dev-file-upstream`, and `./dev check` fails if the copies drift. A harness
   repository does not load a second copy.
-- A chat client's GitHub connector may create issues and set types and fields
-  (V31). R6 checks each client; where it cannot, the skill says so.
+- A chat client's GitHub connector, which acts as the agent account
+  (ADR 0007), may create issues and set types and fields (V31). R6 checks
+  each client; where it cannot, the skill says so.
 
 **Actions.** The starter `issue-triage.yml` passes actionlint and
-`check-pins`. The owner installs it with the owner token. **Two jobs**: one
+`check-pins`. The agent installs it through a PR, since a workflow change is
+an `ask` (ADR 0007, decision 4), and PA merges it. **Two jobs**: one
 deterministic, one for judgment. A weekly sweep runs the deterministic job only.
 
 - **Triggers.**
@@ -997,7 +1047,8 @@ deterministic, one for judgment. A weekly sweep runs the deterministic job only.
 - The core ships starter forms (Bug, Incident, Feature, Task) and a
   `config.yml` with `blank_issues_enabled: false`.
 - PA's account keeps them as **default community health files** in a public
-  `folotp/.github` repository, created with the owner token. Repositories
+  `folotp/.github` repository, which PA creates from the agent's prepared
+  steps (ADR 0007's `pa` class). Repositories
   without their own template folder use them: here pa-agent-kit and
   network-config. ha-config keeps and migrates its own.
 - A form sets the native `type`. Its **dropdowns** (Priority, and the area where
@@ -1030,13 +1081,13 @@ and the reviews. `queue owner` prints the same list for one repository.
 
 **Projects.** A private Project is optional, and display-only:
 
-- the bots cannot read or write it (#187);
+- the agent identities cannot read or write it (#187);
 - the Free plan allows one auto-add workflow per Project, so it cannot fill
   itself from three repositories;
 - only public repositories and Public fields appear in a public Project.
 
-**Native descriptions.** Status descriptions are set by the owner with the
-owner token, where the API allows:
+**Native descriptions.** PA sets the status descriptions in GitHub's
+settings, with the text the agent prepares (V25):
 
 - Backlog: "Not scheduled. The owner decides.";
 - Todo: "Scheduled.";
@@ -1100,10 +1151,14 @@ can only lower the level the configuration allows.
   fail-closed reading of a value that could only have been meant to lower it.
 - `adopt-check` prints the effective level, the ceiling and the variable.
 - Collaborators can write variables, so a pause is the only thing the variable
-  can do, and the ceiling stays in the reviewed file.
+  can do, and the ceiling stays in the reviewed file. The agent account is a
+  collaborator (ADR 0007): writing an Actions variable is a `deny` row of the
+  core's GitHub policy, an early warning rather than a boundary, so an agent
+  could still lift a pause. The ceiling and the emergency stop are the
+  boundaries (D15).
 - Variables are set at repository level. `adopt-check` warns on
   organization-level ones.
-- The owner sets it with the owner token.
+- PA sets it in the repository's settings (ADR 0007's `pa` class).
 
 **Repository automation** reads the state (`queue --json`, or a
 machine-authored summary's JSON), acts only on what triage does not manage,
@@ -1120,19 +1175,21 @@ and never writes a managed construct.
 1. **`adopt-check`** is read-only. It **fails** when native issue statuses,
    issue types or issue fields are missing (D3). It reports types, statuses,
    priority and Risk visibility, the auto-close setting, configuration, the
-   pause variable, overlapping workflows, forms and migration sizes. The check
-   of the agent Apps' permission baseline belongs to
-   [#224](https://github.com/folotp/pa-agent-kit/issues/224), which defines it
-   in `gh-token.md`. Every report ends with the numbered adoption steps, and the
-   next one to run.
-2. **Owner-token operations** (`/dev-run-with-owner-token`, one prompt each):
+   pause variable, overlapping workflows, forms and migration sizes. It does
+   not check credentials: the agent account's access is
+   [ADR 0007](0007-github-access-identities-and-approvals.md)'s
+   ([#298](https://github.com/folotp/pa-agent-kit/issues/298)). Every report
+   ends with the numbered adoption steps, and the next one to run.
+2. **PA's own acts** (ADR 0007's `pa` class: the agent prepares each one, a
+   link or the exact setting, and PA does it in GitHub):
    - the Incident type, and the Priority and Risk fields, Public;
    - the status descriptions;
    - the variable;
-   - the workflow;
    - the `folotp/.github` forms repository;
-   - the saved view, where the API allows; otherwise the guide gives the
-     filter.
+   - the saved view; the guide gives the filter.
+
+   The workflow is the agent's PR, an `ask` (ADR 0007, decision 4), which PA
+   merges.
 3. **`migrate`** takes the legacy mapping as **one-time input**, in owner-approved
    batches with read-back. It sets native types and fields, deletes the legacy
    labels, and rewrites the forms. Triage has no code for legacy labels
@@ -1181,14 +1238,20 @@ features:
   `accept_verification` for an issue whose Risk the effective level allows
   (D8). Never `approve_untrusted`, and never for a step it claimed or produced
   evidence for. A machine acceptor is a distinct identity, never
-  `github-actions[bot]`, so attribution keeps showing who did what. PR
-  approval follows #218's policy, which keeps the same room.
+  `github-actions[bot]`, so attribution keeps showing who did what. With one
+  agent identity (D6), the acceptor is #268's App in Actions; until #268
+  builds it, acceptances are PA's. PR approval
+  follows #218's policy, which keeps the same room.
 - **Claiming.** A machine identity claims a `ready-for-implementation` issue
   (D6) only when the effective level allows its Risk. Scheduling stays the
   owner's: a machine never schedules.
 - **Three stop levels:**
-  - **Emergency stop:** suspend the App installation (native; it cuts the
-    agents' GitHub access at once);
+  - **Emergency stop:** remove the agent account's collaborator access to
+    the repository and block the account from PA's account (both native;
+    together they cut every session's writes at once, whatever the client
+    or connection, including comments on a public repository, which a
+    non-collaborator can still post), and suspend the installation of any
+    App that acts in its jobs (ADR 0007);
   - **Pause:** the variable `TRIAGE_AUTONOMY` (D13), which can only lower the
     level;
   - **Ceiling:** the `autonomy` key of the reviewed configuration file
@@ -1196,18 +1259,20 @@ features:
 
   Every autonomous claimant reads the effective level before each `claim` and
   each acceptance. A loop that cannot read the pause variable does not start
-  (fail closed). V26 checks that cloud sessions can read it before cloud loops
-  are allowed. `mode` does not stop explicit operations, so it is not the
+  (fail closed). V26 checks that each cloud session kind can read it as the
+  agent account before cloud loops are allowed there. `mode` does not stop explicit operations, so it is not the
   switch.
-- **Where loops run.** On the owner's Mac, through the `folotp-claude` App, and
-  in Claude Code cloud sessions, through the official Claude App (PA,
-  2026-12-08). Actions jobs write as `github-actions[bot]`, which PA keeps
-  because it shows who did what. `GITHUB_TOKEN` writes start no runs, so a PR,
-  merge or tag that must trigger CI or a release comes from an App identity.
+- **Where loops run.** On the owner's Mac and in cloud sessions, as the agent
+  account (PA, 2026-12-08; row 92), except in Claude Code cloud sessions (the
+  GraphQL limit). Actions jobs write as `github-actions[bot]`,
+  which PA keeps because it shows who did what. `GITHUB_TOKEN` writes start
+  no runs, so a PR, merge or tag that must trigger CI or a release comes from
+  the agent account or an App identity.
 - **Kept invariants.** Every autonomous act carries provenance in the summary
   and is read back. The failure cap and the daily model cap bound it. The three
   stop levels can halt it. A refusal by the guard, a hook or the gate stays
-  final. No new credentials. Agents merging is a core rule (`AGENTS.md`),
+  final. No credential of PA's in any session or automation (ADR 0007).
+  Agents merging is a core rule (`AGENTS.md`),
   changed only by a core decision.
 
 **Out of scope**, with where each part goes:
@@ -1219,7 +1284,7 @@ features:
 | CODEOWNERS in each repository, as the map of who reviews which path (and, later, where a machine approver may approve) | [#218](https://github.com/folotp/pa-agent-kit/issues/218); pa-agent-kit keeps `* @folotp` meanwhile |
 | Tag protection | [#219](https://github.com/folotp/pa-agent-kit/issues/219) |
 | The upstream tool for organization discussions | [#220](https://github.com/folotp/pa-agent-kit/issues/220) |
-| The agent Apps' permission baseline, `gh-token.md` and its check | Reviewed in [#224](https://github.com/folotp/pa-agent-kit/issues/224) |
+| GitHub access, identities, the agent account's scopes and the core's GitHub policy | Harness [ADR 0007](0007-github-access-identities-and-approvals.md) ([#298](https://github.com/folotp/pa-agent-kit/issues/298)); the App permission baseline of [#224](https://github.com/folotp/pa-agent-kit/issues/224) still applies to the Apps that act in Actions |
 | Testing methodology, test libraries, `/verify` and evals per repository; AI corrections as test cases | [#222](https://github.com/folotp/pa-agent-kit/issues/222), through D17's connection points |
 | Anthropic's PR tools (`/code-review`, `/autofix-pr`, `/ship`, `/steward`, Claude Ship, Claude Approvals) | [#218](https://github.com/folotp/pa-agent-kit/issues/218): they act on PRs, not issues |
 | Human approvers; outsider tiers and the approval of an outsider's issue; reporter questions; a directive through a GitHub comment (`@claude`) | Deferred. They return only where autonomy needs them |
@@ -1380,7 +1445,7 @@ Probe numbers are never reused; a number that is missing was retired.
 | V10 | A form `type` on a user repository, with the author as actor | Triage proposes the type |
 | V11 | The automatic statuses and the `status_changed` sender, including the status after the writer's own assignment of PA | **Documented.** Probe the sender per row; until then, no scheduling without attribution. Live (R4): the move to Todo after an assignment happens, and no timeline or REST event records any native status change (#289) |
 | V12 | Manual links and the Apps' PRs in `closedByPullRequestsReferences`; `state_reason` on merge | Manual links documented; fallback: timeline events |
-| V13 | `createLinkedBranch` with the App tokens | A claim cannot be made; only `take` through a PR link |
+| V13 | `createLinkedBranch` with the App tokens, then with the agent account's token | A claim cannot be made; only `take` through a PR link |
 | V14 | A `GITHUB_TOKEN` dispatch starts a run | **Documented** |
 | V15 | The auto-close setting is on | `adopt-check` |
 | V21 | `claude-code-action` runs with D16's flags from `$RUNNER_TEMP`, with no tools, in one turn | A pinned CLI |
@@ -1388,12 +1453,12 @@ Probe numbers are never reused; a number that is missing was retired.
 | V23 | `GITHUB_TOKEN` with `contents: read` sets the type | Read-back failure; set locally |
 | V24 | `typed`, `untyped`, `status_changed` and `assigned` fire for `GITHUB_TOKEN` and App writes | Runs from #218's dispatch and the owner's comments |
 | V25 | Status descriptions and saved views can be set by API | The owner sets them in the UI; the guide gives the text |
-| V26 | A Claude Code cloud session reads a repository variable through the official Claude App | Cloud loops stay off |
+| V26 | Each cloud session kind reads a repository variable as the agent account (REST) | Cloud loops stay off in that kind |
 | V27 | **An atomic linked-branch claim:** two concurrent `createLinkedBranch` calls for one issue and one branch name give exactly one winner, and no second branch links to the issue | Autonomous claims stay off; `take` claims alone, one prompt at a time |
 | V28 | **A bot's assignment notifies PA:** the assignment of the owner by an App or by `GITHUB_TOKEN` reaches the owner's notifications | PA reads the assignee queue; a notification channel is a new decision for PA |
 | V29 | **App bots cannot be assignees:** assigning an App identity is refused or dropped | The branch and the summary stay the claim's record |
 | V30 | **A cross-repository `blocked_by` to a repository outside PA's account:** the link can be written and read back | A local tracking issue is the `blocked_by` target |
-| V31 | **A chat client's GitHub connector can create issues and set types and fields:** in each client PA uses | The skill says what the client cannot do, and hands the creation to a session |
+| V31 | **A chat client's GitHub connector can create issues and set types and fields:** in each client PA uses, acting as the agent account | The skill says what the client cannot do, and hands the creation to a session |
 
 ### How the sub-issues' findings were used
 
@@ -1436,6 +1501,10 @@ Probe numbers are never reused; a number that is missing was retired.
   public repository can lose the schedule after 60 days without activity.
 - **An outsider's issue is held and ignored** until the owner files their own.
 - **Engineering limits change only through a core release.**
+- **One agent identity** (D6): only the summary names the client, and machine
+  acceptance waits for #268's acceptor App.
+- **The agent account can lift a pause** (D13).
+- **No triage command in a Claude Code cloud session** (the GraphQL limit).
 
 ## Known limitations
 
@@ -1554,14 +1623,14 @@ what holds now.
 | 35 | 2026-12-07 | Only the owner schedules; unattributed scheduling is no approval |
 | 36 | 2026-12-07 | `take` always prompts; the comment path after v1 |
 | 37 | 2026-12-07 | Steps created as Todo; the parent closes when its steps are Done or Duplicate. Who creates them is superseded by 64 |
-| 38 | 2026-12-07 | Trim the App scopes; the `folotp/.github` forms repository; owner token for owner operations |
+| 38 | 2026-12-07 | Trim the App scopes; the `folotp/.github` forms repository; owner token for owner operations. Superseded in part by 92 |
 | 39 | 2026-12-07 | Label-based priority removed from the design: always the native field |
 | 40 | 2026-12-07 | Five tunable variables. Superseded by 76 |
 | 41 | 2026-12-07 | A failed verification creates the Fix and Redeploy steps. Who creates them is superseded by 64 |
 | 42 | 2026-12-07 | An owner's edit keeps the issue scheduled; the owner is asked only if the split changed |
 | 43 | 2026-12-07 | An outsider's issue: one move with a stub summary. Superseded by 69: stub and hold only |
 | 44 | 2026-12-07 | A smaller pilot; the owner's queue as saved views; a notification. Superseded by 79, 74 and 70 |
-| 45 | 2026-12-08 | No new credentials: the `folotp-claude` App, the official Claude App and the per-run `GITHUB_TOKEN`; the owner token only in attended steps |
+| 45 | 2026-12-08 | No new credentials: the `folotp-claude` App, the official Claude App and the per-run `GITHUB_TOKEN`; the owner token only in attended steps. Superseded in part by 92 |
 | 46 | 2026-12-08 | Recommend `/verify` for verification evidence, without a dependency |
 | 47 | 2026-12-08 | Incident form inspired by the `engineering` plugin. The Postmortem step is superseded by 80: incidents go to #268 |
 | 48 | 2026-12-08 | Keep room for autonomous approval and delivery of low-risk work. Made v1 features by 80 |
@@ -1597,7 +1666,7 @@ what holds now.
 | 78 | 2026-12-12 | D14, the legacy mapping: `devex`, `infra` and `chore` become Task; `automation`, `integration` and `feature` become Feature; `bug` becomes Bug; P1, P2 and P3 become High, Medium and Low; conflicts go to PA. ha-config's machine identities include `github-actions[bot]`; the 10 `needs-adr` issues get decision issues; ha-config#138 is filed upstream, #140 gets a tracking issue, #414 keeps its link; ha-config's old workflow is retired at cutover |
 | 79 | 2026-12-12 | D14: **a backtest on both repositories plus 10 reviewed live decisions** replaces the 4-week pilot |
 | 80 | 2026-12-12 | D15: the extension points become v1 features: the Risk field, the three stop levels and machine acceptors. Merging, incidents and deployment move to #268, which this issue blocks |
-| 81 | 2026-12-12 | D16: agent-created issues get deterministic validation; issues written by people always get the full model pass, even when the form's dropdowns were filled in; an issue written through PA's connector counts as written by PA |
+| 81 | 2026-12-12 | D16: agent-created issues get deterministic validation; issues written by people always get the full model pass, even when the form's dropdowns were filled in; an issue written through PA's connector counts as written by PA. Superseded in part by 92 |
 | 82 | 2026-12-12 | D17: the contract is native data |
 | 83 | 2026-12-12 | The sessions: R0 to R10 replace S0 to S8.2, with the models, efforts and dependencies of the implementation plan |
 | 84 | 2026-12-12 | New probes: V27 (atomic linked-branch claim), V28 (a bot's assignment notifies PA), V29 (App bots cannot be assignees), V30 (a cross-repository `blocked_by` outside PA's account), V31 (a chat client's connector creates issues and sets types and fields) |
@@ -1608,6 +1677,7 @@ what holds now.
 | 89 | 2026-12-13 | D8: a body or comment whose last editor is not trusted is an outsider's, whoever wrote it (#272); two GraphQL reads supply the editor. Proposed by the session that built it, for PA's review |
 | 90 | 2026-12-13 | D3: PA is assigned only where PA's direct action is needed (a request, PA's review); an issue ready to schedule waits in the Backlog unassigned, and PA pulls from it (PA, #237) |
 | 91 | 2026-12-13 | D3, D7, D9 refined by R4 (#237): row 6 is found against the status the summary recorded, since GitHub keeps no event for a native status change (#289, PA's decision pending); the cycle check follows open blockers; another repository's readable issue is linked; an error answer is settled by the read-back (#291) |
+| 92 | 2026-12-14 | Aligned in place with harness ADR 0007 (#298; PA's decisions of 2026-12-14): the agent account in every session, no credential of PA's, PA's acts prepared by the agent, `take` and `migrate` as `ask` rows with no prompt in the command (replacing the owner-Keychain option pending on #239), one identity for every client, the new emergency stop, chat-connector issues as agent-created, the GraphQL limit. Triage's Actions writer stays `GITHUB_TOKEN` (PA, #307; ADR 0007 decision 11). Applied by the impact assessment on #166, for PA's review |
 
 ## Links
 
@@ -1625,7 +1695,9 @@ what holds now.
   [#220](https://github.com/folotp/pa-agent-kit/issues/220),
   [#222](https://github.com/folotp/pa-agent-kit/issues/222),
   [#224](https://github.com/folotp/pa-agent-kit/issues/224),
-  [#268](https://github.com/folotp/pa-agent-kit/issues/268)
+  [#268](https://github.com/folotp/pa-agent-kit/issues/268),
+  [#298](https://github.com/folotp/pa-agent-kit/issues/298) and
+  [harness ADR 0007](0007-github-access-identities-and-approvals.md)
 - [`harness/issue-triage.md`](../../issue-triage.md),
   [`harness/docs/issue-triage-acceptance.md`](../issue-triage-acceptance.md),
   [`harness/docs/issue-triage-implementation-plan.md`](../issue-triage-implementation-plan.md)

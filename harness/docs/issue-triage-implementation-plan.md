@@ -15,6 +15,12 @@ of 14 plus a pilot. Sessions S0, S1.1 and S1.2 were built before that decision
 ADR. Autonomy beyond triage (merging, incidents, deployment) belongs to
 [#268](https://github.com/folotp/pa-agent-kit/issues/268), which #166 blocks.
 
+**The plan was aligned with harness ADR 0007 on 2026-12-14**
+([#298](https://github.com/folotp/pa-agent-kit/issues/298); ADR 0001, Appendix A
+row 92; the impact assessment is on #166). R5 resumes without `take`'s approval,
+which R6 wires to its `ask` row; section 4 gives the order, with the ADR 0007
+sessions each one waits for.
+
 **ADR 0001 stays a work in progress until the full implementation is complete**
 (PA, 2026-12-10). Until R10 moves it to Accepted, every change to a decision,
 from any session or finding, is an in-place update of ADR 0001: never a new ADR,
@@ -48,8 +54,11 @@ list as checkboxes. A session ends with a **handoff comment** on its issue:
 ```
 Done: <what is proven, with the commands run and their result>
 PR: #<n>
+Review: cleanup (<binding>): <changes or none>; local review <level>: <n> fixed, <n> filed; Codex: <outcome per §2.3>
 Findings: #<a>, #<b> (or none)
+ADR 0001: <decisions edited in place, or unchanged>
 Next: R<x> is unblocked once PA merges #<n>
+PA: <what is left for PA>. Next step: <the one exact step, by its /dev- command, or "candidate: …">
 ```
 
 The issue closes when PA merges the session's PR, through the PR's closing
@@ -91,10 +100,20 @@ reason; it never stays open as a reminder.
 
 1. Read `AGENTS.md`, this plan's section for the session, and the ADR decisions it
    names. Read only the acceptance sections it names.
-2. Check the session issue and its open blockers (`./harness/github-read claude`).
-   A blocked session does not start: report the blocker.
+2. Check the session issue and its open blockers, including the ADR 0007 session
+   issues it is blocked by. A blocked session does not start: report the blocker.
 3. Create the worktree from an up-to-date `main`, as `AGENTS.md` describes:
    `~/Developer/Worktrees/pa-agent-kit/triage-r<n>`, branch `feat/triage-r<n>`.
+
+**GitHub access.** Every session follows the `AGENTS.md` of `main` as it stands, as
+the [GitHub access plan](github-access-implementation-plan.md), §2.1 "Credentials
+during the transition", says: `github-read` and `gh-token.sh` with the session's bot
+until GA9 (#308) merges, plain `gh` as `folotp-agent` after. No prompt names a
+wrapper: each says "the session's GitHub access".
+
+**Local sessions only.** Triage's evidence reads and the claim are GraphQL, which a
+Claude Code cloud session cannot send (ADR 0007, G1). Every session runs in a local
+Claude Code, Codex or Antigravity session on PA's Mac.
 
 ### 2.2 Build
 
@@ -148,9 +167,10 @@ includes these, in addition to its own items:
 - `./dev check` and `./dev ci` pass (skill `/dev-run-ci-locally`);
 - the session's acceptance IDs have passing tests, and the coverage check shows
   the new count;
-- `/code-review` at `high` on the branch, with its findings fixed or filed;
-- the PR is open as the bot, with Conventional Commits, `Closes #<session issue>`
-  and `Refs #166`, and the evidence for each "Done when" item in its body;
+- the review policy, at the tier the session's section states (below);
+- the PR is open as the session's identity (the bot until GA9, the agent account
+  after), with Conventional Commits, `Closes #<session issue>` and `Refs #166`,
+  the evidence for each "Done when" item and the review summary in its body;
 - Codex: handled per the Codex rule below (2-minute start check, at most two
   rounds);
 - the handoff comment is posted (1.1).
@@ -191,6 +211,14 @@ merge, so the rule must never make a goal unreachable without PA.
 The merge is never part of a goal's condition: merging stays PA's. A condition that
 needs PA to act before it can be met is a bug in the goal.
 
+#### The review policy
+
+Every session ends with the review policy of the
+[GitHub access plan, §2.3](github-access-implementation-plan.md#23-review-policy),
+steps 1 to 4 (checks, cleanup, review at the session's tier, Antigravity's
+fallback), whose commands come from `docs/protected-main.md`, "Client bindings";
+then the PR, the Codex rule above and the handoff comment.
+
 ### 2.4 Overflow
 
 The sessions are sized for one 5-hour window of the Claude Pro plan at the stated
@@ -206,14 +234,11 @@ The next session in the same window resumes the draft PR before anything else.
 
 ### 2.5 Models and effort
 
-| Profile | When | Start command |
-|---|---|---|
-| Sonnet 5.5, `high` | Most sessions: well-specified code with tests | `claude --model sonnet --effort high` |
-| Opus 5.5, `high` | The evidence boundary, the writer, the work protocol and the skill, where one wrong guard breaks an invariant | `claude --model opus --effort high` |
-
-Opus uses a Pro window several times faster than Sonnet. The Opus sessions are
-therefore the narrowest ones. Do not raise effort to `xhigh` or `max` on Pro: the
-window ends before the proof.
+Each session names a profile, A, B or C, of the
+[GitHub access plan, §2.4](github-access-implementation-plan.md#24-models-and-effort),
+the only statement of the model mapping (PA has neither Fable nor Astra), and its
+review tier. Section 5 repeats the Claude Code and Codex commands above each
+prompt.
 
 ### 2.6 Skills
 
@@ -221,14 +246,12 @@ window ends before the proof.
 |---|---|
 | `/goal` | Every session prompt starts with one: the session's "Done when" as a condition the session keeps working toward. Its Codex part points to the Codex rule in 2.3 and never makes the goal wait on PA. If your client has no `/goal`, the line still states the done condition |
 | `/dev-run-ci-locally` | Every session, before the commit and before the push |
-| `/code-review high` | Every session, before the PR |
-| `/simplify` | Sessions that add over about 500 lines, before `/code-review` |
-| `/verify` | Live sessions (R4, R5, R8): build, run and keep the recipe |
+| `/simplify` (or the client's cleanup binding) | Every session, before the review |
+| `/code-review high` or `medium` (or the client's review binding) | Every session, at its tier |
+| `/verify` | Live sessions (R5, R6, R8): build, run and keep the recipe |
 | `/dev-read-github-actions-log` | R8, R9, and any red CI check |
-| `/dev-run-with-owner-token` | PA's owner steps (section 6), never inside an automated path |
 | `/dev-harness-sync` | R10, for the consuming repositories |
-| `/dev-file-upstream` | A `V` probe that shows a GitHub defect worth reporting |
-| `/steward` | Typed by PA after a PR opens, to watch CI and reviews until merge |
+| `/dev-file-upstream` | A `V` probe that shows a GitHub defect worth reporting: the agent prepares the post, PA publishes it (ADR 0007, decision 5) |
 
 ## 3. Sessions
 
@@ -333,59 +356,80 @@ About 800 lines.
   (idempotency); an exact duplicate closes and a reopened pair is never closed
   again; every write is read back; the PR lists the issue numbers used.
 
-**R5. Work protocol and autonomy controls.** Opus 5.5, `high`. About 900 lines.
+**R5 (#239). Work protocol and autonomy controls.** Profile B, tier Sensitive. Local,
+any client; the work so far is uncommitted in the local worktree
+`~/Developer/Worktrees/pa-agent-kit/triage-r5`. About 900 lines, most of them
+written.
 
-- The Risk field and its attribution (D2, D15); `claim` by the atomic creation of the
-  issue's linked branch (D6), `release`, `request-review [--artifact]`,
-  `complete --result --evidence` (row 10: the failure cap and the Fix and Redeploy
-  steps, created by the command), `split` (the steps of a scheduled parent), `take`
-  (D6), and the question for PA (a comment plus the assignment).
-- Scheduling attribution (row 5), and stale claims (row 3).
-- The autonomy controls: the effective level from the `autonomy` key and
-  `TRIAGE_AUTONOMY`, read before each claim and acceptance; fail closed; machine
-  acceptors within the level; the emergency stop.
-- The V27 probe, run first: where the atomic claim fails, autonomous claims stay
-  off and the ADR is amended in place.
-- Acceptance: "Claims and the directive", "Autonomy controls (D15)", "State machine"
-  (the work-protocol rows).
-- Done when: two concurrent claims on test-repo settle to one winner; `take` on
-  a closed parent reopens, schedules, creates steps and claims the first one, in
-  one prompt; a machine claim is refused at `off` and at a Risk above the level; a
-  regression test shows `take` prompting.
+Paused on 2026-12-14 before its PR (handoff on #239): V27 passed (test-repo#102); the
+command surface, Risk and pause checks, attribution, stale claims, step reservations
+and the failure cap are built; 355 triage tests and `./dev check` were green. Open: a
+fresh review of the fixes made after the first one, and `take`'s approval, which
+that review found an agent could answer. ADR 0007 settles it (row 92), so R5 resumes
+without it:
 
-**R6. The skill, the command, the client bindings, the plugin and the connector
-check.** Opus 5.5, `high`. About 700 lines.
+- Rebase the worktree on `main`, keeping its D6 refinements (released-branch
+  suffixes, step reservations, `take --reset-claim`) beside row 92.
+- `take` keeps its logic and offline tests (AT-CD-13), with no prompt and no TTY
+  check, but its command entry is not registered: R6 registers it behind its `ask`
+  row, so `main` never carries a `take` that runs unapproved.
+- One agent identity (D6): any session of the claim's identity may continue,
+  release or complete it (AT-AU-09); the agent account never accepts what it
+  claimed or evidenced (AT-AU-05).
+- Acceptance: "Claims and the directive" and "Autonomy controls (D15)", except the
+  rows pending under R6; "State machine" (the work-protocol rows).
+- Done when: two concurrent claims settle to one winner (done, V27); a machine claim
+  is refused at `off` and at a Risk above the level; `take` is not a registered
+  subcommand; the post-review fixes have had a fresh review at tier Sensitive.
 
+**R6 (#240). `take`'s approval, the skill, the command, the generated plugin and the
+connector check.** Profile A, tier Sensitive. Local only, any client, with PA
+present to answer prompts. About 800 lines. Runs after R5, GA5 (#304) and GA9 (#308),
+whose dependencies include GA3's policy.
+
+- `take` and `migrate`: register their command entries; the `ask` rows for `take` and `migrate` are in
+  ADR 0007's policy and rendered by GA3 and GA5, so R6 adds only a regression test
+  that fails when either row is lost or changes (AT-CD-16). A closed issue reopens
+  only when the approved command says so (AT-CD-11). Where an `ask` cannot reach PA,
+  block P's fallback queues the request through R5's question for PA (AT-CD-15).
+  Live: `take` on the disposable parent test-repo#107 prompts once, creates its two
+  steps, claims the first, prints a brief of 40 lines or fewer, and a second run
+  duplicates nothing (AT-CD-08, AT-CD-12, AT-AU-08). Which modes reach PA is GA3's
+  probe G11; R6 does not repeat it.
 - The skill `github-issues` (D11): every issue action through the command, reading
   the repository's configuration at runtime, holding no vocabulary; the hand-off to
-  `dev-file-upstream` for a repository outside PA's.
-- The command's remaining surface for the skill (create, edit, comment, relate,
-  ask PA).
-- The guard and command bindings for Claude Code, Codex and Antigravity: `apply`
-  allowlisted exactly, `claim`, `release`, `request-review`, `complete` and
-  `split` allowed by name, `take` and `migrate` always prompting (D11). These are
-  protection changes: the harness review guidelines apply (P0 if a refusal is lost).
+  `dev-file-upstream` in GA7's form (the agent prepares, PA posts, the agent reads
+  back and links).
+- The command's remaining surface for the skill (create, edit, comment, relate, ask
+  PA), on the session's own credential; its refusal under the GraphQL limit
+  (AT-CC-13); every subcommand but `take` and `migrate` an `allow`, with no
+  escalation in Codex (AT-CC-03).
 - The build step that generates the PA Marketplace plugin with `github-issues` and
-  `dev-file-upstream`, and the `./dev check` drift check; a harness repository
-  loads only the core's copy.
-- The connector check (V31): whether each chat client's GitHub connector can create
-  issues and set types and fields.
-- Acceptance: "The `github-issues` skill", "Contract and clients" (the three
-  clients, no local model).
-- Done when: the skill runs each action on test-repo from Claude Code; PA runs the
-  same from Codex and confirms one escalation for `apply`; a regression test shows
-  `take` and `migrate` prompting in each client binding; the drift check fails on
-  an edited copy.
+  `dev-file-upstream`, and the `./dev check` drift check; a harness repository loads
+  only the core's copy.
+- The connector check (V31): whether each chat client's GitHub connector, acting as
+  the agent account, can create issues and set types and fields.
+- ADR 0001 D6 and the guide (`harness/issue-triage.md`) describe the result.
+- Acceptance: the rows pending under R6 in `tests/triage_pending.py`.
+- Done when: the live `take` above; the skill runs each action on test-repo from a
+  local session, and PA runs "fix #n now" once from Antigravity (one prompt); the
+  drift check fails on an edited copy; V31 is recorded.
 
-**R7. Migration and templates.** Sonnet 5.5, `high`. About 700 lines. Can run beside
-R5.
+**R7 (#241). Migration and templates.** Profile C, tier Normal. Local, any client.
+About 700 lines. Can run now, beside R5.
 
 - `migrate` (D14): the legacy mapping as one-time input, batches with read-back, the
-  conflict list, the blocker handling; `adopt-check` (D14 §1), which fails without the
+  conflict list, the blocker handling. Like `take` in R5, its command entry stays
+  unregistered (R6 registers both behind their `ask` rows); the live batch runs
+  through a workshop recipe fixed to `folotp/test-repo`, beside
+  `tools/workshop/live_triage_work.py`; `adopt-check` (D14 §1), which fails without the
   native features and reports a configured `in_review_status_id` that is not one of the
-  repository's `started` statuses (build `statuses.Adapter(definitions, in_review_id=...)` and report its `UnknownStatus`, #276).
+  repository's `started` statuses (build `statuses.Adapter(definitions, in_review_id=...)` and report its `UnknownStatus`, #276). `adopt-check` checks no credential (ADR 0007 owns access).
 - `harness/templates/`: the four issue forms with dropdowns and `config.yml` (D12),
-  the creation contract, a starter `.github/issue-triage.json`.
+  the creation contract, a starter `.github/issue-triage.json` whose
+  `machine_identities` lists the agent account and `github-actions[bot]`.
+- The adoption steps of `adopt-check` and the guide: PA's own acts (D14 §2) as steps
+  the agent prepares (a link or the exact setting); the workflow as the agent's PR.
 - `harness/core.files` (add the guide and every other triage path);
   `docs/harness-core.md` ("Core or workshop"); `docs/protected-main.md` (the area
   source); the guide's "design, not implemented" notice removed.
@@ -396,25 +440,33 @@ R5.
   batch on test-repo and reads it back; `./dev sync` into a scratch consumer brings
   every triage path.
 
-**R8. The two Actions jobs.** Sonnet 5.5, `high`. About 600 lines.
+**R8 (#243). The two Actions jobs.** Profile C, tier Sensitive (a workflow's
+permissions). Local, any client. About 600 lines. Runs after R7 and GA9 (#308);
+related to GA8 (#307).
 
 - `harness/templates/issue-triage.yml`: the triggers (including the weekly `schedule`), the
   `judge` and `reconcile` jobs and the permissions of D11; the sweep runs `reconcile` alone,
   at most 50 issues per run, and `adopt-check` and `queue owner` report one silent for more
   than 8 days; the `setup` step that validates variables;
   `anthropics/claude-code-action` pinned by SHA, with D16 §7's flags; the daily cap
-  count; concurrency with `queue: max`.
+  count; concurrency with `queue: max`. The secrets follow GA8's inventory.
 - Tests: actionlint, `check-pins`, `tests/test_workflows.py` cases for permissions
   and for no `vars.*` in a `run:` step.
-- After PA installs the workflow in test-repo: the "Actions" acceptance rows live;
-  probes V10, V11, V14, V21 to V24 written into the ADR's "Verify" table; failures
-  filed as findings or handled by the documented fallback.
+- The install in test-repo is the agent's PR (a workflow change is an `ask`, ADR 0007
+  decision 4), made from a separate checkout of `folotp/test-repo` (under
+  `~/Developer/Worktrees/test-repo/`), since branches and PRs are written only in the
+  current checkout's repository; PA merges it; PA sets `TRIAGE_AUTONOMY` from the exact setting the
+  handoff gives. Then the "Actions" acceptance rows live; probes V10, V11, V14, V21 to
+  V24 written into the ADR's "Verify" table; finding #291 re-checked with
+  `GITHUB_TOKEN` and the agent account; failures filed as findings or handled by the
+  documented fallback.
 - Acceptance: "Actions", "Cost (D16)" (model rows).
 - Done when: the workflow passes every offline check; every "Actions" row is green
   on test-repo; the daily cap stops a model run at the limit; the cost review
-  covers Actions runs.
+  covers Actions runs; #291 has its answer.
 
-**R9. Backtest and 10 reviewed live decisions.** Sonnet 5.5, `high`. Size: fixes only.
+**R9 (#245). Backtest and 10 reviewed live decisions.** Profile C, tier Normal.
+Local, any client. Size: fixes only.
 
 - The backtest over ha-config and pa-agent-kit, in `mode: propose` (D14 §4): wrong
   closures, overwritten human values, precision per scorer band and cost.
@@ -423,159 +475,130 @@ R5.
 - Done when: the report is in the PR; PA has reviewed ten live decisions; every
   failure is filed as a finding or fixed.
 
-**R10 (#246). Gate and production.** Opus 5.5, `high`. Closing session.
+**R10 (#246). Gate and production.** Profile B, tier Sensitive. Local, any client.
+Closing session.
 
 - The backtest gate checked (no wrong closure, no overwritten human value, an
-  acceptable cost); the `mode: apply` PR; the ADR moved to Accepted; ha-config and
-  network-config adoption filed as issues in those repositories, linked to #166
-  (cutover there: D14 §5 and §6).
+  acceptable cost); the `mode: apply` PR; the ADR moved to Accepted, with every
+  reference to ADR 0007 true of `main` (GA9 merged); ha-config and network-config
+  adoption filed as issues in those repositories, linked to #166 (cutover there:
+  D14 §5 and §6).
 - Done when: every finding is closed; the gate numbers are in the PR; PA merges
   and #166 closes.
 
 ## 4. Dependencies
 
 A session starts only after the PRs of the sessions it depends on are merged.
+`GA<n>` are the sessions of the [GitHub access plan](github-access-implementation-plan.md)
+(ADR 0007, #298).
 
 ```mermaid
 graph LR
   R0 --> R2
   S1[S1.1, S1.2 built] --> R1 --> R2
   R2 --> R3 --> R4 --> R5 --> R6
+  GA5 --> R6
+  GA9 --> R6
   R4 --> R7 --> R8
-  R4 --> R8
-  PA[PA's install] --> R8
-  R6 --> R9
+  GA9 --> R8
   R8 --> R9 --> R10
+  R6 --> R10
 ```
 
 | Session | Depends on | Can run beside |
 |---|---|---|
-| R0 | PA's approval of 2026-12-12 | R1 |
-| R1 | S1.1 (built) | R0 |
-| R2 | R0, R1 | — |
-| R3 | R2 | — |
-| R4 | R3 | — |
-| R5 | R4 | R7 |
-| R6 | R5 | R8 |
-| R7 | R4 | R5 |
-| R8 | R4, R7, PA's install of the workflow | R6 |
-| R9 | R6, R8 | — |
-| R10 | R9, every finding | — |
+| R0 to R4 | Done | — |
+| R5 (#239) | R4 (resumes now) | R7 |
+| R6 (#240) | R5, GA5 (#304), GA9 (#308) | R7, R8, R9 |
+| R7 (#241) | R4 | R5, R6 |
+| R8 (#243) | R4, R7, GA9 (#308); related to GA8 (#307) | R6 |
+| R9 (#245) | R8 | R6 |
+| R10 (#246) | R6, R9, every finding | — |
 
 ## 5. Session prompts
 
-Paste each prompt into a fresh session in the main checkout, started with the
-command of its profile (2.5).
+Paste each prompt into a fresh local session started with its profile (2.5), in the
+client it names. A client without `/goal` reads the first line as the done
+condition. The prompts of R1 to R4, which are done, are in git history.
 
-### R1 (#233)
+### R5 (#239), resumed
 
-`claude --model sonnet --effort high`
-
-```
-/goal Issue #233 is done per its "Done when" list, proven in a ready PR with live read outputs from folotp/test-repo, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
-
-Implement session R1 (issue #233) of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R1). Add the seven reader operations of ADR D11 to harness/lib/github_read.py (labels, issue-timeline, issue-relationships, issue-development, issue-fields, planning-statuses, repo-variable) with the read budget, tested on recorded responses under tests/fixtures/issue_triage/. Then run each operation live on folotp/test-repo through ./harness/github-read claude (read-only), including a cross-repository blocked_by target, and record what V5, V7, V12 and V30 learn in the ADR's "Verify" table. Any GraphQL field that GitHub does not return as documented is a finding (plan §1.2). Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
-```
-
-### R2 (#234)
-
-`claude --model opus --effort high`
+Local, any client, in the existing worktree. Claude Code: `claude --model opus
+--effort medium`. Codex: Sol, `high`.
 
 ```
-/goal Issue #234 is done per its "Done when" list, with the five fixture bundles proven, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
+/goal Issue #239 is done per its "Done when" list: the paused R5 work is rebased on main, take is not a registered subcommand, the post-review fixes had a fresh Sensitive review, the PR is ready, and Codex is handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session R2 (issue #234) of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R2). This is the trust boundary: ADR D8 and D10's marker rule are invariants, and untrusted text must never widen what the writer does. Build `evidence` and `evidence --for-model`, the revision hash, the summary marker (the newest valid summary from a machine identity wins; spoofs are reported), trust (the owner, machine identities, everyone else an outsider), provenance, the judgment projection, input_hash, the duplicate scorer, sanitization and the outsider's stub summary. Create the five fixture issues of the plan's R2 gate on folotp/test-repo (as the claude bot; the outsider's issue needs PA: ask), record their bundles, and prove the gate. No model runs. Finish with /dev-run-ci-locally, /simplify, /code-review high, the PR and the handoff comment.
-```
-
-### R3 (#235)
-
-`claude --model sonnet --effort high`
-
-```
-/goal Issue #235 is done per its "Done when" list, including a state-enumeration test with exactly one state per combination and a replay test of every D4 row, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
-
-Implement session R3 (issue #235) of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R3). Derivation of ADR D3's nine states through one status adapter, inconsistent combinations, review evidence, the D17 readiness stub and next_actor, D4's rows as guarded transitions with refusal of anything else, the versioned plan prompt and schema (byte-stable) and plan validation with scope withholding, the D10 summary layout in English, PA's assignment rule (including the Backlog status restore), `preview`, `queue` (`queue owner` is the assignee:@me list) and `lint`, and the reconcile planner for both modes (D9). No code path may write. Prove it on the five test-repo fixture issues. Finish with /dev-run-ci-locally, /simplify, /code-review high, the PR and the handoff comment.
-```
-
-### R4 (#237)
-
-`claude --model opus --effort high`
-
-```
-/goal Issue #237 is done per its "Done when" list, with every listed D4 row run live on folotp/test-repo in both modes and an idempotent second run, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
-
-Implement session R4 (issue #237) of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R4). `apply` is the only writer: re-read, write, read back, pending/done records, the scope of D9 (the issue and its links), PA as the only assignee ever written, proposals as text only. Add relationships and duplicates per ADR D7 (numeric ids resolved by the writer, cycle checks, cross-repository blocked_by and local tracking issues, post-checks, row 13) and the parent and step rows of D5 that do not create issues. Writes run as one wrapped command, ./harness/gh-token.sh claude -- harness/issue-triage apply …, against folotp/test-repo only. Use /verify to keep the live recipe in the repository. Any GitHub behaviour that differs from the ADR is a finding; do not work around it silently. Finish with /dev-run-ci-locally, /simplify, /code-review high, the PR and the handoff comment.
-```
-
-### R5 (#239)
-
-`claude --model opus --effort high`
-
-```
-/goal Issue #239 is done per its "Done when" list, with a regression test proving take still prompts, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
-
-Implement session R5 (issue #239) of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R5). Start with probe V27 on folotp/test-repo: two concurrent createLinkedBranch calls on one issue. If it fails, autonomous claims stay off and you amend ADR D6 in place. Then build claim (the atomic branch creation), release, request-review, complete (row 10, the failure cap, the Fix and Redeploy steps created by the command), split, take, the question for PA, scheduling attribution and stale claims per ADR D4 to D6, and the autonomy controls of D15: the effective level from the autonomy key and TRIAGE_AUTONOMY read before every claim, fail closed, machine acceptors within the level, never approve_untrusted. The harness review guidelines in AGENTS.md apply: no refusal may be lost. Prove the two-claim race and `take` on folotp/test-repo with /verify. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
+Resume session R5 (issue #239) of harness/docs/issue-triage-implementation-plan.md (§1, §2, then §3 R5). Read the partial handoff on #239 first, then ADR 0001 Appendix A row 92 and D6. Work in the existing worktree ~/Developer/Worktrees/pa-agent-kit/triage-r5 (branch feat/triage-r5, uncommitted): commit its state as a WIP commit, rebase it on an up-to-date main, and resolve the conflicts in ADR 0001 and tests/triage_pending.py by keeping both the worktree's D6 refinements and row 92. The owner-Keychain option for take is void: remove take's prompt and TTY check, keep its logic and offline tests, and leave its command entry unregistered for R6. Add the one-identity tests (AT-AU-09, AT-AU-05's agent-account case). Use the session's GitHub access as AGENTS.md of main describes; live checks only on folotp/test-repo. Finish with the plan's review policy (§2.3) at tier Sensitive, which re-reviews every fix made after the paused session's review, the ready PR and the handoff comment.
 ```
 
 ### R6 (#240)
 
-`claude --model opus --effort high`
+Local only, any client, with PA present to answer prompts. Claude Code: `claude
+--model opus --effort high`. Codex: Sol, `xhigh`.
 
 ```
-/goal Issue #240 is done per its "Done when" list, with a regression test per client proving take and migrate still prompt and a drift check that fails on an edited plugin copy, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
+/goal Issue #240 is done per its "Done when" list: take is registered behind its ask row with a regression test for the take and migrate rows, take ran live on folotp/test-repo#107 with one prompt answered by PA and no duplicate on a second run, the github-issues skill runs each action on folotp/test-repo, the command refuses cleanly under the GraphQL limit, the plugin drift check fails on an edited copy, V31 is recorded, in a ready PR, and Codex is handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session R6 (issue #240) of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R6). Write the core skill `github-issues` with /skill-creator's guidance for the description: every issue action through the issue-triage command, the repository's configuration read at runtime, no vocabulary in the skill, a hand-off to dev-file-upstream for a repository outside PA's. Add the command surface it needs, the guard and command bindings for Claude Code, Codex and Antigravity per ADR D11 (apply allowlisted exactly, take and migrate always prompting), the build step that generates the PA Marketplace plugin with github-issues and dev-file-upstream, and the ./dev check drift check. Check each chat client's GitHub connector (V31) and record the result. No model runs locally. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment, which tells PA to run the same from Codex.
+Implement session R6 (issue #240) of harness/docs/issue-triage-implementation-plan.md (§1, §2, then §3 R6). Read ADR 0001 D6, D11 and row 92, harness ADR 0007's building block P, its initial policy and probe G11. The harness review guidelines in AGENTS.md apply: no refusal may be lost. Register the command entries of take and migrate and add the regression test that fails when the policy's take or migrate row is lost, is anything but ask, or misses a form that runs the command; add no binding of your own. Queue a take that cannot reach PA through R5's question for PA. Run take live on folotp/test-repo#107 with /verify (PA answers the client's prompt), then a second run. Write the core skill github-issues with /skill-creator's guidance for the description: every issue action through the issue-triage command on the session's own credential, the configuration read at runtime, no vocabulary, and the hand-off to dev-file-upstream in its ADR 0007 form. Add the command surface it needs, its refusal under ADR 0001's GraphQL limit, the build step that generates the PA Marketplace plugin with github-issues and dev-file-upstream, and the ./dev check drift check. Ask PA to run "fix #n now" once from Antigravity and to check each chat client's GitHub connector (V31); record both. Update ADR 0001 D6 and harness/issue-triage.md. No model runs locally. Finish with the plan's review policy (§2.3) at tier Sensitive, the ready PR and the handoff comment.
 ```
 
 ### R7 (#241)
 
-`claude --model sonnet --effort high`
+Local, any client. Claude Code: `claude --model sonnet --effort high`. Codex: Sol,
+`high`.
 
 ```
 /goal Issue #241 is done per its "Done when" list, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session R7 (issue #241) of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R7). `migrate` per ADR D14 §3 with the legacy mapping as one-time input, `adopt-check` per D14 §1 (the App permission baseline is #224's, not yours), the four issue forms with dropdowns and config.yml per D12, the creation contract and a starter configuration in harness/templates/; list every triage path in harness/core.files; update docs/harness-core.md, docs/protected-main.md and harness/issue-triage.md. Run adopt-check on folotp/test-repo and on this repository and paste both reports; run one migrate batch on test-repo. Prove the sync by running ./dev sync into a scratch consumer. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
+Implement session R7 (issue #241) of harness/docs/issue-triage-implementation-plan.md (§1, §2, then §3 R7). migrate per ADR D14 §3 with the legacy mapping as one-time input, its command entry left unregistered for R6 and its live batch run through a workshop recipe fixed to folotp/test-repo; adopt-check per D14 §1, which checks no credential (harness ADR 0007 owns access); the four issue forms with dropdowns and config.yml per D12, the creation contract and a starter configuration whose machine_identities lists the agent account and github-actions[bot], in harness/templates/. The adoption steps are PA's own acts (D14 §2), each prepared as a link or the exact setting, and the workflow is the agent's PR; no step names the owner token. List every triage path in harness/core.files; update docs/harness-core.md, docs/protected-main.md and harness/issue-triage.md. Use the session's GitHub access as AGENTS.md of main describes. Run adopt-check on folotp/test-repo and on this repository and paste both reports; run one migrate batch on test-repo. Prove the sync by running ./dev sync into a scratch consumer. Finish with the plan's review policy (§2.3) at tier Normal, the ready PR and the handoff comment.
 ```
 
 ### R8 (#243)
 
-`claude --model sonnet --effort high`
+Local, any client. Claude Code: `claude --model sonnet --effort high`. Codex: Sol,
+`high`.
 
 ```
-/goal Issue #243 is done per its "Done when" list, with actionlint, check-pins and the workflow tests green and the Actions rows proven on folotp/test-repo, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
+/goal Issue #243 is done per its "Done when" list, with actionlint, check-pins and the workflow tests green, the workflow installed in folotp/test-repo through a PR PA merged, the Actions rows proven there and #291 answered, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session R8 (issue #243) of harness/docs/issue-triage-implementation-plan.md (§2, then §3 R8). harness/templates/issue-triage.yml per ADR D11 and D16 §7: permissions: {} by default, the judge and reconcile jobs' permissions exactly, setup outputs as the only expression input, claude-code-action pinned by full SHA, queue: max, the owner-only issue_comment trigger and the weekly schedule, whose sweep runs reconcile alone (no model, at most 50 issues). Add workflow tests. The handoff comment gives PA the exact /dev-run-with-owner-token step to install the workflow and the variable in folotp/test-repo; once PA has installed it, drive the "Actions" acceptance rows live, reading every run with /dev-read-github-actions-log, run probes V10, V11, V14 and V21 to V24 and write each result into the ADR's "Verify" table. Use /dev-file-upstream only with PA's approval. Finish with /dev-run-ci-locally, /code-review high, the PR and the handoff comment.
+Implement session R8 (issue #243) of harness/docs/issue-triage-implementation-plan.md (§1, §2, then §3 R8). harness/templates/issue-triage.yml per ADR D11 and D16 §7: permissions: {} by default, the judge and reconcile jobs' permissions exactly, setup outputs as the only expression input, claude-code-action pinned by full SHA, queue: max, the owner-only issue_comment trigger and the weekly schedule, whose sweep runs reconcile alone (no model, at most 50 issues); the secrets as GA8's inventory (#307) says. Add workflow tests. Install the workflow in folotp/test-repo as your PR there, from a separate test-repo checkout under ~/Developer/Worktrees/test-repo/ (branches and PRs are written only in the current checkout's repository; a workflow change is an ask, harness ADR 0007 decision 4) and give PA, in the handoff, the PR to merge and the exact TRIAGE_AUTONOMY setting to make. Once PA has done both, drive the "Actions" acceptance rows live, reading every run with /dev-read-github-actions-log, run probes V10, V11, V14 and V21 to V24 and write each result into the ADR's "Verify" table, and re-check finding #291 with GITHUB_TOKEN and the agent account. A GitHub defect worth reporting goes through /dev-file-upstream, which PA posts. Finish with the plan's review policy (§2.3) at tier Sensitive, the ready PR and the handoff comment.
 ```
 
 ### R9 (#245)
 
-`claude --model sonnet --effort high`
+Local, any client. Claude Code: `claude --model sonnet --effort high`. Codex: Sol,
+`high`.
 
 ```
 /goal Issue #245 is done: the backtest of ADR D14 §4 has run on ha-config and pa-agent-kit, its report is in a ready PR, PA has reviewed ten live decisions, and Codex is handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Run session R9 (issue #245) of harness/docs/issue-triage-implementation-plan.md (§2, §3 R9). Replay triage over closed and open issues of both repositories in mode propose, compare each proposal with what PA decided, and report wrong closures, overwritten human values, precision per duplicate-scorer band and cost (queue --json --cost). Then run ten live decisions and ask PA to review each. File every failure as a finding; fix only what is small. The handoff comment tells PA whether the gate of D14 §4 is met.
+Run session R9 (issue #245) of harness/docs/issue-triage-implementation-plan.md (§1, §2, then §3 R9). Replay triage over closed and open issues of both repositories in mode propose, compare each proposal with what PA decided, and report wrong closures, overwritten human values, precision per duplicate-scorer band and cost (queue --json --cost). Quote no private content of ha-config in this public repository: counts and issue numbers only. Then run ten live decisions and ask PA to review each. File every failure as a finding; fix only what is small. Finish with the plan's review policy (§2.3) at tier Normal, the ready PR and the handoff comment, which tells PA whether the gate of D14 §4 is met.
 ```
 
 ### R10 (#246)
 
-`claude --model opus --effort high`
+Local, any client. Claude Code: `claude --model opus --effort medium`. Codex: Sol,
+`high`.
 
 ```
 /goal Issue #246 is done: the backtest gate of ADR D14 §4 is measured and met, every sub-issue of #166 except this one is closed, and the mode-apply PR is ready, with Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Run session R10 (issue #246) of harness/docs/issue-triage-implementation-plan.md (§3 R10). Check the backtest and the ten reviewed decisions against the gate. If the gate fails, file findings and stop. Otherwise open the PR that sets mode apply and moves the ADR to Accepted, and file the ha-config and network-config adoption issues in those repositories, linked to #166. The handoff comment tells PA that merging closes #166 and that autonomy beyond triage continues in #268.
+Run session R10 (issue #246) of harness/docs/issue-triage-implementation-plan.md (§1, §2, then §3 R10). Check the backtest and the ten reviewed decisions against the gate. If the gate fails, file findings and stop. Otherwise check that every statement of ADR 0001 about harness ADR 0007 is true of main, open the PR that sets mode apply and moves the ADR to Accepted, and file the ha-config and network-config adoption issues in those repositories, linked to #166, with no private content quoted here. Finish with the plan's review policy (§2.3) at tier Sensitive, the ready PR and the handoff comment, which tells PA that merging closes #166 and that autonomy beyond triage continues in #268.
 ```
 
 ## 6. What PA does between sessions
 
+ADR 0007 removes the owner token: each step below is PA's own act in GitHub, which
+the session before it prepares (a link, a PR to merge or the exact setting).
+
 | When | PA's step | Command |
 |---|---|---|
-| After every session | Read the PR and Codex's review; merge | `/steward` on the PR while it waits |
+| After every session | Read the PR, the review summary and Codex's review; merge | — |
 | Before R2 | Open one issue on test-repo from an account that is not a collaborator, for the outsider fixture | — (candidate) |
-| Before R2 | Create the Risk field (Low, Medium, High) and make it Public, next to Priority | `/dev-run-with-owner-token` |
-| R5, R6 | Run "fix #n now" from Codex and confirm one escalation for `apply` | — (candidate) |
-| Before R8 | Install the workflow and the `TRIAGE_AUTONOMY` variable in test-repo | `/dev-run-with-owner-token` |
-| Before R9 | The Incident type; status descriptions; the `folotp/.github` forms repository; the saved view; the workflow and variable in pa-agent-kit | `/dev-run-with-owner-token` |
+| Before R2 | Create the Risk field (Low, Medium, High) and make it Public, next to Priority | — (candidate) |
+| R6 | Answer the live `take`'s prompt; run "fix #n now" once from Antigravity; check each chat client's connector (V31) | — (candidate) |
+| R8 | Merge the agent's workflow PR in test-repo; set `TRIAGE_AUTONOMY` there | — (candidate) |
+| Before R9 | The Incident type; status descriptions; the `folotp/.github` forms repository; the saved view; in pa-agent-kit, merge the workflow PR and set the variable | — (candidate) |
 | R9 | Review the ten live decisions | — |
 | R10 | Give the explicit "go" and merge the `mode: apply` PR | — |
