@@ -95,6 +95,13 @@ class Trust:
         return OUTSIDER
 
 
+def graph_account(actor):
+    """Normalize a GraphQL author or editor to the REST account fields used by Trust."""
+    if not isinstance(actor, dict):
+        return None
+    return {"login": actor.get("login"), "id": actor.get("databaseId"), "type": actor.get("__typename")}
+
+
 def editor_of(node):
     """`{"at", "editor"}` of a GraphQL `lastEditedAt` and `editor` pair, or None for text never edited.
 
@@ -103,10 +110,7 @@ def editor_of(node):
     """
     if not isinstance(node, dict) or not node.get("lastEditedAt"):
         return None
-    editor = node.get("editor")
-    if isinstance(editor, dict):
-        editor = {"login": editor.get("login"), "id": editor.get("databaseId"), "type": editor.get("__typename")}
-    return {"at": node["lastEditedAt"], "editor": editor or None}
+    return {"at": node["lastEditedAt"], "editor": graph_account(node.get("editor"))}
 
 
 def person(user, trust, edit=None):
@@ -206,12 +210,26 @@ def read_pages(reader, operation, repo, limit=None, enough=None, by_cursor=False
     return items, True
 
 
+def latest_machine_summary(reader, repo, number, trust):
+    """Read the newest valid summary when a work mutation needs to verify its input or output."""
+    nodes, _ = read_pages(reader, "issue-comment-editors", repo, by_cursor=True, number=number)
+    candidates = []
+    for node in nodes:
+        comment = {"id": node.get("databaseId"), "body": node.get("body") or "",
+                   "created_at": node.get("createdAt"), "updated_at": node.get("updatedAt")}
+        author = person(graph_account(node.get("author")), trust, editor_of(node))
+        role, _ = classify_comment(comment, author["provenance"])
+        if type(comment["id"]) is int and role == "summary":
+            candidates.append(comment)
+    return max(candidates, key=lambda comment: comment["id"], default={})
+
+
 def is_issue(item):
     """An issue of the `issues` listing, which also holds pull requests."""
     return isinstance(item, dict) and not item.get("pull_request")
 
 
-def gather(reader, repo, number, configuration, *, scan_duplicates=True):
+def gather(reader, repo, number, configuration, *, scan_duplicates=True, identities=None):
     """Read everything the bundle needs for issue `number` of `repo`, through `reader`, and build it.
 
     The author's provenance is settled first. For an outsider's issue (D8) only what versions its stub is
@@ -222,7 +240,9 @@ def gather(reader, repo, number, configuration, *, scan_duplicates=True):
         "repository": reader.read("repository", repo)["items"],
         "issue": reader.read("issue", repo, number=number)["items"],
     }
-    reads["identities"], reads["unresolved"] = resolve_identities(reader, repo, configuration["machine_identities"])
+    if identities is None:
+        identities = resolve_identities(reader, repo, configuration["machine_identities"])
+    reads["identities"], reads["unresolved"] = identities
     trust = Trust(owner_of(reads["repository"]), reads["identities"].values())
     reads["issue_edit"] = editor_of(reader.read("issue-editor", repo, number=number)["items"])
     reads["comments"], _ = read_pages(reader, "issue-comments", repo, number=number)

@@ -155,12 +155,13 @@ PLANNING_STATUSES_OF_ISSUE = repo_query(
     ",$number:Int!", PLANNING_DEFINITIONS + f" issue(number:$number) {{ status {{ {STATUS} }} }}")
 # Who last edited a body (#272): REST objects carry no editor, GraphQL does. A trusted author's text that an
 # outsider last edited is the outsider's (ADR 0001, D8). `databaseId` is the numeric ID that trust is decided on.
-EDITOR = "editor { __typename login ... on User { databaseId } ... on Bot { databaseId } }"
+COMMENT_ACTOR = "__typename login ... on User { databaseId } ... on Bot { databaseId }"
+EDITOR = f"editor {{ {COMMENT_ACTOR} }}"
 ISSUE_EDITOR = repo_query(",$number:Int!", f"issue(number:$number) {{ number lastEditedAt {EDITOR} }}")
 COMMENT_EDITORS = repo_query(
     ",$number:Int!,$after:String",
     f"issue(number:$number) {{ comments(first:100,after:$after) "
-    f"{{ nodes {{ databaseId lastEditedAt {EDITOR} }} {PAGE} }} }}",
+    f"{{ nodes {{ databaseId body createdAt updatedAt author {{ {COMMENT_ACTOR} }} lastEditedAt {EDITOR} }} {PAGE} }} }}",
 )
 UNREADABLE = {"ref": None, "state": None, "readable": False}
 

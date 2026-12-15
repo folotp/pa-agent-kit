@@ -32,7 +32,7 @@ from datetime import date
 
 from github_http import Refusal, RequestFailed
 
-from . import artifacts, assignment, autonomy, derive, evidence, facts as facts_module, links, lint, plan as plan_module, preview, reconcile, rules
+from . import assignment, autonomy, derive, evidence, facts as facts_module, links, lint, plan as plan_module, preview, reconcile, rules
 from . import statuses, summary as summary_module
 from .client import OutOfScope, Scope, WriteRefused
 from .rules import HUMAN, SCHEDULED, TRIAGE, Event, Outcome, Write
@@ -165,9 +165,10 @@ class Writer:
     def relationships(self, number, repo=None):
         return self.visible("issue-relationships", number, repo)
 
-    def load(self, number, *, scan_duplicates=True):
+    def load(self, number, *, scan_duplicates=True, identities=None):
         """`(bundle, issue, extra, built, record)` of one issue: the reads every run of it starts with."""
-        bundle = evidence.gather(self.reader, self.repo, number, self.configuration, scan_duplicates=scan_duplicates)
+        bundle = evidence.gather(self.reader, self.repo, number, self.configuration,
+                                 scan_duplicates=scan_duplicates, identities=identities)
         issue = self.raw_issue(number)
         if issue is None:
             raise evidence.EvidenceError("issue #%d cannot be read" % number)
@@ -372,16 +373,13 @@ class Writer:
                     found.append(("closure ended the claim", Outcome(13, (Write("summary", {"release": True}),))))
                 actor = actor_of(issue.get("closed_by"), self.owner, machines)
                 merged = any(p.get("merged") for p in (extra.get("development") or {}).get("pull_requests", []))
-                acceptor = (closure == "completed" and actor == MACHINE and not merged
-                            and self.machine_acceptance(number, issue, record, facts, bundle))
+                # ADR D15 leaves acceptance with PA until #268 provides the dedicated acceptor.
+                # A qualifying merge still follows row 11.
                 # the status to reopen with is the one the writer last left; none recorded keeps GitHub's (Backlog)
-                event = Event("closed", actor=actor, closure=closure, merged=merged, acceptor=acceptor,
+                event = Event("closed", actor=actor, closure=closure, merged=merged,
                               status_from=record.get("status_seen"))
                 found.append(("closed by %s (%s)" % (actor, closure), rules.transition(facts, event)))
                 open_steps = [n for n, s in step_issues.items() if s and s.get("state") == "open"]
-                if acceptor:
-                    found.append(("machine acceptance", Outcome(11, (Write(
-                        "summary", {"acceptance": {"by": issue["closed_by"]["login"], "at": issue.get("closed_at")}}),))))
                 if open_steps:  # row 14: a parent closed with open steps makes each step PA's move
                     found.append(("parent closed with open steps", Outcome(14, (Write(
                         "raise_on_steps", {"reason": "parent-closed", "steps": open_steps}),))))
@@ -389,7 +387,7 @@ class Writer:
 
         all_steps_closed = self.steps_complete(bundle, step_issues) and all(
             s.get("state") == "closed" for s in step_issues.values())
-        if recorded:
+        if recorded or (self.linked_branches and facts_module.reopened_since(extra["timeline"], bundle.get("summary"))):
             if all_steps_closed and not self.already(record, "parent-reopened"):
                 found.append(("parent reopened", rules.transition(facts, Event("steps_changed", reopened_parent=True))))
             else:
@@ -419,44 +417,6 @@ class Writer:
         found += self.unscheduled(facts, extra, record, step_issues)
         found += self.merged_after_reopen(number, facts, extra, record)
         return found, self.answer(bundle, record, facts)
-
-    def machine_acceptance(self, number, issue, record, current, bundle):
-        """Only a distinct machine may accept reviewed design or passing verification (D8, D15)."""
-        if not bundle["triaged"] or record.get("status_seen") != "In review":
-            return False
-        login = (issue.get("closed_by") or {}).get("login") or ""
-        review = record.get("review") or {}
-        claim = facts_module.claim_of(record)
-        results = list(record.get("results") or [])
-        deliverable = current.deliverable
-        if deliverable == "design":
-            if not review.get("by") or not record.get("design_artifact") or not artifacts.design_comment(
-                record["design_artifact"], self.repo, bundle, review["by"]
-            ):
-                return False
-            producer = review["by"]
-        elif deliverable == "verification":
-            if not results or results[-1].get("result") != "pass" or not results[-1].get("identity"):
-                return False
-            producer = results[-1]["identity"]
-        else:
-            return False
-        known = evidence.Trust(bundle["trust"]["owner_id"], bundle["trust"]["machine_identities"].values())
-        if known.of(issue.get("closed_by")) != MACHINE or not claim.get("identity"):
-            return False
-        participants = [claim["identity"], producer]
-        try:
-            if deliverable == "verification":
-                urls = results[-1].get("evidence") or []
-                if not urls:
-                    return False
-                for url in urls:
-                    artifacts.resolve(self.reader, self.repo, url)
-            risk = autonomy.risk(self.reader, self.repo, number, self.owner)
-            level = autonomy.level(self.reader, self.repo, self.configuration)
-        except Refusal:
-            return False  # Row 13 reopens a closure the writer cannot authorize.
-        return autonomy.can_accept(login, deliverable, level, risk, participants)
 
     def already(self, record, *reasons):
         """Whether the summary already holds a request (open or answered) for one of `reasons`."""
@@ -770,13 +730,16 @@ class Writer:
         return self.owner.casefold() in {a.get("login", "").casefold()
                                          for a in self.live_issue(number).get("assignees") or []}
 
-    def set_status(self, client, number, issue, name, settle=False, verify_wait=False):
+    def set_status(self, client, number, issue, name, settle=False, verify_wait=False, expected=None):
         if settle:  # GitHub moves Backlog to Todo after PA's assignment; wait for it before restoring (D3)
             for pause in STATUS_SETTLE:
                 if self.live_status(number) != name:
                     break
                 self.sleep(pause)
-        if self.live_status(number) == name:
+        before = self.live_status(number)
+        if expected is not None and before != expected:
+            return "failed: expected %s, read %s before writing %s" % (expected, before, name)
+        if before == name:
             return "skipped: already"
         self.send(client.set_status, number, issue["node_id"], self.adapter().status_id(name))
         found = self.live_status(number)

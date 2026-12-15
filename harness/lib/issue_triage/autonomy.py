@@ -54,11 +54,3 @@ def risk(reader, repo, number, owner, fields=None):
 
 def allows(effective, issue_risk):
     return issue_risk in RISK_LEVELS and AUTONOMY_LEVELS.index(issue_risk) <= AUTONOMY_LEVELS.index(effective)
-
-
-def can_accept(identity, deliverable, effective, issue_risk, participants):
-    """The caller has already resolved identity against the configured machine IDs."""
-    identity = identity.casefold()
-    return (identity != "github-actions[bot]" and deliverable in ("design", "verification")
-            and identity not in {login.casefold() for login in participants if login}
-            and allows(effective, issue_risk))

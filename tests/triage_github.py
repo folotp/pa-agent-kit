@@ -180,7 +180,12 @@ class Sim:
         elif operation == "issue-comments":
             items = [dict(c) for c in issue["comments"]]
         elif operation == "issue-comment-editors":
-            items = []
+            items = [
+                dict(databaseId=c["id"], body=c["body"], createdAt=c["created_at"], updatedAt=c["updated_at"],
+                     author={"login": c["user"]["login"], "databaseId": c["user"]["id"],
+                             "__typename": c["user"]["type"]}, lastEditedAt=c.get("lastEditedAt"), editor=c.get("editor"))
+                for c in issue["comments"]
+            ]
         elif operation == "issue-relationships":
             items = {"number": number, "state": issue["state"].upper(), "truncated": [],
                      "sub_issues": [self.link_state(n) for n in issue["sub_issues"]],

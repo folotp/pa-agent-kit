@@ -126,8 +126,9 @@ States are written with `-`. Precedence runs from the top of the table.
 - **Questions.** Triage asks you with a comment and your assignment. Reply by
   comment: it unassigns you, and the work resumes.
 - **Risk.** A Low, Medium or High field that only you set. Triage proposes a
-  value in the summary and never writes it. A machine identity may claim or
-  accept only within the autonomy level (4.1, 4.2).
+  value in the summary and never writes it. A machine identity can claim
+  within the autonomy level (4.1, 4.2). Design and verification acceptance
+  stays with you until the dedicated acceptor in #268 is available.
 
 ## 2. Commands
 
@@ -156,9 +157,10 @@ deterministic branch name so GitHub can decide who won its creation.
 R6 adds `take --reset-claim` for recovery when a run linked a branch before
 it recorded its claimant. Check the active claim and any open linked PR
 before approving that reset. When a run stops after
-reserving step creation or release, the error names the reservation ref.
-Inspect the issue and confirm that the creator stopped before repairing an
-incomplete operation.
+reserving step creation or a claim transition, the error names the
+reservation ref. Inspect the issue and confirm that the creator stopped
+before repairing an incomplete operation. Step discovery stops without
+creating issues if two pages cannot establish which steps already exist.
 
 The `github-issues` skill covers every issue action for agents (create,
 edit, comment, relate, split, claim, release, ask you, complete, close,

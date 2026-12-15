@@ -53,20 +53,6 @@ class AutonomyTests(unittest.TestCase):
         self.assertTrue(autonomy.allows("medium", "medium"))
         self.assertFalse(autonomy.allows("high", None))
 
-    @covers("AT-AU-05", "AT-SM-55")
-    def test_acceptor_is_distinct_and_never_actions_or_approve_untrusted(self):
-        def accepts(identity, delivery="design", participants=()):
-            return autonomy.can_accept(identity, delivery, "low", "low", participants)
-        self.assertTrue(accepts(gh.CODEX["login"]))
-        self.assertFalse(accepts(gh.CODEX["login"], participants=[gh.CODEX["login"]]))
-        self.assertFalse(accepts("github-actions[bot]"))
-        self.assertFalse(accepts(gh.CODEX["login"], "approve_untrusted"))
-        for claimant, producer in ((gh.AGENT, gh.CODEX), (gh.CODEX, gh.AGENT)):
-            with self.subTest(claimant=claimant["login"], producer=producer["login"]):
-                self.assertFalse(accepts(gh.AGENT["login"], "verification",
-                                         [claimant["login"], producer["login"]]))
-
-
 class AtomicBranchTests(unittest.TestCase):
     @covers("AT-CD-01")
     def test_graphql_null_link_is_a_loss_and_never_succeeds_on_readback(self):
@@ -251,10 +237,11 @@ class Commands(unittest.TestCase):
         self.assertIn(branch, record(self.sim, 42)["released"])
 
     @covers("AT-AU-05", "AT-SM-55")
-    def test_only_a_distinct_in_level_machine_acceptance_survives_reconcile(self):
+    def test_only_owner_acceptance_survives_before_the_dedicated_acceptor_exists(self):
         from test_issue_triage_apply import record
 
-        for closer, risk, accepted in ((gh.CODEX, "low", True), (gh.CLAUDE, "low", False),
+        for closer, risk, accepted in ((gh.OWNER, "low", True), (gh.CODEX, "low", False),
+                                        (gh.CLAUDE, "low", False),
                                         (gh.CODEX, "high", False)):
             with self.subTest(closer=closer["login"], risk=risk):
                 self.setUp()
@@ -267,7 +254,8 @@ class Commands(unittest.TestCase):
                 self.sim.act(closer, 42, "close")
                 self.sim.run(42)
                 self.assertEqual("closed" == self.sim.issues[42]["state"], accepted)
-                self.assertEqual(bool(record(self.sim, 42).get("acceptance")), accepted)
+                if not accepted:
+                    self.assertFalse(record(self.sim, 42).get("acceptance"))
 
     def use_agent_account(self):
         self.sim.config["machine_identities"] = [*self.sim.config["machine_identities"], gh.AGENT["login"]]
@@ -356,7 +344,9 @@ class Commands(unittest.TestCase):
         released = record(self.sim, 42)
         self.assertNotIn("claim", released)
         self.assertEqual(released["released"], ["issue-42"])
-        self.assertIn("released by %s (%s)" % (gh.AGENT["login"], other.client_name), " ".join(released["history"]))
+        history = " ".join(released["history"])
+        self.assertIn("claimed issue-42 as %s (%s)" % (gh.AGENT["login"], runs[winner].client_name), history)
+        self.assertIn("released by %s (%s)" % (gh.AGENT["login"], other.client_name), history)
         self.assertEqual(self.sim.issues[42]["status"], "Todo")
 
     def test_a_maximum_size_take_can_finish_under_the_production_read_budget(self):
@@ -368,13 +358,15 @@ class Commands(unittest.TestCase):
         # The CLI reads the default-branch configuration before executing the work command.
         budget.spend()
 
-        def metered(call):
+        def metered(call, *, paginate_issues=False):
             def read(*args, **kwargs):
                 budget.spend()
+                if paginate_issues and args[0] == "issues" and kwargs.get("page", 1) == 1:
+                    return {"items": [], "next": 2}
                 return call(*args, **kwargs)
             return read
 
-        self.sim.read = metered(self.sim.read)
+        self.sim.read = metered(self.sim.read, paginate_issues=True)
         self.sim.graphql = metered(self.sim.graphql)
         self.assertIn("issue-43", self.run_work().take(42))
         self.assertEqual(len(self.sim.issues[42]["sub_issues"]), 8)
@@ -385,20 +377,190 @@ class Commands(unittest.TestCase):
         self.schedule()
         self.run_work().take(42)
         stale = self.run_work()
-        check = stale.confirm_claim
+        reserve = stale.reserve_operation
 
-        def competing(loaded):
+        def competing(number, operation):
+            reserve(number, operation)
             with self.assertRaisesRegex(Refusal, "reserve"):
                 self.run_work().release(42)
-            return check(loaded)
 
-        stale.confirm_claim = competing
+        stale.reserve_operation = competing
         stale.release(42)
         self.sim.config["autonomy"] = "low"
         self.set_risk("low")
         self.run_work().claim(42)
         self.assertEqual(record(self.sim, 42)["claim"]["branch"], "issue-42-2")
         self.assertEqual(record(self.sim, 42)["released"], ["issue-42"])
+
+    def test_claim_preserves_backlog_when_the_owner_unschedules(self):
+        self.schedule()
+        self.set_risk("low")
+        self.sim.config["autonomy"] = "low"
+        mutate = self.sim.mutation
+
+        def unschedule_during_branch_write(query, variables):
+            if "createLinkedBranch" in query:
+                self.sim.act(gh.OWNER, 42, "status", to="Backlog")
+            return mutate(query, variables)
+
+        self.sim.mutation = unschedule_during_branch_write
+        with self.assertRaisesRegex(Refusal, "expected Todo, read Backlog"):
+            self.run_work().claim(42)
+        self.assertEqual(self.sim.issues[42]["status"], "Backlog")
+
+    def test_split_rechecks_scheduling_after_step_discovery(self):
+        self.schedule(split=[dict(title="Step", scope="Scope.", deliverable="implementation",
+                                  acceptance_criteria=["Done."])])
+        read = self.sim.read
+
+        def unschedule_while_reading(operation, repo, **options):
+            result = read(operation, repo, **options)
+            if operation == "issues":
+                self.sim.act(gh.OWNER, 42, "status", to="Backlog")
+            return result
+
+        self.sim.read = unschedule_while_reading
+        before = self.sim.writes()
+        with self.assertRaisesRegex(Refusal, "the parent is no longer scheduled"):
+            self.run_work().split(42)
+        self.assertEqual(self.sim.writes(), before)
+
+    def test_split_refuses_incomplete_step_discovery_before_reserving(self):
+        self.schedule(split=[dict(title="Step", scope="Scope.", deliverable="implementation",
+                                  acceptance_criteria=["Done."])])
+        read = self.sim.read
+
+        def paginated(operation, repo, **options):
+            if operation == "issues":
+                return {"items": [], "next": options.get("page", 1) + 1}
+            return read(operation, repo, **options)
+
+        self.sim.read = paginated
+        before = self.sim.writes()
+        with self.assertRaisesRegex(Refusal, "two-page limit"):
+            self.run_work().split(42)
+        self.assertEqual(self.sim.writes(), before)
+        self.assertEqual(self.sim.reservations, set())
+
+    def test_split_inherits_verified_legacy_scheduling(self):
+        from test_issue_triage_apply import record
+
+        self.schedule(split=[dict(title="Step", scope="Scope.", deliverable="implementation",
+                                  acceptance_criteria=["Done."])])
+        current = record(self.sim, 42)
+        current["scheduling"].pop("attributed", None)
+        comment = self.sim.issues[42]["comments"][-1]
+        lead, payload = comment["body"].split("```json\n", 1)
+        comment["body"] = lead + "```json\n" + json.dumps(current) + "\n```" + payload.split("```", 1)[1]
+
+        self.assertEqual(self.run_work().split(42), [43])
+        self.assertTrue(record(self.sim, 42)["scheduling"]["attributed"])
+        self.assertTrue(record(self.sim, 43)["scheduling"]["attributed"])
+        self.sim.config["autonomy"] = "low"
+        self.sim.issues[43]["risk"] = "Low"
+        event = {"__typename": "IssueFieldAddedEvent", "actor": {"login": gh.OWNER["login"]},
+                 "createdAt": self.sim.now(), "issueField": {"name": "Risk"}, "options": [{"name": "Low"}]}
+        self.sim.issues[43]["timeline"].append(event)
+        self.assertEqual(self.run_work().claim(43)[0], "issue-43")
+
+    def test_split_reuses_a_step_after_nonmaterial_edit_and_parent_case_difference(self):
+        self.schedule(split=[dict(title="Step", scope="Scope.", deliverable="implementation",
+                                  acceptance_criteria=["Done."])])
+        self.run_work().split(42)
+        self.sim.issues[43]["body"] = self.sim.issues[43]["body"].replace("[ ]", "[x]")
+        read = self.sim.read
+
+        def mixed_case(operation, repo, **options):
+            result = read(operation, repo, **options)
+            if operation == "issue-relationships" and result["items"].get("parent"):
+                result["items"]["parent"]["ref"] = gh.REPO.upper() + "#42"
+            return result
+
+        self.sim.read = mixed_case
+        self.assertEqual(self.run_work().split(42), [43])
+        self.assertEqual(list(self.sim.issues), [42, 43])
+
+    def test_release_reserves_the_same_generation_as_complete(self):
+        from test_issue_triage_apply import record
+
+        self.schedule("verification")
+        self.run_work().take(42)
+        releasing = self.run_work()
+        reserve = releasing.reserve_operation
+        url = "https://github.com/%s/actions/runs/123" % gh.REPO
+
+        def complete_during_release(number, operation):
+            reserve(number, operation)
+            with self.assertRaisesRegex(Refusal, "reserve"):
+                self.run_work().complete(42, "pass", [url])
+
+        releasing.reserve_operation = complete_during_release
+        releasing.release(42)
+        current = record(self.sim, 42)
+        self.assertEqual(current["released"], ["issue-42"])
+        self.assertFalse(current.get("results"))
+        self.assertEqual(self.sim.issues[42]["status"], "Todo")
+
+    def test_release_can_retry_a_failed_preflight_without_exposing_the_claim_to_a_competitor(self):
+        self.schedule()
+        self.run_work().take(42)
+        releasing = self.run_work()
+        reservations = self.sim.reservations.copy()
+        releasing.confirm_claim = Mock(side_effect=Refusal("transient read error"))
+        with self.assertRaisesRegex(Refusal, "transient read error"):
+            releasing.release(42)
+        self.assertEqual(self.sim.reservations, reservations)
+        self.run_work().release(42)
+        self.assertEqual(self.sim.issues[42]["status"], "Todo")
+
+    def test_complete_finalizes_a_recorded_pass_after_status_already_changed(self):
+        from test_issue_triage_apply import record
+
+        self.schedule("verification")
+        self.run_work().take(42)
+        completing = self.run_work()
+        save = completing.save
+
+        def fail_final_summary(client, loaded, final):
+            if final.status == "In review":
+                raise Refusal("transient summary failure")
+            save(client, loaded, final)
+
+        completing.save = fail_final_summary
+        url = "https://github.com/%s/actions/runs/123" % gh.REPO
+        with self.assertRaisesRegex(Refusal, "transient summary failure"):
+            completing.complete(42, "pass", [url])
+        self.assertEqual(self.sim.issues[42]["status"], "In review")
+        self.assertFalse(record(self.sim, 42)["results"][-1].get("settled"))
+        comments = len(self.sim.issues[42]["comments"])
+        self.run_work().complete(42, "pass", [url])
+        self.assertEqual(len(self.sim.issues[42]["comments"]), comments)
+        self.assertTrue(record(self.sim, 42)["results"][-1]["settled"])
+
+    def test_release_ignores_a_newer_summary_edited_by_an_outsider(self):
+        self.schedule()
+        self.run_work().take(42)
+        previous = self.sim.issues[42]["comments"][-1]
+        self.sim.add_comment(42, gh.CLAUDE, previous["body"])
+        edited = self.sim.issues[42]["comments"][-1]
+        edited.update(lastEditedAt=self.sim.now(),
+                      editor={"__typename": "User", "login": gh.OUTSIDER["login"], "databaseId": gh.OUTSIDER["id"]})
+        self.run_work().release(42)
+        self.assertEqual(self.sim.issues[42]["status"], "Todo")
+
+    def test_reopen_between_runs_keeps_the_old_branch_invalidated_on_later_runs(self):
+        from test_issue_triage_apply import record
+
+        self.schedule()
+        self.run_work().take(42)
+        self.sim.config["autonomy"] = "low"
+        self.sim.act(gh.OWNER, 42, "close")
+        self.sim.act(gh.OWNER, 42, "reopen")
+        for _ in range(2):
+            self.sim.run(42)
+            current = record(self.sim, 42)
+            self.assertEqual(current["released"], ["issue-42"])
+            self.assertFalse(current.get("claim"))
 
     def test_split_retry_refuses_a_step_whose_recorded_title_changed(self):
         self.schedule(split=[dict(title="Step", scope="Scope.", deliverable="implementation",
