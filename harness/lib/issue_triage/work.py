@@ -465,9 +465,8 @@ class Work(apply.Writer):
                 relation = self.link_step(parent, issue, created_here=created_here,
                                           pre_write=check_scheduling if verification else None)
             elif verification:
-                if check_scheduling:
-                    check_scheduling()
-                self.edge(verification, issue, "relates_to")
+                outgoing = check_scheduling() if check_scheduling else None
+                self.edge(verification, issue, "relates_to", outgoing=outgoing)
             if steps:
                 # Linking the parent just read the step's relationships. The dependency still reads back both ends.
                 self.edge(issue, steps[-1], "blocked_by", outgoing=relation)
@@ -808,6 +807,7 @@ class Work(apply.Writer):
                     or (current_parent and (not current_parent.get("readable") or current_parent.get("state") != "OPEN"
                                              or apply.ref_number(current_parent.get("ref"), self.repo) != parent))):
                 raise Refusal("the verification's parent changed before rework")
+            return current_links
 
         self.create_steps(number, issue, parent, specs, ("fix-" + key, "redeploy-" + key),
                           record["scheduling"], verification=issue, check_scheduling=check_rework_scheduling)
