@@ -384,8 +384,8 @@ without it:
 
 **R6 (#240). `take`'s approval, the skill, the command, the generated plugin and the
 connector check.** Profile A, tier Sensitive. Local only, any client, with PA
-present to answer prompts. About 800 lines. Runs after R5, GA5 (#304) and GA9 (#308),
-whose dependencies include GA3's policy.
+present to answer prompts. About 800 lines. Runs after R5, R7 (which builds
+`migrate`), GA5 (#304) and GA9 (#308), whose dependencies include GA3's policy.
 
 - `take` and `migrate`: register their command entries; the `ask` rows for `take` and `migrate` are in
   ADR 0007's policy and rendered by GA3 and GA5, so R6 adds only a regression test
@@ -497,6 +497,7 @@ graph LR
   R0 --> R2
   S1[S1.1, S1.2 built] --> R1 --> R2
   R2 --> R3 --> R4 --> R5 --> R6
+  R7 --> R6
   GA5 --> R6
   GA9 --> R6
   R4 --> R7 --> R8
@@ -509,8 +510,8 @@ graph LR
 |---|---|---|
 | R0 to R4 | Done | — |
 | R5 (#239) | R4 (resumes now) | R7 |
-| R6 (#240) | R5, GA5 (#304), GA9 (#308) | R7, R8, R9 |
-| R7 (#241) | R4 | R5, R6 |
+| R6 (#240) | R5, R7, GA5 (#304), GA9 (#308) | R8, R9 |
+| R7 (#241) | R4 | R5 |
 | R8 (#243) | R4, R7, GA9 (#308); related to GA8 (#307) | R6 |
 | R9 (#245) | R8 | R6 |
 | R10 (#246) | R6, R9, every finding | — |

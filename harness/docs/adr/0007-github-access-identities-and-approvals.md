@@ -303,7 +303,9 @@ Why, beyond the [scores](#scoring):
    `read:packages`, `read:repo_hook`, `read:user`) beside `repo`, `workflow`,
    `read:org` and `gist`, so agents can help with those areas. No other write or
    admin scope.
-I. **Triage's Actions writer stays `GITHUB_TOKEN`** (PA, 2026-12-14, #307), as
+10. **Codex cloud agents commit and push with git**, never through the task view's
+    Commit and Push buttons, which committed as PA (G3).
+11. **Triage's Actions writer stays `GITHUB_TOKEN`** (PA, 2026-12-14, #307), as
     harness [ADR 0001](0001-issue-triage-and-state-machine.md) decides (D11, rows 45
     and 49): its writes start no runs, so triage cannot loop, and no key is stored.
     Only #268's acceptor needs an App key in Actions.
@@ -613,7 +615,8 @@ prompts and tracking. Steps on one line can run in parallel.
      `/dev-run-with-owner-token` and owner mode removed (#223). Each skill's docs
      change with it.
    - **Actions identities**: the App key of #268's acceptor as an Actions secret
-     (triage writes with `GITHUB_TOKEN`, decision 11); in `pa-agent-kit`, the secrets that only `main`'s jobs use moved
+     (triage writes with `GITHUB_TOKEN`, decision 11); in `pa-agent-kit`, the
+     secrets that only `main`'s jobs use moved
      into environments, the PR reviewer's token staying a repository secret
      (negative consequences).
 4. **Credential path**: first the Codex cloud git push (decision 10); then
