@@ -790,13 +790,24 @@ class Work(apply.Writer):
     def recover_assignment(self, loaded, pending):
         """Recover a confirmed bot assignment without claiming an owner-made assignment."""
         _, issue, _, _, record = loaded
-        timeline = self.read("issue-timeline", issue["number"])
-        assigned = next((event for event in timeline
-                         if event.get("__typename") in ("AssignedEvent", "UnassignedEvent")
-                         and facts.login_of(event.get("assignee")) == self.owner.casefold()), None)
+        owner = self.owner.casefold()
+        since = pending.get("after", "")
+
+        def owner_event(event):
+            return (event.get("__typename") in ("AssignedEvent", "UnassignedEvent")
+                    and facts.login_of(event.get("assignee")) == owner)
+
+        timeline, complete = evidence.read_pages(
+            self.reader, "issue-timeline", self.repo, number=issue["number"], by_cursor=True,
+            limit=facts.TIMELINE_PAGES,
+            enough=lambda items: any(owner_event(event) or (event.get("createdAt") or "") <= since for event in items),
+        )
+        if not complete:
+            raise Refusal("assignment history is incomplete; leave the handoff pending")
+        assigned = next((event for event in timeline if owner_event(event)), None)
         if (assigned and assigned.get("__typename") == "AssignedEvent"
                 and facts.login_of(assigned.get("actor")) == pending["by"]
-                and (assigned.get("createdAt") or "") > pending.get("after", "")):
+                and (assigned.get("createdAt") or "") > since):
             record["pa_assigned_by_writer"] = True
             return assigned
         return None

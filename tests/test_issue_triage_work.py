@@ -346,6 +346,41 @@ class Commands(unittest.TestCase):
         self.assertEqual(issue["status"], "Todo")
         self.assertIn("question_handoff", record(self.sim, 42))
 
+    def test_assignment_recovery_reads_older_pages_until_it_finds_pa(self):
+        self.schedule()
+        self.run_work().take(42)
+        run = self.run_work()
+        loaded = run.open_work(42)
+        self.sim.assign(42, gh.CLAUDE, gh.OWNER["login"])
+        read = self.sim.read
+
+        def later_page(operation, repo, **options):
+            if operation == "issue-timeline" and "cursor" not in options:
+                return {"items": [{"__typename": "LabeledEvent", "createdAt": "2026-12-14T00:00:00Z"}],
+                        "next": "assignment-page"}
+            return read(operation, repo, **options)
+
+        self.sim.read = later_page
+        event = run.recover_assignment(loaded, {"by": gh.CLAUDE["login"], "after": "2026-12-13T00:00:00Z"})
+        self.assertEqual(event["__typename"], "AssignedEvent")
+        self.assertTrue(loaded[4]["pa_assigned_by_writer"])
+
+    def test_assignment_recovery_refuses_to_settle_if_history_is_cut(self):
+        self.schedule()
+        run = self.run_work()
+        loaded = run.open_work(42)
+        read = self.sim.read
+
+        def incomplete(operation, repo, **options):
+            if operation == "issue-timeline":
+                return {"items": [{"__typename": "LabeledEvent", "createdAt": "2026-12-14T00:00:00Z"}],
+                        "next": str(int(options.get("cursor", 0)) + 1)}
+            return read(operation, repo, **options)
+
+        self.sim.read = incomplete
+        with self.assertRaisesRegex(Refusal, "assignment history is incomplete"):
+            run.recover_assignment(loaded, {"by": gh.CLAUDE["login"], "after": "2026-12-13T00:00:00Z"})
+
     def test_ask_retry_recovers_assignment_and_restores_backlog(self):
         from test_issue_triage_apply import plan, record
 
