@@ -247,7 +247,12 @@ Profile A. Tier Sensitive.
   the issue, assign PA) as one reusable instruction the skills and `AGENTS.md`
   point to, with GA1's result deciding Claude Code cloud.
 - `./dev check` fails when a rendered file drifts from the policy.
-- Done when: the policy holds every row of "Initial policy content"; a test per
+- Probe G11 (ADR 0007, "Probe results"): with PA, one rendered `ask` rule in a local
+  Claude Code session in default, Accept Edits and auto modes, and in local Codex with
+  and without `approvals_reviewer = "auto_review"`; record who answered each prompt.
+  A mode where something other than PA answers joins block P's list of sessions
+  where an `ask` cannot reach PA.
+- Done when: G11 is a row of ADR 0007's probe table; the policy holds every row of "Initial policy content"; a test per
   decision and per client proves the rendering; the drift check fails on a
   hand-edited rendered file; `./dev sync` into a scratch consumer carries the policy,
   the generator and the rendered files.
@@ -324,8 +329,8 @@ settings steps (section 6).
   (secrets and environments), "Autonomy".
 - Inventory every secret each workflow of `pa-agent-kit` uses and the job that uses
   it. Move the jobs that run only on `main` onto an environment restricted to
-  `main`; `CLAUDE_CODE_OAUTH_TOKEN` stays a repository secret. Declare the triage
-  writer's and #268's acceptor's App key secrets the workflows will read.
+  `main`; `CLAUDE_CODE_OAUTH_TOKEN` stays a repository secret. Declare the App key secret of #268's acceptor that its workflow will read; triage
+  writes with `GITHUB_TOKEN` (ADR 0007, decision 11).
 - The PR holds PA's checklist: the environments, the secrets to move or create,
   their names, nothing PA would paste into a session.
 - Done when: workflows reference the environments, `actionlint` and the workflow
@@ -347,6 +352,9 @@ Tier Sensitive.
   `proxy-injected` placeholder included). REST wherever REST exists; a
   GraphQL-only operation fails with a message naming the ADR 0003 exception in a
   Claude Code cloud session.
+- The triage work commands take their identity from the session's credential (the
+  agent account), and the triage fixtures and starter configuration list it among
+  the machine identities (harness ADR 0001, D8).
 - `harness/gh-token.sh` (bot and owner modes), its Keychain items, its tests and
   `/dev-run-with-owner-token` go; the Codex rules for the reader follow. The
   `AGENTS.md` shared block's credential paragraphs change in the same PR (plain
@@ -383,9 +391,9 @@ Sensitive.
   exit conditions); harness ADRs 0001 and 0006 edited in place; both review
   guidelines (`harness/templates/AGENTS.shared.md` and this repository's
   `AGENTS.md`); `harness/gh-token.md` renamed for GitHub access; the 'Guard' note of
-  `docs/harness-core.md`; `README.md`; `docs/protected-main.md`; the PA steps of
-  `harness/docs/issue-triage-implementation-plan.md` section 6, which name
-  `/dev-run-with-owner-token`.
+  `docs/harness-core.md`; `README.md`; `docs/protected-main.md`. Harness ADR 0001,
+  its acceptance list and its plan were aligned on 2026-12-14 (#166, ADR 0001
+  row 92): check them against the final state and fix only what drifted.
 - Done when: no doc describes the Keychain, the owner token or per-repository tokens
   as current; `./dev check`'s operator-docs check passes; the ADR index lists the new
   record.
@@ -492,9 +500,9 @@ Run session GA2 (issue #301) of harness/docs/github-access-implementation-plan.m
 Any client; prefer Claude Code. Claude Code: Opus 5.5, `high`. Codex: Sol, `xhigh`.
 
 ```
-/goal Issue #302 is done per its "Done when" list: the policy file holds every row of ADR 0007's initial policy, one generator renders it for Claude Code and Codex with a test per decision and client, ./dev check fails on a drifted rendered file, ./dev sync carries it to a scratch consumer, all in a ready PR, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
+/goal Issue #302 is done per its "Done when" list: probe G11 is recorded in ADR 0007, the policy file holds every row of ADR 0007's initial policy, one generator renders it for Claude Code and Codex with a test per decision and client, ./dev check fails on a drifted rendered file, ./dev sync carries it to a scratch consumer, all in a ready PR, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session GA3 (issue #302) of harness/docs/github-access-implementation-plan.md (§1, §2, then §3 GA3). Read ADR 0007's building block P, initial policy content and decisions 4, 6 and 8, and GA1's probe row. Write the core policy file with the decisions allow, ask, pa and deny, each operation class mapped to the gh, gh api and git push command forms that perform it. Write one generator with a Claude Code adapter (permissions.ask and permissions.deny in the core's .claude/settings.json binding under harness/bindings/, merging and owning only its own keys) and a Codex adapter (.codex/rules/github.rules, prompt and forbidden); Antigravity stays a declared gap for GA5. pa renders as deny; a deny GitHub already enforces is not rendered. Write the instruction for an ask that cannot reach PA (comment on the issue, assign PA) once, where skills and AGENTS.md can point to it, with GA1's result for Claude Code cloud. Add the drift check to ./dev check and list every new path in harness/core.files. Tests first. The sandbox refuses writes to .claude/settings.json: ask PA to approve one unsandboxed run of the generator, never edit around it. Policy decisions that the rows leave open are findings for PA (§1.2). Finish with the plan's review policy (§2.3) at tier Sensitive and the handoff comment (§1.1).
+Implement session GA3 (issue #302) of harness/docs/github-access-implementation-plan.md (§1, §2, then §3 GA3). Read ADR 0007's building block P, initial policy content and decisions 4, 6 and 8, and GA1's probe row. Write the core policy file with the decisions allow, ask, pa and deny, each operation class mapped to the gh, gh api and git push command forms that perform it. Write one generator with a Claude Code adapter (permissions.ask and permissions.deny in the core's .claude/settings.json binding under harness/bindings/, merging and owning only its own keys) and a Codex adapter (.codex/rules/github.rules, prompt and forbidden); Antigravity stays a declared gap for GA5. pa renders as deny; a deny GitHub already enforces is not rendered. Write the instruction for an ask that cannot reach PA (comment on the issue, assign PA) once, where skills and AGENTS.md can point to it, with GA1's result for Claude Code cloud. Add the drift check to ./dev check and list every new path in harness/core.files. Tests first. The sandbox refuses writes to .claude/settings.json: ask PA to approve one unsandboxed run of the generator, never edit around it. Run probe G11 with PA (§3 GA3) and record it as a row of ADR 0007's probe table. Policy decisions that the rows leave open are findings for PA (§1.2). Finish with the plan's review policy (§2.3) at tier Sensitive and the handoff comment (§1.1).
 ```
 
 ### GA4 (#303)
@@ -544,9 +552,9 @@ Implement session GA7 (issue #306) of harness/docs/github-access-implementation-
 Any client. Claude Code: Sonnet 5.5, `high`. Codex: Sol, `high`.
 
 ```
-/goal Issue #307 is done per its "Done when" list: every workflow secret is inventoried by job, main-only jobs use an environment restricted to main, the App key secrets for the triage writer and #268's acceptor are declared, actionlint, check-pins and the workflow tests pass with no permission widened, PA's checklist is in the PR and docs/protected-main.md, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
+/goal Issue #307 is done per its "Done when" list: every workflow secret is inventoried by job, main-only jobs use an environment restricted to main, the App key secret for #268's acceptor is declared (triage keeps GITHUB_TOKEN), actionlint, check-pins and the workflow tests pass with no permission widened, PA's checklist is in the PR and docs/protected-main.md, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session GA8 (issue #307) of harness/docs/github-access-implementation-plan.md (§1, §2, then §3 GA8). Read ADR 0007's Identity, Negative consequences and Autonomy sections. List every secret each workflow in .github/workflows and harness/templates uses, and the jobs and triggers that read it. Move the jobs that run only on main onto an environment restricted to main; CLAUDE_CODE_OAUTH_TOKEN stays a repository secret. Declare the secrets the triage writer's and #268's acceptor's App tokens will come from, without creating any: settings, secrets and environments are PA's acts. Every action stays pinned by full SHA, permissions stay least. Write PA's checklist (environment names and rules, secrets to move or create, by name only) into the PR and docs/protected-main.md. Finish with the plan's review policy (§2.3) at tier Sensitive and the handoff comment (§1.1), whose PA line is the checklist.
+Implement session GA8 (issue #307) of harness/docs/github-access-implementation-plan.md (§1, §2, then §3 GA8). Read ADR 0007's Identity, Negative consequences and Autonomy sections. List every secret each workflow in .github/workflows and harness/templates uses, and the jobs and triggers that read it. Move the jobs that run only on main onto an environment restricted to main; CLAUDE_CODE_OAUTH_TOKEN stays a repository secret. Declare the secret #268's acceptor's App token will come from (triage writes with GITHUB_TOKEN, ADR 0007 decision 11), without creating any: settings, secrets and environments are PA's acts. Every action stays pinned by full SHA, permissions stay least. Write PA's checklist (environment names and rules, secrets to move or create, by name only) into the PR and docs/protected-main.md. Finish with the plan's review policy (§2.3) at tier Sensitive and the handoff comment (§1.1), whose PA line is the checklist.
 ```
 
 ### GA9 (#308)
@@ -556,7 +564,7 @@ Any client; prefer Claude Code. Claude Code: Opus 5.5, `high`. Codex: Sol, `xhig
 ```
 /goal Issue #308 is done per its "Done when" list: github-read, the helpers and every listed skill use the session's own credential, gh-token.sh, its Keychain items and /dev-run-with-owner-token are gone, the AGENTS.md shared block's credential paragraphs say plain gh after gh auth status shows the agent account, tests pass with no Keychain, github-read's REST operations are shown working in a Claude Code cloud session, in a ready PR, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session GA9 (issue #308) of harness/docs/github-access-implementation-plan.md (§1, §2, then §3 GA9). Read ADR 0007's decision outcome, decision 3, Identity, the effects on ADR 0006 and the AGENTS.md shared block, and GA2's probe row. Make harness/lib/github_http.py and the code that uses github_credentials.py take the session's credential (plain gh locally, the vendor's connection in the cloud, where Claude Code's GH_TOKEN is the proxy-injected placeholder); never read, print or store the token itself. Use REST wherever REST exists; a GraphQL-only operation in a Claude Code cloud session fails with a message naming the ADR 0003 exception. Move every skill and tool listed in §3 GA9 to it. Remove harness/gh-token.sh, its Keychain items, its tests, /dev-run-with-owner-token, move the reader's Codex rules (.codex/rules/github-read.rules and harness/reader-bindings/) to the new invocation, keeping every refusal the wrapper carried by a test where it now lives. Change the shared block's credential paragraphs in harness/templates/AGENTS.shared.md and sync it. Ask PA to run github-read's REST operations in a Claude Code cloud session and paste the result, or run them there yourself if this is one. Ask PA before closing #223 as Not planned (superseded by decision 3), then do it. Finish with the plan's review policy (§2.3) at tier Sensitive and the handoff comment (§1.1).
+Implement session GA9 (issue #308) of harness/docs/github-access-implementation-plan.md (§1, §2, then §3 GA9). Read ADR 0007's decision outcome, decision 3, Identity, the effects on ADR 0006 and the AGENTS.md shared block, and GA2's probe row. Make harness/lib/github_http.py and the code that uses github_credentials.py take the session's credential (plain gh locally, the vendor's connection in the cloud, where Claude Code's GH_TOKEN is the proxy-injected placeholder); never read, print or store the token itself. Use REST wherever REST exists; a GraphQL-only operation in a Claude Code cloud session fails with a message naming the ADR 0003 exception. Move every skill and tool listed in §3 GA9 to it, including the triage work commands, whose identity becomes the agent account (harness ADR 0001, D8). Remove harness/gh-token.sh, its Keychain items, its tests, /dev-run-with-owner-token, move the reader's Codex rules (.codex/rules/github-read.rules and harness/reader-bindings/) to the new invocation, keeping every refusal the wrapper carried by a test where it now lives. Change the shared block's credential paragraphs in harness/templates/AGENTS.shared.md and sync it. Ask PA to run github-read's REST operations in a Claude Code cloud session and paste the result, or run them there yourself if this is one. Ask PA before closing #223 as Not planned (superseded by decision 3), then do it. Finish with the plan's review policy (§2.3) at tier Sensitive and the handoff comment (§1.1).
 ```
 
 ### GA10 (#309)
@@ -574,9 +582,9 @@ Implement session GA10 (issue #309) of harness/docs/github-access-implementation
 Any client. Claude Code: Sonnet 5.5, `high`. Codex: Sol, `high`.
 
 ```
-/goal Issue #310 is done per its "Done when" list: the ADR 0003 amendment exists and is indexed, harness ADRs 0001 and 0006, both review guidelines, the GitHub access guide, docs/harness-core.md, README.md, docs/protected-main.md and the triage plan's PA steps match ADR 0007, ./dev check passes, in a ready PR, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
+/goal Issue #310 is done per its "Done when" list: the ADR 0003 amendment exists and is indexed, harness ADR 0006, both review guidelines, the GitHub access guide, docs/harness-core.md, README.md and docs/protected-main.md match ADR 0007, and harness ADR 0001 and its triage docs still do, ./dev check passes, in a ready PR, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session GA11 (issue #310) of harness/docs/github-access-implementation-plan.md (§1, §2, then §3 GA11). Read ADR 0007's "Effects on existing records" and docs/adr/README.md's rules before touching any record. Grep for the Keychain, the owner token, gh-token, github-upstream, per-repository tokens and /dev-run-with-owner-token, and fix what the earlier sessions left. Write the root record amending ADR 0003 (X1, X2 and X3 removed; the GraphQL-only and /steward exceptions with their exit conditions; Antigravity remote agents in the cloud session kind, not on PA's plan). Edit harness ADRs 0001 and 0006 in place as ADR 0007 says. Update both review guidelines with ADR 0007's new P0 and P1 items and workshop wording, rename harness/gh-token.md for GitHub access (fix every link and harness/core.files), add the 'Guard' note to docs/harness-core.md, and update README.md, docs/protected-main.md and section 6 of harness/docs/issue-triage-implementation-plan.md. Finish with the plan's review policy (§2.3) at tier Normal and the handoff comment (§1.1).
+Implement session GA11 (issue #310) of harness/docs/github-access-implementation-plan.md (§1, §2, then §3 GA11). Read ADR 0007's "Effects on existing records" and docs/adr/README.md's rules before touching any record. Grep for the Keychain, the owner token, gh-token, github-upstream, per-repository tokens and /dev-run-with-owner-token, and fix what the earlier sessions left. Write the root record amending ADR 0003 (X1, X2 and X3 removed; the GraphQL-only and /steward exceptions with their exit conditions; Antigravity remote agents in the cloud session kind, not on PA's plan). Edit harness ADR 0006 in place as ADR 0007 says; harness ADR 0001 and its triage docs were aligned on 2026-12-14 (row 92), so only fix what drifted. Update both review guidelines with ADR 0007's new P0 and P1 items and workshop wording, rename harness/gh-token.md for GitHub access (fix every link and harness/core.files), add the 'Guard' note to docs/harness-core.md, and update README.md and docs/protected-main.md. Finish with the plan's review policy (§2.3) at tier Normal and the handoff comment (§1.1).
 ```
 
 ### GA12 (#311)

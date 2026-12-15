@@ -11,15 +11,16 @@ from triage_ids import pending
 
 pending(
     "R5",
-    "AT-AU-01", "AT-AU-02", "AT-AU-03", "AT-AU-04", "AT-AU-05", "AT-AU-06", "AT-AU-07", "AT-AU-08",
-    "AT-CD-01", "AT-CD-04", "AT-CD-05", "AT-CD-08", "AT-CD-11", "AT-CD-12", "AT-CD-13", "AT-CD-14",
+    "AT-AU-01", "AT-AU-02", "AT-AU-03", "AT-AU-04", "AT-AU-05", "AT-AU-06", "AT-AU-07", "AT-AU-09",
+    "AT-CD-01", "AT-CD-04", "AT-CD-05", "AT-CD-13", "AT-CD-14",
     "AT-CL-08", "AT-SM-28", "AT-SM-30", "AT-SM-31", "AT-SM-34", "AT-SM-55", "AT-SM-56", "AT-SM-73",
     "AT-SM-82",
 )
 
 pending(
     "R6",
-    "AT-CC-01", "AT-CC-03", "AT-CC-12", "AT-SK-01", "AT-SK-02", "AT-SK-03", "AT-SK-04",
+    "AT-AU-08", "AT-CC-01", "AT-CC-03", "AT-CC-12", "AT-CC-13", "AT-CD-08", "AT-CD-11", "AT-CD-12",
+    "AT-CD-15", "AT-CD-16", "AT-SK-01", "AT-SK-02", "AT-SK-03", "AT-SK-04",
 )
 
 pending(

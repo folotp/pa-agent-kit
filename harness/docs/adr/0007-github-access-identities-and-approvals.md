@@ -305,6 +305,10 @@ Why, beyond the [scores](#scoring):
    admin scope.
 10. **Codex cloud agents commit and push with git**, never through the task view's
     Commit and Push buttons, which committed as PA (G3).
+11. **Triage's Actions writer stays `GITHUB_TOKEN`** (PA, 2026-12-14, #307), as
+    harness [ADR 0001](0001-issue-triage-and-state-machine.md) decides (D11, rows 45
+    and 49): its writes start no runs, so triage cannot loop, and no key is stored.
+    Only #268's acceptor needs an App key in Actions.
 
 Block P carries PA's answer for an `ask` that cannot reach PA, and the negative
 consequences carry PA's own pushes from the Mac.
@@ -314,7 +318,8 @@ consequences carry PA's own pushes from the Mac.
 In every client and session kind, the agent account does the agent's work, and the
 vendors' native features act as it too, because it is the connected account; Codex
 reviews stay `chatgpt-codex-connector[bot]`. The three `folotp-*` Apps leave the
-sessions and keep the Actions roles: the triage writer and #268's distinct acceptor.
+sessions and keep one Actions role: #268's distinct acceptor. Triage's Actions writer
+stays the per-run `GITHUB_TOKEN`, as `github-actions[bot]` (decision 11).
 
 Agents stay distinct from PA: everything they do shows as the agent account, never
 `folotp`, so PA's code-owner approval of agent PRs keeps working. What GitHub's views
@@ -350,10 +355,11 @@ repositories, and the guard's refusal of contents writes to another repository
 | Push a feature branch, open a draft PR, comment or request review in the current repository | allow |
 | Change a file under `.github/workflows/` | ask |
 | Close or delete an issue or PR the agent did not open | ask |
+| Run `issue-triage take` (every form) or `issue-triage migrate` (harness [ADR 0001](0001-issue-triage-and-state-machine.md), D6 and D11) | ask |
 | Merge, mark ready, push to `main`, force push, delete a remote branch | deny, until #268's merge policy |
 | Create a release tag; publish a checked release draft | ask (the tag is pa if the ruleset cannot admit the agent; decision 6) |
 | Post or comment in a repository PA does not own | pa |
-| Settings, rulesets, secrets, Apps, collaborators, repository deletion | deny; the collaborator level already refuses most, and PA does them |
+| Settings, rulesets, secrets, Actions variables, Apps, collaborators, repository deletion | deny; the collaborator level already refuses most, and PA does them. Actions variables are the exception: a collaborator can write them, so the rendered `deny` is the only warning before an agent lifts triage's pause (ADR 0001, D13) |
 
 ### Autonomy (#268)
 
@@ -576,8 +582,12 @@ Run on 2026-12-14 by the #262 method, with the agent account `folotp-agent`
 Three checks remain, each run first in the outline step that depends on it, with
 the rule already decided: the Codex cloud git push (decision 10; G3 did not reach it),
 a committed `ask` rule in a Claude Code cloud session and on PA's phone (block P), and
-the `release-tags` ruleset admitting the agent account (decision 6). G9 runs with the
-policy work.
+the `release-tags` ruleset admitting the agent account (decision 6). G9 and G11 run
+with the policy work. **G11**: a rendered `ask` rule prompts PA in a local Claude Code
+session in every mode, auto included, and in local Codex with and without
+`approvals_reviewer = "auto_review"`, and no classifier or reviewer agent answers it
+([0005](0005-chat-approval-before-an-unsandboxed-handoff.md)); in a mode where it does
+not, that mode is a session where an `ask` cannot reach PA (block P).
 
 ## Implementation outline
 
@@ -604,8 +614,9 @@ prompts and tracking. Steps on one line can run in parallel.
      in `/dev-file-upstream` (#265); owner lines of `/dev-merge-dependabot-prs`;
      `/dev-run-with-owner-token` and owner mode removed (#223). Each skill's docs
      change with it.
-   - **Actions identities**: App keys as Actions secrets for the triage writer and
-     #268's acceptor; in `pa-agent-kit`, the secrets that only `main`'s jobs use moved
+   - **Actions identities**: the App key of #268's acceptor as an Actions secret
+     (triage writes with `GITHUB_TOKEN`, decision 11); in `pa-agent-kit`, the
+     secrets that only `main`'s jobs use moved
      into environments, the PR reviewer's token staying a repository secret
      (negative consequences).
 4. **Credential path**: first the Codex cloud git push (decision 10); then
