@@ -242,9 +242,12 @@ as `deny`):
   run the operation, comments the request on the issue and assigns PA, which is
   #264's queue. That covers a Codex cloud task, an Antigravity remote agent in
   Turbo, the guard's "where nobody answers a prompt" sessions
-  ([`docs/harness-core.md`](../../../docs/harness-core.md), 'Guard'), and a Claude
-  Code cloud session if a committed `ask` rule does not prompt there (PA,
-  2026-12-14).
+  ([`docs/harness-core.md`](../../../docs/harness-core.md), 'Guard'). A Claude Code
+  cloud session is not on that list: a committed `ask` rule prompted PA there in
+  Accept Edits and in the default mode, on every surface, and a committed `deny`
+  rule refused without a prompt (probe GA1, 2026-12-16). The rules must be
+  committed on the branch the session starts from. If a later version stops
+  prompting, Claude Code cloud joins the list (PA, 2026-12-14).
 
 ## Decision outcome
 
@@ -576,13 +579,15 @@ Run on 2026-12-14 by the #262 method, with the agent account `folotp-agent`
 | G5 | Codex local | The default sandbox has no network (DNS fails); escalated, plain `gh` reads as `folotp-agent`, another private repository included |
 | G6 | Claude Code local | `/steward` refuses ([`/steward` and the guard](#steward-and-the-guard)); it also needs the PR's branch checked out in the session's directory and a PR authored by `gh`'s account (details on #254). The sandbox refuses writes to `.git/config` |
 | G7 | Claude Code cloud, Accept Edits | `touch` ran with no prompt: without an `ask` rule, the cloud session does not ask |
+| GA1 | Claude Code cloud, rules committed on the starting branch | `.claude/settings.json` held one `ask` rule, `Bash(touch probe-ask*)`, and one `deny` rule, `Bash(touch probe-deny*)`. **Accept Edits**: `touch probe-ask-1` raised a prompt ("Claude wants to run a command", rule source `projectSettings`) on the Claude desktop app, the iPhone app, claude.ai on the web and Claude Duet at once; PA chose Allow once and the command ran; `touch probe-deny-1` was refused with no prompt ("Permission to use Bash with command touch probe-deny-1 has been denied"). **Default mode**: the same: `touch probe-ask-2` prompted on every surface (Allow once, ran) and `touch probe-deny-2` was refused with no prompt. The session's own message to another session also prompted on every surface. Not checked: whether a push notification was sent. Caveats: the sessions were created by a coordinating session with the start revision set to the probe branch, not from the phone's own picker; and an earlier run that copied the same rules into a running session (default mode, checked out after the session started) was enforced neither way, so the rules must be committed on the branch the session starts from |
 | G10 | Phone | The pre-filled release and issue links (a 3,000-character body) opened with every field filled |
 | G2 | — | Not needed: D holds |
 
-Three checks remain, each run first in the outline step that depends on it, with
-the rule already decided: the Codex cloud git push (decision 10; G3 did not reach it),
-a committed `ask` rule in a Claude Code cloud session and on PA's phone (block P), and
-the `release-tags` ruleset admitting the agent account (decision 6). G9 and G11 run
+Two checks remain, each run first in the outline step that depends on it, with
+the rule already decided: the Codex cloud git push (decision 10; G3 did not reach it)
+and the `release-tags` ruleset admitting the agent account (decision 6). The
+committed `ask` rule in a Claude Code cloud session and on PA's phone (block P) is
+done (GA1). G9 and G11 run
 with the policy work. **G11**: a rendered `ask` rule prompts PA in a local Claude Code
 session in every mode, auto included, and in local Codex with and without
 `approvals_reviewer = "auto_review"`, and no classifier or reviewer agent answers it
@@ -604,9 +609,9 @@ prompts and tracking. Steps on one line can run in parallel.
    ruleset (decision 6) at any time, and the **Actions identities** step below needs
    nothing else: both can start now.
 3. In parallel, once accepted:
-   - **Policy and renderers** (block P): first a committed `ask` rule in a Claude
-     Code cloud session and on PA's phone; then the policy file, the renderers, the
-     drift check in `./dev check`, the guard trimmed to what clients and GitHub
+   - **Policy and renderers** (block P): the committed `ask` rule in a Claude Code
+     cloud session and on PA's phone is proven (GA1); then the policy file, the
+     renderers, the drift check in `./dev check`, the guard trimmed to what clients and GitHub
      cannot express, tests; then G9, and G6 again.
    - **Releases and PA's links**: `/dev-plugin-release` and `/dev-harness-release`
      keep the tag, draft, upload, asset check and publish steps, with the tag path the
