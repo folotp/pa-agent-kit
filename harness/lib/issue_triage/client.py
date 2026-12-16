@@ -161,3 +161,41 @@ class Client:
             raise WriteRefused("a relates-to link stays within one repository (D7)")
         return self._send(self._issue_path(subject[1], "/relates_to", subject[0]),
                           data={"issue_id": related[2]}, expected=201)
+
+
+class WorkClient(Client):
+    """Explicit implementer writes. Reconciliation still gets only the D9 client."""
+
+    def create_linked_branch(self, number, node, repository, oid, name):
+        self._check(self.repo, number)
+        mutation = (
+            "mutation($issue:ID!,$repo:ID!,$oid:GitObjectID!,$name:String!) {"
+            " createLinkedBranch(input:{issueId:$issue,repositoryId:$repo,oid:$oid,name:$name}) {"
+            " linkedBranch { ref { name } } } }"
+        )
+        data = self._graphql(mutation, {"issue": node, "repo": repository, "oid": oid, "name": name})
+        linked = (data.get("createLinkedBranch") or {}).get("linkedBranch") or {}
+        # V27: losing the race is HTTP 200 with a null linkedBranch. Subsequent visibility of
+        # that ref is evidence that *someone* won. It cannot turn this response into a win.
+        if (linked.get("ref") or {}).get("name") != name:
+            raise WriteRefused("linked branch claim failed; another claimant may hold the branch")
+
+    def create_step(self, number, title, body, type_name):
+        self._check(self.repo, number)
+        return self._send("/repos/%s/issues" % self.repo, data={
+            "title": title, "body": body, "type": type_name,
+        }, expected=201)
+
+    def add_step(self, parent, step_id):
+        self._check(self.repo, parent)
+        return self._send(self._issue_path(parent, "/sub_issues"), data={"sub_issue_id": step_id}, expected=201)
+
+    def reserve_operation(self, number, repository, oid, ref):
+        """An existing reservation cannot win. Leave ownership visible if the creator is interrupted."""
+        self._check(self.repo, number)
+        mutation = ("mutation($repo:ID!,$ref:String!,$oid:GitObjectID!) {"
+                    " createRef(input:{repositoryId:$repo,name:$ref,oid:$oid}) { ref { name } } }")
+        data = self._graphql(mutation, {"repo": repository, "ref": ref, "oid": oid})
+        name = ((data.get("createRef") or {}).get("ref") or {}).get("name")
+        if name != ref.removeprefix("refs/heads/"):
+            raise WriteRefused("the operation reservation could not be acquired")

@@ -2,8 +2,8 @@
 
 > **Status: design, partly built**
 > ([#166](https://github.com/folotp/pa-agent-kit/issues/166)). This guide is
-> the contract the implementation must satisfy. Only `explain`, `validate` and
-> `evidence` exist so far; the other commands arrive with the sessions of the
+> the contract the implementation must satisfy. R5 adds the work commands
+> below. The remaining commands arrive with the sessions of the
 > [implementation plan](https://github.com/folotp/pa-agent-kit/blob/main/harness/docs/issue-triage-implementation-plan.md).
 > It is not in `core.files` yet, so it does not sync. The implementation PR
 > lists it and replaces this notice. From then on, this guide is normative for
@@ -28,7 +28,7 @@ command.
 | See what waits for me | Open your assigned issues (`assignee:@me`), or run `issue-triage queue owner` in one repository |
 | Know why an issue is where it is | Read the first lines of its triage summary comment. If it is missing: `issue-triage preview <n>` |
 | Schedule an issue | Move it to **Todo** (the status, or drag its board card). For a parent, agents then create its steps |
-| Have it done right now | Tell a session "fix issue #n now". Confirm the one permission prompt |
+| Have it done right now | From R6, tell a session "fix issue #n now" and confirm the client’s permission prompt |
 | Refuse an issue | Close it as Not planned |
 | Answer a question from triage | Reply in a comment. Triage unassigns you. Or unassign yourself to say "seen, leave it" |
 | Stop scheduled work | Move it back to Backlog. Its steps follow |
@@ -126,8 +126,9 @@ States are written with `-`. Precedence runs from the top of the table.
 - **Questions.** Triage asks you with a comment and your assignment. Reply by
   comment: it unassigns you, and the work resumes.
 - **Risk.** A Low, Medium or High field that only you set. Triage proposes a
-  value in the summary and never writes it. A machine identity may claim or
-  accept only within the autonomy level (4.1, 4.2).
+  value in the summary and never writes it. A machine identity can claim
+  within the autonomy level (4.1, 4.2). Design and verification acceptance
+  stays with you until the dedicated acceptor in #268 is available.
 
 ## 2. Commands
 
@@ -139,13 +140,35 @@ States are written with `-`. Precedence runs from the top of the table.
 | `queue [owner\|review\|implement\|triage\|stale] [--json] [--repo OWNER/NAME] [--config PATH]` | Open issues by who acts next, each with the state its newest summary records. `owner` (the default) is the `assignee:@me` list: what waits for you. It reads each issue's comments (every page) and stops at 40 issues, or when the listing was cut, saying so; busy threads can use much of the 150-read budget. `--cost` arrives with the Actions jobs (R8) | Nothing |
 | `lint <n> [--repo OWNER/NAME] [--config PATH]` | Checks an issue against the creation contract (5.6) with no model: exit 0 when it conforms, 1 with each finding. A conforming issue by a machine identity needs no model; one a person wrote always gets the full pass | Nothing |
 | `evidence <n> [--for-model] [--repo OWNER/NAME] [--config PATH]` | Prints the evidence bundle as JSON: every item tagged owner, machine or outsider, the revision, the newest valid summary and any spoofed marker, the duplicate candidates with their score, and an outsider's stub summary. `--for-model` prints the judgment projection instead, with its `input_hash` per task and why no model would run. It reads with a read-only token: `gh-token.sh <bot> --read-only --repo OWNER/NAME -- issue-triage evidence <n>`, or `GITHUB_TOKEN` in Actions. `--config` reads a local configuration for inspection | Nothing |
-| `apply <n> [--plan PATH] [--json] [--repo OWNER/NAME]` | The only writer. It works out what happened to #n since its summary (a closure or reopen, an edit, a scheduling act, an unscheduling, a parent's steps, your answer), makes the writes of the configured `mode`, re-reading each value first and reading it back after, and updates the summary. `--plan` is the AI step's plan from the Actions job; without one, an issue whose triage needs judgment stays pending. A second run of the same state writes nothing. Run it as one wrapped command, `gh-token.sh <bot> --repo OWNER/NAME -- issue-triage apply <n>`; the configuration is always the default branch's (no `--config`). Exits 1 when a write failed | According to `mode` (4.1): your assignment for a request or a review, statuses, the type, the Priority field, area labels, relationships, a duplicate closure, the summary |
+| `apply <n> [--plan PATH] [--json] [--repo OWNER/NAME]` | The reconcile writer. It works out what happened to #n since its summary (a closure or reopen, an edit, a scheduling act, an unscheduling, a parent's steps, your answer), makes the writes of the configured `mode`, re-reading each value first and reading it back after, and updates the summary. `--plan` is the AI step's plan from the Actions job; without one, an issue whose triage needs judgment stays pending. A second run of the same state writes nothing. Run it as one wrapped command, `gh-token.sh <bot> --repo OWNER/NAME -- issue-triage apply <n>`; the configuration is always the default branch's (no `--config`). Exits 1 when a write failed | According to `mode` (4.1): your assignment for a request or a review, statuses, the type, the Priority field, area labels, relationships, a duplicate closure, the summary |
 | `claim <n>`, `release <n>` | Take or give back a ready issue (R5) | The linked branch, the summary, status |
 | `request-review <n> [--artifact <comment-url>]` | Send claimed work to review; finds the PR itself, or records a design comment (R5) | Status, summary |
-| `complete <n> --result pass\|fail --evidence <url>…` | Finish a verification step; evidence is required (a CI run, PR, comment or committed `/verify` recipe); a failure creates the fix steps (R5) | Result, status, steps |
+| `complete <n> --result pass\|fail --evidence <url>…` | Finish a verification step; evidence is required (a CI run, PR, comment or committed `/verify` recipe); a failure creates the fix steps (R5) | Result, status, steps or PA's review assignment |
 | `split <n>` | Creates the steps of a scheduled parent from the proposed split (R5) | New issues, links |
-| `take <n>` | "Fix issue #n now" (5.3) (R5) | Yes, after a permission prompt |
+| `ask <n> --question TEXT` | Ask PA a question on a managed issue | A comment, PA's assignment and the request in the summary |
 | `adopt-check`, `migrate` | Adoption report ending with the next step; owner-approved migration (R7) | `migrate`: yes, after a permission prompt |
+
+If a passing `complete` moves the issue to In review but cannot save the final
+summary, retry with the same evidence. The retry reuses the recorded result and
+recovers the bot's review assignment when the issue timeline confirms it.
+When PA has returned the verification to In progress, record fresh evidence.
+If GitHub's native status history cannot tell whether PA requested rework,
+the command leaves the result pending. See the interrupted reservation
+recovery finding in the R5 handoff.
+
+Run the work commands from the issue repository's checkout through its local
+App wrapper. To add a Redeploy operation after a failed verification,
+include `--redeploy` with `complete`. Evidence can be a same-repository
+Actions run, pull request, issue comment or a blob URL pinned to a commit.
+A released branch stays available. A new claim after release uses a new
+deterministic branch name so GitHub can decide who won its creation.
+R6 adds `take --reset-claim` for recovery when a run linked a branch before
+it recorded its claimant. Check the active claim and any open linked PR
+before approving that reset. When a run stops after
+reserving step creation or a claim transition, the error names the
+reservation ref. Inspect the issue and confirm that the creator stopped
+before repairing an incomplete operation. Step discovery stops without
+creating issues if two pages cannot establish which steps already exist.
 
 The `github-issues` skill covers every issue action for agents (create,
 edit, comment, relate, split, claim, release, ask you, complete, close,
@@ -228,9 +251,9 @@ names are compared without case.
 | Key | Required | Values and default | Meaning |
 |---|---|---|---|
 | `version` | Yes | integer | Schema version; `adopt-check` prints the accepted ones |
-| `mode` | No | `"propose"` (default), `"apply"` | `propose`: triage writes only its summary, your assignment, the initial Backlog and the undoing of unauthorized acts. `apply`: it writes its changes. The agent commands (`claim`, `release`, `request-review`, `complete`, `split`, `take`) write in both |
+| `mode` | No | `"propose"` (default), `"apply"` | `propose`: triage writes only its summary, your assignment, the initial Backlog and the undoing of unauthorized acts. `apply`: it writes its changes. The agent commands (`claim`, `release`, `request-review`, `complete`, `split`, `ask`) write in both |
 | `autonomy` | No | `"off"` (default), `"low"`, `"medium"`, `"high"` | The ceiling: the highest Risk on which a machine identity may claim or accept on its own. `off` allows nothing. The variable `TRIAGE_AUTONOMY` can only lower it. **Owner review** |
-| `machine_identities` | Yes | bot logins | Resolved to numeric IDs. Trusted with the owner; everyone else is an outsider. **Widens trust: owner review** |
+| `machine_identities` | Yes | Bot logins and the agent account `folotp-agent` | Resolved to numeric IDs. Trusted with the owner; everyone else is an outsider. **Widens trust: owner review** |
 | `types` | Yes | type → `defect`, `change`, `work`, `unmanaged` | An enabled type left out sends its issues to you ("unmapped type"); `adopt-check` warns |
 | `priority` | Yes | `{"field": NAME, "levels": {LEVEL: OPTION}}` | Maps Urgent, High, Medium, Low to the field's options. An option outside the map is left alone and reported |
 | `in_review_status_id` | No | status id; default none | The id of the In review status. Absent, triage takes the first `started` status as In progress and the second as In review, and refuses any other layout. A set id outside the two `started` statuses makes every issue's status "unknown" (your move); `adopt-check` reports it |
@@ -333,8 +356,8 @@ recorded in the summaries.
 - **Answer a "YOUR MOVE":** do what the headline asks, which resolves it;
   reply by comment to a question; or unassign yourself to say "seen, leave
   it". Editing the issue alone does not count as an answer.
-- **Fix it now:** tell a session "fix issue #n now". It runs
-  `issue-triage take <n>` and you confirm once. In one run it:
+- **Fix it now (R6):** tell a session "fix issue #n now". The client asks
+  you before it runs `issue-triage take <n>`. In one run the command:
   - asks you in the chat what triage would have asked, and runs no model;
   - records your directive and schedules it;
   - creates the steps if needed and claims the first one;

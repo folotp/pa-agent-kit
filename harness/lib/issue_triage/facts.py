@@ -131,7 +131,7 @@ def gather(reader, repo, number, bundle, configuration):
     status, status_error = canonical_status(extra["statuses"], configuration)
     attribute = status_error is not None or status in SCHEDULED  # an unknown status is attributed, to be safe
     extra["timeline"], extra["timeline_cut"] = read_timeline(
-        reader, repo, number, summary_since(bundle.get("summary")), attribute)
+        reader, repo, number, claim_since(bundle.get("summary"), summary_record(bundle)), attribute)
     extra["pulls"] = read_pulls(reader, repo, extra["development"])
     winner = trusted_linked_pull(extra, bundle, repo)
     if winner and not winner[1]:  # a draft is not reviewed yet: its reviews decide nothing
@@ -151,7 +151,7 @@ def read_pulls(reader, repo, development, heads=None, tolerate=False):
     """
     pulls = {}
     for pull in development.get("pull_requests", []):
-        if pull.get("state") != "OPEN" or pull["merged"] or not pull.get("ref", "").startswith(repo + "#"):
+        if pull.get("state") != "OPEN" or pull["merged"] or pull.get("ref", "").rpartition("#")[0].casefold() != repo.casefold():
             continue
         if heads is not None and pull.get("head") not in heads:
             continue
@@ -348,6 +348,41 @@ def reopened_since(timeline, summary):
     return any(event.get("__typename") == "ReopenedEvent" and event.get("createdAt", "") > since for event in timeline)
 
 
+def claim_since(summary, record):
+    """Keep reset and reopen evidence visible even after a later summary edit."""
+    observed = summary_since(summary)
+    claimed = claim_of(record).get("at")
+    return min(observed, claimed) if claimed else observed
+
+
+def claim_reopened(timeline, summary, record):
+    since = claim_since(summary, record)
+    return any(event.get("__typename") == "ReopenedEvent" and event.get("createdAt", "") > since
+               for event in timeline)
+
+
+def owner_reset(timeline, record, owner):
+    """An attributed reset after a claim, even if PA has already scheduled it again."""
+    return owner_reset_since(timeline, claim_of(record).get("at"), owner)
+
+
+def owner_reset_since(timeline, since, owner):
+    """A reset after a branch claim or a verification result checkpoint."""
+    return bool(since and any(
+        event.get("createdAt", "") > since
+        and login_of(event.get("actor")) == owner.casefold()
+        and ((event.get("status") == "Todo" and event.get("previousStatus") in ("In progress", "In review"))
+             or (event.get("status") == "Backlog" and event.get("previousStatus") in SCHEDULED))
+        for event in timeline if event.get("__typename") == "ProjectV2ItemStatusChangedEvent"
+    ))
+
+
+def checkpoint_assignment(event, pending):
+    """Whether an assignment was made by the writer after a durable handoff checkpoint."""
+    return bool(pending and login_of(event.get("actor")) == pending.get("by")
+                and (event.get("createdAt") or "") > pending.get("after", ""))
+
+
 def build(bundle, extra, configuration):
     """`Built(facts, context, status_error, schedule_event)` for one issue. Pure."""
     issue, relations = bundle["issue"], bundle.get("relationships") or {}
@@ -357,9 +392,16 @@ def build(bundle, extra, configuration):
     development = extra.get("development") or {}
     released = set(record.get("released") or [])
     claim = any(branch["name"] not in released for branch in development.get("linked_branches", []))
+    if claim_reopened(extra["timeline"], bundle.get("summary"), record) or owner_reset(
+        extra["timeline"], record, owner_login
+    ):
+        claim = False
     linked = trusted_linked_pull(extra, bundle, repo)
     pr = "none" if linked is None else ("draft" if linked[1] else "ready")
     results = [r for r in record.get("results") or [] if isinstance(r, dict)]
+    latest_result = results[-1] if results else {}
+    # Row 12 handles edits while claimed without rewriting the existing status.
+    verified = None if latest_result.get("superseded") else latest_result.get("result")
     raw_deliverable = issue["sections"].get("Deliverable", "").strip().casefold()
     deliverable = raw_deliverable if raw_deliverable in DELIVERABLE_NAMES else record.get("deliverable")
     verdict = "ready"
@@ -367,6 +409,15 @@ def build(bundle, extra, configuration):
         verdict = readiness.stub(linked[0], linked[2], extra["reviews"].get(linked[0]))["verdict"]
     request = record.get("request") if isinstance(record.get("request"), dict) else {}
     pa_assigned = owner_login.casefold() in {login.casefold() for login in issue["assignees"]}
+    assignment = next((event for event in extra["timeline"] if event.get("__typename") == "AssignedEvent"
+                       and login_of(event.get("assignee")) == owner_login.casefold()), {})
+    assigning_actor = login_of(assignment.get("actor"))
+    machines = {login.casefold() for login in bundle["trust"]["machine_identities"]}
+    pending_assignment = latest_result.get("review_assignment") if not latest_result.get("settled") else None
+    writer_assignment = pa_assigned and (bool(record.get("pa_assigned_by_writer"))
+                                         or checkpoint_assignment(assignment, pending_assignment))
+    if assigning_actor and assigning_actor not in machines:
+        writer_assignment = False
     blockers = [link for link in relations.get("blocked_by", []) if link.get("state") == "OPEN" or not link.get("readable", True)]
     steps = relations.get("sub_issues", [])
     open_steps = [s for s in steps if s.get("state") == "OPEN" or not s.get("readable", True)]  # hidden counts as open
@@ -374,11 +425,11 @@ def build(bundle, extra, configuration):
         status=status, closed=issue["state"] == "closed", mapping=mapping_of(issue["type"], configuration),
         request=request.get("state") if request.get("state") in derive.REQUESTS else "none",
         request_reason=request.get("reason"), pa_assigned=pa_assigned,
-        pa_assigned_by_writer=bool(record.get("pa_assigned_by_writer")) and pa_assigned,
+        pa_assigned_by_writer=writer_assignment,
         blocked_by_open=bool(blockers), sub_issues_open=bool(open_steps),
         claim=claim, pr=pr, deliverable=deliverable,
         review_evidence=derive.review_evidence(deliverable, pr, bool(record.get("design_artifact")),
-                                               results[-1].get("result") if results else None),
+                                               verified),
         triaged=bool(bundle["triaged"]), reopened=reopened_since(extra["timeline"], bundle.get("summary")),
         readiness=verdict, unknown_status=status_error is not None,
         scheduled_recorded=(record.get("scheduling") or {}).get("revision") == bundle["revision"])

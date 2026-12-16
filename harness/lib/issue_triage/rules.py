@@ -303,7 +303,7 @@ def row11(facts, event):
             return raise_request(facts, "pr-closed-unmerged", 11)
         return Outcome(11, (Write("status", "In progress"),))
     accepted = event.merged or event.actor == OWNER or (event.acceptor and event.actor == MACHINE)
-    if facts.deliverable == "verification" and event.produced_evidence:
+    if event.actor == MACHINE and event.produced_evidence:
         accepted = False  # nobody accepts a step they claimed or whose evidence they produced (D8)
     if facts.deliverable == "implementation" and not event.merged:
         accepted = False

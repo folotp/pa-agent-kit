@@ -160,7 +160,7 @@ class RefusedConfigurationTest(unittest.TestCase):
         for login in ("alice--x[bot]", "-alice[bot]", "a" * 40 + "[bot]", "x-[bot]", "[bot]", "a b[bot]", "al_ice[bot]",
                       "alice"):
             self.assertTrue(refusals(dict(minimal(), machine_identities=[login])), login)
-        for login in ("alice[bot]", "al-ice[bot]", "a" * 39 + "[bot]", "A1-b2-c3[bot]"):
+        for login in ("alice[bot]", "al-ice[bot]", "a" * 39 + "[bot]", "A1-b2-c3[bot]", "folotp-agent", "FOLOTP-AGENT"):
             self.assertEqual([], refusals(dict(minimal(), machine_identities=[login])), login)
 
     def test_an_unsupported_or_malformed_version_is_refused_and_names_the_accepted_ones(self):

@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import unittest
+from unittest.mock import Mock
 
 import triage_support as support
 from triage_ids import covers
@@ -103,6 +104,19 @@ class TrustTest(unittest.TestCase):
             Reader(), REPO, ["good[bot]", "human[bot]", "other[bot]", "gone[bot]"])
         self.assertEqual({"good[bot]": 5}, resolved)
         self.assertEqual(["human[bot]", "other[bot]", "gone[bot]"], unresolved)
+
+    def test_agent_account_requires_its_configured_numeric_id_and_user_type(self):
+        agent = {"login": "folotp-agent", "type": "User", "id": 101}
+        reader = Mock()
+        reader.read.return_value = {"items": agent}
+        resolved, unresolved = evidence.resolve_identities(reader, REPO, ["folotp-agent"])
+        self.assertEqual((resolved, unresolved), ({"folotp-agent": 101}, []))
+        self.assertEqual(evidence.Trust(1, resolved.values()).of(agent), "machine")
+        self.assertEqual(evidence.Trust(1, []).of(agent), "outsider")
+        self.assertEqual(evidence.Trust(1, resolved.values()).of(dict(agent, id=102)), "outsider")
+        self.assertEqual(evidence.Trust(1, resolved.values()).of(dict(agent, login="other")), "outsider")
+        reader.read.return_value = {"items": dict(agent, type="Bot")}
+        self.assertEqual(evidence.resolve_identities(reader, REPO, ["folotp-agent"]), ({}, ["folotp-agent"]))
 
     def test_a_read_failure_other_than_404_is_incomplete_evidence_not_fewer_trusted_authors(self):
         class Failing:

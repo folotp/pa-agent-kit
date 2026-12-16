@@ -8,7 +8,7 @@ summary. `build` is pure, so a recorded set of reads always gives the same bundl
 Invariants (the trust boundary; tests prove each):
 
 - **Trust is by numeric ID** (D8). The owner is the repository's owning user; a machine identity is an
-  account whose numeric ID the configuration's logins resolve to, with `type == "Bot"`. Everyone else,
+  configured bot or the configured agent account, resolved to its numeric ID. Everyone else,
   a collaborator with write access included, is an outsider. A missing or deleted account is an outsider.
 - **An edit by an outsider** (D8) makes the text the outsider's. GitHub keeps the original author on an issue
   or a comment, so a collaborator could rewrite the owner's issue or a machine identity's summary and leave it
@@ -31,6 +31,7 @@ from github_http import RequestFailed, repo_name
 from github_read import Reader
 
 from . import scorer, text
+from .config import AGENT_ACCOUNT
 from .limits import CANDIDATE_ISSUES, CANDIDATE_PAGES
 from .sanitize import stub_summary
 from .vocabulary import MACHINE, MARKERS, OUTSIDER, OWNER
@@ -69,6 +70,13 @@ def run_reader(repo=None, environ=None):
     return Reader(credential=lambda _owner: token, token_first=True), repo_name(repo)
 
 
+def is_machine_account(user):
+    """Accept GitHub bots and the designated agent User, before checking the resolved numeric ID."""
+    return user.get("type") == "Bot" or (
+        user.get("type") == "User" and str(user.get("login", "")).casefold() == AGENT_ACCOUNT
+    )
+
+
 class Trust:
     """Who is trusted in one repository (D8): the owner and the resolved machine identities, by numeric ID."""
 
@@ -82,9 +90,16 @@ class Trust:
             return OUTSIDER
         if user["id"] == self.owner_id and user.get("type") == "User":
             return OWNER
-        if user["id"] in self.machine_ids and user.get("type") == "Bot":
+        if user["id"] in self.machine_ids and is_machine_account(user):
             return MACHINE
         return OUTSIDER
+
+
+def graph_account(actor):
+    """Normalize a GraphQL author or editor to the REST account fields used by Trust."""
+    if not isinstance(actor, dict):
+        return None
+    return {"login": actor.get("login"), "id": actor.get("databaseId"), "type": actor.get("__typename")}
 
 
 def editor_of(node):
@@ -95,10 +110,7 @@ def editor_of(node):
     """
     if not isinstance(node, dict) or not node.get("lastEditedAt"):
         return None
-    editor = node.get("editor")
-    if isinstance(editor, dict):
-        editor = {"login": editor.get("login"), "id": editor.get("databaseId"), "type": editor.get("__typename")}
-    return {"at": node["lastEditedAt"], "editor": editor or None}
+    return {"at": node["lastEditedAt"], "editor": graph_account(node.get("editor"))}
 
 
 def person(user, trust, edit=None):
@@ -153,9 +165,9 @@ def classify_comment(comment, provenance, edited_by_outsider=False):
 def resolve_identities(reader, repo, logins):
     """`({login: id}, [unresolved logins])` for the configuration's machine identities.
 
-    A login resolves only to an account of type Bot with that exact login (case aside). One that GitHub does
-    not know (404) or that is not such a bot is left out of trust. Any other read failure propagates, so
-    the evidence is reported incomplete rather than built with fewer trusted authors.
+    A login must match the returned account (case aside). The agent login must resolve to a User.
+    Other configured logins must resolve to Bots. A 404 or mismatch leaves the identity untrusted.
+    Other read failures propagate and make the evidence incomplete.
     """
     resolved, unresolved = {}, []
     for login in logins:
@@ -165,7 +177,8 @@ def resolve_identities(reader, repo, logins):
             if exc.status != 404:
                 raise  # any other failure is incomplete evidence, never a silent loss of trust
             user = None
-        if (isinstance(user, dict) and user.get("type") == "Bot" and type(user.get("id")) is int
+        expected_type = "User" if login.casefold() == AGENT_ACCOUNT else "Bot"
+        if (isinstance(user, dict) and user.get("type") == expected_type and type(user.get("id")) is int
                 and str(user.get("login", "")).casefold() == login.casefold()):
             resolved[login] = user["id"]
         else:
@@ -197,12 +210,31 @@ def read_pages(reader, operation, repo, limit=None, enough=None, by_cursor=False
     return items, True
 
 
+def latest_machine_summary(reader, repo, number, trust):
+    """Read the newest valid summary when a work mutation needs to verify its input or output."""
+    nodes, _ = read_pages(reader, "issue-comment-editors", repo, by_cursor=True, number=number)
+    return select_machine_summary(nodes, trust)
+
+
+def select_machine_summary(nodes, trust):
+    """Use the same machine-provenance and newest-comment rules as the evidence bundle."""
+    candidates = []
+    for node in nodes:
+        comment = {"id": node.get("databaseId"), "body": node.get("body") or "",
+                   "created_at": node.get("createdAt"), "updated_at": node.get("updatedAt")}
+        author = person(graph_account(node.get("author")), trust, editor_of(node))
+        role, _ = classify_comment(comment, author["provenance"])
+        if type(comment["id"]) is int and role == "summary":
+            candidates.append(comment)
+    return max(candidates, key=lambda comment: comment["id"], default={})
+
+
 def is_issue(item):
     """An issue of the `issues` listing, which also holds pull requests."""
     return isinstance(item, dict) and not item.get("pull_request")
 
 
-def gather(reader, repo, number, configuration):
+def gather(reader, repo, number, configuration, *, scan_duplicates=True, identities=None):
     """Read everything the bundle needs for issue `number` of `repo`, through `reader`, and build it.
 
     The author's provenance is settled first. For an outsider's issue (D8) only what versions its stub is
@@ -213,7 +245,9 @@ def gather(reader, repo, number, configuration):
         "repository": reader.read("repository", repo)["items"],
         "issue": reader.read("issue", repo, number=number)["items"],
     }
-    reads["identities"], reads["unresolved"] = resolve_identities(reader, repo, configuration["machine_identities"])
+    if identities is None:
+        identities = resolve_identities(reader, repo, configuration["machine_identities"])
+    reads["identities"], reads["unresolved"] = identities
     trust = Trust(owner_of(reads["repository"]), reads["identities"].values())
     reads["issue_edit"] = editor_of(reader.read("issue-editor", repo, number=number)["items"])
     reads["comments"], _ = read_pages(reader, "issue-comments", repo, number=number)
@@ -225,9 +259,11 @@ def gather(reader, repo, number, configuration):
         reads["relationships"], reads["issues"], reads["scan_complete"] = None, [], True
     else:
         reads["relationships"] = reader.read("issue-relationships", repo, number=number)["items"]
-        reads["issues"], reads["scan_complete"] = read_pages(
-            reader, "issues", repo, limit=CANDIDATE_PAGES,
-            enough=lambda items: sum(map(is_issue, items)) >= CANDIDATE_ISSUES)
+        reads["issues"], reads["scan_complete"] = [], True
+        if scan_duplicates:
+            reads["issues"], reads["scan_complete"] = read_pages(
+                reader, "issues", repo, limit=CANDIDATE_PAGES,
+                enough=lambda items: sum(map(is_issue, items)) >= CANDIDATE_ISSUES)
     return build(repo, number, reads)
 
 

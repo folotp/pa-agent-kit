@@ -25,6 +25,7 @@ REPO = "folotp/test-repo"
 OWNER = {"id": 425038, "login": "folotp", "type": "User"}
 CLAUDE = {"id": 356433820, "login": "folotp-claude[bot]", "type": "Bot"}
 CODEX = {"id": 356462494, "login": "folotp-codex[bot]", "type": "Bot"}
+AGENT = {"id": 999002, "login": "folotp-agent", "type": "User"}
 OUTSIDER = {"id": 999001, "login": "pafjunk", "type": "User"}
 CONFIG = {
     "version": 1, "mode": "propose", "autonomy": "off",
@@ -51,9 +52,11 @@ class Sim:
     def __init__(self, mode="propose", labels=("area: export", "area: storage")):
         self.issues, self.labels, self.log = {}, list(labels), []
         self.config = dict(CONFIG, mode=mode)
+        self.write_actor = CLAUDE
         self.ids = itertools.count(7_000_000_001)
         self.clock = itertools.count(1)
         self.foreign = {}  # "owner/repo#n" -> issue of another repository the reader can see
+        self.variable, self.reservations = None, set()
         self.pulls = {}  # number -> pull request (REST)
 
     # -- setup ------------------------------------------------------------------------------------------------
@@ -89,7 +92,7 @@ class Sim:
             issue["status"] = detail["to"]
             issue["timeline"].append(event)
         elif kind == "close":
-            issue.update(state="closed", state_reason=detail.get("reason", "completed"), closed_by=actor)
+            issue.update(state="closed", state_reason=detail.get("reason", "completed"), closed_by=actor, closed_at=at)
             issue["status"] = {"completed": "Done", "not_planned": "Not planned", "duplicate": "Duplicate"}[issue["state_reason"]]
             issue["timeline"].append({"__typename": "ClosedEvent", "actor": {"login": actor["login"]},
                                       "stateReason": issue["state_reason"].upper(), "createdAt": at})
@@ -137,7 +140,8 @@ class Sim:
 
     def raw(self, issue):
         return {key: issue[key] for key in ("number", "id", "node_id", "title", "body", "user", "state", "state_reason",
-                                            "type", "created_at", "updated_at", "closed_by")} | {
+                                             "type", "created_at", "updated_at", "closed_by")} | {
+            "closed_at": issue.get("closed_at"),
             "labels": [{"name": n} for n in issue["labels"]], "assignees": [dict(a) for a in issue["assignees"]],
             "pinned_comment": {"id": issue["pinned"]} if issue["pinned"] else None,
             "status": {"name": issue["status"]} if issue["status"] else None}
@@ -161,10 +165,12 @@ class Sim:
         issue = self.issues.get(number) if number is not None else None
         if number is not None and issue is None and operation not in ("pull",):
             raise RequestFailed(404)
-        if operation == "repository":
+        if operation == "repo-variable":
+            items = {"name": options["name"], "value": self.variable, "set": self.variable is not None}
+        elif operation == "repository":
             items = {"full_name": REPO, "owner": OWNER}
         elif operation == "user":
-            items = next((u for u in (CLAUDE, CODEX, OWNER, OUTSIDER) if u["login"] == options["login"]), None)
+            items = next((u for u in (CLAUDE, CODEX, AGENT, OWNER, OUTSIDER) if u["login"] == options["login"]), None)
             if items is None:
                 raise RequestFailed(404)
         elif operation == "issue":
@@ -174,7 +180,7 @@ class Sim:
         elif operation == "issue-comments":
             items = [dict(c) for c in issue["comments"]]
         elif operation == "issue-comment-editors":
-            items = []
+            items = self.graph_comments(issue)
         elif operation == "issue-relationships":
             items = {"number": number, "state": issue["state"].upper(), "truncated": [],
                      "sub_issues": [self.link_state(n) for n in issue["sub_issues"]],
@@ -203,6 +209,10 @@ class Sim:
             items = {"definitions": [PRIORITY_FIELD], "truncated": False,
                      "values": [{"field": "Priority", "type": "IssueFieldSingleSelectValue", "value": issue["priority"]}]
                      if issue["priority"] else []}
+            if issue.get("risk"):
+                items["definitions"].append({"name": "Risk", "__typename": "IssueFieldSingleSelect"})
+                items["values"].append({"field": "Risk", "type": "IssueFieldSingleSelectValue",
+                                        "value": issue["risk"]})
         else:
             raise AssertionError("the simulation has no read %s" % operation)
         return {"items": items, "next": None}
@@ -215,6 +225,15 @@ class Sim:
         return {"ref": ref, "state": found["issue"]["state"].upper(), "readable": True} if found else \
             {"ref": None, "state": None, "readable": False}
 
+    @staticmethod
+    def graph_comments(issue):
+        return [
+            dict(databaseId=c["id"], body=c["body"], createdAt=c["created_at"], updatedAt=c["updated_at"],
+                 author={"login": c["user"]["login"], "databaseId": c["user"]["id"],
+                         "__typename": c["user"]["type"]}, lastEditedAt=c.get("lastEditedAt"), editor=c.get("editor"))
+            for c in issue["comments"]
+        ]
+
     def graphql(self, query, variables, repo):
         self.log.append(("read", "graphql", None))
         if "issueFields" in query:
@@ -222,7 +241,29 @@ class Sim:
         if "duplicateOf" in query:
             of = self.issues[variables["n"]]["duplicate_of"]
             return {"repository": {"issue": {"duplicateOf": {"number": of} if of else None}}}
+        if "comments(last:100)" in query:
+            def snapshot(number):
+                issue = self.issues[number]
+                status = next((definition for definition in DEFINITIONS if definition["name"] == issue["status"]), None)
+                comments = self.graph_comments(issue)
+                return {
+                    "title": issue["title"], "body": issue["body"], "state": issue["state"].upper(),
+                    "author": {"login": issue["user"]["login"], "databaseId": issue["user"]["id"], "__typename": issue["user"]["type"]},
+                    "issueType": issue["type"], "status": status, "comments": {"nodes": comments[-100:], "pageInfo": {"hasPreviousPage": len(comments) > 100}},
+                }
+            repository = {"nameWithOwner": REPO, "issue": snapshot(variables["number"])}
+            if "step" in variables:
+                repository["step"] = snapshot(variables["step"])
+            return {"repository": repository}
+        if "defaultBranchRef" in query:
+            return {"repository": {"id": "R_example", "nameWithOwner": REPO,
+                                   "defaultBranchRef": {"target": {"oid": "a" * 40}}}}
         raise AssertionError("the simulation has no query %s" % query)
+
+    def rest(self, path, repo, **kwargs):
+        if repo == REPO and path == "/repos/%s/actions/runs/123" % REPO:
+            return {"id": 123}, {}
+        raise RequestFailed(404)
 
     # -- the write transport (the real `client.Client` sends here) ---------------------------------------------
 
@@ -231,11 +272,15 @@ class Sim:
         self.log.append(("write", verb, path))
         if path == "/graphql":
             return self.mutation(data["query"], data["variables"]), {}
+        if path == "/repos/%s/issues" % REPO:
+            number = max(self.issues, default=0) + 1
+            return self.raw(self.issue(number, title=data["title"], body=data["body"],
+                                       type_name=data["type"], status="Backlog", created=self.now())), {}
         match = re.fullmatch(r"/repos/([^/]+/[^/]+)/issues/(\d+)(/.*)?", path)
         comment = re.fullmatch(r"/repos/[^/]+/[^/]+/issues/comments/(\d+)", path)
         if comment:
             found = next(c for i in self.issues.values() for c in i["comments"] if c["id"] == int(comment.group(1)))
-            if found["user"]["id"] != CLAUDE["id"]:
+            if found["user"]["id"] != self.write_actor["id"]:
                 raise RequestFailed(403)
             found["body"], found["updated_at"] = data["body"], self.now()
             return dict(found), {}
@@ -244,7 +289,7 @@ class Sim:
         if rest == "/assignees":
             for login in data["assignees"]:
                 if verb == "POST":
-                    self.assign(number, CLAUDE, login)
+                    self.assign(number, self.write_actor, login)
                 else:
                     issue["assignees"] = [a for a in issue["assignees"] if a["login"] != login]
             return self.raw(issue), {}
@@ -252,7 +297,11 @@ class Sim:
             issue["labels"] += [n for n in data["labels"] if n not in issue["labels"]]
             return [{"name": n} for n in issue["labels"]], {}
         if rest == "/comments":
-            return dict(self.add_comment(number, CLAUDE, data["body"])), {}
+            return dict(self.add_comment(number, self.write_actor, data["body"])), {}
+        if rest == "/sub_issues":
+            step = int(self.by_id(data["sub_issue_id"]).rsplit("#", 1)[1])
+            self.link_parent(number, step)
+            return self.raw(issue), {}
         if rest == "/dependencies/blocked_by":
             other = self.by_id(data["issue_id"])
             issue["blocked_by"].append(other)
@@ -266,15 +315,15 @@ class Sim:
             if "type" in data:
                 issue["type"] = {"name": data["type"]}
             if data.get("state") == "closed":
-                issue.update(state="closed", state_reason=data["state_reason"], closed_by=CLAUDE)
+                issue.update(state="closed", state_reason=data["state_reason"], closed_by=self.write_actor)
                 if data["state_reason"] == "duplicate":
                     issue["duplicate_of"] = int(self.by_id(data["duplicate_issue_id"]).rsplit("#", 1)[1])
                 issue["status"] = {"completed": "Done", "duplicate": "Duplicate"}[data["state_reason"]]
-                issue["timeline"].append({"__typename": "ClosedEvent", "actor": {"login": CLAUDE["login"]},
+                issue["timeline"].append({"__typename": "ClosedEvent", "actor": {"login": self.write_actor["login"]},
                                           "stateReason": data["state_reason"].upper(), "createdAt": self.now()})
             elif data.get("state") == "open":
                 issue.update(state="open", state_reason="reopened", closed_by=None, status="Backlog", duplicate_of=None)
-                issue["timeline"].append({"__typename": "ReopenedEvent", "actor": {"login": CLAUDE["login"]},
+                issue["timeline"].append({"__typename": "ReopenedEvent", "actor": {"login": self.write_actor["login"]},
                                           "createdAt": self.now()})
             return self.raw(issue), {}
         raise AssertionError("the simulation has no endpoint %s %s" % (verb, path))
@@ -290,11 +339,24 @@ class Sim:
 
     def mutation(self, query, variables):
         number = int(variables.get("issue", "I_0").split("_")[1]) if "issue" in variables else None
+        if "createRef" in query:
+            ref = variables["ref"]
+            if ref in self.reservations:
+                return {"errors": [{"message": "Reference already exists"}]}
+            self.reservations.add(ref)
+            return {"data": {"createRef": {"ref": {"name": ref.removeprefix("refs/heads/")}}}}
+        if "createLinkedBranch" in query:
+            branches = self.issues[number]["development"]["linked_branches"]
+            name = variables["name"]
+            if any(b["name"] == name for b in branches):
+                return {"data": {"createLinkedBranch": {"linkedBranch": None}}}
+            branches.append({"name": name, "committed_at": self.now(), "oid": variables["oid"]})
+            return {"data": {"createLinkedBranch": {"linkedBranch": {"ref": {"name": name}}}}}
         if "setIssueStatus" in query:
             name = next(n for i, n, _ in STATUSES if i == variables["status"])
             issue = self.issues[number]
             issue["timeline"].append({"__typename": "ProjectV2ItemStatusChangedEvent",
-                                      "actor": {"login": CLAUDE["login"]}, "previousStatus": issue["status"],
+                                      "actor": {"login": self.write_actor["login"]}, "previousStatus": issue["status"],
                                       "status": name, "wasAutomated": False, "createdAt": self.now()})
             issue["status"] = name
         elif "setIssueFieldValue" in query:
@@ -311,7 +373,7 @@ class Sim:
     # -- running the writer -----------------------------------------------------------------------------------
 
     def run(self, number, plan=None, mode=None):
-        """One `apply` run as the claude bot: the report."""
+        """One `apply` run as the simulated credential: the report."""
         configuration = dict(self.config, mode=mode or self.config["mode"])
         run = writer.Writer(self, lambda scope: client_module.Client("t", REPO, OWNER["login"], scope, api=self),
                             REPO, configuration, sleep=lambda _seconds: None)

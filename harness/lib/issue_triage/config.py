@@ -22,6 +22,8 @@ from github_http import MAX_LOGIN_LENGTH, RequestFailed, is_login
 
 from . import vocabulary
 
+AGENT_ACCOUNT = "folotp-agent"
+
 SUPPORTED_VERSIONS = (1,)
 CONFIG_PATH = ".github/issue-triage.json"
 MAX_CONFIG_BYTES = 64 * 1024          # a configuration larger than this is not a configuration
@@ -159,8 +161,8 @@ class _Checker:
     def machine_identities(self, value):
         logins = self.string_list("machine_identities", value, self.login)
         for index, login in enumerate(logins):
-            if not login.endswith("[bot]"):
-                self.refuse("machine_identities[%d]" % index, "expected a bot login ending in [bot]")
+            if not login.endswith("[bot]") and login.casefold() != AGENT_ACCOUNT:
+                self.refuse("machine_identities[%d]" % index, "expected a bot login or %s" % AGENT_ACCOUNT)
 
     def types_section(self, value):
         if not isinstance(value, dict) or not value:
