@@ -307,7 +307,16 @@ Why, beyond the [scores](#scoring):
    `read:org` and `gist`, so agents can help with those areas. No other write or
    admin scope.
 10. **Codex cloud agents commit and push with git**, never through the task view's
-    Commit and Push buttons, which committed as PA (G3).
+    Commit and Push buttons, which committed as PA (G3). Set the four
+    non-secret variables `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`,
+    `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL` in the saved Codex Cloud
+    environment settings so future tasks inherit them. Both names are
+    `folotp-agent` and both emails are the account's GitHub noreply address
+    (`<id>+folotp-agent@users.noreply.github.com`, with the ID from
+    `gh api users/folotp-agent`). A shell export applies to that shell and its
+    child processes, including Git. An export confined to the setup script ends
+    with the script. Use the environment's GitHub connection for Git over HTTPS
+    and the HTTP `GH_TOKEN` binding for `gh api` (G3, GA2).
 11. **Triage's Actions writer stays `GITHUB_TOKEN`** (PA, 2026-12-14, #307), as
     harness [ADR 0001](0001-issue-triage-and-state-machine.md) decides (D11, rows 45
     and 49): its writes start no runs, so triage cannot loop, and no key is stored.
@@ -565,7 +574,7 @@ session and keeps #254.
 
 ## Probe results
 
-Run on 2026-12-14 by the #262 method, with the agent account `folotp-agent`
+Initial probes ran on 2026-12-14 by the #262 method, with the agent account `folotp-agent`
 (collaborator on `pa-agent-kit`, `ha-config`, `network-config` and `test-repo`) and
 `gh` signed in as it on the Mac. Writes went to `test-repo`. The raw results are on
 #298.
@@ -575,6 +584,7 @@ Run on 2026-12-14 by the #262 method, with the agent account `folotp-agent`
 | — | Claude Code, local | `gh` signed in as `folotp-agent` through the keyring, readable inside Claude Code's Bash sandbox; push on all four repositories, no maintain or admin; GraphQL and `gh pr list` work. Git already routed github.com credentials to `gh`, so a local push authenticates as the agent account |
 | G1 | Claude Code cloud, connected through `/web-setup` | The API and a draft PR act as `folotp-agent`; `GH_TOKEN` is the `proxy-injected` placeholder; GraphQL refused (403); another private repository refused until attached ("not enabled for this session"); the commit author is `Claude <noreply@anthropic.com>` |
 | G3 | Codex cloud, connected as `folotp-agent`, token as an HTTP secret | API, GraphQL and another private repository work as `folotp-agent`; the session posted its results on #298 itself; a PR opened through the REST API is the agent's. Codex's Commit and Push buttons (no Create PR button) commit as PA (`folotp`, PA's personal address) |
+| GA2 | Codex Cloud, `folotp/test-repo` | With all four identity variables exported, plain HTTPS `git push` published the probe commit. GitHub attributed both author and committer to `folotp-agent`, and a draft PR was opened as `folotp-agent` through `gh api` using the HTTP secret. The PR was closed and `git push --delete` succeeded with `GH_TOKEN` and `GITHUB_TOKEN` unset, confirming the Git connection can write independently of those shell variables. |
 | G4 | Antigravity remote agents | Not on PA's plan; not used |
 | G5 | Codex local | The default sandbox has no network (DNS fails); escalated, plain `gh` reads as `folotp-agent`, another private repository included |
 | G6 | Claude Code local | `/steward` refuses ([`/steward` and the guard](#steward-and-the-guard)); it also needs the PR's branch checked out in the session's directory and a PR authored by `gh`'s account (details on #254). The sandbox refuses writes to `.git/config` |
@@ -583,11 +593,10 @@ Run on 2026-12-14 by the #262 method, with the agent account `folotp-agent`
 | G10 | Phone | The pre-filled release and issue links (a 3,000-character body) opened with every field filled |
 | G2 | — | Not needed: D holds |
 
-Two checks remain, each run first in the outline step that depends on it, with
-the rule already decided: the Codex cloud git push (decision 10; G3 did not reach it)
-and the `release-tags` ruleset admitting the agent account (decision 6). The
-committed `ask` rule in a Claude Code cloud session and on PA's phone (block P) is
-done (GA1). G9 and G11 run
+One check remains, run first in the outline step that depends on it: the
+`release-tags` ruleset admitting the agent account (decision 6). The committed `ask`
+rule in a Claude Code cloud session and on PA's phone (block P) is done (GA1).
+G9 and G11 run
 with the policy work. **G11**: a rendered `ask` rule prompts PA in a local Claude Code
 session in every mode, auto included, and in local Codex with and without
 `approvals_reviewer = "auto_review"`, and no classifier or reviewer agent answers it
