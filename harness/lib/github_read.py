@@ -136,7 +136,7 @@ DEVELOPMENT = repo_query(
 )
 FIELD_DEFINITIONS = (
     "issueFields(first:100) { nodes { __typename ... on IssueFieldCommon { name dataType description visibility } "
-    "... on IssueFieldSingleSelect { options { name description color } } "
+    "... on IssueFieldSingleSelect { id options { id name description color } } "
     f"... on IssueFieldMultiSelect {{ options {{ name description color }} }} }} {PAGE} }}"
 )
 FIELD_VALUES = (

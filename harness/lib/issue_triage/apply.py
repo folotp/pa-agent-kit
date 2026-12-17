@@ -309,6 +309,12 @@ class Writer:
             record["revision"] = triaged_before  # a failed classification write: the revision stays to triage
             self.triaged_now[number] = False
             report.withheld.append("triage: a write of the plan failed, so the revision stays to triage")
+        if record.get("scope_pending") and self.triaged_now.get(number) and not report.failed:
+            resolved_scope = (validated.plan.get("scope") if validated else None) or (
+                              bundle["issue"]["sections"].get("Scope"))
+            if resolved_scope:
+                record["scope"] = resolved_scope
+                record.pop("scope_pending")
         report.state_after = derivation.state
         record["status_seen"] = final.status if not final.closed else record.get("status_seen")
         body = self.render(bundle, built, record, derivation, final, report, live=True)
@@ -518,9 +524,23 @@ class Writer:
 
     def expand_plan(self, number, bundle, issue, validated, flat, record, report):
         """Row 2's `plan` write: the model's type, priority, areas, relationships and duplicate (D2, D7, D9)."""
-        if validated is None or not any(w.kind == "plan" for o in flat for w in o.writes):
+        if not any(w.kind == "plan" for o in flat for w in o.writes):
             return []
-        chosen, writes = validated.plan, []
+        chosen = dict(validated.plan) if validated is not None else {}
+        # The outsider path returns before this point. A dropdown is a deterministic choice
+        # from repository configuration, subject to the same mode and write rules as the plan.
+        sections = bundle["issue"]["sections"]
+        priority_choice = plan_module.configured_value(
+            sections.get("Priority", ""), self.configuration["priority"]["levels"])
+        area_choice = plan_module.configured_value(
+            sections.get("Area", ""), [area["label"] for area in self.configuration["areas"] if "label" in area])
+        if priority_choice:
+            chosen["priority"] = dict(value=priority_choice, confidence="HIGH", rationale="trusted form answer")
+        if area_choice and area_choice not in chosen.get("areas", ()):
+            chosen["areas"] = [*chosen.get("areas", ()), area_choice]
+        validated = (validated._replace(plan=chosen) if validated is not None
+                     else plan_module.Validated(True, (), chosen, (), (), None))
+        writes = []
         made = self.mode == "apply"
         priority = self.priority_value(number)
         current = {"type": (bundle["issue"]["type"], self.setter("type", record, bundle["issue"]["type"])),

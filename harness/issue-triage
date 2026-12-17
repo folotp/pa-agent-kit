@@ -21,6 +21,8 @@ Read-only commands, reconcile (apply), and the explicit implementer commands (D4
   queue [owner|review|implement|triage|stale] [--json] [--repo OWNER/NAME] [--config PATH]
                       open issues by who acts next (default owner: the assignee:@me list), each with the state
                       its newest summary records. Reads only; stops at a fixed number of issues and says so.
+  adopt-check [--repo OWNER/NAME] [--mapping PATH]
+                      reports adoption readiness and prints the next step; writes nothing.
   lint <n> [--repo OWNER/NAME] [--config PATH]
                       checks an agent-created issue against the creation contract, with no model: exit 0 when it
                       conforms, 1 with the findings otherwise.
@@ -50,13 +52,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from github_http import Refusal
+from github_read import Reader
 from issue_triage import plan as plan_module
+from issue_triage import adopt, migrate
 from issue_triage import apply as writer, client, config, evidence, explain, facts, lint, preview, projection, queue, statuses, work
 
 USAGE = ("Usage: issue-triage explain [%s] | issue-triage validate [path]\n"
          "       issue-triage evidence <n> [--for-model] [--repo OWNER/NAME] [--config PATH]\n"
          "       issue-triage preview <n> [--json] [--repo OWNER/NAME] [--config PATH]\n"
          "       issue-triage queue [%s] [--json] [--repo OWNER/NAME] [--config PATH]\n"
+         "       issue-triage adopt-check [--repo OWNER/NAME] [--mapping PATH]\n"
          "       issue-triage lint <n> [--repo OWNER/NAME] [--config PATH]\n"
          "       issue-triage apply <n> [--plan PATH] [--json] [--repo OWNER/NAME]"
          "\n       issue-triage claim|release|split|ask|request-review|complete <n> [options]"
@@ -174,11 +179,17 @@ def evidence_command(args):
     reader, repo, loaded, number, _ = started
     try:
         bundle = evidence.gather(reader, repo, number, loaded)
+        status = None
+        if parsed[1] and facts.summary_record(bundle).get("scope_pending"):
+            definitions = facts.read_all(reader, "planning-statuses", repo, number=number)
+            status, error = facts.canonical_status(definitions, loaded)
+            if error or definitions["truncated"]:
+                raise evidence.EvidenceError(error or "incomplete status definitions")
     except (Refusal, evidence.EvidenceError) as exc:
         print("issue-triage: evidence incomplete: %s" % exc, file=sys.stderr)
         return 1
     try:
-        result = projection.for_model(bundle, loaded["areas"]) if parsed[1] else bundle
+        result = projection.for_model(bundle, loaded["areas"], status=status) if parsed[1] else bundle
     except projection.ProjectionTooLarge as exc:
         print("issue-triage: no projection: %s" % exc, file=sys.stderr)
         return 1
@@ -240,6 +251,27 @@ def queue_command(args):
     print(json.dumps({"view": view, "truncated": truncated, "issues": queue.as_json(rows)}, indent=2, sort_keys=True)
           if "--json" in flags else queue.render(view, rows, truncated))
     return 0
+
+
+def adopt_command(args):
+    parser = argparse.ArgumentParser(prog="issue-triage adopt-check")
+    parser.add_argument("--repo")
+    parser.add_argument("--mapping", help="one-time migration mapping, for sizing legacy batches")
+    options = parser.parse_args(args)
+    try:
+        reader, repo = evidence.run_reader(options.repo)
+        labels = migrate.legacy_labels(migrate.read_mapping(options.mapping)) if options.mapping else ()
+    except evidence.NoToken:
+        print("issue-triage: use the session's GitHub read access with a target repository", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, Refusal) as exc:
+        print("issue-triage: adopt-check stopped: %s" % exc, file=sys.stderr)
+        return 1
+    # The community-health repository is public and can be outside the installation's scope.
+    public = Reader(budget=reader.budget)
+    report = adopt.inspect(reader, repo, legacy_labels=labels, public_reader=public)
+    print(report.render())
+    return 0 if report.ok else 1
 
 
 def apply_command(args):
@@ -353,7 +385,7 @@ def main(args):
     if args and args[0] == "validate":
         return validate(args[1:])
     handlers = {"evidence": evidence_command, "preview": preview_command, "queue": queue_command, "lint": lint_command,
-                "apply": apply_command}
+                "apply": apply_command, "adopt-check": adopt_command}
     if args and args[0] in handlers:
         return handlers[args[0]](args[1:])
     if not args or args[0] != "explain" or len(args) > 2:

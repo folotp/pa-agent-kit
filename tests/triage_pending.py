@@ -16,12 +16,6 @@ pending(
 )
 
 pending(
-    "R7",
-    "AT-SM-74", "AT-BA-08", "AT-BA-09", "AT-BA-10", "AT-BA-13", "AT-BA-14", "AT-CC-09", "AT-CL-03", "AT-CL-06",
-    "AT-CL-07",
-)
-
-pending(
     "R8",
     "AT-AC-01", "AT-AC-03", "AT-AC-04", "AT-AC-06", "AT-AC-07", "AT-AC-15", "AT-AC-16", "AT-AC-17", "AT-AC-18",
     "AT-AC-19", "AT-BA-01",

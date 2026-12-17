@@ -14,7 +14,9 @@ gh-token.sh
 gh-token.md
 github-read
 github-upstream
+# Issue triage code, prompts and starter templates also ride with lib/ and templates/ below.
 issue-triage
+issue-triage.md
 reader-bindings/
 git-prune-merged.sh
 git-prune-abandoned.sh

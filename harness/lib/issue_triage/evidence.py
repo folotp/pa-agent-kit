@@ -330,7 +330,7 @@ def build(repo, number, reads):
                                    if isinstance(label, dict)),
                   "assignees": sorted(a.get("login") for a in issue.get("assignees") or [] if isinstance(a, dict)),
                   "type": (issue.get("type") or {}).get("name"),
-                  "sections": text.sections(body)},
+                  "sections": text.sections(body, names=text.CONTRACT_SECTIONS + text.FORM_SECTIONS)},
         "revision": revision,
         "trust": {"owner_id": trust.owner_id, "machine_identities": reads["identities"],
                   "unresolved_identities": reads["unresolved"]},

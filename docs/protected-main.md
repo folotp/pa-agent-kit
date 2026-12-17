@@ -12,7 +12,7 @@
 
 ## Component labels
 
-When opening or triaging an issue or PR, apply the labels for the components it affects. Keep any existing labels for priority, issue type or automation.
+When opening or triaging an issue or PR, apply the labels for the components it affects. The repository’s `.github/issue-triage.json` is the source for areas when installed. Keep existing automation labels and use native issue types and Priority. The [triage guide](../harness/issue-triage.md#52-adopt-triage-in-a-repository) covers legacy-label migration.
 
 - Use `area: marketplace` for catalog listings, installation and shared marketplace validation, packaging and plugin release tooling.
 - Use `area: harness` for the core, its client bindings and its workshop release and sync tooling. Add it to scheduled harness review issues alongside `harness-review`, which the workflow uses to find an existing review.

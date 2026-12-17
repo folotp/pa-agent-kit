@@ -1,25 +1,14 @@
 # Issue triage: operator and extension guide
 
-> **Status: design, partly built**
-> ([#166](https://github.com/folotp/pa-agent-kit/issues/166)). This guide is
-> the contract the implementation must satisfy. R5 adds the work commands
-> below. The remaining commands arrive with the sessions of the
-> [implementation plan](https://github.com/folotp/pa-agent-kit/blob/main/harness/docs/issue-triage-implementation-plan.md).
-> It is not in `core.files` yet, so it does not sync. The implementation PR
-> lists it and replaces this notice. From then on, this guide is normative for
-> its synced core version: the cheat sheet, the commands, the configuration
-> keys and the variable. The reasons behind it are in the workshop's decision
-> record,
-> [`harness/docs/adr/0001-issue-triage-and-state-machine.md`](https://github.com/folotp/pa-agent-kit/blob/main/harness/docs/adr/0001-issue-triage-and-state-machine.md).
-
 Issue triage prepares issues so that the repository owner only has to decide.
 It classifies each issue (type, priority, areas), closes exact duplicates,
 links related work, and says on every issue **who acts next and what to do**.
 The owner schedules the work; agents implement it. **The assignee is the
 owner's move:** an issue assigned to you is waiting for you, and your
 assigned-issues list is your queue. Triage runs from a GitHub Action, and
-agents reach it through the `github-issues` skill and the `issue-triage`
-command.
+agents reach the installed operations through the `issue-triage` command.
+The [implementation plan](https://github.com/folotp/pa-agent-kit/blob/main/harness/docs/issue-triage-implementation-plan.md)
+tracks the remaining rollout, including the `github-issues` skill and the Actions jobs.
 
 ## Cheat sheet
 
@@ -146,7 +135,8 @@ States are written with `-`. Precedence runs from the top of the table.
 | `complete <n> --result pass\|fail --evidence <url>…` | Finish a verification step; evidence is required (a CI run, PR, comment or committed `/verify` recipe); a failure creates the fix steps (R5) | Result, status, steps or PA's review assignment |
 | `split <n>` | Creates the steps of a scheduled parent from the proposed split (R5) | New issues, links |
 | `ask <n> --question TEXT` | Ask PA a question on a managed issue | A comment, PA's assignment and the request in the summary |
-| `adopt-check`, `migrate` | Adoption report ending with the next step; owner-approved migration (R7) | `migrate`: yes, after a permission prompt |
+| `adopt-check [--repo OWNER/NAME] [--mapping PATH]` | Adoption report ending with the next step | No |
+| `migrate` (R6) | Convert an approved batch from a one-time mapping and verify the result | Yes, after a permission prompt |
 
 If a passing `complete` moves the issue to In review but cannot save the final
 summary, retry with the same evidence. The retry reuses the recorded result and
@@ -189,7 +179,6 @@ client's GitHub connector is in R6.
 | Sub-issues and dependencies | Steps and blocking | Required (all plans) |
 | "Auto-close issues with merged linked pull requests" | Merge closes the issue | `adopt-check` reports it |
 | Actions and the existing `CLAUDE_CODE_OAUTH_TOKEN` secret (the one the Claude Code workflows already use) | The two Actions jobs and their AI step | Without the secret, the AI step is skipped and only rule-based work runs |
-| The owner token (`/dev-run-with-owner-token`) | Owner operations by API, attended, one prompt each | Done by hand in GitHub's settings |
 
 **Statuses.** Triage matches a repository's statuses by id and category, never
 by name. GitHub puts **In progress** and **In review** in one category
@@ -199,12 +188,12 @@ the first is In progress, the second In review. It refuses a repository whose
 In review first, and reports "unknown status" (the issue becomes your move)
 instead of guessing. To remove the guess, name the In review status in the
 configuration with `in_review_status_id` (section 4.1); `adopt-check` confirms
-the id is one of the repository's statuses.
+the id is one of the repository’s two `started` statuses.
 
-No new credential is needed. Triage uses the existing `folotp-claude` App
-locally, and the `GITHUB_TOKEN` that GitHub gives each Actions job. The
-owner token is never used by anything automated. The App permission
-baseline is checked in #224, not here.
+Local commands follow the repository’s GitHub access instructions in
+`AGENTS.md`. Each Actions job uses its own `GITHUB_TOKEN`. The
+[GitHub access decision](https://github.com/folotp/pa-agent-kit/blob/main/harness/docs/adr/0007-github-access-identities-and-approvals.md)
+defines identities and approvals.
 
 Free and private repositories are supported. Triage uses no rulesets.
 
@@ -264,8 +253,7 @@ Cover the file with CODEOWNERS where the repository has them.
 ### 4.2 The pause: one repository variable
 
 Set `TRIAGE_AUTONOMY` under Settings › Secrets and variables › Actions ›
-Variables, at **repository** level, or with the owner token through
-`/dev-run-with-owner-token`. It changes without a PR.
+Variables, at **repository** level. It changes without a PR.
 
 | Variable | What it limits | Default | Bounds |
 |---|---|---|---|
@@ -287,67 +275,72 @@ Variables, at **repository** level, or with the owner token through
 
 ## 5. Recipes
 
-### 5.1 Set up the owner (once per account or organization)
+### 5.1 Prepare the account and repository
 
-The bots have no account permission. Each step runs with the owner token
-through `/dev-run-with-owner-token`, one prompt per action; where no API
-exists, do it in Settings › Planning.
+PA applies these settings in GitHub. The agent prepares the exact destination
+or value in the report:
 
-1. **Issue types:** enable the types the repositories map (PA: Bug,
-   Incident, Feature, Task).
-2. **Priority:** keep GitHub's default Priority field. Put the rubric in its
-   option descriptions:
-
-   | Option | Description |
-   |---|---|
-   | Urgent | Interrupt current work: immediate material harm, or an essential function unavailable without a workable alternative |
-   | High | Ahead of ordinary work: substantial impact, a material blocker, or a deadline with a concrete consequence |
-   | Medium | The normal course of work: value established |
-   | Low | When capacity permits: limited impact, flexible timing, or a good workaround |
-
-3. **Risk:** add a single-select field named Risk with the options Low,
-   Medium and High.
-4. **Visibility:** Public for both fields, when any triaged repository is
-   public.
-5. **Status descriptions:** Backlog "Not scheduled. The owner decides.";
-   Todo "Scheduled."; In review "Waiting for a review or a decision."
-6. **Default forms** (optional, 5.6): a public `.github` repository.
-7. **Your queue:** the issues dashboard filter `is:issue is:open
-   assignee:@me`, saved as a view. It spans all your repositories and is
-   private to you. The qualifier works on the web, not in the REST API.
+1. Enable Bug, Feature and Task and create Incident in the account's issue
+   type settings. Create two Public single-select fields in the account's
+   issue field settings. Priority has Urgent, High, Medium and Low. Risk has
+   Low, Medium and High. The [priority rubric](https://github.com/folotp/pa-agent-kit/blob/main/harness/docs/adr/0001-issue-triage-and-state-machine.md#d2-vocabulary-types-priority-and-areas)
+   defines each value.
+2. In the repository's General settings, enable Issues and **Auto-close
+   issues with merged linked pull requests**. Set the native status
+   descriptions. Backlog is “Not scheduled. The owner decides.” Todo is
+   “Scheduled.” In review is “Waiting for a review or a decision.”
+3. In the repository's Settings → Secrets and variables → Actions →
+   Variables, set the repository variable `TRIAGE_AUTONOMY` to `off` while
+   adopting. A repository variable can only lower the configuration's ceiling.
+4. Create the public `folotp/.github` repository through
+   [GitHub's new repository page](https://github.com/new). The agent prepares
+   `.github/ISSUE_TEMPLATE/` for it. ha-config adopts its forms in its own PR.
+5. In the [issues dashboard](https://github.com/issues), save the view
+   `is:issue is:open assignee:@me`. It spans your repositories.
 
 ### 5.2 Adopt triage in a repository
 
-1. **Sync the core** with `/dev-harness-sync`.
-2. **Add the configuration** from `templates/issue-triage.json` through a
-   reviewed PR. No command, because it is an ordinary reviewed edit.
-3. **Check:** `issue-triage adopt-check`. Fix what it reports; it ends with
-   the next step.
-4. **Migrate:** approve each batch of `issue-triage migrate`.
-   - The legacy mapping is one-time input: `devex`, `infra` and `chore`
-     become Task; `automation`, `integration` and `feature` become Feature;
-     `bug` becomes Bug; P1, P2 and P3 become High, Medium and Low. The type
-     and the field are set, the labels deleted, the forms rewritten. When a
-     label and a field disagree (for example ha-config#1216 and #1232), both
-     are kept and listed for you; the field is never overwritten.
-   - Each open `needs-adr` issue gets a decision issue that blocks it. An
-     upstream blocker on GitHub gets a cross-repository link; one outside
-     GitHub gets a local tracking issue.
-   - Old issues get a rule-based classification and wait in Backlog with
-     "scope pending". Their scope is written only when you schedule or take
-     one.
-5. **Forms and workflow:** 5.6 and 5.8. Retire any older workflow that
-   writes labels or types.
-6. **Backtest** in `mode: "propose"`: triage replays both repositories
-   (ha-config and pa-agent-kit) and compares each proposal with what you
-   decided. The gate is no wrong closure, no overwritten human value, an
-   acceptable precision per scorer band, and an acceptable cost
-   (`queue --json --cost`); then you review 10 live decisions. Then set
-   `mode: "apply"` in a reviewed PR. No command, because it is an ordinary
-   reviewed edit.
+1. Sync the core with `/dev-harness-sync`. The agent opens a reviewed PR with
+   `.github/issue-triage.json` based on `templates/issue-triage.json`. Start in
+   `mode: "propose"`.
+2. Run `issue-triage adopt-check` through the session's GitHub read access.
+   Use `--repo OWNER/NAME` when the session has no default repository, and
+   `--mapping PATH` to size a planned migration. The command reads the
+   effective forms, native settings, default-branch configuration, workflow
+   candidates, and migration inventory. It fails when a native prerequisite
+   is missing, prints unavailable values, and ends with the exact next
+   setting or link. GitHub's repository APIs do not expose the auto-close
+   switch. Read it from the repository's General settings.
+3. The agent prepares a migration batch for PA's approval. The one-time input
+   maps `devex`, `infra`, and `chore` to Task, `automation`, `integration`, and
+   `feature` to Feature, `bug` to Bug, and P1, P2, and P3 to High, Medium, and
+   Low. It can also name a decision label, an upstream label and specific
+   blocker actions. R6 will expose the command with its approval prompt. The
+   R7 workshop recipe is fixed to the disposable `folotp/test-repo`.
+   - Convert the native type and priority and read them back before removing
+     any corresponding label. When sources disagree, the batch lists the
+     issue for PA and keeps both values. Once verified converted issues and
+     pull requests have released a legacy label, retire that repository
+     label as part of an approved batch.
+   - Each open `needs-adr` issue gets a decision issue that blocks it. A
+     GitHub upstream report, once filed, is linked by its issue reference.
+     An upstream report outside GitHub gets a local tracking issue. Keep
+     native links already present. In ha-config, prepare the upstream report
+     for #138, a tracking issue for #140, and keep the link on #414.
+   - Old unscheduled issues get rule-based classification and Backlog with
+     “scope pending”. Scheduling triggers scope expansion. Resolve pending
+     scope with PA before taking an issue.
+4. The agent prepares the replacement forms as reviewed files and opens the
+   workflow PR (5.6 and 5.7). The migration’s `--forms-output` prepares the
+   replacement directory for the forms PR. Retire an overlapping workflow in
+   the cutover PR.
+5. Backtest in `mode: "propose"` over ha-config and pa-agent-kit. The gate is
+   zero incorrect closures, zero overwritten human values, acceptable
+   precision by scorer band and acceptable cost. PA reviews ten live
+   decisions, then reviews the PR that sets `mode: "apply"`.
 
-**Rollback:** set `mode: "propose"`, or remove the file. Every past write is
-recorded in the summaries.
+Rollback uses a reviewed change to switch back to `mode: "propose"` or remove
+the repository configuration. The summaries retain past triage writes.
 
 ### 5.3 Day to day
 
@@ -383,8 +376,10 @@ and optionally add a form (5.6). A repository cannot add a category.
 
 ### 5.6 Issue forms and the creation contract
 
-The core's starter forms are in `templates/issue-forms/`: `bug.yml`,
-`incident.yml`, `feature.yml`, `task.yml` and `config.yml`.
+The core’s [creation contract](templates/issue-creation-contract.md) and
+starter forms in `templates/issue-forms/` cover Bug, Incident, Feature and
+Task. Each form includes a Priority dropdown. For a repository with areas,
+add an optional `Area` dropdown with its configured label names.
 
 - **Owner-wide:** a public repository named `.github` owned by the account,
   holding `.github/ISSUE_TEMPLATE/`. Every repository of the owner without
@@ -394,8 +389,9 @@ The core's starter forms are in `templates/issue-forms/`: `bug.yml`,
 
 Rules:
 
-- A form sets the native type. It cannot set the Priority field, so a
-  priority question is only the reporter's opinion.
+- A form sets the native type. Priority is the reporter’s opinion. A
+  trusted author’s matching Priority or Area answer is applied according
+  to the repository mode and existing values. An outsider’s answer remains text.
 - The help text says: "A maintainer reviews every report. Nothing starts
   until then."
 - **The headings are the creation contract:**
@@ -416,24 +412,25 @@ Rules:
   conforming issue gets deterministic validation and no AI.
 - **Issues written by people** always get the full AI pass, even with every
   dropdown filled. An issue written through your chat connector counts as
-  written by you.
+  created by the agent account.
 - `config.yml` sets `blank_issues_enabled: false`. Free-text issues are
   still triaged.
 
 ### 5.7 Install the workflow
 
-1. Copy `templates/issue-triage.yml` to `.github/workflows/` with the owner
-   token (`/dev-run-with-owner-token`): bots cannot push workflow files.
-2. Add the `CLAUDE_CODE_OAUTH_TOKEN` repository secret. Only the AI job
-   reads it.
-3. Disable any other issue-triage workflow, such as a Sonnet-per-issue one.
+1. The agent opens a PR to copy R8’s `templates/issue-triage.yml` to
+   `.github/workflows/`. PA reviews and merges it.
+2. PA adds the `CLAUDE_CODE_OAUTH_TOKEN` repository secret in Settings →
+   Secrets and variables → Actions. Only the judge job reads it.
+3. The agent includes retirement of any overlapping issue-triage workflow
+   in the cutover PR.
 
 The workflow has two jobs: `judge` (read-only, with the secret) and
 `reconcile` (`issues: write`, no secrets). It runs on issue events and on
 your own comments, and by hand, and a weekly sweep runs `reconcile` alone, with no AI: it catches
 what an event missed and raises stale claims. GitHub disables scheduled workflows in a public
-repository after 60 days without activity; `adopt-check` and `queue owner` say when the sweep has not
-run for more than 8 days.
+repository after 60 days without activity. R8 adds the eight-day sweep
+warning to `adopt-check` and `queue owner`.
 
 ## 6. Cost
 
