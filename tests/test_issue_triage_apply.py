@@ -367,6 +367,18 @@ class Classification(Base):
         self.assertEqual(self.sim.issues[61]["priority"], "Low")
         self.assertIn("Priority High (now Low). To apply: issue sidebar › Priority", report.proposed)
 
+    @covers("AT-CL-12")
+    def test_trusted_form_choices_are_validated_with_the_model_pass(self):
+        body = "### Problem\nExport fails.\n\n### Priority\nHigh\n\n### Area\narea: export"
+        issue = self.sim.issue(66, author=gh.OWNER, type_name="Feature", body=body)
+        self.sim.run(66)
+        self.assertIsNone(issue["priority"], "the human issue still needs the model pass")
+        self.sim.run(66, plan(66, priority={"value": "Low", "rationale": "r", "confidence": "HIGH"}))
+        self.assertEqual(("High", ["area: export"]), (issue["priority"], issue["labels"]))
+        outsider = self.sim.issue(67, author=gh.OUTSIDER, body=body)
+        self.sim.run(67, plan(67))
+        self.assertEqual((None, []), (outsider["priority"], outsider["labels"]))
+
     def test_propose_mode_writes_only_text(self):
         self.sim.issue(62, author=gh.OWNER, type_name=None, body="Export fails.")
         report = self.sim.run(62, plan(62, type={"value": "Bug", "rationale": "r", "confidence": "HIGH"}),

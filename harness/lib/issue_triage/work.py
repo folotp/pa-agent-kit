@@ -740,6 +740,8 @@ class Work(apply.Writer):
         loaded = self.open_work(number)
         bundle, issue, _, built, record = loaded
         current = built.facts
+        if record.get("scope_pending"):
+            raise Refusal("scope is pending; resolve it with PA before taking this issue")
         if not current.triaged:
             raise Refusal("triage this revision first; ask PA about any unresolved scope in chat")
         if current.blocked_by_open or (not current.closed and derive.has_claim(current) and not reset):

@@ -136,22 +136,25 @@ def input_hash(projection, task):
     return hashlib.sha256(canonical(payload).encode("utf-8")).hexdigest()
 
 
-def for_model(bundle, areas):
+def for_model(bundle, areas, *, status=None):
     """What `evidence --for-model` prints: the projection, its size, an `input_hash` per task class, and
-    why no model would run (`skip`), if one applies here: `outsider`, `closed` or `unchanged` (D16 §3).
+    why no model would run (`skip`): `outsider`, `closed`, `scope-pending` or `unchanged` (D16).
 
     `unchanged` means the newest valid summary records the same `input_hash` for every task class.
-    The daily cap and the migration cases belong to the Actions job (R8) and the migration (R7).
+    An unscheduled migration waits for PA to schedule or take it before expanding scope.
     """
     projection = project(bundle, areas)
     if projection is None:
         return {"issue": bundle["issue"]["number"], "skip": OUTSIDER, "bytes": 0, "input_hash": None,
                 "projection": None}
     hashes = {task: input_hash(projection, task) for task in TASKS}
-    recorded = ((bundle["summary"] or {}).get("data") or {}).get("input_hash")
+    record = (bundle["summary"] or {}).get("data") or {}
+    recorded = record.get("input_hash")
     skip = None
     if bundle["issue"]["state"] != "open":
         skip = "closed"
+    elif record.get("scope_pending") and status in (None, "Backlog"):
+        skip = "scope-pending"
     elif recorded == hashes:
         skip = "unchanged"
     return {"issue": bundle["issue"]["number"], "skip": skip, "bytes": size(projection), "input_hash": hashes,

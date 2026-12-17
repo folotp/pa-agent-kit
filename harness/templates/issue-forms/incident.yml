@@ -1,0 +1,75 @@
+name: Incident
+description: Report a current or recently resolved incident.
+type: Incident
+body:
+  - type: markdown
+    attributes:
+      value: A maintainer reviews every report. Nothing starts until then.
+  - type: textarea
+    id: affected-system
+    attributes:
+      label: Affected system
+      description: Name the affected service or component.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact
+      description: Who and what is affected?
+    validations:
+      required: true
+  - type: textarea
+    id: started
+    attributes:
+      label: Started
+      description: Give the date and 24 h time, with the time zone if known.
+    validations:
+      required: true
+  - type: textarea
+    id: detected-how
+    attributes:
+      label: Detected how
+      description: Describe the signal that revealed the incident.
+    validations:
+      required: true
+  - type: dropdown
+    id: current-state
+    attributes:
+      label: Current state
+      options:
+        - Ongoing
+        - Mitigated
+        - Resolved
+    validations:
+      required: true
+  - type: textarea
+    id: mitigation-so-far
+    attributes:
+      label: Mitigation so far
+      description: Describe mitigation already in place.
+  - type: textarea
+    id: regression-test
+    attributes:
+      label: Regression test
+      description: Give a test identifier or path, or write none followed by the reason.
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance criteria
+      description: List the conditions that show this issue is complete.
+  - type: textarea
+    id: deliverable
+    attributes:
+      label: Deliverable
+      description: Enter design, implementation, verification, or operation.
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: This is your opinion. A maintainer reviews it.
+      options:
+        - Urgent
+        - High
+        - Medium
+        - Low

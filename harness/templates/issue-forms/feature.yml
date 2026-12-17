@@ -1,0 +1,41 @@
+name: Feature
+description: Propose a new or changed capability.
+type: Feature
+body:
+  - type: markdown
+    attributes:
+      value: A maintainer reviews every report. Nothing starts until then.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: Describe the problem or opportunity.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome-wanted
+    attributes:
+      label: Outcome wanted
+      description: Describe what someone could do after the change.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance criteria
+      description: List the conditions that show this issue is complete.
+  - type: textarea
+    id: deliverable
+    attributes:
+      label: Deliverable
+      description: Enter design, implementation, verification, or operation.
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: This is your opinion. A maintainer reviews it.
+      options:
+        - Urgent
+        - High
+        - Medium
+        - Low

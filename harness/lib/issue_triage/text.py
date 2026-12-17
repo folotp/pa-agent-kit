@@ -23,6 +23,9 @@ HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*?)[ \t]*#*[ \t]*$")
 
 # The headings of the creation contract and the forms (D7, D12, D17), in their order.
 CONTRACT_SECTIONS = ("Scope", "Acceptance criteria", "Deliverable", "Duplicate candidates", "Regression test")
+FORM_SECTIONS = ("Priority", "Area", "What happened", "Expected behaviour", "Steps to reproduce",
+                 "Affected system", "Impact", "Started", "Detected how", "Current state", "Mitigation so far",
+                 "Problem", "Outcome wanted")
 
 
 def strip_comments(text):
