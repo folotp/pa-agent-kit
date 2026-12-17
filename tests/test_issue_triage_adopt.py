@@ -92,6 +92,11 @@ class AdoptionTests(unittest.TestCase):
         self.assertTrue(adopt.has_issue_trigger("on:\n  issue_comment:\n    types: [created]\n"))
         self.assertTrue(adopt.has_issue_trigger("'on': [pull_request, issues]\n"))
 
+    def test_nested_manual_inputs_are_not_issue_triggers(self):
+        self.assertFalse(adopt.has_issue_trigger(
+            "on:\n  workflow_dispatch:\n    inputs:\n      issues:\n        type: string\n"))
+        self.assertTrue(adopt.has_issue_trigger("on:\n- pull_request\n- issue_comment\n"))
+
     def test_in_review_must_be_one_of_the_started_statuses(self):
         self.github.configuration["in_review_status_id"] = "IS_kgAC"
         self.assertIn("not a `started` status", self.result().render())

@@ -134,7 +134,15 @@ def has_issue_trigger(body):
             continue
         if re.search(r"\b(?:issues|issue_comment)\b", on[1]):
             return True
+        event_indent = None
         for event in lines:
+            if not event.strip() or event.lstrip().startswith("#"):
+                continue
+            indent = len(event) - len(event.lstrip(" "))
+            if event_indent is None:
+                event_indent = indent
+            if indent != event_indent:
+                continue
             if re.match(r"""^ *- +['"]?(?:issues|issue_comment)['"]? *(?:#.*)?$""", event):
                 return True
             if event.strip() and not event.startswith((" ", "#", "- ")):
@@ -264,7 +272,7 @@ def inspect(reader, repo, *, legacy_labels=(), load_config=config.load_remote, p
     level = variables.effective_level((loaded or {}).get("autonomy"), values, unreadable=unavailable)
     level_text = "unknown; fail closed" if unavailable else f"{effective.value} ({effective.status})"
     report.note(VARIABLE, f"{level_text}; effective autonomy: {level}",
-                step=4 if unavailable or effective.status != "set" else None)
+                step=4 if unavailable or effective.status != "set" or effective.value != "off" else None)
 
     selected = report.read("Forms", lambda: forms(reader, repo, public_reader), step=5)
     if selected is not None:

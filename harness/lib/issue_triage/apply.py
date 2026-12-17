@@ -310,7 +310,7 @@ class Writer:
             self.triaged_now[number] = False
             report.withheld.append("triage: a write of the plan failed, so the revision stays to triage")
         if record.get("scope_pending") and self.triaged_now.get(number) and not report.failed:
-            resolved_scope = (validated.plan.get("scope") if validated else
+            resolved_scope = (validated.plan.get("scope") if validated else None) or (
                               bundle["issue"]["sections"].get("Scope"))
             if resolved_scope:
                 record["scope"] = resolved_scope

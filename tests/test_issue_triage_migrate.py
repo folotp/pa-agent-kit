@@ -98,6 +98,18 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(["needs-adr", "blocked-upstream"], issue["labels"])
         self.assertFalse(issue["blocked_by"])
 
+    def test_stale_summary_prevents_migration_writes(self):
+        issue = self.sim.issue(1, type_name=None)
+        issue["labels"] = ["bug"]
+        self.run.apply([1])
+        issue["body"] = "A new revision"
+        issue["labels"] = ["priority:P3"]
+        with self.assertRaisesRegex(Refusal, "reconcile the existing triage summary"):
+            self.run.apply([1])
+        self.assertEqual(["priority:P3"], issue["labels"])
+        self.assertIsNone(issue["priority"])
+        self.assertEqual(1, len(issue["comments"]))
+
     def test_changed_read_back_keeps_the_labels_for_retry(self):
         issue = self.sim.issue(1, type_name=None)
         issue["labels"] = ["bug"]

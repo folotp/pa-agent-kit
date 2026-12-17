@@ -148,6 +148,7 @@ class Batch:
         numbers = tuple(issue_number(number) for number in numbers)
         if not 1 <= len(set(numbers)) == len(numbers) <= MAX_BATCH:
             raise Refusal(f"a migration batch names 1–{MAX_BATCH} different issue numbers")
+        self.blocker_inventory = None
         results = []
         for number in numbers:
             result = self.convert(number, preview=preview)
@@ -191,6 +192,7 @@ class Batch:
 
         if report["scope_pending"]:
             self.prepare_summary_trust()
+            self.existing_scope_summary(number, issue)
         writer = self.writer(number)
         if type_name is not None and current_type != type_name:
             fresh = (self.issue(number).get("type") or {}).get("name")
@@ -280,8 +282,9 @@ class Batch:
         if isinstance(target, dict):
             kind, title = next(iter(target.items()))
             marker = f"<!-- harness-triage: migration {kind} #{number} -->"
-            issues, _ = evidence.read_pages(self.reader, "issues", self.repo)
-            candidates = [issue for issue in issues if evidence.is_issue(issue)
+            if self.blocker_inventory is None:
+                self.blocker_inventory, _ = evidence.read_pages(self.reader, "issues", self.repo)
+            candidates = [issue for issue in self.blocker_inventory if evidence.is_issue(issue)
                           and (issue.get("user") or {}).get("login", "").casefold() == self.actor
                           and (issue.get("body") or "").startswith(marker + "\n")]
             if len(candidates) > 1:
@@ -298,6 +301,7 @@ class Batch:
                 created = self.issue(created["number"])
                 if created.get("body") != body or (created.get("type") or {}).get("name") != "Task":
                     raise Refusal(f"#{number}: read-back did not confirm the created blocker")
+                self.blocker_inventory.append(created)
             target = self.repo, created["number"], created["id"]
         ref = f"{target[0]}#{target[1]}".casefold()
         if ref not in self.edges(number):
@@ -312,6 +316,13 @@ class Batch:
                 raise Refusal("the migration actor must be a configured machine identity")
             self.summary_trust = evidence.Trust(evidence.owner_of(self.read("repository")), identities.values())
 
+    def existing_scope_summary(self, number, issue):
+        comment = evidence.latest_machine_summary(self.reader, self.repo, number, self.summary_trust)
+        revision = text.revision(issue["title"], issue.get("body") or "")
+        if comment and (evidence.summary_data(comment.get("body", "")) or {}).get("revision") != revision:
+            raise Refusal(f"#{number}: reconcile the existing triage summary before migrating")
+        return comment
+
     def record_scope(self, number, writer, report):
         """Record lazy scope in the existing summary format without replacing a current summary."""
         issue = self.issue(number)
@@ -320,7 +331,7 @@ class Batch:
             comment = evidence.latest_machine_summary(self.reader, self.repo, number, self.summary_trust)
             return (evidence.summary_data(comment.get("body", "")) or {}).get("revision") == revision
 
-        if present():
+        if self.existing_scope_summary(number, issue):
             return
         relationships = self.read("issue-relationships", number)
         open_edges = sorted(links.open_refs(relationships, "blocked_by"))
