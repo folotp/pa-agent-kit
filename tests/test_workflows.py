@@ -1,8 +1,8 @@
 """Structural checks of the workflows that gate a merge or hold a write token.
 
-Text checks, no YAML parser (stdlib only): they read the job ids at two-space
-indentation under `jobs:` and a few literal settings. actionlint (in `./dev ci`)
-checks the syntax; these check the repository's own contracts. The aggregate's
+Most checks read job ids at two-space indentation under `jobs:` and a few
+literal settings. The environment check uses Ruby's Psych parser, also used
+by check-pins. actionlint (in `./dev ci`) checks the syntax. The aggregate's
 pass rule is also run, with jq, on the results GitHub would hand it.
 """
 import json
@@ -166,10 +166,46 @@ class WriteTokenWorkflowTest(unittest.TestCase):
         self.assertLess(steps[-1].index('"specs.lock" ]'), steps[-1].index("push origin"))
 
 
+class MainOnlyEnvironmentTest(unittest.TestCase):
+    """#307: the workshop separates main runs from PR, tag and mixed-ref jobs."""
+
+    def test_only_main_jobs_use_the_main_only_environment(self):
+        # Scalar and mapping forms, including quoted keys, have the same job binding.
+        result = subprocess.run(
+            ["ruby", "-rpsych", "-rjson", "-e", '''
+              bindings = ARGV.flat_map do |path|
+                jobs = Psych.safe_load(File.read(path), aliases: true).fetch("jobs")
+                jobs.filter_map do |id, job|
+                  next unless job.key?("environment")
+                  environment = job["environment"]
+                  name = environment.is_a?(Hash) ? environment["name"] : environment
+                  [File.basename(path), id, name]
+                end
+              end
+              puts JSON.generate(bindings)
+            ''', *sorted(WORKFLOWS.glob("*.yml")), *sorted(WORKFLOWS.glob("*.yaml"))],
+            check=True, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual({tuple(binding) for binding in json.loads(result.stdout)}, {
+            ("claude.yml", "claude", "main-only"),
+            ("harness-review-due.yml", "open-issue", "main-only"),
+            ("mise-bump.yml", "prepare", "main-only"),
+            ("mise-bump.yml", "publish", "main-only"),
+            ("release.yml", "preview", "main-only"),
+            ("specs-bump.yml", "bump", "main-only"),
+        })
+
+    def test_scheduled_maintenance_skips_manual_runs_off_main(self):
+        for workflow, job in (("harness-review-due.yml", "open-issue"), ("specs-bump.yml", "bump")):
+            with self.subTest(workflow=workflow):
+                body = jobs((WORKFLOWS / workflow).read_text())[job]
+                self.assertRegex(body, r"(?m)^    if: github.ref == 'refs/heads/main'$")
+
+
 class MiseBumpTemplateTest(unittest.TestCase):
     """harness/templates/mise-bump.yml (session 29d): the job that moves the mise pins, because
-    Dependabot cannot update mise.toml or mise.lock. The workshop's own .github/workflows copy is
-    the template byte for byte; a live repository copies the template as its own workflow. These
+    Dependabot cannot update mise.toml or mise.lock. The workshop adds a main-only environment
+    binding to each job. Consumers copy the portable template as their own workflow. These tests
     hold the token discipline of specs-bump.yml (K11) and the contracts found by probing mise."""
 
     ROOT = Path(__file__).resolve().parents[1]
@@ -182,8 +218,9 @@ class MiseBumpTemplateTest(unittest.TestCase):
         self.steps = self.prepare.split("      - name: ")
         self.publish_steps = self.publish.split("      - name: ")
 
-    def test_the_workshop_runs_the_template_unchanged(self):
-        self.assertEqual((WORKFLOWS / "mise-bump.yml").read_text(), self.text)
+    def test_workshop_mise_bump_differs_only_by_environment(self):
+        workshop = (WORKFLOWS / "mise-bump.yml").read_text()
+        self.assertEqual(workshop.replace("    environment: main-only\n", ""), self.text)
 
     def test_every_mise_pin_of_the_workshop_is_the_same(self):
         files = [

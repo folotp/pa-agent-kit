@@ -13,6 +13,8 @@ concurrency:
 jobs:
   bump:
     name: Bump specs.lock
+    if: github.ref == 'refs/heads/main'
+    environment: main-only
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
