@@ -10,6 +10,8 @@ PA's token is released by `<core>/gh-token.sh owner -- CMD` for one command afte
 
 `<core>` is `.harness` in a consumer and `harness` in the workshop. Use the tracked bot wrapper for preparatory reads. `<bot>` is `claude`, `codex`, or `antigravity` according to the active agent. If the requested operation or target is unclear after those reads, ask PA to choose. Obtain separate approval for each mutation.
 
+Follow the core's [GitHub approval guide](../../github-policy.md#when-an-ask-cannot-reach-pa) when a required GitHub approval prompt cannot reach PA.
+
 ## Choose the recipe
 
 | Operation | Command after the checkout prefix |

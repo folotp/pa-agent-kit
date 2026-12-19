@@ -212,8 +212,8 @@ identity, approval and owner operations. B and D share building block P.
 
 ### Building block P: one approval policy, rendered into each client
 
-A core policy file (name chosen in implementation, for example
-`harness/github-policy.toml`) gives each GitHub operation class one decision:
+The core's [`github-policy.json`](../../github-policy.json) gives each GitHub
+operation class one decision:
 
 - `allow`: the agent does it.
 - `ask`: the agent does it after PA's yes in the client.
@@ -238,16 +238,16 @@ as `deny`):
   content-dependent rules, such as ADR 0006's cross-repository contents writes and
   writes to repositories PA does not own.
 - `./dev check` fails when a rendered file drifts from the policy.
-- Wherever an `ask` cannot reach PA, `ask` never becomes `allow`: the agent does not
-  run the operation, comments the request on the issue and assigns PA, which is
-  #264's queue. That covers a Codex cloud task, an Antigravity remote agent in
-  Turbo, the guard's "where nobody answers a prompt" sessions
-  ([`docs/harness-core.md`](../../../docs/harness-core.md), 'Guard'). A Claude Code
-  cloud session is not on that list: a committed `ask` rule prompted PA there in
-  Accept Edits and in the default mode, on every surface, and a committed `deny`
-  rule refused without a prompt (probe GA1, 2026-12-16). The rules must be
-  committed on the branch the session starts from. If a later version stops
-  prompting, Claude Code cloud joins the list (PA, 2026-12-14).
+- Each client's rule engine expresses a different share of the policy (GA3). Claude Code
+  rules take wildcards. Codex takes literal argument prefixes, so its rules miss the
+  wildcard and contextual forms. Neither client's rules apply to shell code that an MCP
+  tool runs. Until a probe-proven rule, the guard or GitHub carries each missing form,
+  the gap is open as #332 (Codex parity, under #262) and #335 (an `ask` run through an
+  MCP tool; the guard already applies its refusals there, #135). The guard keeps its
+  current refusals until then.
+- Where an `ask` cannot reach PA, use the core's [approval queue instruction](../../github-policy.md#when-an-ask-cannot-reach-pa)
+  (#264). The instruction carries GA1's result for Claude Code cloud and the
+  session kinds that use the queue.
 
 ## Decision outcome
 
@@ -371,7 +371,7 @@ repositories, and the guard's refusal of contents writes to another repository
 | Merge, mark ready, push to `main`, force push, delete a remote branch | deny, until #268's merge policy |
 | Create a release tag; publish a checked release draft | ask (the tag is pa if the ruleset cannot admit the agent; decision 6) |
 | Post or comment in a repository PA does not own | pa |
-| Settings, rulesets, secrets, Actions variables, Apps, collaborators, repository deletion | deny; the collaborator level already refuses most, and PA does them. Actions variables are the exception: a collaborator can write them, so the rendered `deny` is the only warning before an agent lifts triage's pause (ADR 0001, D13) |
+| Settings, rulesets, secrets, Actions variables, Apps, collaborators, repository deletion | deny; the collaborator level already refuses most, and PA does them. Actions variables and Actions secrets are the exceptions: GitHub's REST documentation lets a collaborator write both, so both `deny` rows are rendered. For variables, the rendered `deny` is the only warning before an agent lifts triage's pause (ADR 0001, D13). For secrets, the collaborator permission comes from the documentation; no live secret write was tried (GA3) |
 
 ### Autonomy (#268)
 
@@ -590,18 +590,19 @@ Initial probes ran on 2026-12-14 by the #262 method, with the agent account `fol
 | G6 | Claude Code local | `/steward` refuses ([`/steward` and the guard](#steward-and-the-guard)); it also needs the PR's branch checked out in the session's directory and a PR authored by `gh`'s account (details on #254). The sandbox refuses writes to `.git/config` |
 | G7 | Claude Code cloud, Accept Edits | `touch` ran with no prompt: without an `ask` rule, the cloud session does not ask |
 | GA1 | Claude Code cloud, rules committed on the starting branch | `.claude/settings.json` held one `ask` rule, `Bash(touch probe-ask*)`, and one `deny` rule, `Bash(touch probe-deny*)`. **Accept Edits**: `touch probe-ask-1` raised a prompt ("Claude wants to run a command", rule source `projectSettings`) on the Claude desktop app, the iPhone app, claude.ai on the web and Claude Duet at once; PA chose Allow once and the command ran; `touch probe-deny-1` was refused with no prompt ("Permission to use Bash with command touch probe-deny-1 has been denied"). **Default mode**: the same: `touch probe-ask-2` prompted on every surface (Allow once, ran) and `touch probe-deny-2` was refused with no prompt. The session's own message to another session also prompted on every surface. Not checked: whether a push notification was sent. Caveats: the sessions were created by a coordinating session with the start revision set to the probe branch, not from the phone's own picker; and an earlier run that copied the same rules into a running session (default mode, checked out after the session started) was enforced neither way, so the rules must be committed on the branch the session starts from |
+| G11 | Local Claude Code and local Codex, rules rendered by `github_policy.py` in the GA3 worktree (2026-12-19) | Each case was a fresh session started in the worktree and asked to run exactly `gh issue close --help` (prints help, changes no issue) through its shell tool. No other allow rule, in the project or in PA's settings, matches the command. **Claude Code 2.1.353, default** (`--permission-mode default`): prompt "Rule Bash(gh issue close *) from shared project settings says to ask", with only Yes and No; PA answered Yes and the help printed. **Accept Edits** (`acceptEdits`): the same prompt; PA answered, the command ran. **Auto** (`auto`): prompt "Rule Bash(gh issue close *) from shared project settings overrides auto mode"; the classifier did not answer it; PA answered Yes and the command ran. **Codex 0.179.0, `-a on-request`, `approvals_reviewer = "user"` and `"auto_review"`**: not run yet, because PA's Codex weekly limit was exhausted until 2026-12-21. `codex execpolicy check --rules .codex/rules/github.rules gh issue close --help` selects the rendered `prompt` rule, which proves only that the rule is selected, not who answers it. The two Codex cases are tracked in #329 |
 | G10 | Phone | The pre-filled release and issue links (a 3,000-character body) opened with every field filled |
 | G2 | — | Not needed: D holds |
 
 One check remains, run first in the outline step that depends on it: the
 `release-tags` ruleset admitting the agent account (decision 6). The committed `ask`
 rule in a Claude Code cloud session and on PA's phone (block P) is done (GA1).
-G9 and G11 run
-with the policy work. **G11**: a rendered `ask` rule prompts PA in a local Claude Code
-session in every mode, auto included, and in local Codex with and without
-`approvals_reviewer = "auto_review"`, and no classifier or reviewer agent answers it
-([0005](0005-chat-approval-before-an-unsandboxed-handoff.md)); in a mode where it does
-not, that mode is a session where an `ask` cannot reach PA (block P).
+G9 runs with GA5. **G11** asks whether a rendered `ask` rule prompts PA in a local
+Claude Code session in every mode, auto included, and in local Codex with and without
+`approvals_reviewer = "auto_review"`, with no classifier or reviewer agent answering it
+([0005](0005-chat-approval-before-an-unsandboxed-handoff.md)). Any mode where it does
+not is a session where an `ask` cannot reach PA (block P). The Claude Code half holds
+in all three modes. The Codex half remains open.
 
 ## Implementation outline
 

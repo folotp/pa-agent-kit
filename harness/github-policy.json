@@ -1,0 +1,272 @@
+{
+  "version": 1,
+  "operations": [
+    {
+      "id": "feature_branch",
+      "operation": "Push a feature branch to the current repository.",
+      "decision": "allow",
+      "contextual": [
+        "git push origin HEAD:refs/heads/<feature>",
+        "gh api -X POST 'repos/{owner}/{repo}/git/refs' -f ref=refs/heads/<feature> -f sha=<sha>"
+      ]
+    },
+    {
+      "id": "draft_pr",
+      "operation": "Open a draft PR in the current repository.",
+      "decision": "allow",
+      "contextual": [
+        "gh pr create --draft",
+        "gh api -X POST 'repos/{owner}/{repo}/pulls' -F draft=true -f head=<feature> -f base=main -f title=<title>"
+      ]
+    },
+    {
+      "id": "pr_discussion",
+      "operation": "Comment or request review on a PR in the current repository.",
+      "decision": "allow",
+      "contextual": [
+        "gh pr comment <pr> --body <text>",
+        "gh pr edit <pr> --add-reviewer <reviewer>",
+        "gh api -X POST 'repos/{owner}/{repo}/issues/<pr>/comments' -f body=<text>",
+        "gh api -X POST 'repos/{owner}/{repo}/pulls/<pr>/requested_reviewers' -f 'reviewers[]=<reviewer>'"
+      ]
+    },
+    {
+      "id": "workflow_file",
+      "operation": "Change a file under .github/workflows/ only after PA approves.",
+      "decision": "ask",
+      "claude": [
+        "Bash(gh api -X PUT *repos/*/contents/.github/workflows/*)",
+        "Bash(gh api -X DELETE *repos/*/contents/.github/workflows/*)",
+        "Bash(gh api --method PUT *repos/*/contents/.github/workflows/*)",
+        "Bash(gh api --method DELETE *repos/*/contents/.github/workflows/*)",
+        "Bash(gh api *repos/*/contents/.github/workflows/* -X PUT *)",
+        "Bash(gh api *repos/*/contents/.github/workflows/* -X DELETE *)"
+      ],
+      "contextual": [
+        "git push origin HEAD:refs/heads/<feature> when the commits change .github/workflows/",
+        "gh api -X PUT 'repos/{owner}/{repo}/contents/.github/workflows/<file>' --input <file>",
+        "gh api -X DELETE 'repos/{owner}/{repo}/contents/.github/workflows/<file>' --input <file>",
+        "gh api -X POST 'repos/{owner}/{repo}/git/trees' with a workflow file in the tree before moving a ref",
+        "gh api graphql with createCommitOnBranch and workflow paths in the input"
+      ]
+    },
+    {
+      "id": "close_or_delete",
+      "operation": "Get PA's approval before closing or deleting an issue or PR the agent did not open.",
+      "decision": "ask",
+      "prefixes": [["gh", "issue", "close"], ["gh", "issue", "delete"], ["gh", "pr", "close"]],
+      "claude": [
+        "Bash(gh api -X PATCH *repos/*/issues/* -f state=closed *)",
+        "Bash(gh api -X PATCH *repos/*/pulls/* -f state=closed *)",
+        "Bash(gh api graphql *closeIssue*)",
+        "Bash(gh api graphql *closePullRequest*)",
+        "Bash(gh api graphql *deleteIssue*)"
+      ],
+      "contextual": [
+        "gh api -X PATCH 'repos/{owner}/{repo}/issues/<number>' -f state=closed",
+        "gh api -X PATCH 'repos/{owner}/{repo}/pulls/<number>' -f state=closed",
+        "gh api graphql with closeIssue, closePullRequest or deleteIssue; GitHub has no delete-PR operation"
+      ]
+    },
+    {
+      "id": "triage_take_or_migrate",
+      "operation": "Get PA's approval before running issue-triage take in any form or issue-triage migrate.",
+      "decision": "ask",
+      "prefixes": [
+        ["issue-triage", "take"], ["issue-triage", "migrate"],
+        ["harness/issue-triage", "take"], ["harness/issue-triage", "migrate"],
+        ["./harness/issue-triage", "take"], ["./harness/issue-triage", "migrate"],
+        [".harness/issue-triage", "take"], [".harness/issue-triage", "migrate"],
+        ["./.harness/issue-triage", "take"], ["./.harness/issue-triage", "migrate"]
+      ],
+      "contextual": ["All arguments to take, including --reset-claim, are covered by the command prefix."]
+    },
+    {
+      "id": "merge_or_ready",
+      "operation": "PA merges and marks PRs ready until the merge policy is in force.",
+      "decision": "deny",
+      "prefixes": [["gh", "pr", "merge"], ["gh", "pr", "ready"]],
+      "claude": [
+        "Bash(gh api -X PUT *repos/*/pulls/*/merge*)",
+        "Bash(gh api --method PUT *repos/*/pulls/*/merge*)",
+        "Bash(gh api *repos/*/pulls/*/merge* -X PUT *)",
+        "Bash(gh api graphql *mergePullRequest*)",
+        "Bash(gh api graphql *markPullRequestReadyForReview*)",
+        "Bash(gh api graphql *enablePullRequestAutoMerge*)"
+      ],
+      "contextual": [
+        "gh api -X PUT 'repos/{owner}/{repo}/pulls/<number>/merge'",
+        "gh api graphql with mergePullRequest, markPullRequestReadyForReview or enablePullRequestAutoMerge"
+      ]
+    },
+    {
+      "id": "push_main",
+      "operation": "Pushes to main go through a PR that PA merges.",
+      "decision": "deny",
+      "prefixes": [
+        ["git", "push", "origin", "main"], ["git", "push", "origin", "refs/heads/main"],
+        ["git", "push", "origin", "HEAD:main"], ["git", "push", "origin", "HEAD:refs/heads/main"],
+        ["git", "push", "origin", "master"], ["git", "push", "origin", "refs/heads/master"],
+        ["git", "push", "origin", "HEAD:master"], ["git", "push", "origin", "HEAD:refs/heads/master"],
+        ["gh", "api", "-X", "PATCH", "repos/{owner}/{repo}/git/refs/heads/main"],
+        ["gh", "api", "--method", "PATCH", "repos/{owner}/{repo}/git/refs/heads/main"]
+      ],
+      "claude": [
+        "Bash(git push *:main *)", "Bash(git push *:refs/heads/main *)",
+        "Bash(git push *:master *)", "Bash(git push *:refs/heads/master *)",
+        "Bash(gh api -X PATCH *repos/*/git/refs/heads/main *)",
+        "Bash(gh api --method PATCH *repos/*/git/refs/heads/main *)"
+      ],
+      "contextual": ["git push with a configured upstream that resolves to the protected branch"]
+    },
+    {
+      "id": "force_push",
+      "operation": "Only PA can authorize a destructive ref update through the owner procedure.",
+      "decision": "deny",
+      "prefixes": [
+        ["git", "push", "--force"], ["git", "push", "-f"], ["git", "push", "--force-with-lease"],
+        ["git", "push", "--force-if-includes"], ["git", "push", "--mirror"],
+        ["git", "push", "origin", "--force"], ["git", "push", "origin", "-f"],
+        ["git", "push", "origin", "--force-with-lease"], ["git", "push", "origin", "--mirror"]
+      ],
+      "claude": [
+        "Bash(git push * --force *)", "Bash(git push * -f *)",
+        "Bash(git push * --force-with-lease=*)", "Bash(git push --force-with-lease=*)",
+        "Bash(git push * --force-with-lease *)", "Bash(git push * +*)",
+        "Bash(gh api -X PATCH *repos/*/git/refs/* -F force=true *)"
+      ],
+      "contextual": [
+        "git push origin +<src>:<dst>",
+        "gh api -X PATCH 'repos/{owner}/{repo}/git/refs/heads/<branch>' -F force=true"
+      ]
+    },
+    {
+      "id": "delete_remote_branch",
+      "operation": "Remote branch deletion is PA's during the GitHub access transition.",
+      "decision": "deny",
+      "prefixes": [
+        ["git", "push", "--delete"], ["git", "push", "-d"], ["git", "push", "--prune"],
+        ["git", "push", "origin", "--delete"], ["git", "push", "origin", "-d"],
+        ["git", "push", "origin", "--prune"]
+      ],
+      "claude": [
+        "Bash(git push * --delete *)", "Bash(git push * -d *)",
+        "Bash(git push * :*)", "Bash(gh api -X DELETE *repos/*/git/refs/heads/*)",
+        "Bash(gh api --method DELETE *repos/*/git/refs/heads/*)"
+      ],
+      "contextual": [
+        "git push origin :refs/heads/<branch>",
+        "gh api -X DELETE 'repos/{owner}/{repo}/git/refs/heads/<branch>'",
+        "gh pr close <pr> --delete-branch also requests remote deletion"
+      ]
+    },
+    {
+      "id": "release_tag",
+      "operation": "Get PA's approval before creating a release tag. GA6 verifies whether PA alone must tag.",
+      "decision": "ask",
+      "prefixes": [
+        ["git", "push", "origin", "tag"], ["git", "push", "--tags"], ["git", "push", "origin", "--tags"],
+        ["git", "push", "--follow-tags"], ["git", "push", "origin", "--follow-tags"]
+      ],
+      "claude": [
+        "Bash(git push * tag *)", "Bash(git push * refs/tags/*/v*)", "Bash(git push *:refs/tags/*/v*)",
+        "Bash(git push * harness-v*)", "Bash(git push *refs/tags/harness-v*)",
+        "Bash(gh api -X POST *repos/*/git/refs -f ref=refs/tags/*/v*)",
+        "Bash(gh api --method POST *repos/*/git/refs -f ref=refs/tags/*/v*)",
+        "Bash(gh api -X POST *repos/*/git/refs -f ref=refs/tags/harness-v*)",
+        "Bash(gh api --method POST *repos/*/git/refs -f ref=refs/tags/harness-v*)"
+      ],
+      "contextual": [
+        "git push origin refs/tags/<plugin>/v<version>, or harness-v<version> for the core",
+        "gh api -X POST 'repos/{owner}/{repo}/git/refs' -f ref=refs/tags/<plugin>/v<version> -f sha=<sha>",
+        "Codex matches only the literal tag-push prefixes. Today the release-tags ruleset lets only PA create */v* tags (ADR 0007, decision 6); the other Codex tag-push forms are tracked in folotp/pa-agent-kit#332.",
+        "Changing a local tag alone leaves GitHub unchanged. GA6 chooses the remote tag path after the ruleset check."
+      ]
+    },
+    {
+      "id": "publish_release",
+      "operation": "Get PA's second approval before publishing a checked release draft.",
+      "decision": "ask",
+      "claude": [
+        "Bash(gh release edit * --draft=false *)",
+        "Bash(gh api -X PATCH *repos/*/releases/* -F draft=false *)",
+        "Bash(gh api --method PATCH *repos/*/releases/* -F draft=false *)"
+      ],
+      "contextual": [
+        "gh release edit <tag> --draft=false",
+        "gh api -X PATCH 'repos/{owner}/{repo}/releases/<id>' -F draft=false",
+        "The current guard refuses publication. GA6 changes that refusal after proving the checked-draft flow.",
+        "Codex has no literal prefix for publication: the tag comes before --draft=false. The guard's refusal carries Codex until GA6."
+      ]
+    },
+    {
+      "id": "upstream_post",
+      "operation": "Only PA posts or comments in a repository PA does not own.",
+      "decision": "pa",
+      "prefixes": [
+        ["harness/github-upstream", "publish"], ["./harness/github-upstream", "publish"],
+        [".harness/github-upstream", "publish"], ["./.harness/github-upstream", "publish"]
+      ],
+      "contextual": [
+        "gh issue create -R <upstream-owner>/<repo>",
+        "gh issue comment <issue> -R <upstream-owner>/<repo>",
+        "gh pr comment <pr> -R <upstream-owner>/<repo>",
+        "gh api -X POST repos/<upstream-owner>/<repo>/issues or repos/<upstream-owner>/<repo>/issues/<number>/comments",
+        "gh api graphql with addDiscussionComment and a discussion in an upstream repository",
+        "Repository ownership needs the guard and the PA handoff. GA11 changes the attended upstream flow."
+      ]
+    },
+    {
+      "id": "repository_administration",
+      "operation": "PA manages repository settings, rulesets, Apps, collaborators and repository deletion.",
+      "decision": "deny",
+      "enforced_by": "GitHub requires owner or administrator access for these operations on PA's repositories.",
+      "prefixes": [["gh", "repo", "edit"], ["gh", "repo", "delete"]],
+      "contextual": [
+        "gh api -X PATCH 'repos/{owner}/{repo}'",
+        "gh api -X POST 'repos/{owner}/{repo}/rulesets' or PUT/DELETE on a ruleset id",
+        "gh api -X PUT 'repos/{owner}/{repo}/collaborators/<login>' or DELETE to remove access",
+        "gh api -X DELETE 'repos/{owner}/{repo}'",
+        "GitHub App settings and installation access in GitHub, or gh api writes to installation repository access with the required administration grant"
+      ]
+    },
+    {
+      "id": "actions_secrets",
+      "operation": "PA manages Actions secrets. Repository collaborator access alone does not enforce this deny.",
+      "decision": "deny",
+      "prefixes": [["gh", "secret", "set"], ["gh", "secret", "delete"]],
+      "claude": [
+        "Bash(gh api -X PUT *repos/*/actions/secrets/*)", "Bash(gh api -X DELETE *repos/*/actions/secrets/*)",
+        "Bash(gh api --method PUT *repos/*/actions/secrets/*)", "Bash(gh api --method DELETE *repos/*/actions/secrets/*)"
+      ],
+      "contextual": [
+        "gh api -X PUT 'repos/{owner}/{repo}/actions/secrets/<name>' --input <encrypted-payload>",
+        "gh api -X DELETE 'repos/{owner}/{repo}/actions/secrets/<name>'"
+      ]
+    },
+    {
+      "id": "actions_variables",
+      "operation": "PA manages Actions variables, including TRIAGE_AUTONOMY.",
+      "decision": "deny",
+      "prefixes": [
+        ["gh", "variable", "set"], ["gh", "variable", "delete"],
+        ["gh", "api", "-X", "POST", "repos/{owner}/{repo}/actions/variables"],
+        ["gh", "api", "--method", "POST", "repos/{owner}/{repo}/actions/variables"],
+        ["gh", "api", "-X", "PATCH", "repos/{owner}/{repo}/actions/variables/TRIAGE_AUTONOMY"],
+        ["gh", "api", "--method", "PATCH", "repos/{owner}/{repo}/actions/variables/TRIAGE_AUTONOMY"],
+        ["gh", "api", "-X", "DELETE", "repos/{owner}/{repo}/actions/variables/TRIAGE_AUTONOMY"],
+        ["gh", "api", "--method", "DELETE", "repos/{owner}/{repo}/actions/variables/TRIAGE_AUTONOMY"]
+      ],
+      "claude": [
+        "Bash(gh api -X POST *repos/*/actions/variables *)", "Bash(gh api --method POST *repos/*/actions/variables *)",
+        "Bash(gh api -X PATCH *repos/*/actions/variables/*)", "Bash(gh api --method PATCH *repos/*/actions/variables/*)",
+        "Bash(gh api -X DELETE *repos/*/actions/variables/*)", "Bash(gh api --method DELETE *repos/*/actions/variables/*)"
+      ],
+      "contextual": [
+        "gh api -X POST 'repos/{owner}/{repo}/actions/variables' -f name=<name> -f value=<value>",
+        "gh api -X PATCH 'repos/{owner}/{repo}/actions/variables/<name>' -f value=<value>",
+        "gh api -X DELETE 'repos/{owner}/{repo}/actions/variables/<name>'"
+      ]
+    }
+  ]
+}

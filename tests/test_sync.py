@@ -98,6 +98,51 @@ class SyncTest(unittest.TestCase):
         self.assertTrue(os.access(self.consumer / ".harness/github-upstream", os.X_OK))
         self.assertIn("github-read", (self.consumer / "AGENTS.md").read_text())
 
+    def test_sync_carries_policy_and_installs_both_client_bindings(self):
+        result = self.sync()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name in ("github-policy.json", "lib/github_policy.py", "github-policy.md"):
+            self.assertEqual((self.consumer / ".harness" / name).read_bytes(),
+                             (ROOT / "harness" / name).read_bytes())
+        for name in (".claude/settings.json", ".codex/rules/github.rules"):
+            for installed in (self.consumer / name, self.consumer / ".harness/bindings" / name):
+                self.assertEqual(installed.read_bytes(), (ROOT / "harness/bindings" / name).read_bytes())
+        verified = subprocess.run(
+            ["python3", "-B", str(self.consumer / ".harness/lib/github_policy.py"), "--check"],
+            cwd=self.consumer, capture_output=True, text=True,
+        )
+        self.assertEqual(verified.returncode, 0, verified.stderr)
+
+    def test_sync_preserves_other_claude_settings_and_refuses_conflicting_ask_rules(self):
+        dest = ".claude/settings.json"
+        own = {"env": {"TEST": "keep"}, "permissions": {"allow": ["Bash(gh pr view *)"]}}
+        current = self.keep_binding(dest, json.dumps(own))
+        self.assertEqual(current.returncode, 0, current.stderr)
+        settings = json.loads((self.consumer / dest).read_text())
+        self.assertEqual(settings["env"], own["env"])
+        self.assertIn("Bash(gh pr view *)", settings["permissions"]["allow"])
+        for key in ("ask", "deny"):
+            self.assertEqual(settings["permissions"][key],
+                             json.loads(self.binding(dest))["permissions"][key])
+        settings["permissions"]["ask"].append("Bash(rm *)")
+        (self.consumer / dest).write_text(json.dumps(settings))
+        git(self.consumer, "add", "-A")
+        git(self.consumer, "commit", "-qm", "custom ask rule")
+        head = git(self.consumer, "rev-parse", "HEAD")
+        refused = self.sync("--keep-root", dest, rev="harness-v0.1^0")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("permissions.ask differs from the previous core", refused.stderr)
+        self.assertEqual(git(self.consumer, "rev-parse", "HEAD"), head)
+        self.assertEqual(git(self.consumer, "status", "--porcelain"), "")
+
+    def test_first_adoption_names_the_policy_owned_key_holding_repository_rules(self):
+        dest = ".claude/settings.json"
+        own = {"permissions": {"deny": ["Read(./.env)"]}}
+        refused = self.keep_binding(dest, json.dumps(own))
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("permissions.deny holds repository rules", refused.stderr)
+        self.assertNotIn("differs from the previous core", refused.stderr)
+
     def test_first_local_sync_seeds_the_mise_workflow_from_the_selected_core(self):
         result = self.sync()
         self.assertEqual(result.returncode, 0, result.stderr)

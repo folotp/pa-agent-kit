@@ -938,6 +938,9 @@ class ReleaseFixture:
         for name in (".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json"):
             (self.work / name).parent.mkdir(exist_ok=True)
             shutil.copy2(ROOT / name, self.work / name)
+        shutil.copy2(ROOT / "harness/github-policy.json", self.work / "harness/github-policy.json")
+        (self.work / ".codex/rules").mkdir()
+        shutil.copy2(ROOT / ".codex/rules/github.rules", self.work / ".codex/rules/github.rules")
         shutil.copy2(ROOT / "dev", self.work / "dev")
         git(self.work, "config", "core.hooksPath", "harness/githooks")  # as `./dev setup` leaves it
         files = {
