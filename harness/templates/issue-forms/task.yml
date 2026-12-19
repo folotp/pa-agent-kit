@@ -1,0 +1,34 @@
+name: Task
+description: Propose a specific piece of work.
+type: Task
+body:
+  - type: markdown
+    attributes:
+      value: A maintainer reviews every report. Nothing starts until then.
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: Describe the work and its boundaries.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance criteria
+      description: List the conditions that show this issue is complete.
+  - type: textarea
+    id: deliverable
+    attributes:
+      label: Deliverable
+      description: Enter design, implementation, verification, or operation.
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: This is your opinion. A maintainer reviews it.
+      options:
+        - Urgent
+        - High
+        - Medium
+        - Low

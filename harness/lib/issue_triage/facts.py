@@ -430,7 +430,8 @@ def build(bundle, extra, configuration):
         claim=claim, pr=pr, deliverable=deliverable,
         review_evidence=derive.review_evidence(deliverable, pr, bool(record.get("design_artifact")),
                                                verified),
-        triaged=bool(bundle["triaged"]), reopened=reopened_since(extra["timeline"], bundle.get("summary")),
+        triaged=bool(bundle["triaged"]) and not (record.get("scope_pending") and status in SCHEDULED),
+        reopened=reopened_since(extra["timeline"], bundle.get("summary")),
         readiness=verdict, unknown_status=status_error is not None,
         scheduled_recorded=(record.get("scheduling") or {}).get("revision") == bundle["revision"])
     context = {"blockers": [int(b["ref"].rsplit("#", 1)[1]) for b in blockers if b.get("ref")] or

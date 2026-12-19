@@ -1,0 +1,53 @@
+name: Bug
+description: Report behaviour that differs from what you expected.
+type: Bug
+body:
+  - type: markdown
+    attributes:
+      value: A maintainer reviews every report. Nothing starts until then.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Describe the behaviour you observed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected-behaviour
+    attributes:
+      label: Expected behaviour
+      description: Describe what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps-to-reproduce
+    attributes:
+      label: Steps to reproduce
+      description: List the steps and the version or environment you used.
+    validations:
+      required: true
+  - type: textarea
+    id: regression-test
+    attributes:
+      label: Regression test
+      description: Give a test identifier or path, or write none followed by the reason.
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance criteria
+      description: List the conditions that show this issue is complete.
+  - type: textarea
+    id: deliverable
+    attributes:
+      label: Deliverable
+      description: Enter design, implementation, verification, or operation.
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      description: This is your opinion. A maintainer reviews it.
+      options:
+        - Urgent
+        - High
+        - Medium
+        - Low

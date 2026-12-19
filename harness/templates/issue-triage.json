@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "machine_identities": ["folotp-agent", "github-actions[bot]"],
+  "types": {
+    "Bug": "defect",
+    "Incident": "defect",
+    "Feature": "change",
+    "Task": "work"
+  },
+  "priority": {
+    "field": "Priority",
+    "levels": {
+      "Urgent": "Urgent",
+      "High": "High",
+      "Medium": "Medium",
+      "Low": "Low"
+    }
+  },
+  "mode": "propose",
+  "autonomy": "off",
+  "areas": []
+}

@@ -1,0 +1,18 @@
+{
+  "types": {
+    "devex": "Task",
+    "infra": "Task",
+    "chore": "Task",
+    "automation": "Feature",
+    "integration": "Feature",
+    "feature": "Feature",
+    "bug": "Bug"
+  },
+  "priority": {
+    "priority:P1": "High",
+    "priority:P2": "Medium",
+    "priority:P3": "Low"
+  },
+  "decision_label": "needs-adr",
+  "upstream_label": "blocked-upstream"
+}
