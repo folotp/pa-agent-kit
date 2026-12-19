@@ -1,8 +1,8 @@
 name: Harness review due
 # Twice a year (1 May and 1 November, 06:17 UTC) opens one issue that asks PA to run the
 # `dev-harness-review` skill on the Mac. The skill cannot run here: its probes need the installed agent
-# CLIs. No code is checked out and nothing is executed from the repository, so the job holds no
-# secret and needs only `issues: write`. See docs/workaround-register.md and docs/harness-core.md.
+# CLIs. The job checks out no code and uses the per-run token with only `issues: write`.
+# See docs/workaround-register.md and docs/harness-core.md.
 on:
   schedule:
     - cron: "17 6 1 5,11 *"
@@ -14,6 +14,8 @@ concurrency:
 jobs:
   open-issue:
     name: Open the review issue
+    if: github.ref == 'refs/heads/main'
+    environment: main-only
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

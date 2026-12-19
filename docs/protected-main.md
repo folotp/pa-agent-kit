@@ -38,6 +38,67 @@ When adding a plugin, create its component label and add its Issues, Pull reques
 
 The release procedure and the `stable` pin are in [releases.md](releases.md).
 
+### Workflow secrets and identities
+
+`GITHUB_TOKEN` is issued by GitHub for each job and is available as
+`github.token` and `secrets.GITHUB_TOKEN`. The inventory includes explicit
+bindings and default tokens used by actions. GitHub also supplies runner
+credentials for artifacts, caches and OIDC at run time. The only stored secret
+the current workflows read is `CLAUDE_CODE_OAUTH_TOKEN`.
+
+| Workflow | Job | Triggers that reach the job | Credentials and use |
+|---|---|---|---|
+| `.github/workflows/claude-code-review.yml` | `claude-review` | `pull_request` opened, ready for review or reopened | `CLAUDE_CODE_OAUTH_TOKEN` for Claude, `GITHUB_TOKEN` for checkout and the Claude action, GitHub OIDC exchanged for the Claude App token |
+| `.github/workflows/claude.yml` | `claude` | `issue_comment` created or `issues` opened or assigned, with the `@claude` filter. GitHub uses the default branch for both events. | `CLAUDE_CODE_OAUTH_TOKEN` for Claude, `GITHUB_TOKEN` for checkout and the Claude action, GitHub OIDC exchanged for the Claude App token |
+| `.github/workflows/harness-review-due.yml` | `open-issue` | Schedule or manual dispatch from `main` | `GITHUB_TOKEN` as `GH_TOKEN` for the issue and label |
+| `.github/workflows/mise-bump.yml` | `prepare` | Version or security schedule, or manual dispatch from the default branch (`main`) | `GITHUB_TOKEN` for checkout, runner artifact credential for uploading the patch |
+| `.github/workflows/mise-bump.yml` | `publish` | Same triggers as `prepare`, after it succeeds and finds changes | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the bump branch and PR, runner artifact credential for downloading the patch |
+| `.github/workflows/release.yml` | `preview` | Manual dispatch from `main` | Read-only `GITHUB_TOKEN` for checkout |
+| `.github/workflows/release.yml` | `release` | Push of a `*/v*` tag or manual dispatch on a tag. Requires the tagged commit on `main`. | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the draft and assets |
+| `.github/workflows/specs-bump.yml` | `bump` | Schedule or manual dispatch from `main` | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the bump branch and PR |
+| `.github/workflows/validate.yml` | `validate` | `pull_request`, schedule or manual dispatch | `GITHUB_TOKEN` for checkout, tool setup and `./dev ci` |
+| `.github/workflows/validate.yml` | `version-bump` | `pull_request` | `GITHUB_TOKEN` for checkout |
+| `.github/workflows/validate.yml` | `changes` | `pull_request`, schedule or manual dispatch | `GITHUB_TOKEN` for checkout |
+| `.github/workflows/validate.yml` | `plugin-organon` | Same triggers as `changes`, when its Organon output is true | `GITHUB_TOKEN` for checkout and available to `setup-uv` for downloads, runner cache credential for uv |
+| `.github/workflows/validate.yml` | `plugin-pa-toolkit` | Same triggers as `changes`, when its pa-toolkit output is true | `GITHUB_TOKEN` for checkout |
+| `.github/workflows/validate.yml` | `gate` | `pull_request`, schedule or manual dispatch, after its dependencies finish | No secret or token read |
+| `harness/templates/ci.yml` | `checks` | `pull_request`, push to `main` or manual dispatch | `GITHUB_TOKEN` for checkout and tool setup |
+| `harness/templates/mise-bump.yml` | `prepare` | Version or security schedule, or manual dispatch from the consumer's default branch | `GITHUB_TOKEN` for checkout, runner artifact credential for uploading the patch |
+| `harness/templates/mise-bump.yml` | `publish` | Same triggers as `prepare`, after it succeeds and finds changes | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the bump branch and PR, runner artifact credential for downloading the patch |
+
+In the workshop, `main-only` covers `claude`, `open-issue`, both mise
+bump jobs, the release preview and the specs bump. The tag release keeps its
+tag ref and ancestry check. Validation and Claude PR review still run on PR
+refs. The portable templates require no environment and can run in private
+GitHub Free consumer repositories.
+
+The future [#268 acceptor](https://github.com/folotp/pa-agent-kit/issues/268)
+will read `secrets.ISSUE_ACCEPTOR_APP_PRIVATE_KEY` in `issue-acceptor` to mint
+the distinct App's installation token. Its workflow and App permissions belong
+to #268. Triage's writer uses the per-run `GITHUB_TOKEN` as
+`github-actions[bot]` under [harness ADR 0007, decision 11](../harness/docs/adr/0007-github-access-identities-and-approvals.md#pas-decisions-of-2026-12-14).
+
+#### PA's environment and secret checklist
+
+- [ ] Before merging GA8, create `main-only` under
+  [Settings → Environments](https://github.com/folotp/pa-agent-kit/settings/environments).
+  Set **Selected branches and tags**, add one **Branch** rule named `main` and
+  leave tag rules empty. Preconfigure it before the first run because GitHub
+  can [auto-create an environment without protection rules](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+- [ ] Keep `CLAUDE_CODE_OAUTH_TOKEN` under
+  [repository Actions secrets](https://github.com/folotp/pa-agent-kit/settings/secrets/actions),
+  for eligible PR reviews. The `pull_request` runs from forks or initiated by
+  Dependabot receive no repository Actions secrets. An eligible maintainer's
+  `@claude` comment runs `claude.yml` on the base repository's default branch
+  and can use the secret. [GitHub secret restrictions](https://docs.github.com/en/code-security/reference/secret-security/secret-types)
+  and [issue comment events](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#issue_comment)
+  describe the two paths. Repository-scoped secrets remain accessible to
+  eligible workflows on other branches. There are no stored secrets to move to
+  `main-only`, and GitHub supplies `GITHUB_TOKEN` automatically.
+- [ ] Before enabling #268's acceptor, create `issue-acceptor` with the same
+  branch-only `main` rule and add `ISSUE_ACCEPTOR_APP_PRIVATE_KEY` as an
+  environment secret there.
+
 ### Redundant runs
 
 Measured over ten merged PRs in [#257](https://github.com/folotp/pa-agent-kit/issues/257): the serial unit suite was about 95 % of `./dev ci`, and the run on push to `main` repeated the PR run on the same tree (about a third of all runner minutes). Docs-only PRs still run the full suite: skipping it safely needs to know which documents the tests read, which was judged not worth the complexity. What runs where now, and why each run is not a repeat:
