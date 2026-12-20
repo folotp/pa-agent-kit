@@ -530,8 +530,7 @@ def template_change(target, source, template):
 OWNERSHIP = "binding-ownership.json"
 OWNED_MODES = ("append", "replace")
 # A core older than binding-ownership.json (every tag up to harness-v1.7) had no GitHub policy: sync
-# owned only the reader entries of the Claude settings, appended. Such a core is read with this. The
-# untagged workshop commits between the policy (#336) and the declaration (#334) are not supported.
+# owned only the reader entries of the Claude settings, appended. Such a core is read with this.
 LEGACY_OWNERSHIP = {".claude/settings.json": {"owned": [
     {"key": ["permissions", "allow"], "mode": "append"},
     {"key": ["sandbox", "excludedCommands"], "mode": "append"},
@@ -556,6 +555,10 @@ def binding_ownership(files):
         if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("bindings"), dict):
             raise SyncError(f"{OWNERSHIP}: expected version 1 and a bindings object")
         declared = data["bindings"]
+    elif "github-policy.json" in files:
+        # The untagged workshop commits between the policy (#336) and the declaration (#334): their
+        # policy keys and generated rules would go unowned, so such a revision is refused.
+        raise SyncError(f"this core has the GitHub policy but no {OWNERSHIP}: sync a later revision")
     else:
         declared = {dest: entry for dest, entry in LEGACY_OWNERSHIP.items() if f"bindings/{dest}" in files}
     ownership = {}

@@ -168,6 +168,18 @@ class SyncTest(unittest.TestCase):
                 self.assert_refused_before_writing(refused, head)
                 self.assertIn("binding-ownership.json", refused.stderr)
 
+    def test_a_core_with_the_policy_and_no_ownership_declaration_is_refused(self):
+        """Issue #334 review: the untagged commits between the policy and the declaration would leave
+        the policy's keys and generated rules unowned, so sync refuses them before writing."""
+        manifest = self.workshop / "harness/core.files"
+        manifest.write_text(manifest.read_text().replace("binding-ownership.json\n", ""))
+        git(self.workshop, "rm", "-q", "harness/binding-ownership.json")
+        git(self.workshop, "commit", "-qam", "fixture policy without the declaration")
+        head = git(self.consumer, "rev-parse", "HEAD")
+        refused = self.sync(rev="main")
+        self.assert_refused_before_writing(refused, head)
+        self.assertIn("has the GitHub policy but no binding-ownership.json", refused.stderr)
+
     def assert_refused_before_writing(self, result, head):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertEqual(git(self.consumer, "rev-parse", "HEAD"), head)
