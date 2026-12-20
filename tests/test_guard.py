@@ -376,11 +376,15 @@ class GuardTest(unittest.TestCase):
             self.assertAllowed(run_guard("claude", claude("gh issue view 7"), guard=guard))
 
     def test_context_mode_policy_forms_are_judged_well_within_the_hook_timeout(self):
+        # The budget is half the hook timeout the bindings give the guard, not a fixed number of
+        # seconds: a loaded CI runner took 3.1 s here where a laptop takes 2 s (PR #343).
+        binding = json.loads((ROOT / "harness/bindings/.claude/settings.json").read_text())
+        timeout = binding["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"]
         line = "gh issue view 7 --json body " + "x" * 190000
         start = time.monotonic()
         self.assertAllowed(run_guard("claude", context_mode(
             "claude", "ctx_execute", {"language": "shell", "code": line})))
-        self.assertLess(time.monotonic() - start, 3)
+        self.assertLess(time.monotonic() - start, timeout / 2)
 
     def test_context_mode_release_verbs_follow_the_permission_mode(self):
         for agent in CONTEXT_MODE_AGENTS:
