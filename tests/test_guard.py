@@ -315,7 +315,7 @@ class GuardTest(unittest.TestCase):
             with self.subTest(agent=agent):
                 self.assertDenied(run_guard(agent, context_mode(
                     agent, "ctx_execute", {"language": "shell", "code": "gh issue close 7"})),
-                    "run the same command through the shell tool")
+                    "through the shell tool, where the client's rule asks PA")
         self.assertAllowed(run_guard("claude", claude("gh issue close --help")))
         self.assertAllowed(run_guard("codex", claude("gh issue close --help")))
         for settings in (ROOT / ".claude" / "settings.json", ROOT / "harness" / "bindings" / ".claude" / "settings.json"):
@@ -323,6 +323,17 @@ class GuardTest(unittest.TestCase):
                 ask = json.loads(settings.read_text())["permissions"]["ask"]
                 self.assertTrue(any(fnmatch.fnmatchcase("gh issue close --help", rule[len("Bash("):-1])
                                     for rule in ask if rule.startswith("Bash(")), ask)
+
+    def test_context_mode_policy_forms_match_however_the_words_are_spaced(self):
+        # Code review: the shell splits words on any run of blanks, so a doubled space, a tab or
+        # a continued line must not slip a form past the refusal.
+        for code in ("gh  issue close 7", "gh\tissue close 7", "gh issue \\\n  close 7", "gh issue close\t7",
+                     "git push  --follow-tags origin x", "gh api -X  PATCH repos/o/r/issues/7 -f state=closed",
+                     "gh api --method PATCH repos/o/r/issues/7 -f state=closed",
+                     "gh api repos/o/r/issues/7 -X PATCH -F state=closed", "gh api -XPATCH repos/{owner}/{repo}/pulls/7 -f state=closed"):
+            with self.subTest(code=code):
+                self.assertDenied(run_guard("claude", context_mode(
+                    "claude", "ctx_execute", {"language": "shell", "code": code})), "through the shell tool")
 
     def test_context_mode_passes_what_the_policy_does_not_render(self):
         # Reads, allowed rows and near misses of a rendered form still pass through context-mode.

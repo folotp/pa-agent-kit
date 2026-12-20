@@ -437,7 +437,8 @@ other_repo_written() {
 # (tests/test_guard.py checks each rule that the renderer writes against this projection). A form matches a simple command where it starts the command or follows a blank,
 # a separator or a path (`/usr/bin/gh`, `<core>/gh-token.sh <bot> -- gh`). jq turns each Bash
 # pattern into an ERE, as Claude Code reads it: `*` is any text, and a trailing ` *` also matches
-# the bare prefix. One alternation of every form is tried first, because a bash glob with a
+# the bare prefix. Each space between words matches any run of blanks (`gh  issue`, a tab, a joined
+# continuation line), as the other rules do, because the shell splits words the same way. One alternation of every form is tried first, because a bash glob with a
 # leading `*` per form took seconds on a long command; the forms are tried one by one only to name
 # the operation of a match. Each line is decision TAB operation TAB ERE; the \002 line proves that
 # jq ran to the end.
@@ -446,8 +447,8 @@ policy_forms='
 def ere:
   if test("[\\^\\\\]") then error("a form with ^ or a backslash has no ERE here") else . end
   | gsub("(?<c>[.+?(){}\\[\\]|$])"; "[\(.c)]")
-  | if endswith(" *") then .[:-2] + "( |$)" else . end
-  | gsub("[*]"; ".*");
+  | if endswith(" *") then .[:-2] + "\u0001" else . end
+  | gsub("[*]"; ".*") | gsub(" +"; "[[:space:]]+") | gsub("\u0001"; "([[:space:]]|$)");
 (.operations[] | select(.decision != "allow" and (has("enforced_by") | not)) | . as $row
  | (((.prefixes // [])[] | join(" ") + " *"), ((.claude // [])[] | ltrimstr("Bash(") | rtrimstr(")")))
  | [$row.decision, $row.operation, ere] | join("\t")), ([2] | implode)'
@@ -479,7 +480,7 @@ refuse_policy_form() {
     operation=${line%%$'\t'*} re=${line#*$'\t'}
     [[ "$1" =~ $policy_lead($re) ]] || continue
     case "$decision" in
-      ask) deny "$operation A context-mode tool cannot ask PA (folotp/pa-agent-kit#335): run the same command through the shell tool, where the client's rule asks PA" ;;
+      ask) deny "$operation A context-mode tool cannot ask PA (folotp/pa-agent-kit#335). Run it only with PA's approval of this exact command: through the shell tool, where the client's rule asks PA when it has one for this form; where it has none ('What carries each form') or nobody can answer a prompt, follow 'When an ask cannot reach PA' first ($core/github-policy.md)" ;;
       pa) deny "$operation Prepare the exact target and content for PA to run as PA ($core/github-policy.md)" ;;
       *) deny "$operation The client's rule refuses it in the shell tool too; PA does it ($core/github-policy.md)" ;;
     esac

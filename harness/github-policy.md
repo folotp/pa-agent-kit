@@ -53,7 +53,7 @@ Context-mode (`ctx_execute`, `ctx_batch`) is the same for every row: the guard r
 |---|---|---|---|---|
 | `workflow_file` | `claude`: REST `PUT` or `DELETE` on `contents/.github/workflows/` | rule (`ask`) | none | Codex: folotp/pa-agent-kit#303 |
 | `workflow_file` | `contextual`: a push whose commits change `.github/workflows/`; a Git data API tree with a workflow file; GraphQL `createCommitOnBranch` with a workflow path | none | none | the content check of ADR 0007 decision 4, built in folotp/pa-agent-kit#303 (folotp/pa-agent-kit#330) |
-| `close_or_delete` | `claude`: REST `state=closed` on an issue or a PR; GraphQL `closeIssue`, `closePullRequest`, `deleteIssue` | rule (`ask`, every closure) | none | Codex: folotp/pa-agent-kit#303 |
+| `close_or_delete` | `claude`: REST `state=closed` on an issue or a PR, whatever the method flag's spelling or place; GraphQL `closeIssue`, `closePullRequest`, `deleteIssue` | rule (`ask`, every closure) | none | Codex: folotp/pa-agent-kit#303 |
 | `close_or_delete` | `contextual`: who opened the target | none: the `ask` covers the agent's own items too | none | the authorship check, built in folotp/pa-agent-kit#303 (folotp/pa-agent-kit#331) |
 | `merge_or_ready` | `claude` and `contextual`: REST `PUT …/pulls/<n>/merge`; GraphQL `mergePullRequest`, `markPullRequestReadyForReview`, `enablePullRequestAutoMerge` | rule (`deny`), guard; the `main` ruleset requires PA's approval | guard; the `main` ruleset requires PA's approval | none |
 | `push_main` | `claude`: `git push …:main`, `…:refs/heads/main`, and the `master` forms | rule (`deny`), guard, pre-push, ruleset | guard, pre-push, ruleset | none |
