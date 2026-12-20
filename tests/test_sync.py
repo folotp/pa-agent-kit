@@ -143,6 +143,31 @@ class SyncTest(unittest.TestCase):
         self.assertIn("permissions.deny holds repository rules", refused.stderr)
         self.assertNotIn("differs from the previous core", refused.stderr)
 
+    def test_the_ownership_declaration_matches_what_the_policy_renders(self):
+        """Issue #334: sync replaces exactly the Claude keys the renderer owns and checks, and refuses
+        to keep the Codex rules file it writes whole; the two statements cannot drift apart."""
+        spec = importlib.util.spec_from_file_location("policy_renderer", ROOT / "harness/lib/github_policy.py")
+        renderer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(renderer)
+        declared = json.loads((ROOT / "harness/binding-ownership.json").read_text())["bindings"]
+        claude = declared[renderer.CLAUDE.as_posix()]["owned"]
+        self.assertEqual([entry["key"] for entry in claude if entry["mode"] == "replace"],
+                         [["permissions", key] for key in renderer.CLAUDE_KEYS])
+        self.assertIn("generated", declared[renderer.CODEX.as_posix()])
+        self.assertIn("binding-ownership.json", (ROOT / "harness/core.files").read_text().split())
+
+    def test_a_malformed_ownership_declaration_refuses_before_writing(self):
+        path = self.workshop / "harness/binding-ownership.json"
+        for text in ('{"version": 2, "bindings": {}}', '{"version": 1, "bindings": {"dev": {}}}',
+                     '{"version": 1, "bindings": {".claude/settings.json": {"owned": [{"key": ["a"], "mode": "merge"}]}}}'):
+            with self.subTest(text=text):
+                path.write_text(text)
+                git(self.workshop, "commit", "-qam", "fixture declaration")
+                head = git(self.consumer, "rev-parse", "HEAD")
+                refused = self.sync(rev="main")
+                self.assert_refused_before_writing(refused, head)
+                self.assertIn("binding-ownership.json", refused.stderr)
+
     def assert_refused_before_writing(self, result, head):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertEqual(git(self.consumer, "rev-parse", "HEAD"), head)
@@ -156,7 +181,7 @@ class SyncTest(unittest.TestCase):
         own = {"env": {"TEST": "keep"}, "permissions": {"ask": ["Bash(rm *)"], "allow": ["Bash(ls *)"]}}
         refused = self.keep_binding(dest, json.dumps(own))
         self.assert_refused_before_writing(refused, git(self.consumer, "rev-parse", "HEAD"))
-        self.assertIn(f"{dest}: permissions.ask holds repository rules, and the core's GitHub policy now owns that key",
+        self.assertIn(f"{dest}: permissions.ask holds repository rules, and the core now owns that key",
                       refused.stderr)
         self.assertEqual(json.loads((self.consumer / dest).read_text()), own)
 

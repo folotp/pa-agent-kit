@@ -14,6 +14,7 @@ gh-token.sh
 gh-token.md
 github-policy.json
 github-policy.md
+binding-ownership.json
 github-read
 github-upstream
 # Issue triage code, prompts and starter templates also ride with lib/ and templates/ below.

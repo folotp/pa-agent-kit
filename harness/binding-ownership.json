@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "bindings": {
+    ".claude/settings.json": {
+      "owned": [
+        {"key": ["permissions", "allow"], "mode": "append"},
+        {"key": ["sandbox", "excludedCommands"], "mode": "append"},
+        {"key": ["permissions", "ask"], "mode": "replace"},
+        {"key": ["permissions", "deny"], "mode": "replace"}
+      ]
+    },
+    ".codex/rules/github.rules": {
+      "generated": "move repository rules to another .rules file"
+    }
+  }
+}
