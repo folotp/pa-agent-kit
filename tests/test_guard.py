@@ -335,6 +335,19 @@ class GuardTest(unittest.TestCase):
                 self.assertDenied(run_guard("claude", context_mode(
                     "claude", "ctx_execute", {"language": "shell", "code": code})), "through the shell tool")
 
+    def test_context_mode_bare_prefixes_end_at_any_word_end(self):
+        # Greptile on PR #339: a bare prefix closed by `)` or a backtick still runs the command.
+        for agent in CONTEXT_MODE_AGENTS:
+            for code in ("(gh pr close)", "x=$(git push --tags)", "echo `gh issue close`", "gh pr close; ls",
+                         "gh pr close&& ls", "gh pr close|cat"):
+                with self.subTest(agent=agent, code=code):
+                    self.assertDenied(run_guard(agent, context_mode(
+                        agent, "ctx_execute", {"language": "shell", "code": code})), "through the shell tool")
+                    self.assertDenied(run_guard(agent, context_mode(
+                        agent, "ctx_batch", {"commands": [code], "queries": ["q"]})), "through the shell tool")
+        self.assertAllowed(run_guard("claude", context_mode(
+            "claude", "ctx_execute", {"language": "shell", "code": "(gh pr closed-list)"})))
+
     def test_context_mode_passes_what_the_policy_does_not_render(self):
         # Reads, allowed rows and near misses of a rendered form still pass through context-mode.
         for agent in CONTEXT_MODE_AGENTS:
