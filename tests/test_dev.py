@@ -64,6 +64,9 @@ class FixtureRepo:
         for name in (".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json"):
             (self.dir / name).parent.mkdir(exist_ok=True)
             shutil.copy2(ROOT / name, self.dir / name)
+        shutil.copy2(ROOT / "harness/github-policy.json", self.dir / "harness/github-policy.json")
+        (self.dir / ".codex/rules").mkdir()
+        shutil.copy2(ROOT / ".codex/rules/github.rules", self.dir / ".codex/rules/github.rules")
         for name in ("mise.toml", "mise.lock"):
             shutil.copy2(ROOT / name, self.dir / name)
         (self.dir / "harness.toml").write_text(harness_toml)
@@ -382,6 +385,17 @@ class CoreChecksTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn(".codex/hooks.json does not call the core guard: merge the PreToolUse entry of harness/bindings/.codex/hooks.json", result.stdout)
         self.assertIn("core checks failed: bindings", result.stderr)
+
+    def test_a_hand_edited_policy_binding_fails_dev_check(self):
+        fixture = FixtureRepo(self, self.TOML)
+        clean = run_dev(fixture.dir, "check", env=fixture.env)
+        self.assertEqual(clean.returncode, 0, clean.stderr)
+        with (fixture.dir / ".codex/rules/github.rules").open("a") as output:
+            output.write("# hand edit\n")
+        result = run_dev(fixture.dir, "check", env=fixture.env)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(".codex/rules/github.rules: GitHub policy drift", result.stderr)
+        self.assertIn("core checks failed: github-policy", result.stderr)
 
     def test_a_missing_dependabot_file_fails_check(self):
         fixture = self.fixture_with_workflow(f"actions/checkout@{self.SHA}")

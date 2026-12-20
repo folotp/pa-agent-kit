@@ -12,6 +12,8 @@ check-bindings
 check-shell
 gh-token.sh
 gh-token.md
+github-policy.json
+github-policy.md
 github-read
 github-upstream
 # Issue triage code, prompts and starter templates also ride with lib/ and templates/ below.
@@ -27,6 +29,8 @@ skills/
 README.md
 core.files
 bindings/
+# The GitHub policy renderer and client rules are covered by lib/ and bindings/:
+# lib/github_policy.py, bindings/.claude/settings.json, bindings/.codex/rules/github.rules.
 githooks/
 lib/
 templates/

@@ -409,6 +409,7 @@ core_checks() {
   "$here/skill-links" || failed="$failed skill-links"
   "$here/check-bindings" || failed="$failed bindings"
   "$here/check-shell" || failed="$failed shell"
+  python3 -B "$here/lib/github_policy.py" --check || failed="$failed github-policy"
   [ -z "$failed" ] || die "core checks failed:$failed (each line above names the file and the fix)" "fix each line above, then ./dev check (.harness/README.md, 'Core checks')"
   printf '%-12s %s\n' core-checks ok
 }
