@@ -6,6 +6,7 @@ The guard runs as a subprocess with each agent's payload shape: Claude Code and 
 It needs jq on the system PATH, as in a real hook.
 """
 
+import fnmatch
 import json
 import os
 import re
@@ -110,7 +111,6 @@ ALWAYS_ALLOWED = [
     "git push origin HEAD:mainline",
     "git push origin feature/main-fix",
     "git push origin 'HEAD:refs/heads/feat'",
-    "git push --follow-tags origin HEAD:refs/heads/feat",
     "git push -o ci.skip origin HEAD:refs/heads/feat",
     "git push -u origin HEAD:refs/heads/feat",
     "git log --grep main",
@@ -138,6 +138,12 @@ ALWAYS_ALLOWED = [
     "git -C '/tmp/a;b' push origin HEAD:refs/heads/feat",
 ]
 
+# Commands the guard passes in a shell tool, where a rendered rule asks PA about them (here the
+# release_tag prefix `git push --follow-tags`), and refuses in context-mode, where nothing can ask.
+ALLOWED_IN_SHELL_ONLY = [
+    "git push --follow-tags origin HEAD:refs/heads/feat",
+]
+
 RELEASES = [
     "./dev deploy --domain light",
     "./dev apply",
@@ -150,6 +156,23 @@ RELEASES = [
     "harness/gate release deploy",
     ".harness/gate --stage2 deploy",
 ]
+
+
+def rendered_policy_samples():
+    """(Claude permissions key, command) for each Bash rule the renderer wrote for the workshop.
+
+    Read from the generated `.claude/settings.json`, not from the policy, so that the guard's own
+    projection of github-policy.json is checked against what github_policy.py actually renders.
+    The wrapper copies of each rule are left out (the test wraps commands itself). In a sample,
+    `*repos/*/` becomes gh's placeholders for the current repository and every other `*` an
+    argument.
+    """
+    permissions = json.loads((ROOT / ".claude" / "settings.json").read_text())["permissions"]
+    for key in ("ask", "deny"):
+        for rule in permissions[key]:
+            pattern = rule[len("Bash("):-1]
+            if not pattern.startswith("*gh-token.sh"):
+                yield key, pattern.replace("*repos/*/", "repos/{owner}/{repo}/").replace("*", "7")
 
 
 def run_guard(agent, payload, env=None, path=SYSTEM_PATH, guard=GUARD):
@@ -209,7 +232,7 @@ class GuardTest(unittest.TestCase):
                           "antigravity")
 
     def test_ordinary_commands_pass_everywhere(self):
-        for command in ALWAYS_ALLOWED:
+        for command in ALWAYS_ALLOWED + ALLOWED_IN_SHELL_ONLY:
             with self.subTest(command):
                 self.assertAllowed(run_guard("claude", claude(command, "bypassPermissions")))
                 self.assertAllowed(run_guard("codex", claude(command)))
@@ -261,6 +284,103 @@ class GuardTest(unittest.TestCase):
                         agent, "ctx_execute", {"language": "shell", "code": command})))
                     self.assertAllowed(run_guard(agent, context_mode(
                         agent, "ctx_batch", {"commands": [command, "git status --short"], "queries": ["q"]})))
+
+    def test_context_mode_refuses_every_rendered_policy_form(self):
+        # Issue #335: the clients' rendered rules apply to their shell tool only, so an `ask`
+        # run through ctx_execute or ctx_batch raised no prompt. The guard refuses there each
+        # form the renderer wrote (ask, pa and a deny that GitHub does not enforce), and an
+        # `ask` names the shell tool, where PA is asked. Every sample runs in both clients'
+        # ctx_execute; the batch, wrapper and separator variants share one code path, so they
+        # run in Claude Code only.
+        for key, command in rendered_policy_samples():
+            # A form the guard already refuses through Bash (a deny, or the non-draft release
+            # until GA6) keeps that refusal's more specific message.
+            refused_anyway = run_guard("claude", claude(command)).returncode == 2
+            message = "through the shell tool" if key == "ask" and not refused_anyway else ""
+            with self.subTest(command=command):
+                self.assertDenied(run_guard("codex", context_mode(
+                    "codex", "ctx_execute", {"language": "shell", "code": command})), message)
+                self.assertDenied(run_guard("claude", context_mode(
+                    "claude", "ctx_batch", {"commands": ["git status", command], "queries": ["q"]})), message)
+            for code in (command, f"harness/gh-token.sh claude -- {command}", f"cd /tmp && {command}"):
+                with self.subTest(code=code):
+                    self.assertDenied(run_guard("claude", context_mode(
+                        "claude", "ctx_execute", {"language": "shell", "code": code})), message)
+
+    def test_an_issue_closure_asks_through_bash_and_is_refused_through_context_mode(self):
+        # The regression of issue #335. Through Bash the guard lets the command pass and the
+        # rendered `ask` rule prompts PA (ADR 0007, probe G11); through ctx_execute nothing could
+        # prompt, so the guard refuses and names the shell tool.
+        for agent in CONTEXT_MODE_AGENTS:
+            with self.subTest(agent=agent):
+                self.assertDenied(run_guard(agent, context_mode(
+                    agent, "ctx_execute", {"language": "shell", "code": "gh issue close 7"})),
+                    "through the shell tool, where the client's rule asks PA")
+        self.assertAllowed(run_guard("claude", claude("gh issue close --help")))
+        self.assertAllowed(run_guard("codex", claude("gh issue close --help")))
+        for settings in (ROOT / ".claude" / "settings.json", ROOT / "harness" / "bindings" / ".claude" / "settings.json"):
+            with self.subTest(settings=settings):
+                ask = json.loads(settings.read_text())["permissions"]["ask"]
+                self.assertTrue(any(fnmatch.fnmatchcase("gh issue close --help", rule[len("Bash("):-1])
+                                    for rule in ask if rule.startswith("Bash(")), ask)
+
+    def test_context_mode_policy_forms_match_however_the_words_are_spaced(self):
+        # Code review: the shell splits words on any run of blanks, so a doubled space, a tab or
+        # a continued line must not slip a form past the refusal.
+        for code in ("gh  issue close 7", "gh\tissue close 7", "gh issue \\\n  close 7", "gh issue close\t7",
+                     "git push  --follow-tags origin x", "gh api -X  PATCH repos/o/r/issues/7 -f state=closed",
+                     "gh api --method PATCH repos/o/r/issues/7 -f state=closed",
+                     "gh api repos/o/r/issues/7 -X PATCH -F state=closed", "gh api -XPATCH repos/{owner}/{repo}/pulls/7 -f state=closed"):
+            with self.subTest(code=code):
+                self.assertDenied(run_guard("claude", context_mode(
+                    "claude", "ctx_execute", {"language": "shell", "code": code})), "through the shell tool")
+
+    def test_context_mode_bare_prefixes_end_at_any_word_end(self):
+        # Greptile on PR #339: a bare prefix closed by `)` or a backtick still runs the command.
+        for agent in CONTEXT_MODE_AGENTS:
+            for code in ("(gh pr close)", "x=$(git push --tags)", "echo `gh issue close`", "gh pr close; ls",
+                         "gh pr close&& ls", "gh pr close|cat"):
+                with self.subTest(agent=agent, code=code):
+                    self.assertDenied(run_guard(agent, context_mode(
+                        agent, "ctx_execute", {"language": "shell", "code": code})), "through the shell tool")
+                    self.assertDenied(run_guard(agent, context_mode(
+                        agent, "ctx_batch", {"commands": [code], "queries": ["q"]})), "through the shell tool")
+        self.assertAllowed(run_guard("claude", context_mode(
+            "claude", "ctx_execute", {"language": "shell", "code": "(gh pr closed-list)"})))
+
+    def test_context_mode_passes_what_the_policy_does_not_render(self):
+        # Reads, allowed rows and near misses of a rendered form still pass through context-mode.
+        for agent in CONTEXT_MODE_AGENTS:
+            for command in ("gh issue view 7", "gh issue list --state closed", "gh pr create --draft",
+                            "gh pr comment 5 --body 'then gh issue close 7'", "gh issue closed-report",
+                            "gh api repos/o/r/issues/7", "git push origin HEAD:refs/heads/feat",
+                            "harness/issue-triage plan 5", "echo issue-triage-take"):
+                with self.subTest(agent=agent, command=command):
+                    self.assertAllowed(run_guard(agent, context_mode(
+                        agent, "ctx_execute", {"language": "shell", "code": command})))
+
+    def test_context_mode_policy_forms_fail_closed_without_the_policy(self):
+        # A core without its github-policy.json cannot judge a context-mode call that names gh or
+        # git; Bash calls and context-mode code that names neither are unaffected.
+        with tempfile.TemporaryDirectory() as directory:
+            core = Path(directory) / ".harness"
+            core.mkdir()
+            for name in ("guard", "conf.awk", "agent-guard"):
+                shutil.copy2(ROOT / "harness" / name, core / name)
+            guard = core / "guard"
+            self.assertDenied(run_guard("claude", context_mode(
+                "claude", "ctx_execute", {"language": "shell", "code": "gh issue view 7"}), guard=guard),
+                "github-policy.json")
+            self.assertAllowed(run_guard("claude", context_mode(
+                "claude", "ctx_execute", {"language": "shell", "code": "ls -la"}), guard=guard))
+            self.assertAllowed(run_guard("claude", claude("gh issue view 7"), guard=guard))
+
+    def test_context_mode_policy_forms_are_judged_well_within_the_hook_timeout(self):
+        line = "gh issue view 7 --json body " + "x" * 190000
+        start = time.monotonic()
+        self.assertAllowed(run_guard("claude", context_mode(
+            "claude", "ctx_execute", {"language": "shell", "code": line})))
+        self.assertLess(time.monotonic() - start, 3)
 
     def test_context_mode_release_verbs_follow_the_permission_mode(self):
         for agent in CONTEXT_MODE_AGENTS:
@@ -881,7 +1001,7 @@ class AgentGuardTest(unittest.TestCase):
         self.root = Path(directory.name).resolve()
         self.core = self.root / ".harness"
         self.core.mkdir()
-        for name in ("guard", "conf.awk", "agent-guard"):
+        for name in ("guard", "conf.awk", "agent-guard", "github-policy.json"):
             shutil.copy2(ROOT / "harness" / name, self.core / name)
         self.config = self.root / "harness.toml"
         self.config.write_text('secret_paths = ["private.txt", "runtime/", "**/.state/", "**/*.vars*", '

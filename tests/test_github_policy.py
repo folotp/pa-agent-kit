@@ -197,6 +197,17 @@ class InitialPolicyTest(unittest.TestCase):
             with self.subTest(operation=row["id"]):
                 self.assertTrue(any(row.get(key) for key in ("prefixes", "claude", "contextual")))
 
+    def test_the_coverage_table_names_every_row_with_unrendered_forms(self):
+        # Issue #332: every form that no Codex rule expresses (a `claude` pattern or a
+        # `contextual` form) has a recorded carrier in github-policy.md.
+        text = (ROOT / "harness" / "github-policy.md").read_text()
+        section = text.split("## What carries each form", 1)[1]
+        rows = json.loads((ROOT / "harness" / POLICY).read_text())["operations"]
+        for row in rows:
+            if row["decision"] != "allow" and (row.get("claude") or row.get("contextual")):
+                with self.subTest(operation=row["id"]):
+                    self.assertIn(f"`{row['id']}`", section)
+
 
 if __name__ == "__main__":
     unittest.main()
