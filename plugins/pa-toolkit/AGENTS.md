@@ -1,7 +1,7 @@
 # pa-toolkit development contract
 
 <context>
-Repo: folotp/pa-toolkit — PA's personal plugin (agents + skills), separate from organon-plugin, which stays vault infrastructure. Distributed via GitHub Release .plugin asset; consumed by folotp/pa-marketplace. Tracked in vault note SD-BL-0066.
+PA's personal plugin (agents + skills), in the pa-marketplace workshop under `plugins/pa-toolkit/`, separate from the organon plugin, which stays vault infrastructure. Tracked in vault note SD-BL-0066.
 No bundled .mcp.json: vault access uses the Organon MCP each surface already provides (claude.ai connector or organon plugin); bundling another would shadow it. Tool prefixes differ by surface (mcp__claude_ai_organon__*, mcp__organon__*), so agents and skills refer to tools by bare name (search_vault_smart) and don't pin `tools:` to one prefix.
 </context>
 
@@ -11,8 +11,7 @@ Finance skills are named fin-<tool>-<action>.
 </design>
 
 <workflow>
-Version SOT: .claude-plugin/plugin.json (semver). .plugin is gitignored; it exists only as a Release asset.
-Release: verify the exact release commit is already merged to remote main before tagging. gh release create: --notes-from-tag is incompatible with --repo; use --notes-file.
+Version source of truth: the root `plugin.json` (semver; `.claude-plugin/plugin.json` links to it). `.plugin` is gitignored; it exists only as a Release asset.
 </workflow>
 
 <constraints>
