@@ -151,7 +151,7 @@
       ],
       "claude": [
         "Bash(git push * --delete *)", "Bash(git push * -d *)",
-        "Bash(git push * :*)", "Bash(gh api -X DELETE *repos/*/git/refs/heads/*)",
+        "Bash(gh api -X DELETE *repos/*/git/refs/heads/*)",
         "Bash(gh api --method DELETE *repos/*/git/refs/heads/*)"
       ],
       "contextual": [
