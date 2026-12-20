@@ -20,6 +20,9 @@
 #     ask, or a mode the hook cannot see): the release verbs and baseline recovery.
 #   - a contents write (git push, a PR written, a gh api write on contents, refs, pulls or branches)
 #     that names another repository than the current checkout's (issue #267; issues pass);
+#   - in ctx_execute and ctx_batch only, every command form that github-policy.json renders into
+#     the clients' shell rules (ask, pa, and a deny GitHub does not enforce), because those rules
+#     do not apply to an MCP tool (issue #335; see `policy_forms` below);
 # The agent-guard helper checks protected paths and forwards repository hooks after these rules.
 # Each denial names the sanctioned way instead (24i's refusal rule): a `/dev-` command or the exact
 # command to run, so that an agent never has to guess and never retries the refusal another way.
@@ -119,10 +122,12 @@ esac
 # through Bash); ctx_batch carries a list of shell commands, which are judged as one command per
 # line (a newline starts a simple command in both views). ctx_index reads a path, not a command:
 # only the helper judges it. Claude Code and Codex name them mcp__<server>__ctx_*.
+context_mode=""
 case "$tool" in
-  mcp__*__ctx_execute) cmd_path='.tool_input.code' ;;
+  mcp__*__ctx_execute) cmd_path='.tool_input.code' context_mode=1 ;;
   mcp__*__ctx_batch)
     cmd_path='(.tool_input.commands // null) | if type == "array" and all(type == "string") then join("\n") elif . == null then null else error("commands are not strings") end'
+    context_mode=1
     ;;
   Bash | shell | exec_command | local_shell | run_command) ;;
   *) judge_agent_call ;;
@@ -198,7 +203,7 @@ def quoted:
          end
      end;
      .emit[])] | implode;
-((flat, quoted) | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|upstream"))), ([2] | implode)'
+((flat, quoted) | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|upstream|triage"))), ([2] | implode)'
 
 # Prose that gh sends to GitHub (issue #212). The flat view splits a multi-line argument into
 # lines and reads each as code, which `bash -c '…'` needs; but the text of `gh issue comment N
@@ -423,6 +428,64 @@ other_repo_written() {
   return 1
 }
 
+# Issue #335: the clients' rendered GitHub rules (github-policy.md) apply to their shell tool only.
+# Shell code run by context-mode's ctx_execute or ctx_batch meets no rule, so an `ask` raises no
+# prompt there and a rendered `deny` refuses nothing. In those payloads the guard refuses every
+# form the policy renders: each prefix (as `prefix *`, or the bare prefix) and each Claude Bash
+# pattern, of every ask, pa and deny row that GitHub does not enforce (`enforced_by`). The forms
+# are read from the core's github-policy.json, the single copy, as github_policy.py projects them
+# (tests/test_guard.py checks each rule that the renderer writes against this projection). A form matches a simple command where it starts the command or follows a blank,
+# a separator or a path (`/usr/bin/gh`, `<core>/gh-token.sh <bot> -- gh`). jq turns each Bash
+# pattern into an ERE, as Claude Code reads it: `*` is any text, and a trailing ` *` also matches
+# the bare prefix. One alternation of every form is tried first, because a bash glob with a
+# leading `*` per form took seconds on a long command; the forms are tried one by one only to name
+# the operation of a match. Each line is decision TAB operation TAB ERE; the \002 line proves that
+# jq ran to the end.
+# shellcheck disable=SC2016 # jq program, not shell
+policy_forms='
+def ere:
+  if test("[\\^\\\\]") then error("a form with ^ or a backslash has no ERE here") else . end
+  | gsub("(?<c>[.+?(){}\\[\\]|$])"; "[\(.c)]")
+  | if endswith(" *") then .[:-2] + "( |$)" else . end
+  | gsub("[*]"; ".*");
+(.operations[] | select(.decision != "allow" and (has("enforced_by") | not)) | . as $row
+ | (((.prefixes // [])[] | join(" ") + " *"), ((.claude // [])[] | ltrimstr("Bash(") | rtrimstr(")")))
+ | [$row.decision, $row.operation, ere] | join("\t")), ([2] | implode)'
+policy_lead='(^|[[:space:];&|(`/])'
+form_lines=()
+policy_any=""
+
+load_policy_forms() {
+  local text decision operation re
+  text="$(jq -r "$policy_forms" "$guard_dir/github-policy.json" 2>/dev/null)"
+  [[ "$text" == *$'\002' ]] ||
+    deny "cannot read the core's GitHub policy ($core/github-policy.json), so this context-mode call cannot be judged: run the command through the shell tool, and tell PA, who runs \`./dev check\`"
+  while IFS=$'\t' read -r decision operation re; do
+    form_lines+=("$decision"$'\t'"$operation"$'\t'"$re")
+    policy_any="${policy_any:+$policy_any|}$re"
+  done < <(printf '%s' "${text%$'\002'}")
+  [ -n "$policy_any" ] || deny "the core's GitHub policy ($core/github-policy.json) renders no form: tell PA, who runs \`./dev check\`"
+  policy_any="$policy_lead($policy_any)"
+}
+
+# Denies when PART, one simple command of a context-mode payload, matches a rendered form.
+refuse_policy_form() {
+  local line decision operation re
+  [ -n "$policy_any" ] || load_policy_forms
+  [[ "$1" =~ $policy_any ]] || return 0
+  for line in "${form_lines[@]}"; do
+    # Split with expansions, not a here-string: bash 3.2 writes one to a temporary file.
+    decision=${line%%$'\t'*} line=${line#*$'\t'}
+    operation=${line%%$'\t'*} re=${line#*$'\t'}
+    [[ "$1" =~ $policy_lead($re) ]] || continue
+    case "$decision" in
+      ask) deny "$operation A context-mode tool cannot ask PA (folotp/pa-agent-kit#335): run the same command through the shell tool, where the client's rule asks PA" ;;
+      pa) deny "$operation Prepare the exact target and content for PA to run as PA ($core/github-policy.md)" ;;
+      *) deny "$operation The client's rule refuses it in the shell tool too; PA does it ($core/github-policy.md)" ;;
+    esac
+  done
+}
+
 # Parse the entire request as standalone cat writes with literal input. A header
 # inside a quoted argument, nested shell or another heredoc does not start a write.
 literal_file_writes() {
@@ -574,6 +637,7 @@ while IFS= read -r part; do
   if [ -n "$api_release" ] && [[ "$part" =~ $api_write_re ]] && [[ "$part" != *draft=true* ]]; then
     deny "releases stay drafts: a release written through gh api needs draft=true; PA publishes them, with /dev-plugin-release in the workshop or /dev-run-with-owner-token elsewhere"
   fi
+  [ -z "$context_mode" ] || refuse_policy_form "$part"
 done < <(printf '%s' "$judged" | jq -Rrs "$views" 2>/dev/null)
 [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 

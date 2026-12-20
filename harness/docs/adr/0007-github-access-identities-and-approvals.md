@@ -240,11 +240,17 @@ as `deny`):
 - `./dev check` fails when a rendered file drifts from the policy.
 - Each client's rule engine expresses a different share of the policy (GA3). Claude Code
   rules take wildcards. Codex takes literal argument prefixes, so its rules miss the
-  wildcard and contextual forms. Neither client's rules apply to shell code that an MCP
-  tool runs. Until a probe-proven rule, the guard or GitHub carries each missing form,
-  the gap is open as #332 (Codex parity, under #262) and #335 (an `ask` run through an
-  MCP tool; the guard already applies its refusals there, #135). The guard keeps its
-  current refusals until then.
+  wildcard and contextual forms. The policy's
+  [coverage table](../../github-policy.md#what-carries-each-form) records, for every
+  Claude-only and contextual form, what carries it in each client (#332): the guard, a
+  hook, GitHub or a probe-proven native rule, or nothing yet and which session or issue
+  closes the gap. The guard keeps every current refusal until a carrier in that table
+  replaces it.
+- Neither client's rules apply to shell code that an MCP tool runs. In context-mode's
+  `ctx_execute` and `ctx_batch` payloads the guard refuses every form the policy renders
+  (`ask`, `pa` and a `deny` that GitHub does not enforce), read from the policy file
+  itself, and an `ask` names the shell tool, where the rendered rule asks PA (#335; the
+  guard's own refusals already applied there, #135).
 - Where an `ask` cannot reach PA, use the core's [approval queue instruction](../../github-policy.md#when-an-ask-cannot-reach-pa)
   (#264). The instruction carries GA1's result for Claude Code cloud and the
   session kinds that use the queue.
@@ -274,7 +280,14 @@ Why, beyond the [scores](#scoring):
    mode of `gh-token.sh`, its Keychain item, `/dev-run-with-owner-token` and the
    upstream posting token (`github-upstream-token`) go.
 4. **Workflow-file changes are `ask`.** The agent account's token carries the
-   `workflow` scope.
+   `workflow` scope. No client rule can see what a push contains, so for the common
+   path, a feature-branch push whose new commits change `.github/workflows/`, a
+   content check refuses the push unless PA approved that push in the session (PA,
+   2026-12-20, option 1 of #330). It is a content-dependent rule, so it lives in the
+   guard or the core's `pre-push` hook ([block P](#building-block-p-one-approval-policy-rendered-into-each-client),
+   guard bullet); GA4 (#303) builds it, with the same check for the Git data API and
+   GraphQL commit forms. Direct REST writes to `contents/.github/workflows/` stay
+   rendered `ask` rules.
 5. **Upstream posts are PA's own.** The agent prepares the draft and its target
    (`/dev-file-upstream`'s preview and digest); PA posts it from a pre-filled
    new-issue link, or pastes the prepared text into GitHub's form for a comment or
@@ -365,8 +378,8 @@ repositories, and the guard's refusal of contents writes to another repository
 | Class | Decision |
 |---|---|
 | Push a feature branch, open a draft PR, comment or request review in the current repository | allow |
-| Change a file under `.github/workflows/` | ask |
-| Close or delete an issue or PR the agent did not open | ask |
+| Change a file under `.github/workflows/` | ask; a push that carries the change meets the content check of decision 4 |
+| Close or delete an issue or PR the agent did not open | ask. Native rules cannot see who opened the target, so the rendered `ask` covers every closure, the agent's own items included, until a guard check looks up the author before the command runs; once that check is proven, the rendered `ask` narrows to this row (PA, 2026-12-20, option 2 of #331; GA4, #303, builds the check) |
 | Run `issue-triage take` (every form) or `issue-triage migrate` (harness [ADR 0001](0001-issue-triage-and-state-machine.md), D6 and D11) | ask |
 | Merge, mark ready, push to `main`, force push, delete a remote branch | deny, until #268's merge policy |
 | Create a release tag; publish a checked release draft | ask (the tag is pa if the ruleset cannot admit the agent; decision 6) |

@@ -43,7 +43,7 @@
         "Bash(gh api *repos/*/contents/.github/workflows/* -X DELETE *)"
       ],
       "contextual": [
-        "git push origin HEAD:refs/heads/<feature> when the commits change .github/workflows/",
+        "git push origin HEAD:refs/heads/<feature> when the commits change .github/workflows/: a content check (the guard or the core pre-push hook) refuses it unless PA approved that push in the session. ADR 0007 decision 4 (folotp/pa-agent-kit#330); GA4 (folotp/pa-agent-kit#303) builds it.",
         "gh api -X PUT 'repos/{owner}/{repo}/contents/.github/workflows/<file>' --input <file>",
         "gh api -X DELETE 'repos/{owner}/{repo}/contents/.github/workflows/<file>' --input <file>",
         "gh api -X POST 'repos/{owner}/{repo}/git/trees' with a workflow file in the tree before moving a ref",
@@ -52,7 +52,7 @@
     },
     {
       "id": "close_or_delete",
-      "operation": "Get PA's approval before closing or deleting an issue or PR the agent did not open.",
+      "operation": "Get PA's approval before closing or deleting an issue or PR; until the guard checks who opened it, this covers the agent's own items too.",
       "decision": "ask",
       "prefixes": [["gh", "issue", "close"], ["gh", "issue", "delete"], ["gh", "pr", "close"]],
       "claude": [
@@ -65,7 +65,8 @@
       "contextual": [
         "gh api -X PATCH 'repos/{owner}/{repo}/issues/<number>' -f state=closed",
         "gh api -X PATCH 'repos/{owner}/{repo}/pulls/<number>' -f state=closed",
-        "gh api graphql with closeIssue, closePullRequest or deleteIssue; GitHub has no delete-PR operation"
+        "gh api graphql with closeIssue, closePullRequest or deleteIssue; GitHub has no delete-PR operation",
+        "Native rules cannot see who opened the target, so the rendered ask covers every closure until a guard check looks up the author; once proven, the ask narrows to items the agent did not open. ADR 0007, Initial policy content (folotp/pa-agent-kit#331); GA4 (folotp/pa-agent-kit#303) builds it."
       ]
     },
     {
