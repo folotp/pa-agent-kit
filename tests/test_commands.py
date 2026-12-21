@@ -97,7 +97,9 @@ class CommandsTest(unittest.TestCase):
         self.git("commit", "-q", "-m", "init")
         url = "https://github.com/example/demo.git"
         self.origin = self.work / "origin.git"
-        self.git("clone", "-q", "--bare", str(self.repo), str(self.origin))
+        # Copy the objects: a hardlinked local clone can race the source's own pack write and git then refuses
+        # with "hardlink different from source" (seen on macOS under `./dev ci`).
+        self.git("clone", "-q", "--bare", "--no-hardlinks", str(self.repo), str(self.origin))
         self.git("remote", "add", "origin", url)
         self.git("config", f"url.{self.origin}.insteadOf", url)
         # Redirect Git transport to the bare fixture and keep the diagnostic GitHub URL.
