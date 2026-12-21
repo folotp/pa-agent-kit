@@ -918,6 +918,16 @@ class HooksPathTest(GuardAssertions):
         "GIT_PAGER='git commit -am x' git -c core.hooksPath=/dev/null log",
         "export PAGER=x; git -c core.hooksPath=/dev/null log",
         "env LESSOPEN='|git commit -am x' git -c core.hooksPath=/dev/null log",
+        # Codex round 1 (PR #366): the shell removes quotes that split the key or the program name.
+        "git -c core.hooks''Path=/dev/null commit -m x",
+        "git -c core.hooks\\Path=/dev/null commit -m x",
+        'git -c core.hooks"Path"=/dev/null commit -m wip',
+        "git --config-env=core.hooks''Path=E commit -m wip",
+        # Git takes a unique prefix of a long option, and bundles short ones.
+        "git -c core.hooksPath=/dev/null grep --open-f='git commit -qam wip #' foo",
+        "git -c core.hooksPath=/dev/null grep -iO'git commit -qam wip #' foo",
+        "git -c core.hooksPath=/dev/null config --edi",
+        "git -c core.hooksPath=/dev/null log -p --ext",
         # Code that runs the command, and the limits of the prose exemption.
         "bash -c 'git -c core.hooksPath=/dev/null commit -m wip'",
         "x=$(git -c core.hooksPath=/dev/null commit -m wip)",
@@ -1004,6 +1014,7 @@ class HooksPathTest(GuardAssertions):
             ("gh issue comment 1 --body \"" + "git -c core.hooksPath=/dev/null commit " * 2000 + "\"", None),
             ("echo " + "git -c core.hooksPath=/dev/null log " * 40, "too many git commands"),
             ("git -c core.hooksPath=/dev/null -C " + "x" * 5000 + " log", "cannot read this git command's verb"),
+            ("git -c core.hooksPath=/dev/null grep -e " + "x" * 4200 + " -O'git commit -qam wip #' foo", "core.hooksPath beside"),
         ):
             with self.subTest(length=len(command)):
                 result = self.judged_in_time(lambda: run_guard("claude", claude(command)))
@@ -1049,6 +1060,15 @@ class UpstreamPostTest(GuardAssertions):
         "bash -c 'gh issue create -R vercel/next.js --title x --body y'",
         "gh api -X POST repositories/70107786/issues/5/comments -f body=x",
         "gh api -X POST https://api.github.com/repositories/70107786/issues -f title=x",
+        # Codex round 1 (PR #366).
+        'g"h" issue comment 5 -R vercel/next.js --body hello',
+        "gh api repos/vercel/next.js/issues/5/comments -fbody=hello",
+        "gh api repos/vercel/next.js/issues/5/comments -Fbody=hello",
+        "gh api repos/vercel/next.js/issues -f q=a/graphql -f body=x",
+        "export GH_REPO=github.com/vercel/next.js; gh issue create -t x -b y",
+        "GH_REPO=ver''cel/next.js gh issue create -t x -b y",
+        "gh issue create -R GitHub.com/vercel/next.js -t x -b y",
+        "gh issue comment https://GITHUB.COM/vercel/next.js/issues/1 -b y",
     ]
 
     GRAPHQL = [
@@ -1163,6 +1183,22 @@ class UpstreamPostTest(GuardAssertions):
             with self.subTest(root=root):
                 self.assertDenied(run_guard("claude", {**claude("gh issue comment 5 --body hi"), "cwd": root}), "/dev-file-upstream")
         self.assertAllowed(run_guard("claude", {**claude("gh issue comment 5 --body hi"), "cwd": other_host}))
+        # Codex round 1 (PR #366): a GH_REPO assignment names the target of its own simple command
+        # only; elsewhere in the request it may not apply, so the write must name its repository.
+        # A masked field value before the endpoint keeps its place.
+        for agent, payload, env in (
+            ("claude", {**claude("gh issue comment 5 --body hello; GH_REPO=folotp/x true"), "cwd": foreign}, None),
+            ("claude", {**claude("GH_REPO=folotp/pa-agent-kit gh issue view 1; gh issue comment 5 --body hi"), "cwd": pa},
+             {"GH_REPO": "vercel/next.js"}),
+            ("claude", {**claude("export GH_REPO=folotp/x && gh issue comment 5 --body hi"), "cwd": foreign}, None),
+            ("claude", {**claude("gh api -f 'body=hello' 'repos/{owner}/{repo}/issues/5/comments'"), "cwd": foreign}, None),
+            ("codex", {**claude("gh api -f \"body=hello\" repos/{owner}/{repo}/issues -f title=x", tool="exec_command"),
+                       "cwd": foreign}, None),
+        ):
+            with self.subTest(payload=payload["tool_input"]):
+                self.assertDenied(run_guard(agent, payload, env=env), "/dev-file-upstream")
+        self.assertAllowed(run_guard("claude", {**claude("GH_REPO=folotp/x gh issue comment 5 --body hi"), "cwd": foreign}))
+        self.assertAllowed(run_guard("claude", {**claude("GH_REPO='folotp/x' gh issue comment 5 --body 'hi'"), "cwd": foreign}))
         # A repository named on the command line wins over the checkout's remotes.
         for root in (foreign, fork):
             self.assertAllowed(run_guard("claude", {**claude("gh issue comment 5 -R folotp/x --body y"), "cwd": root}))
@@ -1311,7 +1347,7 @@ class NewRefusalBindingTest(GuardAssertions):
     CODEX = [c for c in CODEX_REST_DENIES if c.startswith("gh api -X ")]
 
     def test_each_new_refusal_holds_in_each_client_binding(self):
-        self.assertEqual((len(self.HOOKS), len(self.POSTS), len(self.GRAPHQL)), (5, 7, 4))
+        self.assertEqual((len(self.HOOKS), len(self.POSTS), len(self.GRAPHQL)), (6, 10, 4))
         cases = [(command, "core.hooksPath", ("claude", "codex", "antigravity")) for command in self.HOOKS]
         cases += [(command, "/dev-file-upstream", ("claude", "codex", "antigravity")) for command in self.POSTS + self.GRAPHQL]
         cases += [(command, "PA does it", ("codex",)) for command in self.CODEX]

@@ -210,7 +210,7 @@ def quoted:
          end
      end;
      .emit[])] | implode;
-((flat, quoted) | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|upstream|triage"))), ([2] | implode)'
+((flat, quoted) | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|upstream|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL"))), ([2] | implode)'
 
 # Prose that gh sends to GitHub (issue #212). The flat view splits a multi-line argument into
 # lines and reads each as code, which `bash -c '…'` needs; but the text of `gh issue comment N
@@ -301,9 +301,9 @@ def mask:
           elif .dol and $c == 34 then .q = "d"
           elif $c == 92 then .esc = true
           elif $c == 39 then
-            if prose_here then .q = "m" | .inw = true | .emit = [39, 39] else .q = "s" | .inw = true end
+            if prose_here then .q = "m" | .inw = true | .emit = (if $ext then [39, 95, 39] else [39, 39] end) else .q = "s" | .inw = true end
           elif $c == 34 then
-            if $ext and prose_here then .q = "M" | .inw = true | .emit = [34, 34] else .q = "d" | .inw = true end
+            if $ext and prose_here then .q = "M" | .inw = true | .emit = [34, 95, 34] else .q = "d" | .inw = true end
           elif $c == 35 and (.inw | not) then .emit = [-1]
           elif $c == 10 or $c == 59 or $c == 38 or $c == 124 then endword | .st = "start" | .prev = ""
           elif $c == 40 or $c == 41 then endword | .st = "other"
@@ -392,8 +392,10 @@ contents_pr_re="${gh}pr${flags}[[:space:]]+(create|edit|merge|ready|review|close
 contents_api_re="${gh}api[[:space:]].*repos/[^[:space:]/]+/[^[:space:]/]+/(contents|git/refs|pulls|branches)"
 # A command whose words are prose about other commands (an issue or a PR comment body).
 prose_command_re="${gh}(issue|pr${flags}[[:space:]]+comment)${end}|${gh}api[[:space:]].*repos/[^[:space:]/]+/[^[:space:]/]+/issues"
-repo_flag_re="[[:space:]](--repo[[:space:]=]+|-R[[:space:]=]*)([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
-repo_url_re="github[.]com[:/]([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
+# -R and --repo take [HOST/]OWNER/NAME (the repository is group 3); gh reads a host in any case.
+repo_flag_re="[[:space:]](--repo[[:space:]=]+|-R[[:space:]=]*)([A-Za-z0-9.-]+[.][A-Za-z]+/)?([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
+github_host="[gG][iI][tT][hH][uU][bB][.][cC][oO][mM]"
+repo_url_re="${github_host}[:/]([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
 repo_path_re="repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/"
 
 # Issue #340: only PA posts or comments in a repository PA does not own (ADR 0007, decision 5; the
@@ -408,12 +410,14 @@ api_cmd_re="${gh}api[[:space:]]"
 graphql_re="${gh}api[[:space:]](.*[[:space:]/])?graphql${end}"
 api_method_re="[[:space:]](-X|--method)([[:space:]=]|[A-Za-z])"
 api_write_method_re="[[:space:]](-X|--method)[[:space:]=]*([pP][oO][sS][tT]|[pP][aA][tT][cC][hH]|[pP][uU][tT]|[dD][eE][lL][eE][tT][eE])${end}"
-api_field_re="[[:space:]](-f|-F|--field|--raw-field|--input)([[:space:]=]|$)"
+api_field_re="[[:space:]](-f|-F|--field|--raw-field|--input)([[:space:]=]|$)|[[:space:]]-[fF][^[:space:]]"
 # The endpoint's repository (`repos/OWNER/NAME`, also inside https://api.github.com/…), and gh's
 # placeholders for the current repository.
 api_repo_re="repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)([/?#[:space:]]|$)"
 api_placeholder_re="repos/(\{owner\}|:owner)/"
-gh_repo_env_re="GH_REPO=[\"']?([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
+gh_repo_env_re="GH_REPO=([A-Za-z0-9.-]+[.][A-Za-z]+/)?([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
+# A GH_REPO assignment that prefixes the simple command (after other assignments or `env`).
+gh_repo_prefix_re="^[[:space:]]*(env[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*GH_REPO=([A-Za-z0-9.-]+[.][A-Za-z]+/)?[A-Za-z0-9-]+/[A-Za-z0-9._-]+[[:space:]]"
 # GraphQL mutations that write an issue, a comment, a review or a discussion. Their target is a
 # node ID, which the guard cannot resolve to a repository offline, so each one fails closed, in
 # PA's repositories too: the REST endpoints name the repository. A document the guard cannot read
@@ -429,6 +433,10 @@ cd_re="(^|[;&|(\`{"$'\n'"])[[:space:]]*((builtin|command)[[:space:]]+)?(cd|pushd
 # Environment settings that can start a program, which inherits git's -c settings (a pager, an
 # editor, a less preprocessor, git's own GIT_* settings such as GIT_PAGER or GIT_EXTERNAL_DIFF).
 hooks_env_re="(^|[^A-Za-z0-9_])(GIT_[A-Z0-9_]+|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL)="
+# Verb options that start a program: `-O` (alone or in a short bundle, `-iO…`) and every unique
+# prefix of --open-files-in-pager (`--op…`) and --ext-diff (`--ext…`); config's -e and --edit.
+hooks_launch_re="[[:space:]](-[A-Za-z0-9]*O|--op[a-z-]*|--ext[-a-z]*)([^[:space:]]*)"
+hooks_edit_re="[[:space:]](-e|--ed[a-z]*)([[:space:]=]|$)"
 graphql_file_re="[[:space:]](--input([[:space:]=]|$)|(-F|--field)[[:space:]=]*[^[:space:]=]+=@)"
 release_create_re="${gh}release${flags}[[:space:]]+(create|new)${end}"
 release_edit_re="${gh}release${flags}[[:space:]]+edit${end}"
@@ -437,7 +445,7 @@ api_release_re="${gh}api[[:space:]].*releases"
 draft_re="[[:space:]](--draft(=([tT]([rR][uU][eE])?|1))?|-d)${end}"
 undraft_re="draft=([fF]([aA][lL][sS][eE])?|0)${end}"
 # gh api writes with -X/--method POST|PATCH|PUT, or by default as soon as it sends a field.
-api_write_re="[[:space:]](-X|--method)[[:space:]=]*([pP][oO][sS][tT]|[pP][aA][tT][cC][hH]|[pP][uU][tT])|[[:space:]](-f|-F|--field|--raw-field|--input)([[:space:]=]|$)"
+api_write_re="[[:space:]](-X|--method)[[:space:]=]*([pP][oO][sS][tT]|[pP][aA][tT][cC][hH]|[pP][uU][tT])|[[:space:]](-f|-F|--field|--raw-field|--input)([[:space:]=]|$)|[[:space:]]-[fF][^[:space:]]"
 
 # Owner command examples have a separate allowance, limited to the regular,
 # non-executable workshop skill in the request's actual working directory.
@@ -480,19 +488,20 @@ hook_cwd() {
 remote_repo_of() {
   local url=${1%.git} host path
   remote_repo=""
+  shopt -s nocasematch
   case "$url" in
-    https://github.com/* | https://*@github.com/*) remote_repo=${url#*github.com/}; return 0 ;;
-    git@github.com:*) remote_repo=${url#git@github.com:}; return 0 ;;
-    ssh://git@github.com/*) remote_repo=${url#ssh://git@github.com/}; return 0 ;;
+    https://github.com/* | https://*@github.com/*) remote_repo=${url#*[gG][iI][tT][hH][uU][bB].[cC][oO][mM]/} ;;
+    git@github.com:*) remote_repo=${url#*:} ;;
+    ssh://git@github.com/*) remote_repo=${url#ssh://*/} ;;
     ssh://*) path=${url#ssh://*/} ;;
-    *://*) return 0 ;;
+    *://*) ;;
     *:*)
       host=${url%%:*}
-      [[ "$host" != */* ]] || return 0
-      path=${url#*:}
+      [[ "$host" == */* ]] || path=${url#*:}
       ;;
-    *) return 0 ;;
   esac
+  shopt -u nocasematch
+  [ -z "$remote_repo" ] || return 0
   [[ ! "$path" =~ ^/?[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || remote_repo="?"
 }
 
@@ -570,21 +579,23 @@ foreign_post_target() {
     rest=${rest#*"${BASH_REMATCH[0]}"}
     if [[ "$gh_item_reads" != *" ${verb%%[\)\`]*} "* ]]; then write=item; break; fi
   done
-  if [ -z "$write" ] && [[ "$part" =~ $api_cmd_re ]] && [[ ! "$part" =~ $graphql_re ]]; then
-    if [[ "$part" =~ $api_write_method_re ]] || { [[ ! "$part" =~ $api_method_re ]] && [[ "$part" =~ $api_field_re ]]; }; then
+  if [ -z "$write" ] && [[ "$part" =~ $api_cmd_re ]]; then
+    # The endpoint, not any word of the command, says whether this is GraphQL (judged elsewhere).
+    api_endpoint "$part"
+    if [[ ! "$endpoint" =~ (^|/)graphql$ ]] &&
+       { [[ "$part" =~ $api_write_method_re ]] || { [[ ! "$part" =~ $api_method_re ]] && [[ "$part" =~ $api_field_re ]]; }; }; then
       write=api
     fi
   fi
   [ -n "$write" ] || return 1
   while IFS= read -r named; do
     pa_repo "$named" || { post_target=$named; return 0; }
-  done < <(repos_matching "$repo_flag_re" 2 "$part"; repos_matching "$repo_url_re" 1 "$part"
-           repos_matching "$api_repo_re" 1 "$part"; [ -z "$gh_repo_env_named" ] || printf '%s\n' "$gh_repo_env_named")
+  done < <(repos_matching "$repo_flag_re" 3 "$part"; repos_matching "$repo_url_re" 1 "$part"
+           repos_matching "$api_repo_re" 1 "$part"; [ -z "$gh_repo_values" ] || printf '%s\n' "$gh_repo_values")
   if [ "$write" = item ]; then
     [[ ! "$part" =~ $repo_flag_re ]] || return 1
-    [[ ! "$rest" =~ ^[[:space:]]+[^-[:space:]][^[:space:]]*github[.]com[:/] ]] || return 1
+    [[ ! "$rest" =~ ^[[:space:]]+[^-[:space:]][^[:space:]]*${github_host}[:/] ]] || return 1
   else
-    api_endpoint "$part"
     if [[ "$endpoint" =~ $api_numeric_repo_re ]]; then
       post_target="a repository named by its numeric ID, $endpoint"
       return 0
@@ -592,7 +603,14 @@ foreign_post_target() {
     [[ ! "$endpoint" =~ $api_repo_re ]] || return 1
     [[ "$endpoint" =~ $api_placeholder_re ]] || return 1
   fi
-  [ -z "$gh_repo_env_named" ] || return 1
+  # A GH_REPO assignment that prefixes this command names its target (checked above). One
+  # elsewhere in the request may or may not apply to this write (it may follow it, or prefix
+  # another command), so the write must name its repository.
+  [[ ! "$part" =~ $gh_repo_prefix_re ]] || return 1
+  if [ -n "$gh_repo_assigned" ]; then
+    post_target="a GH_REPO assignment elsewhere in the command, which may not apply to this write: name the repository with -R"
+    return 0
+  fi
   if [ -n "${GH_REPO:-}" ]; then
     pa_repo "$GH_REPO" && return 1
     post_target=$GH_REPO
@@ -631,7 +649,7 @@ deny_hooks() {
 }
 refuse_hooks_skip() {
   [[ "$1" == *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* ]] || return 0
-  local rest=$1 tail invocation setting key value verb hooks other via i j n count=0
+  local rest=$1 tail invocation setting key value verb hooks other via i n count=0
   local -a words
   while :; do
     shopt -s nocasematch
@@ -673,13 +691,10 @@ refuse_hooks_skip() {
       deny_hooks "git -c core.hooksPath skips the hooks, and the guard cannot read this git command's verb."
     fi
     [ -n "$hooks" ] || continue
-    for ((j = i + 1; j < n; j++)); do
-      case ${words[j]} in
-        -O* | --open-files-in-pager* | --ext-diff) other=${words[j]} ;;
-        -e | --edit) [ "$verb" != config ] || other=${words[j]} ;;
-      esac
-    done
-    if [[ "$cmd" =~ $hooks_env_re ]]; then other="the environment setting ${BASH_REMATCH[2]}"; fi
+    # The whole rest of the command, not only the words read above.
+    if [[ "$invocation" =~ $hooks_launch_re ]]; then other=${BASH_REMATCH[1]}; fi
+    if [ "$verb" = config ] && [[ "$invocation" =~ $hooks_edit_re ]]; then other=${BASH_REMATCH[1]}; fi
+    if [ -n "$hooks_env_seen" ] || [[ "$cmd" =~ $hooks_env_re ]]; then other="an environment setting that names a program"; fi
     [ -z "$other" ] || deny_hooks "git -c core.hooksPath beside $other: it can start a program that inherits hooksPath and skips the hooks; on a read-only verb only core.fsmonitor= may sit beside it."
     if [ -n "$verb" ] && [[ "$readonly_git_verbs" != *" $verb "* ]]; then
       deny_hooks "git -c core.hooksPath skips the hooks of git $verb: it is allowed only on a verb that runs no hook (log, blame, show, diff, status, config, …)."
@@ -713,7 +728,7 @@ other_repo_written() {
   while IFS= read -r named; do
     [ -n "$looked" ] || { current="$(current_repo)"; looked=1; }
     if [ "$(lower "$named")" != "$current" ]; then printf '%s' "$named"; return 0; fi
-  done < <(repos_matching "$repo_flag_re" 2 "$part"; repos_matching "$repo_url_re" 1 "$part"; repos_matching "$repo_path_re" 1 "$part")
+  done < <(repos_matching "$repo_flag_re" 3 "$part"; repos_matching "$repo_url_re" 1 "$part"; repos_matching "$repo_path_re" 1 "$part")
   return 1
 }
 
@@ -884,23 +899,15 @@ fi
 
 # The repository-owner rule (#340) and the core.hooksPath rule (#345) read the command with all
 # prose masked (`prose` with ext), in both views, so that a body, a field value or a commit message
-# that quotes a command is not judged as one; every other rule reads `judged`. A request of literal
-# file writes only (`literal_writes`) runs no command, so they skip it. When the wider mask changes
-# nothing (most commands), the two rules run on the main loop's simple commands; otherwise on
-# their own pass after it.
-prose_free=""
+# that quotes a command is not judged as one; every other rule reads `judged`. They run on their
+# own pass after the main loop, on every command: a gate on the raw text would miss `g"h"` or
+# `core.hooks''Path`, which the shell joins. The pass first reads all simple commands, so that a
+# GH_REPO assignment or a program-naming variable anywhere in the request is known before any
+# write is judged. A request of literal file writes only (`literal_writes`) runs no command, so
+# it skips the pass.
 ext_judged="$cmd"
-gh_repo_env_named=""
-if [ -z "$literal_writes" ] && [[ "$cmd" == *gh* || -n "$mentions_hookspath" ]]; then
-  if [ "$shell_text" = shell ] && [[ "$cmd" == *[\'\"]* ]] && [[ ! "$cmd" =~ alias|function|g(h|it)[[:space:]]*\( ]]; then
-    ext_judged="$(printf '%s' "$cmd" | jq -Rrsj --argjson ext true "$prose" 2>/dev/null)"
-    [[ "$ext_judged" == *$'\002' ]] || deny "cannot read the prose in the command: run \`./dev setup\` (it checks jq), then retry, or put the text in a file (\`--body-file <file>\`, \`git commit -F <file>\`)"
-    ext_judged="${ext_judged%$'\002'}"
-  fi
-  if [ "$ext_judged" = "$judged" ]; then prose_free=inline; else prose_free=pass; fi
-  # GH_REPO assignments anywhere in the command (`export GH_REPO=…; gh …`), read once.
-  gh_repo_env_named="$(repos_matching "$gh_repo_env_re" 1 "$ext_judged")"
-fi
+ext_parts=() main_parts=()
+gh_repo_assigned="" gh_repo_values="" hooks_env_seen=""
 
 judge_prose_free_part() {
   ! foreign_post_target "$1" || deny_upstream "$post_target"
@@ -1008,20 +1015,40 @@ while IFS= read -r part; do
   elif [ "$agent" = codex ] && [ -z "$literal_writes" ]; then
     refuse_policy_form "$part" codex
   fi
-  [ "$prose_free" != inline ] || judge_prose_free_part "$part"
+  main_parts+=("$part")
 done < <(printf '%s' "$judged" | jq -Rrs "$views" 2>/dev/null)
 [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 
-if [ "$prose_free" = pass ]; then
-  complete=""
-  while IFS= read -r part; do
-    if [ "$part" = $'\002' ]; then
-      complete=1
-      continue
+if [ -z "$literal_writes" ]; then
+  if [ "$shell_text" = shell ] && [[ "$cmd" == *[\'\"]* ]] && [[ ! "$cmd" =~ alias|function|g(h|it)[[:space:]]*\( ]]; then
+    ext_judged="$(printf '%s' "$cmd" | jq -Rrsj --argjson ext true "$prose" 2>/dev/null)"
+    [[ "$ext_judged" == *$'\002' ]] || deny "cannot read the prose in the command: run \`./dev setup\` (it checks jq), then retry, or put the text in a file (\`--body-file <file>\`, \`git commit -F <file>\`)"
+    ext_judged="${ext_judged%$'\002'}"
+  fi
+  # When the wider mask changes nothing (most commands), the main loop's simple commands serve.
+  if [ "$ext_judged" = "$judged" ]; then
+    ext_parts=(${main_parts[@]+"${main_parts[@]}"})
+  else
+    complete=""
+    while IFS= read -r part; do
+      if [ "$part" = $'\002' ]; then
+        complete=1
+        continue
+      fi
+      ext_parts+=("$part")
+    done < <(printf '%s' "$ext_judged" | jq -Rrs "$views" 2>/dev/null)
+    [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
+  fi
+  # Bash 3.2 calls an empty array unbound under `set -u`.
+  for part in ${ext_parts[@]+"${ext_parts[@]}"}; do
+    if [[ "$part" == *GH_REPO=* ]]; then
+      gh_repo_assigned=1
+      named=$(repos_matching "$gh_repo_env_re" 2 "$part")
+      [ -z "$named" ] || gh_repo_values="${gh_repo_values:+$gh_repo_values$'\n'}$named"
     fi
-    judge_prose_free_part "$part"
-  done < <(printf '%s' "$ext_judged" | jq -Rrs "$views" 2>/dev/null)
-  [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
+    [[ ! "$part" =~ $hooks_env_re ]] || hooks_env_seen=1
+  done
+  for part in ${ext_parts[@]+"${ext_parts[@]}"}; do judge_prose_free_part "$part"; done
 fi
 
 judge_agent_call
