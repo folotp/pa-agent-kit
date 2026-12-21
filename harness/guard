@@ -405,7 +405,7 @@ pa_owner=folotp
 gh_item_re="${gh}(issue|pr)${flags}[[:space:]]+([^-[:space:]][^[:space:]]*)"
 gh_item_reads=" view list status diff checks checkout "
 api_cmd_re="${gh}api[[:space:]]"
-graphql_re="${gh}api[[:space:]](.*[[:space:]])?graphql${end}"
+graphql_re="${gh}api[[:space:]](.*[[:space:]/])?graphql${end}"
 api_method_re="[[:space:]](-X|--method)([[:space:]=]|[A-Za-z])"
 api_write_method_re="[[:space:]](-X|--method)[[:space:]=]*([pP][oO][sS][tT]|[pP][aA][tT][cC][hH]|[pP][uU][tT]|[dD][eE][lL][eE][tT][eE])${end}"
 api_field_re="[[:space:]](-f|-F|--field|--raw-field|--input)([[:space:]=]|$)"
@@ -418,7 +418,17 @@ gh_repo_env_re="GH_REPO=[\"']?([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
 # node ID, which the guard cannot resolve to a repository offline, so each one fails closed, in
 # PA's repositories too: the REST endpoints name the repository. A document the guard cannot read
 # (a file, --input) fails closed the same way.
-post_mutation_re="(createIssue|updateIssue|addComment|updateIssueComment|createDiscussion|updateDiscussion|addDiscussionComment|updateDiscussionComment|addPullRequestReview|addPullRequestReviewComment|addPullRequestReviewThread|addPullRequestReviewThreadReply|submitPullRequestReview|updatePullRequestReview|updatePullRequestReviewComment)"
+# The list holds every mutation that a signed-in account can run in a public repository it does
+# not belong to (posts, edits and deletions of its own posts, reactions, votes); closures stay with
+# the policy's close_or_delete `ask`.
+post_mutation_re="(createIssue|updateIssue|addComment|updateIssueComment|deleteIssueComment|minimizeComment|unminimizeComment|createDiscussion|updateDiscussion|deleteDiscussion|addDiscussionComment|updateDiscussionComment|deleteDiscussionComment|markDiscussionCommentAsAnswer|unmarkDiscussionCommentAsAnswer|addUpvote|removeUpvote|addReaction|removeReaction|createPullRequest|updatePullRequest|addPullRequestReview|addPullRequestReviewComment|addPullRequestReviewThread|addPullRequestReviewThreadReply|submitPullRequestReview|updatePullRequestReview|updatePullRequestReviewComment|deletePullRequestReview|deletePullRequestReviewComment)"
+# A numeric repository route (`repositories/<id>/…`) names no repository the guard can read.
+api_numeric_repo_re="(^|/)repositories/[0-9]+"
+# A command that changes directory first: gh's default repository is then that directory's.
+cd_re="(^|[;&|(\`{"$'\n'"])[[:space:]]*((builtin|command)[[:space:]]+)?(cd|pushd)([[:space:]]|$)"
+# Environment settings that can start a program, which inherits git's -c settings (a pager, an
+# editor, a less preprocessor, git's own GIT_* settings such as GIT_PAGER or GIT_EXTERNAL_DIFF).
+hooks_env_re="(^|[^A-Za-z0-9_])(GIT_[A-Z0-9_]+|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL)="
 graphql_file_re="[[:space:]](--input([[:space:]=]|$)|(-F|--field)[[:space:]=]*[^[:space:]=]+=@)"
 release_create_re="${gh}release${flags}[[:space:]]+(create|new)${end}"
 release_edit_re="${gh}release${flags}[[:space:]]+edit${end}"
@@ -450,25 +460,46 @@ owner_skill_target() {
   [ -f "$cwd/$owner_skill" ] && [ ! -L "$cwd/$owner_skill" ] && [ ! -x "$cwd/$owner_skill" ]
 }
 
-# The hook's working directory (absolute and present), or a failure.
+# The directory the call runs in (absolute and present), or a failure: the shell tool's own
+# `workdir` (Codex; a relative one is joined to the hook's cwd), else the hook's cwd, as
+# agent-guard reads it.
 hook_cwd() {
-  local cwd
-  cwd="$(printf '%s' "$payload" | jq -r '(.cwd // .toolCall.args.Cwd // empty) | strings' 2>/dev/null)" || return 1
+  local dirs cwd workdir
+  dirs="$(printf '%s' "$payload" | jq -r '[(.cwd // .toolCall.args.Cwd // ""), (.tool_input.workdir // "")] | map(strings) | select(length == 2) | join("\t")' 2>/dev/null)" || return 1
+  [[ "$dirs" == *$'\t'* && "${dirs#*$'\t'}" != *$'\t'* ]] || return 1
+  cwd=${dirs%%$'\t'*} workdir=${dirs#*$'\t'}
   [[ -n "$cwd" ]] || cwd=$PWD
+  case $workdir in "") ;; /*) cwd=$workdir ;; *) cwd=$cwd/$workdir ;; esac
   [[ "$cwd" = /* && -d "$cwd" ]] || return 1
   printf '%s' "$cwd"
 }
 
-# OWNER/NAME of a GitHub remote URL, as written, or nothing.
-github_repo_of_url() {
-  local url=${1%.git}
+# Sets remote_repo for a remote URL: OWNER/NAME of a GitHub URL, `?` for an SSH remote with an
+# OWNER/NAME path on another host (gh maps an SSH host alias to github.com through the SSH
+# configuration, which the guard does not read), or nothing (a path, another host's https URL).
+remote_repo_of() {
+  local url=${1%.git} host path
+  remote_repo=""
   case "$url" in
-    https://github.com/* | https://*@github.com/*) url=${url#*github.com/} ;;
-    git@github.com:*) url=${url#git@github.com:} ;;
-    ssh://git@github.com/*) url=${url#ssh://git@github.com/} ;;
+    https://github.com/* | https://*@github.com/*) remote_repo=${url#*github.com/}; return 0 ;;
+    git@github.com:*) remote_repo=${url#git@github.com:}; return 0 ;;
+    ssh://git@github.com/*) remote_repo=${url#ssh://git@github.com/}; return 0 ;;
+    ssh://*) path=${url#ssh://*/} ;;
+    *://*) return 0 ;;
+    *:*)
+      host=${url%%:*}
+      [[ "$host" != */* ]] || return 0
+      path=${url#*:}
+      ;;
     *) return 0 ;;
   esac
-  printf '%s' "$url"
+  [[ ! "$path" =~ ^/?[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || remote_repo="?"
+}
+
+# OWNER/NAME of a GitHub remote URL, as written, or nothing.
+github_repo_of_url() {
+  remote_repo_of "$1"
+  [ "$remote_repo" = "?" ] || printf '%s' "$remote_repo"
 }
 
 # The repository the working directory's origin names (lower case, OWNER/NAME), or nothing.
@@ -489,20 +520,49 @@ pa_repo() {
 }
 
 deny_upstream() {
-  deny "only PA posts, comments or writes in $1, a repository PA does not own (ADR 0007, decision 5): prepare the issue, comment or post with /dev-file-upstream, which hands PA the text and the target; for one of PA's repositories, name it (-R $pa_owner/<name>, repos/$pa_owner/<name>/…)"
+  deny "only PA posts, comments or writes in a repository PA does not own ($1; ADR 0007, decision 5): prepare the issue, comment or post with /dev-file-upstream, which hands PA the text and the target; for one of PA's repositories, name it (-R $pa_owner/<name>, repos/$pa_owner/<name>/…)"
+}
+
+# Sets endpoint to the endpoint argument of the gh api command in PART (its first word that is
+# neither an option nor an option's value), or to nothing.
+api_endpoint() {
+  local after i=0 n
+  local -a words
+  endpoint=""
+  [[ "$1" =~ $api_cmd_re ]] || return 0
+  after=${1#*"${BASH_REMATCH[0]}"}
+  set -f
+  # shellcheck disable=SC2206 # word splitting on blanks is the point; globbing is off
+  words=(${after:0:4096})
+  set +f
+  n=${#words[@]}
+  while [ "$i" -lt "$n" ] && [ "$i" -lt 64 ]; do
+    case ${words[i]} in
+      -X | --method | -H | --header | -f | -F | --field | --raw-field | --input | -q | --jq | -t | --template | --hostname | --cache | -p | --preview) i=$((i + 2)) ;;
+      -*) i=$((i + 1)) ;;
+      *) endpoint=${words[i]}; return 0 ;;
+    esac
+  done
 }
 
 # Sets post_target and succeeds when PART, one simple command with prose masked (see `prose`,
 # ext), writes through gh in a repository PA does not own: a gh issue or gh pr verb that is not a
-# read, or a gh api REST write (POST, PATCH, PUT, DELETE, or fields without GET or HEAD). The
-# repositories are every -R/--repo, GitHub URL, `repos/OWNER/NAME` endpoint and GH_REPO assignment
-# the command names. With none, gh's own default counts: GH_REPO in the hook's environment, else
-# every GitHub remote of the working directory (gh prefers an `upstream` remote to `origin`). An
-# endpoint with neither a repository nor a placeholder (`user/…`, `gists`) writes in no repository.
+# read, or a gh api REST write (POST, PATCH, PUT, DELETE, or fields without GET or HEAD).
+#   - Any repository the command names that PA does not own counts: every -R/--repo, GitHub URL,
+#     `repos/OWNER/NAME` path and GH_REPO assignment.
+#   - A numeric repository route (`repositories/<id>/…`) cannot be resolved: it counts too.
+#   - When no target argument names the repository (-R/--repo, the URL argument right after the
+#     verb, the endpoint, a GH_REPO assignment), gh's default counts: GH_REPO in the hook's
+#     environment; else, when the command changes directory first, that unknown directory's;
+#     else every remote of the call's working directory, by its resolved URL (gh prefers an
+#     `upstream` remote to `origin`, and maps SSH host aliases to github.com). A URL in a field or
+#     a flag's value is no target, so a PA URL there leaves the default in force.
+#   - An endpoint with neither a repository nor a placeholder (`user/…`, `gists`) writes in no
+#     repository.
 # GraphQL writes are judged in the main loop (`post_mutation_re`), where their documents are read.
 # post_target is a global, not printed output, so that no subshell is forked per simple command.
 foreign_post_target() {
-  local part=$1 rest=$1 verb named line url cwd write="" found=""
+  local part=$1 rest=$1 verb named remote cwd write=""
   post_target=""
   [[ "$part" == *gh* ]] || return 1
   while [[ "$rest" =~ $gh_item_re ]]; do
@@ -518,21 +578,39 @@ foreign_post_target() {
   [ -n "$write" ] || return 1
   while IFS= read -r named; do
     pa_repo "$named" || { post_target=$named; return 0; }
-    found=1
   done < <(repos_matching "$repo_flag_re" 2 "$part"; repos_matching "$repo_url_re" 1 "$part"
            repos_matching "$api_repo_re" 1 "$part"; [ -z "$gh_repo_env_named" ] || printf '%s\n' "$gh_repo_env_named")
-  [ -z "$found" ] || return 1
-  [ "$write" = item ] || [[ "$part" =~ $api_placeholder_re ]] || return 1
+  if [ "$write" = item ]; then
+    [[ ! "$part" =~ $repo_flag_re ]] || return 1
+    [[ ! "$rest" =~ ^[[:space:]]+[^-[:space:]][^[:space:]]*github[.]com[:/] ]] || return 1
+  else
+    api_endpoint "$part"
+    if [[ "$endpoint" =~ $api_numeric_repo_re ]]; then
+      post_target="a repository named by its numeric ID, $endpoint"
+      return 0
+    fi
+    [[ ! "$endpoint" =~ $api_repo_re ]] || return 1
+    [[ "$endpoint" =~ $api_placeholder_re ]] || return 1
+  fi
+  [ -z "$gh_repo_env_named" ] || return 1
   if [ -n "${GH_REPO:-}" ]; then
     pa_repo "$GH_REPO" && return 1
     post_target=$GH_REPO
     return 0
   fi
+  if [[ "$cmd" =~ $cd_re ]]; then
+    post_target="gh's default after the command changes directory: name the repository"
+    return 0
+  fi
   cwd="$(hook_cwd)" || return 1
-  while IFS= read -r line; do
-    url="$(github_repo_of_url "${line#* }")"
-    if [ -n "$url" ] && ! pa_repo "$url"; then post_target=$url; return 0; fi
-  done < <(git -C "$cwd" config --get-regexp '^remote\..*\.url$' 2>/dev/null)
+  while IFS= read -r remote; do
+    remote_repo_of "$(git -C "$cwd" remote get-url "$remote" 2>/dev/null)"
+    case $remote_repo in
+      "") ;;
+      "?") post_target="remote $remote, which may be an SSH alias of github.com"; return 0 ;;
+      *) pa_repo "$remote_repo" || { post_target=$remote_repo; return 0; } ;;
+    esac
+  done < <(git -C "$cwd" remote 2>/dev/null)
   return 1
 }
 
@@ -540,7 +618,9 @@ foreign_post_target() {
 # with core.hooksPath set on a verb that can run hooks (any verb not in readonly_git_verbs), or
 # beside another config setting (-c or --config-env), which could start a program that inherits
 # it (a pager, an fsmonitor, a diff driver). Only `core.fsmonitor=` with an empty or false value may
-# sit beside it. Each git found by `hooks_setting_re` is read word by word from `git` to its verb:
+# sit beside it. For the same reason it is refused beside a verb option that starts a program
+# (`grep -O`/`--open-files-in-pager`, `--ext-diff`, `config -e`/`--edit`) and in a command that
+# sets an environment variable that can name one (`hooks_env_re`). Each git found by `hooks_setting_re` is read word by word from `git` to its verb:
 # -c and --config-env values are settings, -C, --git-dir, --work-tree, --namespace,
 # --super-prefix and --attr-source take the next word, any other word starting with `-` is an
 # option, the first other word is the verb. A -c after the verb is the verb's own option. The
@@ -551,7 +631,7 @@ deny_hooks() {
 }
 refuse_hooks_skip() {
   [[ "$1" == *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* ]] || return 0
-  local rest=$1 tail invocation setting key value verb hooks other via i n count=0
+  local rest=$1 tail invocation setting key value verb hooks other via i j n count=0
   local -a words
   while :; do
     shopt -s nocasematch
@@ -584,16 +664,23 @@ refuse_hooks_skip() {
         [cC][oO][rR][eE].[fF][sS][mM][oO][nN][iI][tT][oO][rR])
           value=x
           [ "$via" = c ] && [[ "$setting" == *=* ]] && value=${setting#*=}
-          case $value in "" | [fF][aA][lL][sS][eE] | 0 | [nN][oO] | [oO][fF][fF]) ;; *) other=$key ;; esac
+          case $value in "" | [fF][aA][lL][sS][eE] | 0 | [nN][oO] | [oO][fF][fF]) ;; *) other="-c $key" ;; esac
           ;;
-        *) other=$key ;;
+        *) other="-c $key" ;;
       esac
     done
     if [ "$i" -ge 64 ] || { [ -z "$verb" ] && [ "${#invocation}" -gt 4096 ]; }; then
       deny_hooks "git -c core.hooksPath skips the hooks, and the guard cannot read this git command's verb."
     fi
     [ -n "$hooks" ] || continue
-    [ -z "$other" ] || deny_hooks "git -c core.hooksPath beside -c $other: that setting can start a program that inherits hooksPath and skips the hooks; on a read-only verb only core.fsmonitor= may sit beside it."
+    for ((j = i + 1; j < n; j++)); do
+      case ${words[j]} in
+        -O* | --open-files-in-pager* | --ext-diff) other=${words[j]} ;;
+        -e | --edit) [ "$verb" != config ] || other=${words[j]} ;;
+      esac
+    done
+    if [[ "$cmd" =~ $hooks_env_re ]]; then other="the environment setting ${BASH_REMATCH[2]}"; fi
+    [ -z "$other" ] || deny_hooks "git -c core.hooksPath beside $other: it can start a program that inherits hooksPath and skips the hooks; on a read-only verb only core.fsmonitor= may sit beside it."
     if [ -n "$verb" ] && [[ "$readonly_git_verbs" != *" $verb "* ]]; then
       deny_hooks "git -c core.hooksPath skips the hooks of git $verb: it is allowed only on a verb that runs no hook (log, blame, show, diff, status, config, …)."
     fi

@@ -10,6 +10,7 @@ import fnmatch
 import json
 import os
 import re
+import resource
 import shutil
 import subprocess
 import tempfile
@@ -19,6 +20,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GUARD = ROOT / "harness" / "guard"
+# The hook timeout the bindings give the guard; past it a client lets the call through.
+HOOK_TIMEOUT = json.loads((ROOT / "harness/bindings/.claude/settings.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"]
 CLAUDE_MATCHER = "^(Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|mcp__.*__ctx_(execute|batch|index))$"
 SYSTEM_PATH = "/usr/bin:/bin"
 
@@ -214,8 +217,29 @@ class GuardAssertions(unittest.TestCase):
             self.assertIn(message, result.stderr)
 
     def assertAllowed(self, result):
+        # An empty stderr too: a Bash error in the guard (a misspelled command, a bad test) prints
+        # there and lets the call pass, which would read as an allow.
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, "")
+
+    def judged_in_time(self, call, budget=HOOK_TIMEOUT / 2):
+        """The result of CALL, a guard run, after checking its time.
+
+        The budget is CPU time of the guard and every process it waited for (jq, git), which the
+        machine's load does not change: the suite runs its shards in parallel, and wall time then
+        grew past 5 s for a run that takes 1.5 s alone, on main as on this branch. Wall time is
+        bounded by the hook timeout itself, past which a client lets the call through.
+        """
+        before = resource.getrusage(resource.RUSAGE_CHILDREN)
+        start = time.monotonic()
+        result = call()
+        wall = time.monotonic() - start
+        after = resource.getrusage(resource.RUSAGE_CHILDREN)
+        cpu = after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime
+        self.assertLess(cpu, budget, "CPU seconds of the guard and its children")
+        self.assertLess(wall, HOOK_TIMEOUT, "wall seconds, against the hook timeout")
+        return result
 
 
 class GuardTest(GuardAssertions):
@@ -380,13 +404,9 @@ class GuardTest(GuardAssertions):
     def test_context_mode_policy_forms_are_judged_well_within_the_hook_timeout(self):
         # The budget is half the hook timeout the bindings give the guard, not a fixed number of
         # seconds: a loaded CI runner took 3.1 s here where a laptop takes 2 s (PR #343).
-        binding = json.loads((ROOT / "harness/bindings/.claude/settings.json").read_text())
-        timeout = binding["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"]
         line = "gh issue view 7 --json body " + "x" * 190000
-        start = time.monotonic()
-        self.assertAllowed(run_guard("claude", context_mode(
-            "claude", "ctx_execute", {"language": "shell", "code": line})))
-        self.assertLess(time.monotonic() - start, timeout / 2)
+        self.assertAllowed(self.judged_in_time(lambda: run_guard("claude", context_mode(
+            "claude", "ctx_execute", {"language": "shell", "code": line}))))
 
     def test_context_mode_release_verbs_follow_the_permission_mode(self):
         for agent in CONTEXT_MODE_AGENTS:
@@ -459,9 +479,7 @@ class GuardTest(GuardAssertions):
             ("git commit -m " + "lorem ipsum dolor sit amet " * 7000, False),
         ):
             with self.subTest(length=len(command), denied=denied):
-                start = time.monotonic()
-                result = run_guard("claude", claude(command))
-                self.assertLess(time.monotonic() - start, 5)
+                result = self.judged_in_time(lambda: run_guard("claude", claude(command)))
                 if denied:
                     self.assertDenied(result, "pushes to main")
                 else:
@@ -553,9 +571,7 @@ class GuardTest(GuardAssertions):
             (f"gh issue comment 1 --body '{body}'; git push origin main", True),
         ):
             with self.subTest(denied=denied):
-                start = time.monotonic()
-                result = run_guard("claude", claude(command))
-                self.assertLess(time.monotonic() - start, 5)
+                result = self.judged_in_time(lambda: run_guard("claude", claude(command)))
                 if denied:
                     self.assertDenied(result, "pushes to main")
                 else:
@@ -565,9 +581,7 @@ class GuardTest(GuardAssertions):
         api = next(command for command in ALWAYS_DENIED if command.startswith("gh api --method PATCH"))
         write = "cat > note <<'END'\nEND\n"
         payload = claude(write + "\n" * 190_000 + api, tool="exec_command")
-        start = time.monotonic()
-        result = run_guard("codex", payload)
-        self.assertLess(time.monotonic() - start, 5)
+        result = self.judged_in_time(lambda: run_guard("codex", payload))
         self.assertDenied(result, "too many lines")
 
         # Header, recipe and closing marker each count as a line.
@@ -896,6 +910,14 @@ class HooksPathTest(GuardAssertions):
         "git -c core.hooksPath=/dev/null -c core.pager='git commit -am x' log",
         "git -c core.fsmonitor=/tmp/prog -c core.hooksPath=/dev/null status",
         "git -c core.hooksPath=/dev/null --config-env=core.pager=P log",
+        "git -c core.hooksPath=/dev/null grep -O'git commit -qam wip #' foo",
+        "git -c core.hooksPath=/dev/null grep --open-files-in-pager=vi foo",
+        "git -c core.hooksPath=/dev/null log -p --ext-diff",
+        "git -c core.hooksPath=/dev/null config --edit",
+        "git -c core.hooksPath=/dev/null config -e",
+        "GIT_PAGER='git commit -am x' git -c core.hooksPath=/dev/null log",
+        "export PAGER=x; git -c core.hooksPath=/dev/null log",
+        "env LESSOPEN='|git commit -am x' git -c core.hooksPath=/dev/null log",
         # Code that runs the command, and the limits of the prose exemption.
         "bash -c 'git -c core.hooksPath=/dev/null commit -m wip'",
         "x=$(git -c core.hooksPath=/dev/null commit -m wip)",
@@ -984,9 +1006,7 @@ class HooksPathTest(GuardAssertions):
             ("git -c core.hooksPath=/dev/null -C " + "x" * 5000 + " log", "cannot read this git command's verb"),
         ):
             with self.subTest(length=len(command)):
-                start = time.monotonic()
-                result = run_guard("claude", claude(command))
-                self.assertLess(time.monotonic() - start, 5)
+                result = self.judged_in_time(lambda: run_guard("claude", claude(command)))
                 if message:
                     self.assertDenied(result, message)
                 else:
@@ -1027,6 +1047,8 @@ class UpstreamPostTest(GuardAssertions):
         "gh issue comment 5 -R folotp/pa-agent-kit --body y; gh issue comment 5 -R vercel/next.js --body y",
         "gh issue view 5 -R folotp/x $(gh issue comment 5 -R vercel/next.js --body y)",
         "bash -c 'gh issue create -R vercel/next.js --title x --body y'",
+        "gh api -X POST repositories/70107786/issues/5/comments -f body=x",
+        "gh api -X POST https://api.github.com/repositories/70107786/issues -f title=x",
     ]
 
     GRAPHQL = [
@@ -1040,6 +1062,14 @@ class UpstreamPostTest(GuardAssertions):
         "gh api graphql -F query=@mutation.graphql",
         "gh api graphql --field 'query=@mutation.graphql'",
         "gh api graphql --input request.json",
+        "gh api /graphql -F query=@m.graphql",
+        "gh api https://api.github.com/graphql --input request.json",
+        "gh api graphql -f query='mutation { updatePullRequest(input: {pullRequestId: \"PR_x\", body: \"x\"}) { clientMutationId } }'",
+        "gh api graphql -f query='mutation { createPullRequest(input: {}) { pullRequest { url } } }'",
+        "gh api graphql -f query='mutation { addReaction(input: {subjectId: \"I_x\", content: THUMBS_UP}) { clientMutationId } }'",
+        "gh api graphql -f query='mutation { deleteIssueComment(input: {id: \"IC_x\"}) { clientMutationId } }'",
+        "gh api graphql -f query='mutation { minimizeComment(input: {}) { clientMutationId } }'",
+        "gh api graphql -f query='mutation { addUpvote(input: {subjectId: \"D_x\"}) { clientMutationId } }'",
     ]
 
     PASSES = [
@@ -1106,6 +1136,33 @@ class UpstreamPostTest(GuardAssertions):
                         result = run_guard(agent, payload)
                         self.assertDenied(result, "/dev-file-upstream", agent)
                         self.assertDenied(result, "vercel/next.js", agent)
+        # The call's own working directory (Codex `workdir`), a `cd` in the command, or a PA URL
+        # that gh does not post to (a field value or a flag's value) leaves gh's default in force.
+        for agent, payload in (
+            ("codex", {**claude("gh issue comment 5 --body hi", tool="exec_command"), "cwd": pa,
+                       "tool_input": {"command": "gh issue comment 5 --body hi", "workdir": foreign}}),
+            ("claude", {**claude(f"cd {foreign} && gh issue comment 5 --body hi"), "cwd": pa}),
+            ("claude", {**claude("(cd /tmp && gh pr comment 5 --body hi)"), "cwd": pa}),
+            ("claude", {**claude("gh api -X POST repos/{owner}/{repo}/issues -f title=x -f body=https://github.com/folotp/x"), "cwd": foreign}),
+            ("claude", {**claude("gh issue comment 5 --body https://github.com/folotp/x"), "cwd": foreign}),
+        ):
+            with self.subTest(payload=payload["tool_input"]):
+                self.assertDenied(run_guard(agent, payload), "/dev-file-upstream")
+        self.assertAllowed(run_guard("codex", {**claude("gh issue comment 5 --body hi", tool="exec_command"), "cwd": foreign,
+                                               "tool_input": {"command": "gh issue comment 5 --body hi", "workdir": pa}}))
+        self.assertAllowed(run_guard("claude", {**claude("cd /tmp && gh issue comment 5 -R folotp/x --body hi"), "cwd": pa}))
+        self.assertAllowed(run_guard("claude", {**claude("gh issue comment https://github.com/folotp/x/issues/5 --body hi"), "cwd": foreign}))
+        # gh maps an SSH host alias to github.com and follows url.<base>.insteadOf; a remote that
+        # could be an alias counts as one the guard cannot read. A non-GitHub path does not.
+        alias = checkout(self, upstream="git@gh-alt:vercel/next.js.git")
+        rewritten = checkout(self, upstream="gh:vercel/next.js")
+        subprocess.run(["git", "-C", rewritten, "config", "url.https://github.com/.insteadOf", "gh:"], check=True,
+                       env={"PATH": SYSTEM_PATH})
+        other_host = checkout(self, deploy="root@homeassistant:/config")
+        for root in (alias, rewritten):
+            with self.subTest(root=root):
+                self.assertDenied(run_guard("claude", {**claude("gh issue comment 5 --body hi"), "cwd": root}), "/dev-file-upstream")
+        self.assertAllowed(run_guard("claude", {**claude("gh issue comment 5 --body hi"), "cwd": other_host}))
         # A repository named on the command line wins over the checkout's remotes.
         for root in (foreign, fork):
             self.assertAllowed(run_guard("claude", {**claude("gh issue comment 5 -R folotp/x --body y"), "cwd": root}))
@@ -1254,7 +1311,7 @@ class NewRefusalBindingTest(GuardAssertions):
     CODEX = [c for c in CODEX_REST_DENIES if c.startswith("gh api -X ")]
 
     def test_each_new_refusal_holds_in_each_client_binding(self):
-        self.assertEqual((len(self.HOOKS), len(self.POSTS), len(self.GRAPHQL)), (5, 7, 3))
+        self.assertEqual((len(self.HOOKS), len(self.POSTS), len(self.GRAPHQL)), (5, 7, 4))
         cases = [(command, "core.hooksPath", ("claude", "codex", "antigravity")) for command in self.HOOKS]
         cases += [(command, "/dev-file-upstream", ("claude", "codex", "antigravity")) for command in self.POSTS + self.GRAPHQL]
         cases += [(command, "PA does it", ("codex",)) for command in self.CODEX]
