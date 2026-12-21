@@ -178,6 +178,22 @@ cell is the Codex model ID / reasoning effort):
 - An unmapped pair, or a Codex model or effort that is unavailable, is **no
   mapping**: the session runs in Claude Code, unless PA picks another profile.
 - The mapped pairs are coding recommendations based on benchmark results.
+- Opus 5.5 Medium maps to `gpt-6.1-sol` / `max`, not a 6.2 model, on purpose. It
+  matches Opus 5.5 Medium on terminal tasks and codebase Q&A in Artificial
+  Analysis' [Codex versus Claude Code comparison](https://artificialanalysis.ai/agents/coding-agents/comparisons/codex-vs-claude-code)
+  (read 2026-12-21; the page shows no date):
+
+  | Configuration | Coding Agent Index | FrontierCode-AA 2.0 | Terminal-Bench 4.1 | SWE-Atlas-QnA-AA | Cost / time per task |
+  |---|---:|---:|---:|---:|---|
+  | Claude Code, Opus 5.5 Medium | 47 | 26 | 54 | 60 | $1.88 / 17.4 min |
+  | Codex, `gpt-6.1-sol` Max | 52 | 42 | 54 | 60 | $1.51 / 21.9 min |
+  | Codex, `gpt-6.2-sol` Xhigh | 50 | 40 | 58 | 51 | $0.90 / 12.6 min |
+  | Codex, `gpt-6.2-sol` Max | 49 | 42 | 58 | 46 | $1.22 / 17.5 min |
+
+  `gpt-6.2-sol` / `xhigh` does better on terminal tasks and costs less, but scores
+  9 points lower on codebase Q&A. A terminal-heavy session (probes, CI runs) may
+  pick it and say so in its handoff. #361 will move this evidence into a
+  harness-core model-selection guide.
 
 | Profile | Use | Claude Code | Codex |
 |---|---|---|---|
