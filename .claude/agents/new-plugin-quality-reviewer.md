@@ -1,6 +1,6 @@
 ---
 name: new-plugin-quality-reviewer
-description: Use this agent to review the quality of a freshly-scaffolded in-repo plugin under plugins/<name>/ before adding it to marketplace.json. Checks SKILL.md description for description-triggered loading effectiveness, frontmatter validity, plugin.json shape, and component completeness. Read-only. Trigger after /new-plugin-skeleton, when the user asks to "review my plugin", "check plugin quality", or before publishing a new plugin.
+description: Use this agent to review the quality of a freshly-scaffolded in-repo plugin under plugins/<name>/ before adding it to marketplace.json. Checks SKILL.md description for description-triggered loading effectiveness, frontmatter validity, plugin.json shape, and component completeness. Read-only. Trigger after /dev-plugin-create, when the user asks to "review my plugin", "check plugin quality", or before publishing a new plugin.
 # context-mode tier: Search, because it reviews one plugin's files; ctx_search recovers a cut result.
 tools: Read, Glob, Grep, Bash, mcp__plugin_context-mode_context-mode__ctx_search
 ---
@@ -40,7 +40,7 @@ For each `commands/<cmd>.md`:
 
 - Has YAML frontmatter with `description` (and `argument-hint` if it takes args).
 - `$1`, `$2`, etc. references in the body match what `argument-hint` advertises.
-- Body has step-by-step instructions, not just prose — the file is a *spec for Claude*, not a README for humans.
+- Body states the outcome, constraints and how to verify the result, with numbered steps only where order matters — the file is a *spec for Claude*, not a README for humans.
 
 ### 4. Agents are well-formed
 

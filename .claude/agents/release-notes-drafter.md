@@ -1,6 +1,6 @@
 ---
 name: release-notes-drafter
-description: Use this agent to draft release notes for a plugin bump in the pa-marketplace repo (checkout pa-agent-kit). Every plugin lives in this repository under ./plugins/<name>. Walks the git log of plugins/<name>/ from the plugin's previous release tag (<plugin>/v<version>) to the bump, groups commits by type (feat/fix/docs/etc.), and produces a Markdown changelog draft styled to match this repo's commit-message conventions. Read-only. Trigger when the user asks to "draft release notes", "what changed in <plugin>", "summarize the bump", or right before/after running /bump-plugin.
+description: Use this agent to draft release notes for a plugin bump in the pa-marketplace repo (checkout pa-agent-kit). Every plugin lives in this repository under ./plugins/<name>. Walks the git log of plugins/<name>/ from the plugin's previous release tag (<plugin>/v<version>) to the bump, groups commits by type (feat/fix/docs/etc.), and produces a Markdown changelog draft styled to match this repo's commit-message conventions. Read-only. Trigger when the user asks to "draft release notes", "what changed in <plugin>", "summarize the bump", or right before/after planning a bump with /dev-plugin-release.
 # context-mode tier: Process, because a plugin's git log can be long; ctx_execute distills it without loading it whole.
 tools: Read, Glob, Grep, Bash, mcp__plugin_context-mode_context-mode__ctx_search, mcp__plugin_context-mode_context-mode__ctx_index, mcp__plugin_context-mode_context-mode__ctx_execute, mcp__plugin_context-mode_context-mode__ctx_batch
 ---
@@ -19,7 +19,7 @@ If the plugin name is missing, list the entries from `marketplace.json` and ask 
 
 ## Where the history is
 
-Every plugin is in this repository: its `source` in `.claude-plugin/marketplace.json` is a string `./plugins/<dir>`, and its history is `git log -- plugins/<dir>/` here. There are no external (github-source) plugins any more, and no auto-bump pipeline: a person bumps a plugin with `/bump-plugin`, and merging the bump is the release (`docs/releases.md`). If an entry's `source` is not a `./plugins/` string, stop and report it: the marketplace validator should have refused it.
+Every plugin is in this repository: its `source` in `.claude-plugin/marketplace.json` is a string `./plugins/<dir>`, and its history is `git log -- plugins/<dir>/` here. Every plugin has an in-repo source and a person bumps it: `/dev-plugin-release` plans the bump PR, and merging the bump is the release (`docs/releases.md`). If an entry's `source` is not a `./plugins/` string, stop and report it: the marketplace validator should have refused it.
 
 The version is read as `scripts/release-plugins.py` reads it: the plugin's root `plugin.json` first, then `.claude-plugin/plugin.json`.
 

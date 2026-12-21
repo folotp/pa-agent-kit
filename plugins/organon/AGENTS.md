@@ -13,7 +13,6 @@ This repository ships Organon vault skills, not the Obsidian MCP server.
 ## Workflow
 - One branch and linked worktree per independently editing agent. Never commit directly to `main`.
 - Branch prefixes: `feat/`, `fix/`, `chore/`, `perf/`, `docs/`.
-- PA's local worktree base: `/Users/pierreandre/Developer/Worktrees/organon-plugin/`. Other machines may choose any destination.
 - Before committing run `./scripts/dev check`; the Git hook additionally checks the staged snapshot. Report unavailable checks honestly.
 - For substantial refactors, explain the plan first. Preserve unrelated changes.
 - Keep durable decisions in tracked docs and shared runbooks, not private agent memory.
@@ -27,5 +26,5 @@ Code must explain its own intent through precise names, coherent functions and e
 - Protected paths are listed once in `config/protected-references.json`. Follow `docs/refreshing-kepano.md`; never bypass protection through a different editing tool.
 - A refresh changes the pin and affected references together. Adaptation-only exceptions require maintainer approval recorded in that config's `exceptions` list with the exact new SHA-256 and reason.
 - `.organon-resync-token` is a temporary edit allowance, never a commit allowance; remove it after editing.
-- Release implementation stays in `folotp/pa-toolkit`. Read `docs/release.md`; run `./scripts/dev release-check` before the existing release workflow.
+- Releases run from the workshop with `/dev-plugin-release organon` (see the workshop's `docs/releases.md`); read `docs/release.md` for this plugin's package contract.
 - Do not publish, tag, or release unless requested. Never commit generated archives, environments, or evaluation output.
