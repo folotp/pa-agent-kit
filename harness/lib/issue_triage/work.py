@@ -537,20 +537,23 @@ class Work(apply.Writer):
         return marker, title, "%s\n\n%s" % (marker, body), self.step_type("failure_evidence" in spec)
 
     def find_steps(self, source, markers, group, record, candidates):
-        """`(found, reservations)`: the generated steps of `source` already on GitHub, linked or not (#318).
+        """`(found, finished, others)`: the generated steps of `source` already on GitHub, linked or not (#318).
 
         `markers` maps each expected step marker to its id; `found` maps a marker to its issue, shaped as the
         REST issue read shapes it. A step is looked for where a durable record names it, in this order:
 
         1. the `candidates` (`step_candidates`), read once per `create_steps`: their numbers are fixed for the
            run, and a create by a concurrent run is a new number, which step 2 finds;
-        2. only for a marker still missing, the issue list newest first, back to the oldest *unsettled*
-           reservation of `group` (`unsettled_since`): any create a run made without recording it happened
-           after that reservation's intent commit, including a create whose response was lost.
+        2. the issue list newest first, back to the oldest *unsettled* reservation of `group`
+           (`unsettled_since`), whenever one exists: any create a run made without recording it happened after
+           that reservation's intent commit, including a create whose response was lost. It is read even when
+           every marker has a candidate, so a second issue with one marker still refuses. A cut scan then
+           refuses only for a marker still missing, and settles nothing.
 
         A candidate counts only with a machine author and the marker as its first line; `create_steps` then
-        checks its title, scope and native type. `reservations` are the group's reservations read in step 2
-        (`step_reservations`; empty when it was not needed), for `create_steps` to settle those that finished.
+        checks its title, scope and native type. `finished` maps each reservation of the group whose holder could
+        no longer write when the scan began (`finished`) to its commit: the scan covered all it created, so
+        `create_steps` settles them. One still running then may create a step after the scan: it stays open.
         `others` maps the id of each step of this source outside `markers` (another plan's) to its number:
         `create_steps` records them, since a settled reservation no longer bounds a scan that would find them.
         Refuses on two issues with one marker, and when the scan cannot reach back far enough within
@@ -575,19 +578,23 @@ class Work(apply.Writer):
         others = {}
         for item in candidates:
             consider(item)
-        if not markers.keys() - found.keys():
-            return found, {}, others
         reservations = self.step_reservations(source, group)
+        finished = {name: target.get("oid") for name, target in reservations.items()
+                    if self.finished(name, reservations)}  # judged before the scan, never after it
         since = self.unsettled_since(reservations, record)
         if since is not None:
             items, complete = evidence.read_pages(
                 self.reader, "issues", self.repo, limit=STEP_SCAN_PAGES,
                 enough=lambda page: any((item.get("created_at") or "") < since for item in page))
-            if not complete:
-                raise Refusal("could not check for previously created steps within the two-page limit; ask PA")
             for item in items:
                 consider(item)
-        return found, reservations, others
+            if not complete:
+                if markers.keys() - found.keys():
+                    raise Refusal("could not check for previously created steps within the two-page limit; ask PA")
+                # Every step is proven by the record or a link; only a stale duplicate can hide past the scan.
+                # It is not settled, so a later lookup still looks for one.
+                finished = {}
+        return found, finished, others
 
     def step_candidates(self, markers, record, linked):
         """The issues that may hold `markers`' steps, in the REST issue's shape, read `STEP_CANDIDATES` at a time.
@@ -828,7 +835,7 @@ class Work(apply.Writer):
         markers = {entry[0]: str(key) for entry, key in zip(planned, identifiers)}
         group = "split" if not verification else identifiers[0]
         candidates = self.step_candidates(markers, record, linked)
-        existing, reservations, others = self.find_steps(source, markers, group, record, candidates)
+        existing, finished, others = self.find_steps(source, markers, group, record, candidates)
         if markers.keys() - existing.keys():
             if check_scheduling:
                 check_scheduling()
@@ -838,7 +845,7 @@ class Work(apply.Writer):
             # A stopped holder is adopted: the lookup after the reservation finds what it created, back to that
             # holder's reservation, or refuses. A refusal there sent no write, so the stop marks it stopped (#317).
             self.reserve_operation(source, "%s-%s" % (group, revision))
-            existing, reservations, others = self.find_steps(source, markers, group, record, candidates)
+            existing, finished, others = self.find_steps(source, markers, group, record, candidates)
         if check_scheduling:
             check_scheduling()
         steps = []
@@ -882,8 +889,7 @@ class Work(apply.Writer):
         own = {entry["ref"]: entry["commit"] for entry in self.held if entry["number"] == source
                and entry["ref"].startswith(RESERVATION % (source, group + "-"))}
         settled = settled_of(record)
-        settled.update({name: target.get("oid") for name, target in reservations.items()
-                        if self.finished(name, reservations)})
+        settled.update(finished)
         settled.update(own)
         generated["settled"] = settled
         record["generated"] = generated

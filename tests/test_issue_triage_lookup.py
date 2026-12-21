@@ -89,7 +89,10 @@ class StepLookupTests(WorkFixture):
         start = len(self.sim.log)
         self.assertEqual(self.run_work().split(42), made)
         self.assertEqual(self.generated(), made)
-        self.assertEqual(self.list_reads(start), 0)
+        # Without a record, the finished run's reservation is unsettled: the duplicate check reads its two pages,
+        # is cut, and still reuses the linked step without settling anything.
+        self.assertEqual(self.list_reads(start), work.STEP_SCAN_PAGES)
+        self.assertEqual(record(self.sim, 42)["generated"]["settled"], {})
 
     def test_a_retry_after_an_unconfirmed_create_reuses_the_step(self):
         self.scheduled_split(3)
@@ -201,11 +204,38 @@ class StepLookupTests(WorkFixture):
         self.scheduled_split(1)
         other = self.run_work(after=0)
         other.reserve_operation(42, "split-" + "0" * 16)  # another revision's split, still running
-        (name,) = self.sim.refs
+        (name,) = [ref.removeprefix("refs/heads/") for ref in self.sim.refs]
         self.run_work(after=0).split(42)
         settled = record(self.sim, 42)["generated"]["settled"]
         self.assertNotIn(name, settled)
         self.assertEqual(len(settled), 1)  # this run's own reservation
+
+    def test_a_duplicate_from_an_unsettled_run_refuses_even_when_every_step_is_recorded(self):
+        """Greptile on #348: the candidates finding every marker must not skip the unsettled reservations."""
+        self.scheduled_split(1)
+        (step,) = self.run_work().split(42)
+        self.run_work(after=0).reserve_operation(42, "split-" + "0" * 16)  # another revision's run, then a copy
+        copy = dict(self.sim.issues[step], number=max(self.sim.issues) + 1, created_at=self.sim.now(),
+                    id=self.sim.issues[step]["id"] + 1000, parent=None)
+        self.sim.issues[copy["number"]] = copy
+        with self.assertRaisesRegex(Refusal, "two issues already exist"):
+            self.run_work().split(42)
+
+    def test_a_lease_that_ends_after_the_scan_never_settles_its_reservation(self):
+        """Greptile on #348: whether a holder finished is judged when the scan begins, not after the creates."""
+        self.scheduled_split(1)
+        self.run_work(after=0).reserve_operation(42, "split-" + "0" * 16)  # still running
+        (name,) = [ref.removeprefix("refs/heads/") for ref in self.sim.refs]
+        request = self.sim.request
+
+        def slow_create(path, **options):
+            if path == "/repos/%s/issues" % gh.REPO:
+                self.sim.ticks += 2 * self.STALE  # the other holder's lease ends while this run creates its step
+            return request(path, **options)
+
+        self.sim.request = slow_create
+        self.run_work(after=0).split(42)
+        self.assertNotIn(name, record(self.sim, 42)["generated"]["settled"])
 
     def test_a_reservation_made_again_under_a_settled_name_is_scanned_again(self):
         self.scheduled_split(2)

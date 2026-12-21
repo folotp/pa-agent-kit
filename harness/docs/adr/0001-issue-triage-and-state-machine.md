@@ -573,27 +573,32 @@ stricter, never add one.
 - **Finding the steps that exist** (#318). Each step's first line is a stable
   marker naming its source and step. The source's summary records the steps
   that a finished run created (`generated.steps`). It also records, with
-  their commits, the step reservations whose creates that run's lookup
-  covered and whose holder can no longer write: its own, one with its stop
-  marker, or one past its lease (`generated.settled`). A ref made again under
-  a settled name is a new run, and it is unsettled. A step of the same
-  source that the lookup finds outside the current plan (another plan's) is
-  recorded too, so settling its reservation never hides it. A lookup reads the recorded and linked steps in one
-  read. Only when a marker is still missing does it read the issue list
-  newest first, back to the intent commit of the oldest unsettled
-  reservation of that step group, less one minute, at most two pages. That
-  is the only place where a create the summary does not record can be,
-  including one whose response was lost. A reservation with its stop marker
-  sent no write and created nothing, so it is not counted. Neither is the
-  run's own reservation. A candidate counts only with a machine author. It
-  is reused only with the recorded title, scope and native type. Two issues
-  with one marker refuse. A scan that cannot reach back within two pages is
-  incomplete. Before the reservation, the run refuses without writing. After
-  it, the run sends no write, so its stop marker lets a retry adopt the
-  reservation at once. An unsettled reservation that keeps the window too
-  long, such as one made before this record existed, stays with PA. Once PA
-  has checked what its run created, PA deletes that ref, and it no longer
-  bounds the scan.
+  their commits, the step reservations that run's lookup covered and whose
+  holder could no longer write when the scan began: its own, one with its
+  stop marker, or one past its lease (`generated.settled`). A ref made again
+  under a settled name is a new run, and it is unsettled.
+  - A lookup reads the recorded and linked steps in one read.
+  - Whenever an unsettled reservation of the step group exists, it also
+    reads the issue list newest first. It reads back to the intent commit
+    of the oldest such reservation, less one minute, and at most two pages.
+    That window is the only place where a create the summary does not record
+    can be, including one whose response was lost.
+  - A reservation with its stop marker sent no write and created nothing, so
+    it is not counted. Neither is the run's own reservation.
+  - A step of the same source found outside the current plan (another
+    plan's) is recorded too, so settling its reservation never hides it.
+  - A candidate counts only with a machine author. It is reused only with
+    the recorded title, scope and native type. Two issues with one marker
+    refuse.
+  - A scan that cannot reach back within two pages is incomplete. When every
+    step is already proven by the record or a link, the run goes on and
+    settles nothing, so the duplicate check stays pending. Otherwise the run
+    refuses. Before the reservation it refuses without writing. After it,
+    the run has sent no write, so its stop marker lets a retry adopt the
+    reservation at once.
+  - An unsettled reservation that keeps the window too long, such as one
+    made before this record existed, stays with PA. Once PA has checked what
+    its run created, PA deletes that ref, and it no longer bounds the scan.
 - `claim` refuses any parent with a recorded split: the work is in its steps.
   For an uncreated split it points to `split` or `take`.
 - **Inheritance.** Each step records its own scheduling in its summary: the
