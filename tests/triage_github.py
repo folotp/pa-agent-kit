@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "harness" / "lib"))
 
-from github_http import RequestFailed  # noqa: E402
+from github_http import Refusal, RequestFailed  # noqa: E402
 from issue_triage import apply as writer, client as client_module  # noqa: E402
 
 REPO = "folotp/test-repo"
@@ -266,7 +266,7 @@ class Sim:
             for c in issue["comments"]
         ]
 
-    def graphql(self, query, variables, repo):
+    def graphql(self, query, variables, repo, partial_ok=False):
         self.log.append(("read", "graphql", None))
         if "issueFields" in query:
             return {"repository": {"issueFields": {"nodes": [PRIORITY_FIELD]}}}
@@ -289,7 +289,10 @@ class Sim:
             return {"repository": repository}
         candidates = re.findall(r"\b(c\d+):issue\(number:(\d+)\)", query)
         if candidates:
-            return {"repository": {alias: self.graph_issue(int(number)) for alias, number in candidates}}
+            found = {alias: self.graph_issue(int(number)) for alias, number in candidates}
+            if None in found.values() and not partial_ok:  # GitHub answers NOT_FOUND for that alias
+                raise Refusal("GitHub refused the GraphQL read. Check the reader's access and rate limit.")
+            return {"repository": found}
         if "defaultBranchRef" in query:
             return {"repository": {"id": "R_example", "nameWithOwner": REPO,
                                    "defaultBranchRef": {"target": {"oid": BASE_OID, "tree": {"oid": BASE_TREE}}}}}

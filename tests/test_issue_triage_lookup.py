@@ -187,6 +187,55 @@ class StepLookupTests(WorkFixture):
         with self.assertRaisesRegex(Refusal, "two issues already exist"):
             self.run_work().split(42)
 
+    def test_a_deleted_recorded_step_is_created_again(self):
+        self.scheduled_split(1)
+        (step,) = self.run_work().split(42)
+        del self.sim.issues[step]  # PA deleted it: GitHub answers NOT_FOUND for that number
+        self.sim.issues[42]["sub_issues"] = []
+        creates = len([w for w in self.sim.writes() if w[2] == "/repos/%s/issues" % gh.REPO])
+        (again,) = self.run_work().split(42)  # a new issue (GitHub never reuses a number; the simulation does)
+        self.assertEqual(len([w for w in self.sim.writes() if w[2] == "/repos/%s/issues" % gh.REPO]), creates + 1)
+        self.assertEqual(self.generated(), [again])
+
+    def test_a_holder_inside_its_lease_is_never_settled(self):
+        self.scheduled_split(1)
+        other = self.run_work(after=0)
+        other.reserve_operation(42, "split-" + "0" * 16)  # another revision's split, still running
+        (name,) = self.sim.refs
+        self.run_work(after=0).split(42)
+        settled = record(self.sim, 42)["generated"]["settled"]
+        self.assertNotIn(name, settled)
+        self.assertEqual(len(settled), 1)  # this run's own reservation
+
+    def test_a_reservation_made_again_under_a_settled_name_is_scanned_again(self):
+        self.scheduled_split(2)
+        first, second = self.run_work().split(42)
+        current = record(self.sim, 42)
+        (name,) = current["generated"]["settled"]
+        del current["generated"]["steps"]["2"]
+        self.rewrite_summary(42, current)
+        # PA deleted the ref; a new run reserved the same name, created step 2 again unlinked, then stopped.
+        intent = json.loads(self.sim.commits[self.sim.refs["refs/heads/" + name]]["message"])
+        oid = "%040x" % 7
+        self.sim.commits[oid] = {"message": json.dumps(dict(intent, nonce="again")), "committedDate": self.sim.now(),
+                                 "tree": gh.BASE_TREE}
+        self.sim.refs["refs/heads/" + name] = oid
+        copy = dict(self.sim.issues[second], number=max(self.sim.issues) + 1, created_at=self.sim.now(),
+                    id=self.sim.issues[second]["id"] + 1000, parent=None)
+        self.sim.issues[copy["number"]] = copy
+        del self.sim.issues[second]
+        self.sim.issues[42]["sub_issues"].remove(second)
+        made = self.run_work().split(42)
+        self.assertEqual(made, [first, copy["number"]])
+        self.assertEqual(self.generated(), made)
+
+    def test_one_rework_key_never_reads_another_keys_reservations(self):
+        run = self.run_work()
+        for name in ("fix-a-" + "1" * 16, "fix-a-b-" + "2" * 16, "fix-a-" + "1" * 16 + "-recovery-1"):
+            self.sim.refs["refs/heads/" + work.RESERVATION % (42, name)] = gh.BASE_OID
+        self.assertEqual(sorted(name.rsplit("issue-42-", 1)[1] for name in run.step_reservations(42, "fix-a")),
+                         ["fix-a-" + "1" * 16, "fix-a-" + "1" * 16 + "-recovery-1"])
+
     def rewrite_summary(self, number, current):
         comment = next(c for c in reversed(self.sim.issues[number]["comments"])
                        if c["body"].startswith("<!-- harness-triage:summary"))
@@ -299,6 +348,15 @@ class CheckpointRuleTests(unittest.TestCase):
         self.assertEqual(facts.causing_assignment(restored, change)["actor"], {"login": "folotp"})
         self.assertTrue(facts.timeline_covers(later, "2026-12-13T00:00:59Z", True, checked))
         self.assertFalse(facts.timeline_covers(later, "2026-12-13T00:00:59Z", True, None))
+
+    def test_the_checkpoint_keeps_pas_newest_assignment(self):
+        assigned = {"__typename": "AssignedEvent", "actor": {"login": "bot"}, "assignee": {"login": "folotp"},
+                    "createdAt": "2026-12-13T00:00:20Z"}
+        timeline = sorted([*self.stamps(60), assigned], key=lambda e: e["createdAt"], reverse=True)
+        _, checked = facts.claim_checkpoint(self.CLAIM, timeline, False, "folotp", "2026-12-13T09:00:00Z")
+        self.assertEqual(checked["events"], [assigned])
+        restored = facts.with_checkpoint(self.stamps(3, start=58), {"claim": dict(self.CLAIM["claim"], checked=checked)})
+        self.assertEqual(next(e for e in restored if e["__typename"] == "AssignedEvent"), assigned)
 
     def test_no_checkpoint_from_a_cut_or_short_read_or_after_an_end(self):
         long = self.stamps(60)

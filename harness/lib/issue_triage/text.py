@@ -28,6 +28,11 @@ FORM_SECTIONS = ("Priority", "Area", "What happened", "Expected behaviour", "Ste
                  "Problem", "Outcome wanted")
 
 
+def timestamp(at):
+    """A GitHub-style UTC stamp (`2026-12-12T12:00:00Z`) of the aware or UTC datetime `at`: `facts.moment` reads it."""
+    return at.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def strip_comments(text):
     return HTML_COMMENT.sub("", text or "")
 

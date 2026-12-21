@@ -94,9 +94,10 @@ FIELD_NAME = "issueField { ... on IssueFieldCommon { name } }"
 OPTION_NAMES = "{ name }"
 # Read from the end (#277): the newest events come first, so a long timeline cut by a page limit loses its
 # oldest events, never the newest status change or reopen. Each page is `last:50` before the cursor.
+TIMELINE_PAGE = 50  # events per `issue-timeline` page
 TIMELINE = repo_query(
     ",$number:Int!,$before:String",
-    "issue(number:$number) { timelineItems(last:50,before:$before,itemTypes:[" + ",".join(TIMELINE_EVENTS) + "]) "
+    "issue(number:$number) { timelineItems(last:" + str(TIMELINE_PAGE) + ",before:$before,itemTypes:[" + ",".join(TIMELINE_EVENTS) + "]) "
     "{ nodes { __typename "
     f"... on LabeledEvent {{ {ACTOR} label {{ name }} }} "
     f"... on UnlabeledEvent {{ {ACTOR} label {{ name }} }} "

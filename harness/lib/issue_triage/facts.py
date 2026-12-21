@@ -32,12 +32,12 @@ from . import derive, evidence, readiness, statuses
 from .derive import Facts
 from .rules import SCHEDULED, WRITER
 from github_http import Refusal, RequestFailed
+from github_read import TIMELINE_PAGE
 
-from .text import days_since
+from .text import days_since, timestamp
 from .vocabulary import DELIVERABLE_NAMES, OUTSIDER, OWNER
 
 TIMELINE_PAGES = 6     # at most this many pages of 50 events, newest first; a read stopped here is cut (#277)
-TIMELINE_PAGE = 50     # events per timeline page (github_read's TIMELINE reads `last:50`)
 # The fields of a timeline event that `schedule_event` and `causing_assignment` read: what a claim checkpoint keeps.
 CHECKPOINT_FIELDS = ("__typename", "actor", "assignee", "previousStatus", "status", "wasAutomated", "createdAt")
 REVIEW_PAGES = 4       # at most this many pages of 30 reviews; a longer list reads as "unknown" readiness
@@ -135,6 +135,7 @@ def gather(reader, repo, number, bundle, configuration):
     status, status_error = canonical_status(extra["statuses"], configuration)
     attribute = status_error is not None or status in SCHEDULED  # an unknown status is attributed, to be safe
     record = summary_record(bundle)
+    extra["timeline_attributed"] = attribute  # a read that reached the newest status change (`claim_checkpoint`)
     events, extra["timeline_cut"] = read_timeline(
         reader, repo, number, claim_since(bundle.get("summary"), record), attribute, checked_of(record))
     extra["timeline"] = with_checkpoint(events, record)
@@ -360,8 +361,7 @@ def reopened_since(timeline, summary):
 
     The writer edits its summary in place, so the edit time (not the creation time) marks the last run.
     """
-    since = summary_since(summary)
-    return any(event.get("__typename") == "ReopenedEvent" and event.get("createdAt", "") > since for event in timeline)
+    return reopened_after(timeline, summary_since(summary))
 
 
 def checked_of(record):
@@ -424,8 +424,9 @@ def claim_checkpoint(record, timeline, cut, owner, observed):
     """`(claim at, {"through", "events"})` to record in the summary's claim, or None (#319).
 
     A checkpoint says: from the claim's start to `through`, a complete read found no reopen and no attributed
-    owner reset. `events` keeps the newest status change and the assignment that caused it, so a later read
-    that stops at the checkpoint can still attribute that change. It is proposed only after a complete read
+    owner reset. `events` keeps the newest status change, the assignment that caused it and PA's newest
+    assignment, newest first, so a later read that stops at the checkpoint still attributes them. The caller
+    proposes one only from a read that reached the newest status change (`gather`'s `attribute`). It is proposed only after a complete read
     (`cut` false) that ended nothing and held more than one page of events past the current horizon: a short
     read gains nothing from a checkpoint, and leaving it alone keeps a repeated run's summary text unchanged
     (D10). `through` is one second before the newest event read, so a later read covers that second again.
@@ -441,16 +442,20 @@ def claim_checkpoint(record, timeline, cut, owner, observed):
     newer = [stamp for stamp in (event.get("createdAt") or "" for event in timeline) if stamp > horizon]
     if len(newer) <= TIMELINE_PAGE:
         return None
-    through = (moment(max(newer)) - timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    through = timestamp(moment(max(newer)) - timedelta(seconds=1))
     change = newest_status_change(timeline)
-    kept = [change, causing_assignment(timeline, change)] if change else []
-    events = [{key: event[key] for key in CHECKPOINT_FIELDS if key in event} for event in kept if event]
+    assigned = next((event for event in timeline if event.get("__typename") == "AssignedEvent"
+                     and login_of(event.get("assignee")) == owner.casefold()), None)  # `build`'s PA assignment
+    kept = [change, change and causing_assignment(timeline, change), assigned]
+    unique = [event for index, event in enumerate(kept) if event and event not in kept[:index]]
+    events = [{key: event[key] for key in CHECKPOINT_FIELDS if key in event}
+              for event in sorted(unique, key=lambda event: event.get("createdAt") or "", reverse=True)]
     return claimed, {"through": through, "events": events}
 
 
 def keep_claim_checkpoint(record, built):
     """Store `built`'s proposed checkpoint in `record`, if the record still holds the claim it was read for."""
-    proposal = getattr(built, "claim_checkpoint", None)
+    proposal = built.claim_checkpoint
     claim = record.get("claim")
     if proposal and isinstance(claim, dict) and claim.get("at") == proposal[0]:
         record["claim"] = dict(claim, checked=proposal[1])
@@ -537,6 +542,6 @@ def build(bundle, extra, configuration):
     if extra.get("timeline_cut"):  # the read stopped before what D3 needs from it (#277): see `read_timeline`
         cut.append("timeline")
     checkpoint = claim_checkpoint(record, extra["timeline"], extra.get("timeline_cut"), owner_login,
-                                  summary_since(bundle.get("summary")))
+                                  summary_since(bundle.get("summary"))) if extra.get("timeline_attributed") else None
     return Built(facts, context, status_error, schedule_event(extra["timeline"], bundle), tuple(cut), activity,
                  checkpoint)

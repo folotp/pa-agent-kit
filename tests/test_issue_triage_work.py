@@ -1607,7 +1607,7 @@ class ReservationRecoveryTests(WorkFixture):
         self.sim.act(gh.OWNER, 42, "status", to="Todo")
         summary, moves = self.sim.summary_of(42), len(self.status_events())
         # The claim's stamp follows the run's clock, so PA's move reads as the owner reset that it is.
-        with self.assertRaisesRegex(Refusal, "PA reset the verification|claim ended when the issue was reset|ask PA"):
+        with self.assertRaisesRegex(Refusal, "the claim ended when the issue was reset or reopened"):
             self.run_work(after=self.STALE).complete(42, "fail", [self.URL])
         self.assertEqual(list(self.sim.issues), [42])
         self.assertEqual((self.sim.summary_of(42), len(self.status_events())), (summary, moves))

@@ -185,7 +185,9 @@ step reservation that the summary does not record as settled. A create whose
 response was lost is found there. If two pages of 30 do not reach back that
 far, the command stops: before its reservation without writing, after it
 with "wrote nothing after reserving", so that a retry takes over at once.
-When newer issues keep that window longer than two pages, ask PA.
+When newer issues keep that window longer than two pages, ask PA. PA checks
+what the reservation's run created, then deletes that
+`triage-reservations/` ref, and it no longer bounds the window.
 
 A long-running claim keeps its reset and reopen evidence through a checkpoint
 in the summary's claim (`checked`, #319). A run reads the timeline back only
