@@ -568,11 +568,25 @@ stricter, never add one.
   steps. The reservation is an unlinked ref under `triage-reservations/`.
   On interruption, a retry can reuse steps that already exist. The step
   reservation records its run and has the claim transitions' lease (D6,
-  #317). A verification's Fix and Redeploy steps are adopted with their
-  `complete`: the scan after the reservation finds what the stopped run
-  created, or refuses. A stopped split is not adopted, since finding a partial
-  split's missing steps is #318. Until then PA checks the reservation before
-  authorizing recovery of the missing steps.
+  #317). A stopped split, and a verification's Fix and Redeploy steps with
+  their `complete`, are adopted the same way (#318).
+- **Finding the steps that exist** (#318). Each step's first line is a stable
+  marker naming its source and step. The source's summary records the steps
+  that a finished run created (`generated.steps`). It also records the step
+  reservations whose creates that run's lookup covered
+  (`generated.settled`). A lookup reads the recorded and linked steps in one
+  read. Only when a marker is still missing does it read the issue list
+  newest first, back to the intent commit of the oldest unsettled
+  reservation of that step group, less one minute, at most two pages. That
+  is the only place where a create the summary does not record can be,
+  including one whose response was lost. A reservation with its stop marker
+  sent no write and created nothing, so it is not counted. Neither is the
+  run's own reservation. A candidate counts only with a machine author. It
+  is reused only with the recorded title, scope and native type. Two issues
+  with one marker refuse. A scan that cannot reach back within two pages is
+  incomplete. Before the reservation, the run refuses without writing. After
+  it, the run sends no write, so its stop marker lets a retry adopt the
+  reservation at once.
 - `claim` refuses any parent with a recorded split: the work is in its steps.
   For an uncreated split it points to `split` or `take`.
 - **Inheritance.** Each step records its own scheduling in its summary: the
@@ -633,6 +647,20 @@ even when the winning ref is visible in a subsequent read.
    - A claim ends when its branch is deleted, its PR closes or merges, it is
      released, the issue is closed or reopened, the owner moves the issue to
      Backlog or back to Todo, or the parent is unscheduled.
+   - **Claim checkpoint** (#319). A reopen or an owner reset is read from the
+     timeline after the claim's start. A long-running claim keeps that
+     evidence through a checkpoint in the summary's claim, `checked`. It
+     records that a complete read found no reopen and no attributed owner
+     reset from the claim's start to `through`. It also keeps the newest
+     status change and the assignment that caused it, as GitHub returned
+     them. The next read stops at the later of the claim's start and
+     `through`, and attributes a status change from the checkpoint when the
+     newer events hold none. The checkpoint is written only by a save that
+     already happens. It is advanced only after a read that held more than
+     one page past the current horizon, so a repeated run's summary text
+     does not change. It is never advanced past a reset or a reopen. A
+     window that is still longer than six pages after the checkpoint is
+     incomplete evidence.
 4. **Release** is recorded in the summary. The branch stays available for
    the next implementer and no longer counts. Since an existing ref cannot
    win an atomic creation, a later claim uses the next deterministic suffix
@@ -1014,8 +1042,8 @@ a comment plus the assignment (D3). The writer posts no notification comment.
   - `labels`;
   - `issue-timeline` (newest events first, read from the end: a run reads
     back until it reaches the summary's last edit and the newest status
-    change, at most six pages of 50; a read stopped there is incomplete
-    evidence);
+    change, or the claim checkpoint when it is newer (D6, #319), at most six
+    pages of 50; a read stopped there is incomplete evidence);
   - `issue-relationships` (sub-issues, parent, blocked by, blocking,
     relates to; every target is `owner/repo#number` with its state, in this
     repository or another, and one the reader cannot see is an explicit
@@ -1745,6 +1773,7 @@ what holds now.
 | 91 | 2026-12-13 | D3, D7, D9 refined by R4 (#237): row 6 is found against the status the summary recorded, since GitHub keeps no event for a native status change (#289, PA's decision pending); the cycle check follows open blockers; another repository's readable issue is linked; an error answer is settled by the read-back (#291) |
 | 92 | 2026-12-14 | Aligned in place with harness ADR 0007 (#298; PA's decisions of 2026-12-14): the agent account in every session, no credential of PA's, PA's acts prepared by the agent, `take` and `migrate` as `ask` rows with no prompt in the command (replacing the owner-Keychain option pending on #239), one identity for every client, the new emergency stop, chat-connector issues as agent-created, the GraphQL limit. Triage's Actions writer stays `GITHUB_TOKEN` (PA, #307; ADR 0007 decision 11). Applied by the impact assessment on #166; approved by PA on 2026-12-14 (PR #315): `take`'s approval, chat-connector issues, the emergency stop, the pause risk and machine acceptance |
 | 93 | 2026-12-20 | D5, D6 refined by the R5 finding #317: a claim transition's reservation records its run in an intent commit with a 10-minute lease and a stop marker, a stopped holder's identity adopts it through one-winner recovery refs, a resumer sends only the writes the issue does not show, and the adopter's summary save fences the holder. Pending PA's approval in the PR |
+| 94 | 2026-12-20 | D5, D6 refined by the R5 findings #318 and #319: one record shape, a checkpoint in the issue's summary written by a save that already happens. `generated` names a source's steps and the step reservations its lookup covered, so steps are found without a repository-wide scan, and a scan back to the oldest unsettled reservation finds an unrecorded or unconfirmed create. A stopped split is adopted. The claim's `checked` bounds the reset and reopen evidence and keeps the newest status change. Pending PA's approval in the PR |
 
 ## Links
 

@@ -718,15 +718,15 @@ class Commands(WorkFixture):
     def test_split_rechecks_scheduling_after_step_discovery(self):
         self.schedule(split=[dict(title="Step", scope="Scope.", deliverable="implementation",
                                   acceptance_criteria=["Done."])])
-        read = self.sim.read
+        graphql = self.sim.graphql
 
-        def unschedule_while_reading(operation, repo, **options):
-            result = read(operation, repo, **options)
-            if operation == "issues":
+        def unschedule_while_reading(query, variables, repo):
+            result = graphql(query, variables, repo)
+            if "refs(refPrefix" in query:  # step discovery reads the step-group reservations (#318)
                 self.sim.act(gh.OWNER, 42, "status", to="Backlog")
             return result
 
-        self.sim.read = unschedule_while_reading
+        self.sim.graphql = unschedule_while_reading
         before = self.sim.writes()
         with self.assertRaisesRegex(Refusal, "the parent is no longer scheduled"):
             self.run_work().split(42)
@@ -735,6 +735,10 @@ class Commands(WorkFixture):
     def test_split_refuses_incomplete_step_discovery_before_reserving(self):
         self.schedule(split=[dict(title="Step", scope="Scope.", deliverable="implementation",
                                   acceptance_criteria=["Done."])])
+        # A run that won the split's reservation and then vanished: what it created is unrecorded (#318).
+        holder = self.run_work()
+        holder.reserve_operation(42, "split-" + holder.open_work(42)[0]["revision"][:16])
+        refs = dict(self.sim.refs)
         read = self.sim.read
 
         def paginated(operation, repo, **options):
@@ -747,7 +751,7 @@ class Commands(WorkFixture):
         with self.assertRaisesRegex(Refusal, "two-page limit"):
             self.run_work().split(42)
         self.assertEqual(self.sim.writes(), before)
-        self.assertEqual(self.sim.refs, {})
+        self.assertEqual(self.sim.refs, refs)
 
     def test_split_inherits_verified_legacy_scheduling(self):
         from test_issue_triage_apply import record
@@ -1602,7 +1606,8 @@ class ReservationRecoveryTests(WorkFixture):
             holder.complete(42, "fail", [self.URL])
         self.sim.act(gh.OWNER, 42, "status", to="Todo")
         summary, moves = self.sim.summary_of(42), len(self.status_events())
-        with self.assertRaisesRegex(Refusal, "PA reset the verification|ask PA"):
+        # The claim's stamp follows the run's clock, so PA's move reads as the owner reset that it is.
+        with self.assertRaisesRegex(Refusal, "PA reset the verification|claim ended when the issue was reset|ask PA"):
             self.run_work(after=self.STALE).complete(42, "fail", [self.URL])
         self.assertEqual(list(self.sim.issues), [42])
         self.assertEqual((self.sim.summary_of(42), len(self.status_events())), (summary, moves))
@@ -1721,14 +1726,6 @@ class ReservationRecoveryTests(WorkFixture):
             run.reserve_claim_transition(loaded, resume=bool(stopped))
             cost.append(self.reads(start))
         self.assertLessEqual(cost[1] - cost[0], 1 + 4 + 4)
-
-    def test_a_stopped_split_reservation_is_never_adopted_before_318(self):
-        holder = self.run_work()
-        holder.reserve_operation(42, "split-example")
-        self.assertEqual(len(holder.stop_reservations()), 1)
-        with self.assertRaisesRegex(Refusal, "stopped before it finished; ask PA"):
-            self.run_work().reserve_operation(42, "split-example", adopt=False)
-        self.assertEqual(len(self.sim.refs), 2)
 
     def test_two_runs_in_the_same_second_never_build_the_same_intent_commit(self):
         """Live on test-repo#104, two adopters built one commit and both read the ref as their own win."""

@@ -175,10 +175,23 @@ it recorded its claimant. Check the active claim and any open linked PR
 before approving that reset. Step creation reserves its split revision in
 the same way, and a retry waits for a running holder in the same way. A
 failing `complete` takes over its stopped Fix-step creation with the rest of
-its result. A stopped `split` is not taken over yet: the retry stops with
-"ask PA to check what it created first" until #318 can find a partial
-split's missing steps reliably. Step discovery stops without
-creating issues if two pages cannot establish which steps already exist.
+its result, and a stopped `split` is taken over the same way.
+
+Steps are found without reading the whole repository (#318). The source's
+summary records the steps a finished run created (`generated`), and the
+lookup reads those and the linked steps in one read. Only for a step it still
+cannot find does it read the newest issues, back to the start of the oldest
+step reservation that the summary does not record as settled. A create whose
+response was lost is found there. If two pages of 30 do not reach back that
+far, the command stops: before its reservation without writing, after it
+with "wrote nothing after reserving", so that a retry takes over at once.
+When newer issues keep that window longer than two pages, ask PA.
+
+A long-running claim keeps its reset and reopen evidence through a checkpoint
+in the summary's claim (`checked`, #319). A run reads the timeline back only
+to that checkpoint, so more than 300 events since the claim no longer stop a
+command. The command still stops with incomplete evidence when more than six
+pages of 50 events are newer than the checkpoint.
 
 The `github-issues` skill covers every issue action for agents (create,
 edit, comment, relate, split, claim, release, ask you, complete, close,

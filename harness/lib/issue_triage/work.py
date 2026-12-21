@@ -36,6 +36,21 @@ INTENT = "harness-reservation"
 # reads settle a write whose response was lost. Measured against the local clock, which NTP keeps close.
 LEASE = timedelta(minutes=10)
 RECOVERIES = 3  # stopped recoveries in a row before PA must look
+# Generated steps (#318). Every step is created under a step-group reservation (`<group>-<revision>`, with its
+# recovery chain), whose intent commit GitHub stamps before the run's first create. The lookup reads every
+# reservation of one group across revisions, a page of 100 refs at a time, at most `STEP_REF_PAGES` pages.
+STEP_RESERVATIONS = (
+    "query($owner:String!,$name:String!,$query:String!,$after:String) { repository(owner:$owner,name:$name) {"
+    ' refs(refPrefix:"refs/heads/",query:$query,first:100,after:$after) {'
+    " nodes { name target { oid ... on Commit { message committedDate } } } pageInfo { hasNextPage endCursor } } } }"
+)
+STEP_REF_PAGES = 2
+STEP_SCAN_PAGES = 2  # pages of 30 of the issue list back to the oldest unsettled step reservation
+STEP_CANDIDATES = 50  # issues read by number in one GraphQL read
+STEP_CANDIDATE = f"number databaseId id title body state createdAt issueType {{ name }} author {{ {COMMENT_ACTOR} }}"
+# An issue's `created_at` and a commit's `committedDate` are both GitHub's clock; the scan still reaches this far
+# before the reservation, in case two of GitHub's services disagree by a little.
+CREATE_SKEW = timedelta(minutes=1)
 WORK_ISSUE = (
     f"title body state issueType {{ name }} author {{ {COMMENT_ACTOR} }} lastEditedAt {EDITOR}"
     f" status {{ {STATUS} }} comments(last:100) {{"
@@ -350,7 +365,7 @@ class Work(apply.Writer):
         client.create_linked_branch(number, issue["node_id"], repository, oid, branch)
         if branch not in self.linked_names(number):
             raise Refusal("the winning branch did not read back on the issue")
-        record["claim"] = {"identity": self.identity, "client": self.client_name, "at": timestamp(), "branch": branch}
+        record["claim"] = {"identity": self.identity, "client": self.client_name, "at": timestamp(self.clock()), "branch": branch}
         record.pop("claim_transition", None)
         self.history(record, "%s: claimed %s as %s (%s)" % (self.today, branch, self.identity, self.client_name))
         self.status(client, issue, "In progress", expected="Todo")
@@ -477,7 +492,7 @@ class Work(apply.Writer):
             self.reserve_claim_transition(loaded)
             if artifact:
                 record["design_artifact"] = artifact
-            review = {"by": self.identity, "at": timestamp(), "artifact": artifact,
+            review = {"by": self.identity, "at": timestamp(self.clock()), "artifact": artifact,
                       "pr": built.context["pr"], "pending": True, "after": self.timeline_checkpoint(loaded)}
             record["review"] = review
             self.save(client, loaded, current, confirm_summary=True)
@@ -515,24 +530,109 @@ class Work(apply.Writer):
             body += "\n## Failure evidence\n%s\n\n## Regression test\n\n" % "\n".join(spec["failure_evidence"])
         return marker, title, "%s\n\n%s" % (marker, body), self.step_type("failure_evidence" in spec)
 
-    def find_steps(self, source, expected, since):
-        """Resolve generated steps by a trusted author and a stable marker, including unlinked steps."""
-        items, complete = evidence.read_pages(
-            self.reader, "issues", self.repo, limit=2,
-            enough=lambda page: bool(since and any((item.get("created_at") or "") < since for item in page)))
-        if not complete:
-            raise Refusal("could not check for previously created steps within the two-page limit; ask PA")
-        found = {}
-        prefix = "<!-- harness-triage-step:%d:" % source
-        for item in items:
+    def find_steps(self, source, markers, group, record, linked):
+        """`(found, reservations)`: the generated steps of `source` already on GitHub, linked or not (#318).
+
+        `markers` maps each expected step marker to its id; `found` maps a marker to its issue, shaped as the
+        REST issue read shapes it. A step is looked for where a durable record names it, in this order:
+
+        1. the numbers `record["generated"]["steps"]` names (a finished run's steps) and the `linked` numbers
+           (the parent's sub-issues, or the source's own links: steps from before the record existed), all in
+           one read;
+        2. only for a marker still missing, the issue list newest first, back to the oldest *unsettled*
+           reservation of `group` (`unsettled_since`): any create a run made without recording it happened
+           after that reservation's intent commit, including a create whose response was lost.
+
+        A candidate counts only with a machine author and the marker as its first line; `create_steps` then
+        checks its title, scope and native type. `reservations` are the group's reservation names read in step
+        2 (empty when it was not needed), for `create_steps` to record as settled. Refuses on two issues with
+        one marker, and when the scan cannot reach back far enough within `STEP_SCAN_PAGES`.
+        """
+        recorded = (record.get("generated") or {}).get("steps") or {}
+        numbers = {recorded[str(key)] for key in markers.values() if isinstance(recorded.get(str(key)), int)}
+        found, seen = {}, set()
+
+        def consider(item):
             marker = (item.get("body") or "").partition("\n")[0]
-            user = item.get("user") or {}
-            if (marker.startswith(prefix) and marker in expected and user.get("id") in self.machine_ids
-                    and evidence.is_issue(item)):
-                if marker in found:
-                    raise Refusal("two issues already exist for a recorded step; ask PA to resolve the duplicate")
-                found[marker] = item
+            if (item["number"] in seen or marker not in markers or not evidence.is_issue(item)
+                    or (item.get("user") or {}).get("id") not in self.machine_ids):
+                return
+            seen.add(item["number"])
+            if marker in found:
+                raise Refusal("two issues already exist for a recorded step; ask PA to resolve the duplicate")
+            found[marker] = item
+
+        for item in self.step_candidates(sorted(numbers | set(linked))):
+            consider(item)
+        if not markers.keys() - found.keys():
+            return found, set()
+        reservations = self.step_reservations(source, group)
+        since = self.unsettled_since(reservations, record)
+        if since is not None:
+            items, complete = evidence.read_pages(
+                self.reader, "issues", self.repo, limit=STEP_SCAN_PAGES,
+                enough=lambda page: any((item.get("created_at") or "") < since for item in page))
+            if not complete:
+                raise Refusal("could not check for previously created steps within the two-page limit; ask PA")
+            for item in items:
+                consider(item)
+        return found, {name for name in reservations if not name.endswith("-stopped")}
+
+    def step_candidates(self, numbers):
+        """The issues `numbers` that exist, read `STEP_CANDIDATES` at a time, in the REST issue's shape."""
+        owner, repo = self.repo.split("/")
+        found = []
+        for start in range(0, len(numbers), STEP_CANDIDATES):
+            chunk = numbers[start:start + STEP_CANDIDATES]
+            query = repo_query("", " ".join("c%d:issue(number:%d) { %s }" % (n, n, STEP_CANDIDATE) for n in chunk))
+            repository = self.reader.graphql(query, {"owner": owner, "name": repo}, self.repo).get("repository") or {}
+            for number in chunk:
+                node = repository.get("c%d" % number)
+                if isinstance(node, dict) and node.get("number") == number:
+                    author = node.get("author") or {}
+                    found.append({"number": number, "id": node.get("databaseId"), "node_id": node.get("id"),
+                                  "title": node.get("title"), "body": node.get("body"),
+                                  "state": (node.get("state") or "").lower(), "created_at": node.get("createdAt"),
+                                  "type": node.get("issueType"),
+                                  "user": {"id": author.get("databaseId"), "login": author.get("login")}})
         return found
+
+    def step_reservations(self, source, group):
+        """{name: {"oid", "message", "committedDate"}} of every reservation of `group` on `source`, any revision."""
+        owner, repo = self.repo.split("/")
+        prefix = RESERVATION % (source, group + "-")
+        found, cursor = {}, None
+        for _ in range(STEP_REF_PAGES):
+            refs = (self.reader.graphql(STEP_RESERVATIONS, {"owner": owner, "name": repo, "query": prefix,
+                                                            "after": cursor}, self.repo)
+                    .get("repository") or {}).get("refs") or {}
+            found.update({node["name"]: dict(node.get("target") or {}) for node in refs.get("nodes") or ()
+                          if (node.get("name") or "").startswith(prefix)})
+            page = refs.get("pageInfo") or {}
+            if not page.get("hasNextPage"):
+                return found
+            cursor = page.get("endCursor")
+        raise Refusal("GitHub did not return every reservation of %s; ask PA to inspect them" % prefix)
+
+    def unsettled_since(self, reservations, record):
+        """The stamp the step scan must reach back to, or None when no reservation can hide a step (#318).
+
+        A reservation can hide one when a run may have created a step under it without recording it: its name
+        is not in the summary's `generated.settled`, it has no `-stopped` marker at its own commit (that run sent
+        no write), and it is not this run's own (which has created nothing yet).
+        """
+        settled = set((record.get("generated") or {}).get("settled") or ())
+        own = {entry["commit"] for entry in self.held}
+        stamps = []
+        for name, target in reservations.items():
+            if (name.endswith("-stopped") or name in settled or target.get("oid") in own
+                    or (reservations.get(name + "-stopped") or {}).get("oid") == target.get("oid")):
+                continue
+            started = facts.moment(target.get("committedDate"))
+            if started is None:
+                raise Refusal("%s has no readable start; ask PA to inspect it" % name)
+            stamps.append(started - CREATE_SKEW)
+        return min(stamps).strftime("%Y-%m-%dT%H:%M:%SZ") if stamps else None
 
     def link_step(self, parent, issue, created_here=False, pre_write=None):
         number = issue["number"]
@@ -578,25 +678,24 @@ class Work(apply.Writer):
                 and linked(self.relationships(target), reverse, reciprocal)):
             raise Refusal("the relationship between #%d and #%d did not read back" % (number, target))
 
-    def reserve_operation(self, number, operation, resume=False, adopt=True):
+    def reserve_operation(self, number, operation, resume=False):
         """`contend` for the reservation, keeping its own writes out of `writes_sent`."""
         held, sent = len(self.held), self.writes_sent()
         try:
-            return self.contend(number, operation, resume, adopt)
+            return self.contend(number, operation, resume)
         finally:
             self.reservation_writes += self.writes_sent() - sent
             for entry in self.held[held:]:
                 entry["writes"] = self.writes_sent()
 
-    def contend(self, number, operation, resume, adopt):
+    def contend(self, number, operation, resume):
         """Win `operation`'s reservation for #number, or adopt it from a run of this identity that stopped (#317).
 
         The ref points at an intent commit naming the run (`create_reservation_commit`); GitHub's unique ref
         creation elects one winner, also among runs that contend to adopt (`-recovery-<n>`). Returns whether
         this run adopted a stopped holder's reservation, so the caller resumes from what the issue records.
-        `resume`: the reservation must already exist. `adopt=False` hands a stopped holder's reservation to PA
-        instead. Refuses while the holder may be running and whenever the chain does not prove a stopped run
-        of this identity.
+        `resume`: the reservation must already exist. Refuses while the holder may be running and whenever the
+        chain does not prove a stopped run of this identity.
         """
         base = RESERVATION % (number, operation)
         repository, oid, tree = self.branch_base()
@@ -624,8 +723,6 @@ class Work(apply.Writer):
             if commit and chain[name]["oid"] == commit:  # this run's own creation, whose response was lost
                 return self.hold(number, name, commit, repository, depth)
             self.require_stopped(name, chain)
-            if not adopt:
-                raise Refusal("%s stopped before it finished; ask PA to check what it created first" % name)
         raise Refusal("every recovery of %s stopped; ask PA to inspect #%d and its reservation refs" % (base, number))
 
     def reservation_chain(self, base):
@@ -688,22 +785,28 @@ class Work(apply.Writer):
             marked.append(entry["ref"])
         return marked
 
-    def create_steps(self, source, source_issue, parent, specs, identifiers, scheduling, verification=None,
-                     check_scheduling=None):
+    def create_steps(self, source, source_issue, parent, specs, identifiers, scheduling, record, linked=(),
+                     verification=None, check_scheduling=None):
+        """Create or reuse the steps of `specs`, link, order and schedule them; return their numbers.
+
+        `record` is the source's summary record: the caller's next save stores `generated` in it, the steps by id
+        and the reservations their lookup covered, so a later lookup needs no scan for them (#318). `linked` are
+        the numbers already linked to the source or its parent, which may hold steps made before that record.
+        """
         planned = [self.step_from_plan(source, key, spec) for key, spec in zip(identifiers, specs)]
-        expected = {entry[0] for entry in planned}
-        existing = self.find_steps(source, expected, source_issue.get("created_at"))
-        if expected - existing.keys():
+        markers = {entry[0]: str(key) for entry, key in zip(planned, identifiers)}
+        group = "split" if not verification else identifiers[0]
+        existing, reservations = self.find_steps(source, markers, group, record, linked)
+        if markers.keys() - existing.keys():
             if check_scheduling:
                 check_scheduling()
             # Recheck after reservation: another revision's split could have created
             # one of the same stable step markers while this run was finding steps.
-            group = "split" if not verification else identifiers[0]
             revision = text.revision(source_issue["title"], source_issue.get("body") or "")[:16]
-            # A stopped split goes to PA until #318 (D5). A Fix step is adopted with its verification: the scan
-            # after the reservation finds what the stopped run created, or refuses.
-            self.reserve_operation(source, "%s-%s" % (group, revision), adopt=bool(verification))
-            existing = self.find_steps(source, expected, source_issue.get("created_at"))
+            # A stopped holder is adopted: the lookup after the reservation finds what it created, back to that
+            # holder's reservation, or refuses. A refusal there sent no write, so the stop marks it stopped (#317).
+            self.reserve_operation(source, "%s-%s" % (group, revision))
+            existing, reservations = self.find_steps(source, markers, group, record, linked)
         if check_scheduling:
             check_scheduling()
         steps = []
@@ -739,6 +842,14 @@ class Work(apply.Writer):
             else:
                 self.schedule_step(issue["number"], parent, scheduling, generated=True, check_scheduling=check_scheduling)
             steps.append(issue)
+        generated = dict(record.get("generated") or {})
+        generated["steps"] = dict(generated.get("steps") or {},
+                                  **{markers[entry[0]]: issue["number"] for entry, issue in zip(planned, steps)})
+        # The lookup covered every reservation it read, back to the oldest unsettled one, and this run's own.
+        covered = reservations | {entry["ref"] for entry in self.held if entry["number"] == source}
+        generated["settled"] = sorted(set(generated.get("settled") or ()) | {
+            name for name in covered if name.startswith(RESERVATION % (source, group + "-"))})
+        record["generated"] = generated
         return [issue["number"] for issue in steps]
 
     @staticmethod
@@ -855,7 +966,7 @@ class Work(apply.Writer):
             raise Refusal("the recorded split is invalid")
         previous = apply.steps_of(bundle, self.repo)
         made = self.create_steps(number, issue, number, specs, range(1, len(specs) + 1), record["scheduling"],
-                                 check_scheduling=check_scheduling) if specs else []
+                                 record, linked=previous, check_scheduling=check_scheduling) if specs else []
         for step in previous:
             if step not in made and self.live_status(step) == "Backlog":
                 self.schedule_step(step, number, record["scheduling"], check_scheduling=check_scheduling)
@@ -964,7 +1075,7 @@ class Work(apply.Writer):
             self.release_record(record, self.linked_names(number))
             require_write(self.write(client, number, issue, rules.Write("reopen"), record))
             record.pop("closed", None)
-        record["directive"] = {"identity": self.identity, "client": self.client_name, "at": timestamp()}
+        record["directive"] = {"identity": self.identity, "client": self.client_name, "at": timestamp(self.clock())}
         record["scheduling"] = {"by": "directive", "revision": fresh["revision"], "at": record["directive"]["at"]}
         self.history(record, "%s: PA directed take" % self.today)
         if current.pa_assigned_by_writer:
@@ -1227,7 +1338,7 @@ class Work(apply.Writer):
                     raise Refusal("GitHub did not confirm the verification result comment")
                 comment = posted["id"]
             results.append({"key": key, "claim": epoch, "result": result, "evidence": urls, "identity": self.identity,
-                            "client": self.client_name, "at": timestamp(), "comment": comment, "redeploy": redeploy,
+                            "client": self.client_name, "at": timestamp(self.clock()), "comment": comment, "redeploy": redeploy,
                             "revision": bundle["revision"], "parent": parent, "after": self.timeline_checkpoint(loaded)})
             if result == "pass":
                 # Persist the attribution boundary before status or assignment writes.
@@ -1287,8 +1398,11 @@ class Work(apply.Writer):
                 raise Refusal("the verification's parent changed before rework")
             return current_links
 
-        self.create_steps(number, issue, parent, specs, ("fix-" + key, "redeploy-" + key),
-                          record["scheduling"], verification=issue, check_scheduling=check_rework_scheduling)
+        relations = bundle.get("relationships") or {}
+        linked = sorted({apply.ref_number(link.get("ref"), self.repo) for kind in ("blocked_by", "relates_to")
+                         for link in relations.get(kind) or () if link.get("ref")} - {None})
+        self.create_steps(number, issue, parent, specs, ("fix-" + key, "redeploy-" + key), record["scheduling"],
+                          record, linked=linked, verification=issue, check_scheduling=check_rework_scheduling)
         check_rework_scheduling()
         branch = facts.claim_of(record).get("branch")
         self.release_record(record, [branch] if branch else ())
