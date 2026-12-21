@@ -383,8 +383,8 @@ without it:
   subcommand; the post-review fixes have had a fresh review at tier Sensitive.
 
 **R6 (#240). `take`'s approval, the skill, the command, the generated plugin and the
-connector check.** Profile A, tier Sensitive. Local only, any client, with PA
-present to answer prompts. About 800 lines. Runs after R5, R7 (which builds
+connector check.** Profile A, tier Sensitive. Local only, Claude Code only
+(profile A has no Codex mapping), with PA present to answer prompts. About 800 lines. Runs after R5, R7 (which builds
 `migrate`), GA5 (#304) and GA9 (#308), whose dependencies include GA3's policy.
 
 - `take` and `migrate`: register their command entries; the `ask` rows for `take` and `migrate` are in
@@ -525,7 +525,7 @@ condition. The prompts of R1 to R4, which are done, are in git history.
 ### R5 (#239), resumed
 
 Local, any client, in the existing worktree. Claude Code: `claude --model opus
---effort medium`. Codex: Sol, `high`.
+--effort medium`. Codex: `gpt-6.1-sol` / `max`.
 
 ```
 /goal Issue #239 is done per its "Done when" list: the paused R5 work is rebased on main, take is not a registered subcommand, the post-review fixes had a fresh Sensitive review, the PR is ready, and Codex is handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -535,8 +535,8 @@ Resume session R5 (issue #239) of harness/docs/issue-triage-implementation-plan.
 
 ### R6 (#240)
 
-Local only, any client, with PA present to answer prompts. Claude Code: `claude
---model opus --effort high`. Codex: Sol, `xhigh`.
+Local only, Claude Code only (profile A has no Codex mapping), with PA present to
+answer prompts: `claude --model opus --effort high`.
 
 ```
 /goal Issue #240 is done per its "Done when" list: take is registered behind its ask row with a regression test for the take and migrate rows, take ran live on folotp/test-repo#107 with one prompt answered by PA and no duplicate on a second run, the github-issues skill runs each action on folotp/test-repo, the command refuses cleanly under the GraphQL limit, the plugin drift check fails on an edited copy, V31 is recorded, in a ready PR, and Codex is handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -546,8 +546,8 @@ Implement session R6 (issue #240) of harness/docs/issue-triage-implementation-pl
 
 ### R7 (#241)
 
-Local, any client. Claude Code: `claude --model sonnet --effort high`. Codex: Sol,
-`high`.
+Local, any client. Claude Code: `claude --model sonnet --effort high`. Codex:
+`gpt-6.2-sol` / `high`.
 
 ```
 /goal Issue #241 is done per its "Done when" list, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -557,8 +557,8 @@ Implement session R7 (issue #241) of harness/docs/issue-triage-implementation-pl
 
 ### R8 (#243)
 
-Local, any client. Claude Code: `claude --model sonnet --effort high`. Codex: Sol,
-`high`.
+Local, any client. Claude Code: `claude --model sonnet --effort high`. Codex:
+`gpt-6.2-sol` / `high`.
 
 ```
 /goal Issue #243 is done per its "Done when" list, with actionlint, check-pins and the workflow tests green, the workflow installed in folotp/test-repo through a PR PA merged, the Actions rows proven there and #291 answered, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -568,8 +568,8 @@ Implement session R8 (issue #243) of harness/docs/issue-triage-implementation-pl
 
 ### R9 (#245)
 
-Local, any client. Claude Code: `claude --model sonnet --effort high`. Codex: Sol,
-`high`.
+Local, any client. Claude Code: `claude --model sonnet --effort high`. Codex:
+`gpt-6.2-sol` / `high`.
 
 ```
 /goal Issue #245 is done: the backtest of ADR D14 §4 has run on ha-config and pa-agent-kit, its report is in a ready PR, PA has reviewed ten live decisions, and Codex is handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -579,8 +579,8 @@ Run session R9 (issue #245) of harness/docs/issue-triage-implementation-plan.md 
 
 ### R10 (#246)
 
-Local, any client. Claude Code: `claude --model opus --effort medium`. Codex: Sol,
-`high`.
+Local, any client. Claude Code: `claude --model opus --effort medium`. Codex:
+`gpt-6.1-sol` / `max`.
 
 ```
 /goal Issue #246 is done: the backtest gate of ADR D14 §4 is measured and met, every sub-issue of #166 except this one is closed, and the mode-apply PR is ready, with Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
