@@ -29,10 +29,10 @@ The shared block of `AGENTS.md` (`templates/AGENTS.shared.md`) sets one rule for
 
 | Session | Worktree location | Notes |
 |---|---|---|
-| Local | `~/Developer/Worktrees/<repo>/` | The root `/dev-status` checks and the prune scripts expect. The sections below, on the agent sandbox, apply here. |
-| Cloud | The platform's managed worktree location | No Mac-local path is required or written. The sandbox notes below describe the local macOS sandbox and do not apply. |
+| Local | `~/Developer/Worktrees/<repo>/` | The only root `/dev-status`, `git-prune-abandoned.sh` and `harness-sync` know. The next section, on the agent sandbox, was probed here (Claude Code on macOS). |
+| Cloud | The platform's managed worktree location | No Mac-local path is required or written. The local tools above do not manage it: ADR 0003 row X7 records that a cloud container has no lasting checkout to upkeep or prune. The sandbox section below was not probed in cloud. |
 
-Cleanup is the same in both: remove the rehearsal worktrees a session made before it ends, and the feature worktree and branch once its PR is merged (`/dev-delete-merged-branches` locally).
+Cleanup: in both, remove the rehearsal worktrees a session made before it ends. Locally, the feature worktree and branch are removed after the merge with `/dev-delete-merged-branches`, at PA's request; a cloud session has nothing lasting to clean.
 
 ## Worktrees in the agent sandbox
 
