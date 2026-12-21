@@ -1089,6 +1089,7 @@ class Writer:
         context["closure"] = CLOSURES.get(reason) if final.closed else None
         if record.get("state") != derivation.state or not record.get("since"):
             record["since"] = str(self.today)
+        facts_module.keep_claim_checkpoint(record, built)  # #319: the next read of the claim can stop there
         if report.proposed or record.get("revision") == bundle["revision"] and self.triaged_now.get(bundle["issue"]["number"]):
             record["proposed"] = sorted(set(report.proposed))  # a new triage replaces the proposals; else they stay
         proposed = list(record.get("proposed") or [])

@@ -32,11 +32,14 @@ from . import derive, evidence, readiness, statuses
 from .derive import Facts
 from .rules import SCHEDULED, WRITER
 from github_http import Refusal, RequestFailed
+from github_read import TIMELINE_PAGE
 
-from .text import days_since
+from .text import days_since, timestamp
 from .vocabulary import DELIVERABLE_NAMES, OUTSIDER, OWNER
 
 TIMELINE_PAGES = 6     # at most this many pages of 50 events, newest first; a read stopped here is cut (#277)
+# The fields of a timeline event that `schedule_event` and `causing_assignment` read: what a claim checkpoint keeps.
+CHECKPOINT_FIELDS = ("__typename", "actor", "assignee", "previousStatus", "status", "wasAutomated", "createdAt")
 REVIEW_PAGES = 4       # at most this many pages of 30 reviews; a longer list reads as "unknown" readiness
 # GitHub moves a Backlog issue to Todo when a person is assigned, as an automated status change stamped within
 # seconds of the AssignedEvent. An assignment this close to an automated change is the act that caused it (D3).
@@ -44,8 +47,9 @@ ASSIGNMENT_WINDOW = timedelta(seconds=60)
 # `at`: the newest activity of a claim as a GitHub timestamp, or None when none was found; `unread`: what could
 # not be read, so that the claim's idle time is unknown rather than long.
 Activity = namedtuple("Activity", "at unread")
-Built = namedtuple("Built", "facts context status_error schedule_event incomplete claim_activity",
-                   defaults=((), Activity(None, ())))
+# `claim_checkpoint`: what `claim_checkpoint` proposes for the summary's claim, or None (#319).
+Built = namedtuple("Built", "facts context status_error schedule_event incomplete claim_activity claim_checkpoint",
+                   defaults=((), Activity(None, ()), None))
 
 
 def claim_of(record):
@@ -130,8 +134,11 @@ def gather(reader, repo, number, bundle, configuration):
     extra["development"] = read_all(reader, "issue-development", repo, number=number)
     status, status_error = canonical_status(extra["statuses"], configuration)
     attribute = status_error is not None or status in SCHEDULED  # an unknown status is attributed, to be safe
-    extra["timeline"], extra["timeline_cut"] = read_timeline(
-        reader, repo, number, claim_since(bundle.get("summary"), summary_record(bundle)), attribute)
+    record = summary_record(bundle)
+    extra["timeline_attributed"] = attribute  # a read that reached the newest status change (`claim_checkpoint`)
+    events, extra["timeline_cut"] = read_timeline(
+        reader, repo, number, claim_since(bundle.get("summary"), record), attribute, checked_of(record))
+    extra["timeline"] = with_checkpoint(events, record)
     extra["pulls"] = read_pulls(reader, repo, extra["development"])
     winner = trusted_linked_pull(extra, bundle, repo)
     if winner and not winner[1]:  # a draft is not reviewed yet: its reviews decide nothing
@@ -179,7 +186,7 @@ def read_claim_activity(reader, repo, number, record, comments):
     return claim_activity(record, development, pulls, comments)
 
 
-def read_timeline(reader, repo, number, since, attribute):
+def read_timeline(reader, repo, number, since, attribute, checked=None):
     """`(events, cut)`: the issue's timeline, newest first, read back until it holds what `build` needs (#277).
 
     `build` derives two things from it: a reopen after `since`, the summary's last edit (D3), and, when
@@ -188,6 +195,9 @@ def read_timeline(reader, repo, number, since, attribute):
     newest events first, so reading stops as soon as the oldest event read is older than both. It also stops
     when the timeline ends. It stops after `TIMELINE_PAGES` pages otherwise: then `cut` is true, `build`
     reports the timeline as incomplete evidence and no write that depends on it is planned (D11).
+
+    `checked` is the summary's claim checkpoint (#319, `claim_checkpoint`): a read that reaches back to it
+    needs no older status change, since the checkpoint records the newest one (`with_checkpoint`).
     """
     events, cursor = [], None
     for _ in range(TIMELINE_PAGES):
@@ -197,18 +207,25 @@ def read_timeline(reader, repo, number, since, attribute):
             raise evidence.EvidenceError("GitHub did not return a list for issue-timeline")
         events += result["items"]
         cursor = result.get("next")
-        if not cursor or timeline_covers(events, since, attribute):
+        if not cursor or timeline_covers(events, since, attribute, checked):
             return events, False
     return events, True
 
 
-def timeline_covers(events, since, attribute):
-    """Whether `events`, newest first, already reach back past everything `build` reads from them."""
+def timeline_covers(events, since, attribute, checked=None):
+    """Whether `events`, newest first, already reach back past everything `build` reads from them.
+
+    With a claim checkpoint (`checked`), a read with no status change of its own that reaches back to the
+    checkpoint is covered: the newest status change is then the one the checkpoint recorded.
+    """
     horizons = [moment(since)] if since else []  # a reopen after the last summary (none: nothing to reach)
-    if attribute:  # the newest status change, and the assignment that may have caused it
-        changed_at = moment((newest_status_change(events) or {}).get("createdAt"))
-        horizons.append(changed_at and changed_at - ASSIGNMENT_WINDOW)
     oldest = moment(events[-1].get("createdAt")) if events else None
+    change = newest_status_change(events)
+    if attribute and change is None and checked:
+        horizons.append(moment(checked["through"]))
+    elif attribute:  # the newest status change, and the assignment that may have caused it
+        changed_at = moment((change or {}).get("createdAt"))
+        horizons.append(changed_at and changed_at - ASSIGNMENT_WINDOW)
     return oldest is not None and all(horizon is not None and oldest <= horizon for horizon in horizons)
 
 
@@ -344,26 +361,104 @@ def reopened_since(timeline, summary):
 
     The writer edits its summary in place, so the edit time (not the creation time) marks the last run.
     """
-    since = summary_since(summary)
-    return any(event.get("__typename") == "ReopenedEvent" and event.get("createdAt", "") > since for event in timeline)
+    return reopened_after(timeline, summary_since(summary))
+
+
+def checked_of(record):
+    """The claim's checkpoint `{"through", "events"}` (#319), or None when the summary records none."""
+    checked = claim_of(record).get("checked")
+    if (isinstance(checked, dict) and isinstance(checked.get("through"), str) and moment(checked["through"])
+            and isinstance(checked.get("events"), list) and all(isinstance(e, dict) for e in checked["events"])):
+        return checked
+    return None
+
+
+def claim_horizon(record):
+    """Where the claim's reset and reopen evidence starts: its checkpoint when it has one, else its start.
+
+    A checkpoint is written only after a complete read found no reset and no reopen between the claim's start
+    and `through` (`claim_checkpoint`), so nothing before it can end the claim. None: no recorded claim.
+    """
+    claimed = claim_of(record).get("at")
+    if not claimed:
+        return None
+    checked = checked_of(record)
+    return max(claimed, checked["through"]) if checked else claimed
 
 
 def claim_since(summary, record):
     """Keep reset and reopen evidence visible even after a later summary edit."""
     observed = summary_since(summary)
-    claimed = claim_of(record).get("at")
-    return min(observed, claimed) if claimed else observed
+    horizon = claim_horizon(record)
+    return min(observed, horizon) if horizon else observed
 
 
 def claim_reopened(timeline, summary, record):
-    since = claim_since(summary, record)
+    return reopened_after(timeline, claim_since(summary, record))
+
+
+def reopened_after(timeline, since):
     return any(event.get("__typename") == "ReopenedEvent" and event.get("createdAt", "") > since
                for event in timeline)
 
 
 def owner_reset(timeline, record, owner):
     """An attributed reset after a claim, even if PA has already scheduled it again."""
-    return owner_reset_since(timeline, claim_of(record).get("at"), owner)
+    return owner_reset_since(timeline, claim_horizon(record), owner)
+
+
+def with_checkpoint(events, record):
+    """`events` (newest first) followed by the checkpoint's recorded events that are older than any read.
+
+    A read that stopped at the checkpoint holds no older status change; the checkpoint recorded the newest one
+    and the assignment that caused it, as GitHub returned them. An event the read already holds is not repeated.
+    """
+    checked = checked_of(record)
+    if not checked or not events:
+        return events
+    oldest = events[-1].get("createdAt") or ""
+    return events + [event for event in checked["events"] if (event.get("createdAt") or "") < oldest]
+
+
+def claim_checkpoint(record, timeline, cut, owner, observed):
+    """`(claim at, {"through", "events"})` to record in the summary's claim, or None (#319).
+
+    A checkpoint says: from the claim's start to `through`, a complete read found no reopen and no attributed
+    owner reset. `events` keeps the newest status change, the assignment that caused it and PA's newest
+    assignment, newest first, so a later read that stops at the checkpoint still attributes them. The caller
+    proposes one only from a read that reached the newest status change (`gather`'s `attribute`). It is proposed only after a complete read
+    (`cut` false) that ended nothing and held more than one page of events past the current horizon: a short
+    read gains nothing from a checkpoint, and leaving it alone keeps a repeated run's summary text unchanged
+    (D10). `through` is one second before the newest event read, so a later read covers that second again.
+    `observed` is the summary's last edit (`summary_since`). Pure.
+    """
+    claimed = claim_of(record).get("at")
+    horizon = claim_horizon(record)
+    if not claimed or cut:
+        return None
+    # The same ends as `claim_reopened` and `owner_reset` read.
+    if reopened_after(timeline, min(observed, horizon)) or owner_reset_since(timeline, horizon, owner):
+        return None
+    newer = [stamp for stamp in (event.get("createdAt") or "" for event in timeline) if stamp > horizon]
+    if len(newer) <= TIMELINE_PAGE:
+        return None
+    through = timestamp(moment(max(newer)) - timedelta(seconds=1))
+    change = newest_status_change(timeline)
+    assigned = next((event for event in timeline if event.get("__typename") == "AssignedEvent"
+                     and login_of(event.get("assignee")) == owner.casefold()), None)  # `build`'s PA assignment
+    kept = [change, change and causing_assignment(timeline, change), assigned]
+    unique = [event for index, event in enumerate(kept) if event and event not in kept[:index]]
+    events = [{key: event[key] for key in CHECKPOINT_FIELDS if key in event}
+              for event in sorted(unique, key=lambda event: event.get("createdAt") or "", reverse=True)]
+    return claimed, {"through": through, "events": events}
+
+
+def keep_claim_checkpoint(record, built):
+    """Store `built`'s proposed checkpoint in `record`, if the record still holds the claim it was read for."""
+    proposal = built.claim_checkpoint
+    claim = record.get("claim")
+    if proposal and isinstance(claim, dict) and claim.get("at") == proposal[0]:
+        record["claim"] = dict(claim, checked=proposal[1])
 
 
 def owner_reset_since(timeline, since, owner):
@@ -446,4 +541,7 @@ def build(bundle, extra, configuration):
         cut.append("development")
     if extra.get("timeline_cut"):  # the read stopped before what D3 needs from it (#277): see `read_timeline`
         cut.append("timeline")
-    return Built(facts, context, status_error, schedule_event(extra["timeline"], bundle), tuple(cut), activity)
+    checkpoint = claim_checkpoint(record, extra["timeline"], extra.get("timeline_cut"), owner_login,
+                                  summary_since(bundle.get("summary"))) if extra.get("timeline_attributed") else None
+    return Built(facts, context, status_error, schedule_event(extra["timeline"], bundle), tuple(cut), activity,
+                 checkpoint)

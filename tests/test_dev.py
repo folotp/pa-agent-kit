@@ -487,7 +487,7 @@ class HooksTest(unittest.TestCase):
         self.git(source.dir, "init", "-q", "-b", "main")
         self.git(source.dir, "add", "-A")
         self.git(source.dir, "commit", "-q", "-m", "fixture")
-        self.git(self.dir, "clone", "-q", "--bare", str(source.dir), str(self.dir / "origin.git"))
+        self.git(self.dir, "clone", "-q", "--bare", "--no-hardlinks", str(source.dir), str(self.dir / "origin.git"))  # see test_commands
         self.git(self.dir, "clone", "-q", str(self.dir / "origin.git"), str(self.clone))
 
     def test_terminal_step_from_arbitrary_linked_worktree_returns_to_primary(self):
@@ -569,7 +569,7 @@ class UpdateLocalRepoTest(unittest.TestCase):
         self.git(source.dir, "init", "-q", "-b", "main")
         self.git(source.dir, "add", "-A")
         self.git(source.dir, "commit", "-q", "-m", "fixture")
-        self.git(self.dir, "clone", "-q", "--bare", str(source.dir), str(self.dir / "origin.git"))
+        self.git(self.dir, "clone", "-q", "--bare", "--no-hardlinks", str(source.dir), str(self.dir / "origin.git"))  # see test_commands
         self.git(self.dir, "clone", "-q", str(self.dir / "origin.git"), str(self.clone))
         self.git(self.dir, "clone", "-q", str(self.dir / "origin.git"), str(self.other))
 

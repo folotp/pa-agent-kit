@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "harness" / "lib"))
 
-from github_http import RequestFailed  # noqa: E402
+from github_http import Refusal, RequestFailed  # noqa: E402
 from issue_triage import apply as writer, client as client_module  # noqa: E402
 
 REPO = "folotp/test-repo"
@@ -65,6 +65,8 @@ class Sim:
         self.refs = {}  # full ref name -> oid; created only through createRef (reservations and their markers)
         self.commits = {BASE_OID: {"message": "Base commit", "committedDate": "2026-12-01T00:00:00Z", "tree": BASE_TREE}}
         self.pulls = {}  # number -> pull request (REST)
+        # operation -> page size, as GitHub pages it ("issues": 30, "issue-timeline": 50); unset reads one page
+        self.pages = {}
 
     # -- setup ------------------------------------------------------------------------------------------------
 
@@ -227,7 +229,25 @@ class Sim:
                                         "value": issue["risk"]})
         else:
             raise AssertionError("the simulation has no read %s" % operation)
+        size = self.pages.get(operation)
+        if size and operation == "issues":  # REST: by page number
+            page = options.get("page", 1)
+            return {"items": items[(page - 1) * size:page * size], "next": page + 1 if page * size < len(items) else None}
+        if size and operation == "issue-timeline":  # GraphQL, read backward: the cursor is the count already read
+            start = int(options.get("cursor") or 0)
+            return {"items": items[start:start + size], "next": str(start + size) if start + size < len(items) else None}
         return {"items": items, "next": None}
+
+    def graph_issue(self, number):
+        """An issue as a GraphQL `issue(number:)` selection returns it, or None when there is none."""
+        issue = self.issues.get(number)
+        if issue is None:
+            return None
+        user = issue["user"]
+        return {"number": number, "databaseId": issue["id"], "id": issue["node_id"], "title": issue["title"],
+                "body": issue["body"], "state": issue["state"].upper(), "createdAt": issue["created_at"],
+                "issueType": issue["type"], "author": {"login": user["login"], "databaseId": user["id"],
+                                                       "__typename": user["type"]}}
 
     def ref_state(self, ref):
         repo, number = ref.rsplit("#", 1)
@@ -246,7 +266,7 @@ class Sim:
             for c in issue["comments"]
         ]
 
-    def graphql(self, query, variables, repo):
+    def graphql(self, query, variables, repo, partial_ok=False):
         self.log.append(("read", "graphql", None))
         if "issueFields" in query:
             return {"repository": {"issueFields": {"nodes": [PRIORITY_FIELD]}}}
@@ -267,6 +287,12 @@ class Sim:
             if "step" in variables:
                 repository["step"] = snapshot(variables["step"])
             return {"repository": repository}
+        candidates = re.findall(r"\b(c\d+):issue\(number:(\d+)\)", query)
+        if candidates:
+            found = {alias: self.graph_issue(int(number)) for alias, number in candidates}
+            if None in found.values() and not partial_ok:  # GitHub answers NOT_FOUND for that alias
+                raise Refusal("GitHub refused the GraphQL read. Check the reader's access and rate limit.")
+            return {"repository": found}
         if "defaultBranchRef" in query:
             return {"repository": {"id": "R_example", "nameWithOwner": REPO,
                                    "defaultBranchRef": {"target": {"oid": BASE_OID, "tree": {"oid": BASE_TREE}}}}}
