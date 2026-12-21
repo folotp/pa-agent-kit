@@ -1,0 +1,5 @@
+interface:
+  display_name: "PA Dev · Clean up a diff"
+  short_description: "Simplify and deduplicate a change before review"
+policy:
+  allow_implicit_invocation: true

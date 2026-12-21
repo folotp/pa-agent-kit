@@ -1,0 +1,5 @@
+interface:
+  display_name: "PA Dev · Task-shaped review"
+  short_description: "Review a diff for swallowed failures or missing test coverage"
+policy:
+  allow_implicit_invocation: true
