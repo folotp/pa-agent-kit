@@ -15,7 +15,7 @@ Stop the operation. On the issue for the work, post a comment with the exact ope
 
 Use this path in Codex cloud, in an Antigravity remote Turbo session, in a non-interactive run (`claude -p`, `codex exec`) and whenever PA cannot answer the prompt. Claude Code cloud can deliver the prompt in default and Accept Edits mode when the `ask` rule is committed on the session's starting branch. GA1 observed the prompt on desktop, iPhone, web and Duet, and PA's Allow once let the command run. If the prompt does not reach PA, use the issue queue.
 
-Local Claude Code delivers the rendered prompt to PA in default, Accept Edits and auto mode (ADR 0007, probe G11). In auto mode the rule overrides the classifier, so the classifier does not answer it. Local Codex is not yet proven in either reviewer setting, because G11's Codex cases are still pending. Until they record who answers, treat Codex with `approvals_reviewer = "auto_review"` as a session where an `ask` cannot reach PA, and use this path.
+Local Claude Code delivers the rendered prompt to PA in default, Accept Edits and auto mode (ADR 0007, probe G11). In auto mode the rule overrides the classifier, so the classifier does not answer it. Local Codex with `-a on-request` and `approvals_reviewer = "auto_review"` routes the rendered prompt to the automatic reviewer (ADR 0007, probe G11). Use the issue queue above for that configuration.
 
 ## Updating and checking the policy
 
@@ -40,7 +40,7 @@ Each client's rule engine expresses only part of the policy. This table records,
 
 Carriers:
 
-- **rule**: the client's rendered rule. Probe G11 proved that a rendered Claude Code `ask` prompts PA in every local mode, and GA1 proved one `ask` and one `deny` in Claude Code cloud. No live probe has yet covered local Codex rules.
+- **rule**: the client's rendered rule. Probe G11 proved that a rendered Claude Code `ask` prompts PA in every local mode, and GA1 proved one `ask` and one `deny` in Claude Code cloud. G11 also exercised a rendered local Codex `prompt` with both reviewer settings.
 - **guard**: a refusal in the core guard, in every client's shell tool and in context-mode.
 - **pre-push**: the core's `pre-push` hook, which refuses a push to `main` or `master` in every client.
 - **ruleset**: a GitHub ruleset of `pa-agent-kit` (`main` and `release-tags`). The private repositories have no ruleset (ADR 0007, decision 2).
