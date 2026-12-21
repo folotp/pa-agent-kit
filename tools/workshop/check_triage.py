@@ -146,7 +146,7 @@ def traceability(root):
 def run_fast_tests(root):
     """Run the triage unit tests; return their combined output when they fail, else None.
 
-    This is the subset of the `unit-tests` check of harness.toml (the same `unittest discover`), so
+    This is a subset of the `unit-tests` check of harness.toml (the same discovery), so
     `./dev check` stays fast; `./dev ci` runs the whole suite.
     """
     done = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests", "-p", TEST_GLOB],
