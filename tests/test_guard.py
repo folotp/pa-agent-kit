@@ -746,11 +746,7 @@ class GuardTest(GuardAssertions):
                 self.assertAllowed(run_guard("antigravity", antigravity(command)))
 
     def checkout(self, origin="https://github.com/folotp/pa-agent-kit.git"):
-        root = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, root)
-        subprocess.run(["git", "init", "-q", root], check=True, env={"PATH": SYSTEM_PATH})
-        subprocess.run(["git", "-C", root, "remote", "add", "origin", origin], check=True, env={"PATH": SYSTEM_PATH})
-        return root
+        return checkout(self, origin)
 
     def in_checkout(self, command, root):
         return {**claude(command), "cwd": root}
@@ -841,16 +837,19 @@ class GuardTest(GuardAssertions):
 
 def shell_payloads(command, cwd="/x", batch=True):
     """(agent, payload) for every shell tool the guard judges: the Bash, exec_command and run_command
-    tools of Claude Code, Codex and Antigravity, and context-mode's ctx_execute (shell code) and,
-    with `batch`, ctx_batch in both clients that run context-mode."""
+    tools of Claude Code, Codex and Antigravity, context-mode's ctx_execute (shell code) in both
+    clients that run context-mode and, with `batch`, ctx_batch. Both clients' ctx_batch payloads
+    take one code path, so ctx_batch runs in Claude Code only, as in
+    test_context_mode_refuses_every_rendered_policy_form (a lighter suite keeps the timing tests,
+    which share the machine with it, within their budget)."""
     yield "claude", {**claude(command), "cwd": cwd}
     yield "codex", {**claude(command, "bypassPermissions", tool="exec_command"), "cwd": cwd}
     yield "antigravity", {"toolCall": {"name": "run_command", "args": {"CommandLine": command, "Cwd": cwd}},
                           "conversationId": "c"}
     for agent in CONTEXT_MODE_AGENTS:
         yield agent, {**context_mode(agent, "ctx_execute", {"language": "shell", "code": command}), "cwd": cwd}
-        if batch:
-            yield agent, {**context_mode(agent, "ctx_batch", {"commands": [command], "queries": ["q"]}), "cwd": cwd}
+    if batch:
+        yield "claude", {**context_mode("claude", "ctx_batch", {"commands": [command], "queries": ["q"]}), "cwd": cwd}
 
 
 def checkout(test, origin="https://github.com/folotp/pa-agent-kit.git", **remotes):
@@ -980,7 +979,7 @@ class HooksPathTest(GuardAssertions):
         # guard reads, or a verb past the 4,096 characters it reads, deny (fail closed).
         for command, message in (
             ("git -c core.hooksPath=/dev/null log --grep " + "x" * 190_000, None),
-            ("gh issue comment 1 --body \"" + "git -c core.hooksPath=/dev/null commit " * 4000 + "\"", None),
+            ("gh issue comment 1 --body \"" + "git -c core.hooksPath=/dev/null commit " * 2000 + "\"", None),
             ("echo " + "git -c core.hooksPath=/dev/null log " * 40, "too many git commands"),
             ("git -c core.hooksPath=/dev/null -C " + "x" * 5000 + " log", "cannot read this git command's verb"),
         ):
@@ -1242,11 +1241,23 @@ class NewRefusalBindingTest(GuardAssertions):
         return subprocess.run(["/bin/sh", "-c", self.binding(path)], input=json.dumps(payload), cwd=ROOT, env=env,
                               capture_output=True, text=True, timeout=30)
 
+    # One command per mechanism: the guard tests above run every command in every client's
+    # payload shape; these prove that each binding's hook command reaches the same refusal. A
+    # binding run starts a shell and the guard's helpers, and the suite's timing tests share the
+    # machine with it, so the full lists run only above.
+    HOOKS = [c for c in HooksPathTest.REFUSED if c.startswith(("git -c core.hooksPath=/dev/null push", "git --config-env",
+                                                               "git -c core.fsmonitor=/tmp", "bash -c", "x=$("))]
+    POSTS = [c for c in UpstreamPostTest.POSTS if c.startswith(("gh issue create -R", "gh issue comment https:",
+                                                                "gh api -X POST repos/", "gh api -X POST /repos/",
+                                                                "GH_REPO=", "gh pr comment 5 -R"))]
+    GRAPHQL = [c for c in UpstreamPostTest.GRAPHQL if "addDiscussionComment" in c or "query=@" in c]
+    CODEX = [c for c in CODEX_REST_DENIES if c.startswith("gh api -X ")]
+
     def test_each_new_refusal_holds_in_each_client_binding(self):
-        cases = [(command, "core.hooksPath", ("claude", "codex", "antigravity")) for command in HooksPathTest.REFUSED]
-        cases += [(command, "/dev-file-upstream", ("claude", "codex", "antigravity"))
-                  for command in UpstreamPostTest.POSTS + UpstreamPostTest.GRAPHQL]
-        cases += [(command, "PA does it", ("codex",)) for command in CODEX_REST_DENIES]
+        self.assertEqual((len(self.HOOKS), len(self.POSTS), len(self.GRAPHQL)), (5, 7, 3))
+        cases = [(command, "core.hooksPath", ("claude", "codex", "antigravity")) for command in self.HOOKS]
+        cases += [(command, "/dev-file-upstream", ("claude", "codex", "antigravity")) for command in self.POSTS + self.GRAPHQL]
+        cases += [(command, "PA does it", ("codex",)) for command in self.CODEX]
         for command, message, agents in cases:
             for agent in agents:
                 with self.subTest(command=command, agent=agent):
@@ -1258,7 +1269,7 @@ class NewRefusalBindingTest(GuardAssertions):
                     self.assertDenied(result, message, agent)
 
     def test_narrowed_forms_pass_in_each_client_binding(self):
-        for command in HooksPathTest.READ_ONLY + HooksPathTest.PROSE:
+        for command in HooksPathTest.READ_ONLY[:2] + HooksPathTest.PROSE[:2] + HooksPathTest.PROSE[5:6]:
             with self.subTest(command=command):
                 self.assertAllowed(self.run_binding(".claude/settings.json", {**claude(command), "cwd": str(ROOT)}))
                 self.assertAllowed(self.run_binding(".codex/hooks.json", {**claude(command), "cwd": str(ROOT)}))

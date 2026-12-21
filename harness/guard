@@ -500,12 +500,11 @@ deny_upstream() {
 # every GitHub remote of the working directory (gh prefers an `upstream` remote to `origin`). An
 # endpoint with neither a repository nor a placeholder (`user/…`, `gists`) writes in no repository.
 # GraphQL writes are judged in the main loop (`post_mutation_re`), where their documents are read.
-post_target=""
+# post_target is a global, not printed output, so that no subshell is forked per simple command.
 foreign_post_target() {
-  local part=$1 rest=$1 verb named line url
+  local part=$1 rest=$1 verb named line url cwd write="" found=""
   post_target=""
   [[ "$part" == *gh* ]] || return 1
-  local write=""
   while [[ "$rest" =~ $gh_item_re ]]; do
     verb=${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}
     rest=${rest#*"${BASH_REMATCH[0]}"}
@@ -517,12 +516,11 @@ foreign_post_target() {
     fi
   fi
   [ -n "$write" ] || return 1
-  local found=""
   while IFS= read -r named; do
     pa_repo "$named" || { post_target=$named; return 0; }
     found=1
   done < <(repos_matching "$repo_flag_re" 2 "$part"; repos_matching "$repo_url_re" 1 "$part"
-           repos_matching "$api_repo_re" 1 "$part"; repos_matching "$gh_repo_env_re" 1 "$ext_judged")
+           repos_matching "$api_repo_re" 1 "$part"; [ -z "$gh_repo_env_named" ] || printf '%s\n' "$gh_repo_env_named")
   [ -z "$found" ] || return 1
   [ "$write" = item ] || [[ "$part" =~ $api_placeholder_re ]] || return 1
   if [ -n "${GH_REPO:-}" ]; then
@@ -530,7 +528,6 @@ foreign_post_target() {
     post_target=$GH_REPO
     return 0
   fi
-  local cwd
   cwd="$(hook_cwd)" || return 1
   while IFS= read -r line; do
     url="$(github_repo_of_url "${line#* }")"
@@ -549,7 +546,11 @@ foreign_post_target() {
 # option, the first other word is the verb. A -c after the verb is the verb's own option. The
 # first 4,096 characters are read; a git whose verb they do not reach, or more than 32 such
 # commands in one simple command, denies (fail closed, within the hook's timeout).
+deny_hooks() {
+  deny "$1 Run the plain git command, and fix what a hook reports with /dev-run-ci-locally"
+}
 refuse_hooks_skip() {
+  [[ "$1" == *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* ]] || return 0
   local rest=$1 tail invocation setting key value verb hooks other via i n count=0
   local -a words
   while :; do
@@ -557,7 +558,7 @@ refuse_hooks_skip() {
     if ! [[ "$rest" =~ $hooks_setting_re ]]; then shopt -u nocasematch; return 0; fi
     shopt -u nocasematch
     count=$((count + 1))
-    [ "$count" -le 32 ] || deny "too many git commands set core.hooksPath for the guard to judge in time: split the command, and fix what a hook reports with /dev-run-ci-locally"
+    [ "$count" -le 32 ] || deny_hooks "too many git commands set core.hooksPath for the guard to judge in time: split the command."
     tail=${rest#*"${BASH_REMATCH[0]}"}
     invocation="${BASH_REMATCH[0]#*git}$tail"
     rest=$tail
@@ -589,12 +590,12 @@ refuse_hooks_skip() {
       esac
     done
     if [ "$i" -ge 64 ] || { [ -z "$verb" ] && [ "${#invocation}" -gt 4096 ]; }; then
-      deny "git -c core.hooksPath skips the hooks, and the guard cannot read this git command's verb: run the plain git command, and fix what a hook reports with /dev-run-ci-locally"
+      deny_hooks "git -c core.hooksPath skips the hooks, and the guard cannot read this git command's verb."
     fi
     [ -n "$hooks" ] || continue
-    [ -z "$other" ] || deny "git -c core.hooksPath beside -c $other: that setting can start a program that inherits hooksPath and skips the hooks; on a read-only verb only core.fsmonitor= may sit beside it. Run the plain git command, and fix what a hook reports with /dev-run-ci-locally"
+    [ -z "$other" ] || deny_hooks "git -c core.hooksPath beside -c $other: that setting can start a program that inherits hooksPath and skips the hooks; on a read-only verb only core.fsmonitor= may sit beside it."
     if [ -n "$verb" ] && [[ "$readonly_git_verbs" != *" $verb "* ]]; then
-      deny "git -c core.hooksPath skips the hooks of git $verb: it is allowed only on a verb that runs no hook (log, blame, show, diff, status, config, …). Run the plain git command, and fix what a hook reports with /dev-run-ci-locally"
+      deny_hooks "git -c core.hooksPath skips the hooks of git $verb: it is allowed only on a verb that runs no hook (log, blame, show, diff, status, config, …)."
     fi
   done
 }
@@ -656,7 +657,7 @@ def ere:
  | [$row.decision, .[0], $row.operation, (.[1] | ere)] | join("\t")), ([2] | implode)'
 policy_lead='(^|[[:space:];&|(`/])'
 form_lines=()
-policy_loaded=""
+codex_lines=()
 policy_any=""
 # Issue #338: Codex rules match literal argument prefixes only, so the renderer gives Codex no rule
 # for a `claude` pattern. In the Codex shell tool the guard refuses each `claude` pattern of a pa
@@ -666,17 +667,16 @@ policy_codex_any=""
 
 load_policy_forms() {
   local text decision kind operation re
-  policy_loaded=1
   text="$(jq -r "$policy_forms" "$guard_dir/github-policy.json" 2>/dev/null)"
-  if [[ "$text" != *$'\002' ]]; then
-    [ -z "$context_mode" ] ||
-      deny "cannot read the core's GitHub policy ($core/github-policy.json), so this context-mode call cannot be judged: run the command through the shell tool, and tell PA, who runs \`./dev check\`"
-    deny "cannot read the core's GitHub policy ($core/github-policy.json), so this call cannot be judged: tell PA, who runs \`./dev check\`"
-  fi
+  [[ "$text" == *$'\002' ]] ||
+    deny "cannot read the core's GitHub policy ($core/github-policy.json), so this ${context_mode:+context-mode }call cannot be judged: ${context_mode:+run the command through the shell tool, and }tell PA, who runs \`./dev check\`"
   while IFS=$'\t' read -r decision kind operation re; do
-    form_lines+=("$decision"$'\t'"$kind"$'\t'"$operation"$'\t'"$re")
+    form_lines+=("$decision"$'\t'"$operation"$'\t'"$re")
     policy_any="${policy_any:+$policy_any|}$re"
-    if [ "$kind" = claude ] && [ "$decision" != ask ]; then policy_codex_any="${policy_codex_any:+$policy_codex_any|}$re"; fi
+    if [ "$kind" = claude ] && [ "$decision" != ask ]; then
+      codex_lines+=("$decision"$'\t'"$operation"$'\t'"$re")
+      policy_codex_any="${policy_codex_any:+$policy_codex_any|}$re"
+    fi
   done < <(printf '%s' "${text%$'\002'}")
   [ -n "$policy_any" ] || deny "the core's GitHub policy ($core/github-policy.json) renders no form: tell PA, who runs \`./dev check\`"
   policy_any="$policy_lead($policy_any)"
@@ -687,20 +687,27 @@ load_policy_forms() {
 # payload: every rendered form) or `codex` (a Codex shell call: the pa and deny rows' `claude`
 # patterns).
 refuse_policy_form() {
-  local any line decision kind operation re
-  [ -n "$policy_loaded" ] || load_policy_forms
-  if [ "$2" = codex ]; then any=$policy_codex_any; else any=$policy_any; fi
-  [ -n "$any" ] && [[ "$1" =~ $any ]] || return 0
-  for line in "${form_lines[@]}"; do
+  local line decision operation re next
+  local -a forms
+  [ -n "$policy_any" ] || load_policy_forms
+  if [ "$2" = codex ]; then
+    [ -n "$policy_codex_any" ] && [[ "$1" =~ $policy_codex_any ]] || return 0
+    forms=("${codex_lines[@]}")
+  else
+    [[ "$1" =~ $policy_any ]] || return 0
+    forms=("${form_lines[@]}")
+  fi
+  for line in "${forms[@]}"; do
     # Split with expansions, not a here-string: bash 3.2 writes one to a temporary file.
     decision=${line%%$'\t'*} line=${line#*$'\t'}
-    kind=${line%%$'\t'*} line=${line#*$'\t'}
     operation=${line%%$'\t'*} re=${line#*$'\t'}
-    if [ "$2" = codex ] && { [ "$kind" != claude ] || [ "$decision" = ask ]; }; then continue; fi
     [[ "$1" =~ $policy_lead($re) ]] || continue
     if [ "$2" = codex ]; then
-      [ "$decision" != pa ] || deny "$operation Codex's rules cannot express this form, so the guard refuses it in the Codex shell tool (folotp/pa-agent-kit#338). Prepare the exact target and content for PA to run as PA ($core/github-policy.md)"
-      deny "$operation Codex's rules cannot express this form, so the guard refuses it in the Codex shell tool (folotp/pa-agent-kit#338); PA does it ($core/github-policy.md)"
+      case "$decision" in
+        pa) next="Prepare the exact target and content for PA to run as PA" ;;
+        *) next="PA does it" ;;
+      esac
+      deny "$operation Codex's rules cannot express this form, so the guard refuses it in the Codex shell tool (folotp/pa-agent-kit#338); $next ($core/github-policy.md)"
     fi
     case "$decision" in
       ask) deny "$operation A context-mode tool cannot ask PA (folotp/pa-agent-kit#335). Run it only with PA's approval of this exact command: through the shell tool, where the client's rule asks PA when it has one for this form; where it has none ('What carries each form') or nobody can answer a prompt, follow 'When an ask cannot reach PA' first ($core/github-policy.md)" ;;
@@ -712,10 +719,8 @@ refuse_policy_form() {
 
 # Parse the entire request as standalone cat writes with literal input. A header
 # inside a quoted argument, nested shell or another heredoc does not start a write.
-# Past the line budget it denies, or with the argument `lenient` it fails (the request then
-# counts as not only literal writes, and every rule judges it).
+# Returns 0 for literal writes only, 1 for anything else and 2 past the line budget.
 literal_file_writes() {
-  local over_budget=${1:-deny}
   local line delimiter="" seen="" path="[a-zA-Z0-9_./-]+" gap="[[:blank:]]*"
   local destination single_owner=1
   local marker="'([a-zA-Z_][a-zA-Z0-9_]*)'"
@@ -727,10 +732,7 @@ literal_file_writes() {
     # The byte limit still permits nearly 200,000 empty lines. Bound Bash work
     # before the header regexes, since clients allow a timed-out hook to pass.
     lines=$((lines + 1))
-    if [ "$lines" -gt 4096 ]; then
-      [ "$over_budget" = lenient ] && return 1
-      deny "too many lines to verify a literal file write in time: split the write into smaller requests"
-    fi
+    [ "$lines" -le 4096 ] || return 2
     remaining=$((remaining - ${#line} - 1))
     if [ -n "$delimiter" ]; then
       if [ "$line" = "$delimiter" ]; then delimiter=""; fi
@@ -757,20 +759,25 @@ literal_file_writes() {
   return 0
 }
 
-# The existing release API allowance uses any complete literal write sequence.
-# The owner-recipe allowance additionally needs one write to the verified skill.
+# A request of literal writes only runs no command. The release API checks, and the rules of
+# #338, #340 and #345 (the Codex policy forms, the repository-owner rule and the core.hooksPath
+# rule), skip it. The owner-recipe allowance additionally needs one write to the verified skill.
+# Past the line budget a request that names a release or the owner skill denies; any other is
+# judged by every rule.
+mentions_hookspath=""
+[[ "$cmd" != *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* ]] || mentions_hookspath=1
 literal_writes=""
 owner_recipe_write=""
-if [[ "$cmd" == *"<<"* && ( "$cmd" == *releases* || "$cmd" == *"$owner_skill"* ) ]] && literal_file_writes; then
-  literal_writes=1
-fi
-# The rules added for #338, #340 and #345 skip a request of literal writes only, which runs no
-# command: the Codex policy forms, the repository-owner rule and the core.hooksPath rule. Past the
-# line budget such a request is judged by every rule instead (`lenient`).
-inert_writes="$literal_writes"
-if [ -z "$inert_writes" ] && [[ "$cmd" == *"<<"* && ( "$cmd" == *gh* || "$cmd" == *git* || "$cmd" == *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* ) ]] &&
-   literal_file_writes lenient; then
-  inert_writes=1
+if [[ "$cmd" == *"<<"* ]]; then
+  release_write=""
+  [[ "$cmd" != *releases* && "$cmd" != *"$owner_skill"* ]] || release_write=1
+  if [ -n "$release_write" ] || [[ "$cmd" == *gh* || "$cmd" == *git* ]] || [ -n "$mentions_hookspath" ]; then
+    literal_file_writes
+    case $? in
+      0) literal_writes=1 ;;
+      2) [ -z "$release_write" ] || deny "too many lines to verify a literal file write in time: split the write into smaller requests" ;;
+    esac
+  fi
 fi
 
 # The text the rules read: the command with gh prose masked (see `prose`), or as written. The
@@ -791,18 +798,21 @@ fi
 # The repository-owner rule (#340) and the core.hooksPath rule (#345) read the command with all
 # prose masked (`prose` with ext), in both views, so that a body, a field value or a commit message
 # that quotes a command is not judged as one; every other rule reads `judged`. A request of literal
-# file writes only (`inert_writes`) runs no command, so they skip it. When the wider mask changes
+# file writes only (`literal_writes`) runs no command, so they skip it. When the wider mask changes
 # nothing (most commands), the two rules run on the main loop's simple commands; otherwise on
 # their own pass after it.
 prose_free=""
-if [ -z "$inert_writes" ] && [[ "$cmd" == *gh* || "$cmd" == *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* ]]; then
-  ext_judged="$cmd"
+ext_judged="$cmd"
+gh_repo_env_named=""
+if [ -z "$literal_writes" ] && [[ "$cmd" == *gh* || -n "$mentions_hookspath" ]]; then
   if [ "$shell_text" = shell ] && [[ "$cmd" == *[\'\"]* ]] && [[ ! "$cmd" =~ alias|function|g(h|it)[[:space:]]*\( ]]; then
     ext_judged="$(printf '%s' "$cmd" | jq -Rrsj --argjson ext true "$prose" 2>/dev/null)"
     [[ "$ext_judged" == *$'\002' ]] || deny "cannot read the prose in the command: run \`./dev setup\` (it checks jq), then retry, or put the text in a file (\`--body-file <file>\`, \`git commit -F <file>\`)"
     ext_judged="${ext_judged%$'\002'}"
   fi
   if [ "$ext_judged" = "$judged" ]; then prose_free=inline; else prose_free=pass; fi
+  # GH_REPO assignments anywhere in the command (`export GH_REPO=…; gh …`), read once.
+  gh_repo_env_named="$(repos_matching "$gh_repo_env_re" 1 "$ext_judged")"
 fi
 
 judge_prose_free_part() {
@@ -908,7 +918,7 @@ while IFS= read -r part; do
   fi
   if [ -n "$context_mode" ]; then
     refuse_policy_form "$part" context
-  elif [ "$agent" = codex ] && [ -z "$inert_writes" ]; then
+  elif [ "$agent" = codex ] && [ -z "$literal_writes" ]; then
     refuse_policy_form "$part" codex
   fi
   [ "$prose_free" != inline ] || judge_prose_free_part "$part"
