@@ -304,6 +304,24 @@ class StepLookupTests(WorkFixture):
         self.assertEqual(made[2], replacement)
         self.assertEqual(len(self.generated()), 3)
 
+    def test_two_issues_with_one_out_of_plan_marker_refuse_before_settling(self):
+        """Codex on #348, third review: a duplicate outside the current plan must refuse, never be dropped."""
+        self.scheduled_split(3)
+        restore = self.interrupt_create(at=3)
+        with self.assertRaises(RequestFailed):
+            self.run_work().split(42)
+        restore()
+        third = self.generated()[2]
+        copy = dict(self.sim.issues[third], number=max(self.sim.issues) + 1, created_at=self.sim.now(),
+                    id=self.sim.issues[third]["id"] + 1000)
+        self.sim.issues[copy["number"]] = copy
+        plan = record(self.sim, 42)
+        self.rewrite_summary(42, dict(plan, split=plan["split"][:2]))
+        settled = dict((record(self.sim, 42).get("generated") or {}).get("settled") or {})
+        with self.assertRaisesRegex(Refusal, "two issues already exist"):
+            self.run_work().split(42)
+        self.assertEqual((record(self.sim, 42).get("generated") or {}).get("settled") or {}, settled)
+
     def test_one_rework_key_never_reads_another_keys_reservations(self):
         run = self.run_work()
         for name in ("fix-a-" + "1" * 16, "fix-a-b-" + "2" * 16, "fix-a-" + "1" * 16 + "-recovery-1"):

@@ -178,13 +178,19 @@ failing `complete` takes over its stopped Fix-step creation with the rest of
 its result, and a stopped `split` is taken over the same way.
 
 Steps are found without reading the whole repository (#318). The source's
-summary records the steps a finished run created (`generated`), and the
-lookup reads those and the linked steps in one read. Only for a step it still
-cannot find does it read the newest issues, back to the start of the oldest
-step reservation that the summary does not record as settled. A create whose
-response was lost is found there. If two pages of 30 do not reach back that
-far, the command stops: before its reservation without writing, after it
-with "wrote nothing after reserving", so that a retry takes over at once.
+summary records the steps that finished runs created (`generated`), and the
+lookup reads those and the linked steps in one read. Whenever a step
+reservation exists that the summary does not record as settled, it also
+reads the newest issues, back to the start of the oldest such reservation.
+A create whose response was lost is found there, and so is a second issue
+with the same step marker, which stops the command. If two pages of 30 do
+not reach back that far:
+
+- when every step is already found, the command goes on and settles
+  nothing, so the next lookup checks again;
+- otherwise it stops: before its reservation without writing, after it
+  with "wrote nothing after reserving", so that a retry takes over at once.
+
 When newer issues keep that window longer than two pages, ask PA. PA checks
 what the reservation's run created, then deletes that
 `triage-reservations/` ref, and it no longer bounds the window.

@@ -568,14 +568,17 @@ class Work(apply.Writer):
                     or not evidence.is_issue(item) or (item.get("user") or {}).get("id") not in self.machine_ids):
                 return
             seen.add(item["number"])
-            if marker not in markers:  # a step of another plan of this source: recorded, never reused here
-                others.setdefault(marker[len(prefix):-len(" -->")], item["number"])
-                return
-            if marker in found:
+            # Every marker of the source is checked, in the plan or not: a dropped duplicate would stay
+            # hidden once its reservation settles.
+            if marker in found or marker in outside:
                 raise Refusal("two issues already exist for a recorded step; ask PA to resolve the duplicate")
+            if marker not in markers:  # a step of another plan of this source: recorded, never reused here
+                outside.add(marker)
+                others[marker[len(prefix):-len(" -->")]] = item["number"]
+                return
             found[marker] = item
 
-        others = {}
+        others, outside = {}, set()
         for item in candidates:
             consider(item)
         reservations = self.step_reservations(source, group)

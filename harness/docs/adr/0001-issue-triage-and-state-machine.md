@@ -589,7 +589,7 @@ stricter, never add one.
     plan's) is recorded too, so settling its reservation never hides it.
   - A candidate counts only with a machine author. It is reused only with
     the recorded title, scope and native type. Two issues with one marker
-    refuse.
+    of the source refuse, whether the marker is in the current plan or not.
   - A scan that cannot reach back within two pages is incomplete. When every
     step is already proven by the record or a link, the run goes on and
     settles nothing, so the duplicate check stays pending. Otherwise the run
