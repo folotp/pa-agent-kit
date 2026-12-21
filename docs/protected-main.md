@@ -31,7 +31,7 @@ When adding a plugin, create its component label and add its Issues, Pull reques
 | `scripts/release-plugins.py` | `--tag`: checks a tag PA pushed against its commit, opens (or reuses) the draft release on it, builds the `.plugin` zip and the per-skill zips with `scripts/plugin_zip.py` and uploads them. `--base`: lists the tags a change calls for. It never creates a tag and never publishes. |
 | `scripts/tag-release.py` | Pushes the reviewed version tag on the exact bump commit. Use `/dev-plugin-release` for the dry run and the owner-token command. |
 | `.github/workflows/release.yml` | Job `release`: runs `release-plugins.py --tag` when PA pushes a `<plugin>/v<version>` tag whose commit is on `main`. Job `preview`: by hand from `main`, lists the tags a change calls for, with no write token (see `releases.md`). |
-| `tests/` | Disposable-repository tests for the release planning. They never touch real tags. `./dev ci` runs them through `tools/workshop/run_tests.py`, one process per module, several at once: a test must use its own temporary directory, never a fixed shared path. |
+| `tests/` | Disposable-repository tests for the release planning. They never touch real tags. `./dev ci` runs them, with `tools/new-repo/`, through `tools/workshop/run_tests.py`, which splits each module into shards run in parallel processes (contract in its docstring): a test must use its own temporary directory, never a fixed shared path. |
 | `.github/workflows/claude-code-review.yml` | An LLM review when a PR is opened, reopened or marked ready; not on each later push, which Codex reviews. |
 | `.github/workflows/claude.yml` | Runs Claude on an `@claude` mention in an issue or a PR conversation comment. Review comments do not trigger it. |
 | `AGENTS.md`, `CLAUDE.md` | Agent policy and project rules. |
@@ -101,7 +101,9 @@ to #268. Triage's writer uses the per-run `GITHUB_TOKEN` as
 
 ### Redundant runs
 
-Measured over ten merged PRs in [#257](https://github.com/folotp/pa-agent-kit/issues/257): the serial unit suite was about 95 % of `./dev ci`, and the run on push to `main` repeated the PR run on the same tree (about a third of all runner minutes). Docs-only PRs still run the full suite: skipping it safely needs to know which documents the tests read, which was judged not worth the complexity. What runs where now, and why each run is not a repeat:
+Measured over ten merged PRs in [#257](https://github.com/folotp/pa-agent-kit/issues/257): the serial unit suite was about 95 % of `./dev ci`, and the run on push to `main` repeated the PR run on the same tree (about a third of all runner minutes). Measured again on 2026-12-21 over ten later PRs, the parallel suite was bounded by single modules (`test_guard.py` on the runner, `test_sync.py` locally), so the runner now also splits each module into shards: locally (10 cores) the suite dropped from about 194 s to about 107 s. On GitHub's 4-core runner it changed nothing measurable (88 s before, 98 s with 11 more tests, in [#359](https://github.com/folotp/pa-agent-kit/pull/359)): both are CPU-bound, so what is left is the tests' own work.
+
+"Prose-only" has one definition, the [Prose test](#the-prose-test): it decides the review tier, and it excludes every document a validator or test reads. CI does not use it: a prose-only PR runs the full suite like any other, because skipping the suite safely needs to know which documents the tests read, which was judged not worth the complexity. What runs where now, and why each run is not a repeat:
 
 | Where | What | Why it is not a repeat |
 |---|---|---|
