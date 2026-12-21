@@ -73,6 +73,9 @@ Net effect: when `organon-frontmatter` triggers (drafting an ADR / VLT-BUG / FIN
 
 Historical record: each entry cites paths and components as they were at that release, and many have since been retired.
 
+### v1.5.13 (current release path in the development contract)
+- The development contract (`AGENTS.md`, `.claude/CLAUDE.md`) names `/dev-plugin-release organon` in the workshop as the release path, replacing the removed `/pa-toolkit:plugin-release` and `./scripts/dev release-check`, and drops the old `organon-plugin` worktree base. No runtime change (pa-agent-kit#344).
+
 ### v1.5.12 (context-mode pointer on a cut Read)
 - `bases-author`, `canvas-author` and `memory-audit-executor` recover any result cut with a context-mode pointer by calling `ctx_search` with the `source` it names, including the `Read` pointer that shows a `search.mjs` command instead of a `ctx_search` call. They never run that command. The context-mode rule now comes before the halve-and-retry fallback (pa-agent-kit#211).
 
