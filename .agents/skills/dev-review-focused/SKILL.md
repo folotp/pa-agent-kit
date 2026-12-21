@@ -1,11 +1,14 @@
 ---
 name: dev-review-focused
-description: Review a diff for one task-shaped concern. `failures` traces swallowed errors and misleading success paths; `tests` finds behavior the tests do not cover and assertions that pass despite a regression. Use when the diff is mostly error handling or tests, as the task-shaped review of docs/protected-main.md. Read-only.
+description: Stopgap for Codex and Antigravity, which have no built-in task-shaped review (Claude Code uses the pr-review-toolkit agents). Review a diff for one concern. `failures` traces swallowed errors and misleading success paths; `tests` finds behavior the tests do not cover and assertions that pass despite a regression. Use when the diff is mostly error handling or tests, as the task-shaped review of docs/protected-main.md. Read-only.
 argument-hint: "failures|tests [base-ref]"
-compatibility: "Requires a feature worktree with a diff against the PR base. Works the same in Claude Code, Codex and Antigravity, local or cloud; a reviewer that cannot run is reported as unverified."
+disable-model-invocation: true
+compatibility: "Requires a feature worktree with a diff against the PR base. For Codex and Antigravity, local or cloud; Claude Code uses the pr-review-toolkit agents. A reviewer that cannot run is reported as unverified."
 ---
 
 # Task-shaped review
+
+A stopgap for clients without a built-in. Delete it when Codex and Antigravity have one (exit condition in [`docs/protected-main.md`](../../../docs/protected-main.md), 'Client bindings').
 
 The specialist review of the review tiers ([`docs/protected-main.md`](../../../docs/protected-main.md), 'Reviews'). It adds to the tier's evidence and never replaces it. The tiers, the PA-only review levels and the unverified rule are stated there, not here. Read-only: report findings, do not edit.
 

@@ -1,11 +1,14 @@
 ---
 name: dev-clean-up-diff
-description: Simplify a change and remove duplication before its independent review, keeping behavior. Use after the code works and before the Normal or Sensitive review of docs/protected-main.md. Not a bug hunt and not a review.
+description: Stopgap for Codex and Antigravity, which have no built-in cleanup (Claude Code uses /simplify). Simplify a change and remove duplication before its independent review, keeping behavior. Use after the code works and before the Normal or Sensitive review of docs/protected-main.md. Not a bug hunt and not a review.
 argument-hint: "[base-ref]"
-compatibility: "Requires a feature worktree with a committed or uncommitted diff against the PR base. Works the same in Claude Code, Codex and Antigravity, local or cloud."
+disable-model-invocation: true
+compatibility: "Requires a feature worktree with a committed or uncommitted diff against the PR base. For Codex and Antigravity, local or cloud; Claude Code uses its built-in /simplify."
 ---
 
 # Clean up a diff before review
+
+A stopgap for clients without a built-in cleanup. Delete it when Codex and Antigravity have one (exit condition in [`docs/protected-main.md`](../../../docs/protected-main.md), 'Client bindings').
 
 The cleanup pass of the review tiers ([`docs/protected-main.md`](../../../docs/protected-main.md), 'Reviews'): it runs before the independent review, so that review sees the final code. It is optional for Prose changes and manifest-only edits. It changes structure, never behavior. The tiers, the PA-only review levels and the unverified rule are stated there, not here.
 

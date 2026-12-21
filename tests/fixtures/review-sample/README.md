@@ -12,19 +12,21 @@ A three-file change with one planted defect per review concern, used to compare 
 
 ## Repeat the comparison
 
+Claude Code's built-ins against the Codex stopgap skills, on one diff.
+
 1. `python3 -B make_repo.py <empty-directory>` prints the base and head SHAs.
-2. In that repository, copy the skills to `.agents/skills` and link `.claude/skills` to it.
-3. Run each skill against the base SHA: `/dev-review-focused failures|tests` and `/dev-clean-up-diff` in Claude Code (`claude -p`); the same names with `$` in Codex (`codex review -` with the instructions file on stdin for the two reviews, `codex exec` for the cleanup).
+2. Claude Code: in a copy, branch `main` back to the base SHA with the head on a feature branch, then run `/simplify`, `/code-review medium`, and the `pr-review-toolkit:silent-failure-hunter` and `pr-test-analyzer` agents (`claude -p`).
+3. Codex: in another copy, link the skills at `.agents/skills`, then run `codex review -` with each `references/` file on stdin for the two reviews and `codex exec` with `dev-clean-up-diff` for the cleanup.
 4. Compare sites and verdicts, not wording or severity.
 
-Run after any change to either skill; nothing checks the table below, so re-record it then.
+Run after any change to a skill or when a client gains a built-in; nothing checks the table below, so re-record it then.
 
 ## Recorded run, 2026-12-21 (Codex CLI 0.179.0)
 
-| Skill | Claude Code | Codex |
+| Concern | Claude Code built-in | Codex skill |
 |---|---|---|
-| `failures` | P0, `backup.py:11` and `:13` | P1, `backup.py:11-13` |
-| `tests` | P1, `test_backup.py:4`; P1, `backup.py:11` untested | P1, `backup.py:11-13` untested; P2, no copy assertion |
-| `dev-clean-up-diff` | Imports `slugify`, drops the copy and the unused `copied` list | Aliases `slugify`, drops the copy and the unused `copied` list |
+| Swallowed failure | `silent-failure-hunter`: critical `backup.py:10-13`. `/code-review medium`: important `backup.py` | `dev-review-focused failures`: P1 `backup.py:11-13` |
+| Behavior the tests miss | `pr-test-analyzer`: critical `backup.py:6-12` and `test_backup.py:4-5`, `report.py` untested | `dev-review-focused tests`: P1 `backup.py:11-13` untested; P2 no copy assertion, `report.py` untested |
+| Cleanup | `/simplify`: drops the unused `copied` list; reports `report.py` clean | `dev-clean-up-diff`: aliases `slugify`, drops the copy and the unused list |
 
-Same sites, same verdict (`findings`), same cleanup; severity differs by a level. Neither cleanup touched the swallowed failure, which belongs to the review. The first Claude Code cleanup missed the duplicate because the skill searched by name; it now searches by behavior.
+Both clients find the planted swallowed failure and the test gap at the same sites. The cleanup differs: `/simplify` missed the duplicate `make_slug` (it reviewed the small diff itself and did not search outside it), and the Codex skill removed it. Neither cleanup touched the swallowed failure, which belongs to the review.

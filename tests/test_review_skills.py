@@ -43,6 +43,24 @@ class SkillWiringTest(unittest.TestCase):
             with self.subTest(command=name):
                 self.assertTrue((SKILLS / name / "SKILL.md").is_file(), name)
 
+    def test_claude_cells_name_the_built_ins_and_the_others_the_skills(self):
+        rows = {row.split("|")[1].strip(): row.split("|") for row in CONTRACT.splitlines()
+                if row.startswith("| Cleanup before review") or row.startswith("| Task-shaped review")}
+        for step, skill in (("Cleanup before review", "dev-clean-up-diff"), ("Task-shaped review", "dev-review-focused")):
+            with self.subTest(step=step):
+                _, _, claude, codex, antigravity, _ = rows[step]
+                self.assertNotIn(skill, claude)
+                self.assertIn(f"`${skill}", codex)
+                self.assertIn(skill, antigravity)
+
+    def test_skills_are_hidden_from_claude_and_name_their_exit(self):
+        for skill in NEW_SKILLS:
+            with self.subTest(skill=skill):
+                text = (SKILLS / skill / "SKILL.md").read_text()
+                self.assertIn("disable-model-invocation: true", text)
+                self.assertIn("exit condition", text)
+        self.assertIn("**Exit condition:**", CONTRACT)
+
     def test_skills_point_to_the_contract_instead_of_restating_it(self):
         self.assertIn("PA's alone", CONTRACT)
         for skill in NEW_SKILLS:
