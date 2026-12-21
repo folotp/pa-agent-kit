@@ -229,6 +229,27 @@ class StepLookupTests(WorkFixture):
         self.assertEqual(made, [first, copy["number"]])
         self.assertEqual(self.generated(), made)
 
+    def test_a_step_outside_a_shorter_plan_is_recorded_before_its_reservation_settles(self):
+        """Codex on #348: settling a reservation must not hide a step that only an older, longer plan expects."""
+        self.scheduled_split(3)
+        restore = self.interrupt_create(at=3)
+        with self.assertRaises(RequestFailed):
+            self.run_work().split(42)
+        restore()
+        first, second, third = self.generated()
+        del self.sim.issues[second]
+        self.sim.issues[42]["sub_issues"].remove(second)
+        plan = record(self.sim, 42)
+        full = plan["split"]
+        self.rewrite_summary(42, dict(plan, split=full[:2]))  # a retry under a two-step plan
+        self.run_work().split(42)
+        self.assertEqual(record(self.sim, 42)["generated"]["steps"]["3"], third)
+        self.rewrite_summary(42, dict(record(self.sim, 42), split=full))  # the three-step plan again
+        made = self.run_work().split(42)
+        self.assertEqual(made[0], first)
+        self.assertEqual(made[2], third)
+        self.assertEqual(len(self.generated()), 3)
+
     def test_one_rework_key_never_reads_another_keys_reservations(self):
         run = self.run_work()
         for name in ("fix-a-" + "1" * 16, "fix-a-b-" + "2" * 16, "fix-a-" + "1" * 16 + "-recovery-1"):

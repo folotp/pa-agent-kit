@@ -551,25 +551,32 @@ class Work(apply.Writer):
         A candidate counts only with a machine author and the marker as its first line; `create_steps` then
         checks its title, scope and native type. `reservations` are the group's reservations read in step 2
         (`step_reservations`; empty when it was not needed), for `create_steps` to settle those that finished.
+        `others` maps the id of each step of this source outside `markers` (another plan's) to its number:
+        `create_steps` records them, since a settled reservation no longer bounds a scan that would find them.
         Refuses on two issues with one marker, and when the scan cannot reach back far enough within
         `STEP_SCAN_PAGES`.
         """
         found, seen = {}, set()  # an issue can be both a candidate and a scanned item
+        prefix = "<!-- harness-triage-step:%d:" % source
 
         def consider(item):
             marker = (item.get("body") or "").partition("\n")[0]
-            if (item["number"] in seen or marker not in markers or not evidence.is_issue(item)
-                    or (item.get("user") or {}).get("id") not in self.machine_ids):
+            if (item["number"] in seen or not marker.startswith(prefix) or not marker.endswith(" -->")
+                    or not evidence.is_issue(item) or (item.get("user") or {}).get("id") not in self.machine_ids):
                 return
             seen.add(item["number"])
+            if marker not in markers:  # a step of another plan of this source: recorded, never reused here
+                others.setdefault(marker[len(prefix):-len(" -->")], item["number"])
+                return
             if marker in found:
                 raise Refusal("two issues already exist for a recorded step; ask PA to resolve the duplicate")
             found[marker] = item
 
+        others = {}
         for item in candidates:
             consider(item)
         if not markers.keys() - found.keys():
-            return found, {}
+            return found, {}, others
         reservations = self.step_reservations(source, group)
         since = self.unsettled_since(reservations, record)
         if since is not None:
@@ -580,7 +587,7 @@ class Work(apply.Writer):
                 raise Refusal("could not check for previously created steps within the two-page limit; ask PA")
             for item in items:
                 consider(item)
-        return found, reservations
+        return found, reservations, others
 
     def step_candidates(self, markers, record, linked):
         """The issues that may hold `markers`' steps, in the REST issue's shape, read `STEP_CANDIDATES` at a time.
@@ -821,7 +828,7 @@ class Work(apply.Writer):
         markers = {entry[0]: str(key) for entry, key in zip(planned, identifiers)}
         group = "split" if not verification else identifiers[0]
         candidates = self.step_candidates(markers, record, linked)
-        existing, reservations = self.find_steps(source, markers, group, record, candidates)
+        existing, reservations, others = self.find_steps(source, markers, group, record, candidates)
         if markers.keys() - existing.keys():
             if check_scheduling:
                 check_scheduling()
@@ -831,7 +838,7 @@ class Work(apply.Writer):
             # A stopped holder is adopted: the lookup after the reservation finds what it created, back to that
             # holder's reservation, or refuses. A refusal there sent no write, so the stop marks it stopped (#317).
             self.reserve_operation(source, "%s-%s" % (group, revision))
-            existing, reservations = self.find_steps(source, markers, group, record, candidates)
+            existing, reservations, others = self.find_steps(source, markers, group, record, candidates)
         if check_scheduling:
             check_scheduling()
         steps = []
@@ -868,8 +875,8 @@ class Work(apply.Writer):
                 self.schedule_step(issue["number"], parent, scheduling, generated=True, check_scheduling=check_scheduling)
             steps.append(issue)
         generated = dict(record.get("generated") or {})
-        generated["steps"] = dict(generated.get("steps") or {},
-                                  **{markers[entry[0]]: issue["number"] for entry, issue in zip(planned, steps)})
+        generated["steps"] = dict(others, **(generated.get("steps") or {}))
+        generated["steps"].update({markers[entry[0]]: issue["number"] for entry, issue in zip(planned, steps)})
         # Settled: this run's own reservations and those whose run is known to have finished, all of which the
         # lookup covered. A holder that may still be running could create a step after the scan: it stays open.
         own = {entry["ref"]: entry["commit"] for entry in self.held if entry["number"] == source

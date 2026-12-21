@@ -576,7 +576,9 @@ stricter, never add one.
   their commits, the step reservations whose creates that run's lookup
   covered and whose holder can no longer write: its own, one with its stop
   marker, or one past its lease (`generated.settled`). A ref made again under
-  a settled name is a new run, and it is unsettled. A lookup reads the recorded and linked steps in one
+  a settled name is a new run, and it is unsettled. A step of the same
+  source that the lookup finds outside the current plan (another plan's) is
+  recorded too, so settling its reservation never hides it. A lookup reads the recorded and linked steps in one
   read. Only when a marker is still missing does it read the issue list
   newest first, back to the intent commit of the oldest unsettled
   reservation of that step group, less one minute, at most two pages. That
