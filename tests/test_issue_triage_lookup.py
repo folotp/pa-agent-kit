@@ -280,6 +280,30 @@ class StepLookupTests(WorkFixture):
         self.assertEqual(made[2], third)
         self.assertEqual(len(self.generated()), 3)
 
+    def test_a_step_found_again_outside_the_plan_replaces_its_stale_record(self):
+        """Codex on #348, round 2: what the scan finds now wins over a recorded number that no longer exists."""
+        self.scheduled_split(3)
+        first, second, third = self.run_work().split(42)
+        self.noise(1)  # GitHub never reuses a number; the simulation would, for the newest issue
+        del self.sim.issues[third]
+        self.sim.issues[42]["sub_issues"].remove(third)
+        restore = self.interrupt_create(at=1)
+        with self.assertRaises(RequestFailed):
+            self.run_work().split(42)  # recreates step 3, but the response is lost
+        restore()
+        (replacement,) = [n for n in self.generated() if n not in (first, second)]
+        self.assertNotEqual(replacement, third)
+        del self.sim.issues[second]
+        self.sim.issues[42]["sub_issues"].remove(second)
+        full = record(self.sim, 42)["split"]
+        self.rewrite_summary(42, dict(record(self.sim, 42), split=full[:2]))
+        self.run_work().split(42)
+        self.assertEqual(record(self.sim, 42)["generated"]["steps"]["3"], replacement)
+        self.rewrite_summary(42, dict(record(self.sim, 42), split=full))
+        made = self.run_work().split(42)
+        self.assertEqual(made[2], replacement)
+        self.assertEqual(len(self.generated()), 3)
+
     def test_one_rework_key_never_reads_another_keys_reservations(self):
         run = self.run_work()
         for name in ("fix-a-" + "1" * 16, "fix-a-b-" + "2" * 16, "fix-a-" + "1" * 16 + "-recovery-1"):

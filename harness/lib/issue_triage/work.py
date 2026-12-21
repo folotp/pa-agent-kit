@@ -882,7 +882,8 @@ class Work(apply.Writer):
                 self.schedule_step(issue["number"], parent, scheduling, generated=True, check_scheduling=check_scheduling)
             steps.append(issue)
         generated = dict(record.get("generated") or {})
-        generated["steps"] = dict(others, **(generated.get("steps") or {}))
+        # What this lookup found now wins over an older record of the same step: that issue may be gone.
+        generated["steps"] = dict(generated.get("steps") or {}, **others)
         generated["steps"].update({markers[entry[0]]: issue["number"] for entry, issue in zip(planned, steps)})
         # Settled: this run's own reservations and those whose run is known to have finished, all of which the
         # lookup covered. A holder that may still be running could create a step after the scan: it stays open.
