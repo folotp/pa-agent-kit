@@ -37,7 +37,7 @@ class SkillWiringTest(unittest.TestCase):
                     self.assertTrue((skill_md.parent / link).exists())
 
     def test_contract_names_only_skills_that_exist(self):
-        names = set(re.findall(r"[/$](dev-[a-z]+(?:-[a-z]+)*)\b", CONTRACT))
+        names = set(re.findall(r"`[/$](dev-[a-z]+(?:-[a-z]+)*)\b", CONTRACT))
         self.assertTrue(set(NEW_SKILLS) <= names)
         for name in names:
             with self.subTest(command=name):

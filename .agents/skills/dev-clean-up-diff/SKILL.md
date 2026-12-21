@@ -27,6 +27,7 @@ For each changed hunk, in this order:
 
 - Preserve behavior: no new feature, no changed interface, no changed message that a test or document quotes.
 - No new dependency (flag it to PA instead). Do not weaken a gate, guard, hook, test or refusal.
+- Leave alone any file that says its defects are intentional, such as `tests/fixtures/`.
 - Run `./dev check` once at the end (`/dev-run-ci-locally` explains a failure). A cleanup that turns a check red is reverted, not patched.
 
 ## Report

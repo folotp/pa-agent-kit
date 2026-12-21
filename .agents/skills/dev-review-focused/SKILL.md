@@ -18,7 +18,7 @@ The first argument picks the instructions; apply that file.
 | `failures` | Swallowed errors, misleading success, lost causes | [references/swallowed-failures.md](references/swallowed-failures.md) |
 | `tests` | Behavior the tests miss, assertions that cannot fail | [references/test-gaps.md](references/test-gaps.md) |
 
-With no or another argument, ask which one. For a diff that is both, read and trace the changes once, apply both files to that reading, and give one verdict.
+With no or another focus, ask which one; where no one can answer (`claude -p`, `codex exec`, a cloud task), stop with `verdict: unverified (no focus given)`. For a diff that is both, read and trace the changes once, apply both files to that reading, and give one verdict.
 
 ## Scope
 

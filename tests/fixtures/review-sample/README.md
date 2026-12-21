@@ -17,7 +17,7 @@ A three-file change with one planted defect per review concern, used to compare 
 3. Run each skill against the base SHA: `/dev-review-focused failures|tests` and `/dev-clean-up-diff` in Claude Code (`claude -p`); the same names with `$` in Codex (`codex review -` with the instructions file on stdin for the two reviews, `codex exec` for the cleanup).
 4. Compare sites and verdicts, not wording or severity.
 
-Run after any change to either skill.
+Run after any change to either skill; nothing checks the table below, so re-record it then.
 
 ## Recorded run, 2026-12-21 (Codex CLI 0.179.0)
 
