@@ -128,7 +128,7 @@ ALWAYS_ALLOWED = [
     "gh release view plugin/v1.0.0",
     "gh release upload plugin/v1.0.0 x.zip",
     "gh api repos/o/r/releases",
-    "gh api -X POST repos/o/r/releases -F draft=true -f tag_name=v1",
+    "gh api -X POST repos/folotp/r/releases -F draft=true -f tag_name=v1",
     # Near misses of the Codex C4 and C5 fixes.
     "gh -R owner/repo pr view 5",
     "gh --repo owner/repo release view v1",
@@ -202,7 +202,7 @@ def context_mode(agent, tool, args, mode="default"):
     return {"tool_name": CONTEXT_MODE[agent] + tool, "tool_input": args, "permission_mode": mode, "cwd": "/x"}
 
 
-class GuardTest(unittest.TestCase):
+class GuardAssertions(unittest.TestCase):
     def assertDenied(self, result, message="", agent="claude"):
         if agent == "antigravity":
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -217,6 +217,8 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "")
 
+
+class GuardTest(GuardAssertions):
     def test_always_denied_in_every_agent_and_mode(self):
         for command in ALWAYS_DENIED:
             with self.subTest(command):
@@ -471,9 +473,9 @@ class GuardTest(unittest.TestCase):
         # still judged.
         quoting = "Result\n- Guard: `git log -1 --no-verify` is refused through `Bash`. PASS\n"
         for command in (
-            f"gh issue comment 132 --repo o/r --body '{quoting}'",
-            f"harness/gh-token.sh claude -- gh issue comment 132 --repo o/r --body '{quoting}'",
-            f".harness/gh-token.sh codex --repo o/r -- gh pr comment 5 -b '{quoting}'",
+            f"gh issue comment 132 --repo folotp/r --body '{quoting}'",
+            f"harness/gh-token.sh claude -- gh issue comment 132 --repo folotp/r --body '{quoting}'",
+            f".harness/gh-token.sh codex --repo folotp/r -- gh pr comment 5 -b '{quoting}'",
             "gh issue create -t 'git push origin main' -b 'see #119; git push --force origin feat'",
             "gh pr create --draft --title x --body='line\ngit push --force origin main\n'",
             "gh pr review 5 --comment --body 'a\ngit commit -n -m wip'",
@@ -835,6 +837,432 @@ class GuardTest(unittest.TestCase):
             result = subprocess.run([str(copy), "claude"], input=json.dumps(claude("git push origin main")),
                                     capture_output=True, text=True, env={"PATH": SYSTEM_PATH}, timeout=30)
         self.assertDenied(result, "`.harness/gh-token.sh <bot> --")
+
+
+def shell_payloads(command, cwd="/x", batch=True):
+    """(agent, payload) for every shell tool the guard judges: the Bash, exec_command and run_command
+    tools of Claude Code, Codex and Antigravity, and context-mode's ctx_execute (shell code) and,
+    with `batch`, ctx_batch in both clients that run context-mode."""
+    yield "claude", {**claude(command), "cwd": cwd}
+    yield "codex", {**claude(command, "bypassPermissions", tool="exec_command"), "cwd": cwd}
+    yield "antigravity", {"toolCall": {"name": "run_command", "args": {"CommandLine": command, "Cwd": cwd}},
+                          "conversationId": "c"}
+    for agent in CONTEXT_MODE_AGENTS:
+        yield agent, {**context_mode(agent, "ctx_execute", {"language": "shell", "code": command}), "cwd": cwd}
+        if batch:
+            yield agent, {**context_mode(agent, "ctx_batch", {"commands": [command], "queries": ["q"]}), "cwd": cwd}
+
+
+def checkout(test, origin="https://github.com/folotp/pa-agent-kit.git", **remotes):
+    """A git repository in a temporary folder with ORIGIN and each REMOTES name=url as remotes."""
+    root = tempfile.mkdtemp()
+    test.addCleanup(shutil.rmtree, root)
+    subprocess.run(["git", "init", "-q", root], check=True, env={"PATH": SYSTEM_PATH})
+    for name, url in {"origin": origin, **remotes}.items():
+        subprocess.run(["git", "-C", root, "remote", "add", name, url], check=True, env={"PATH": SYSTEM_PATH})
+    return root
+
+
+class HooksPathTest(GuardAssertions):
+    """Issue #345: `-c core.hooksPath` skips the hooks only on a git verb that runs them.
+
+    Refused: the setting on any verb that is not in the guard's read-only list (an unknown verb
+    counts as one that runs hooks), or beside another `-c` that could start a program inheriting
+    it. Narrowed: the setting on a read-only verb, and every quotation of it in a gh body, a gh api
+    field value or a commit message. Kept: `-c alias.*`, refused wherever it appears.
+    ALWAYS_DENIED keeps the K3 forms (`git -c core.hooksPath=/dev/null commit -m wip`, …).
+    """
+
+    REFUSED = [
+        "git -c core.hooksPath=/dev/null push origin HEAD:refs/heads/feat",
+        "git -c core.hooksPath=/dev/null merge feat",
+        "git -c core.hooksPath=/dev/null rebase main",
+        "git -c core.hooksPath=/dev/null am patch.mbox",
+        "git -c core.hooksPath=/dev/null checkout feat",
+        "git -c core.hooksPath=/dev/null switch feat",
+        "git -c core.hooksPath=/dev/null pull",
+        "git -c core.hooksPath=/dev/null cherry-pick abc123",
+        "git -c core.hooksPath=/dev/null revert abc123",
+        "git -c core.hooksPath=/dev/null frobnicate",
+        "git -C /tmp/x -c core.hooksPath=/dev/null commit -m wip",
+        "git --no-pager -c Core.HooksPath=/dev/null commit -m wip",
+        "git --git-dir=/tmp/x/.git -c core.hooksPath=/dev/null commit -m wip",
+        "git --config-env core.hooksPath=EMPTY commit -m wip",
+        "git -c core.fsmonitor= -c core.hooksPath=/dev/null commit -m wip",
+        "git -c core.hooksPath=/dev/null --version commit -m wip",
+        "git -c core.hooksPath=/dev/null LOG",
+        "/usr/bin/git -c core.hooksPath=/dev/null commit -m wip",
+        "harness/gh-token.sh claude -- git -c core.hooksPath=/dev/null push origin HEAD:refs/heads/feat",
+        # On a read-only verb, another -c can start a program that inherits the setting.
+        "git -c core.hooksPath=/dev/null -c core.pager='git commit -am x' log",
+        "git -c core.fsmonitor=/tmp/prog -c core.hooksPath=/dev/null status",
+        "git -c core.hooksPath=/dev/null --config-env=core.pager=P log",
+        # Code that runs the command, and the limits of the prose exemption.
+        "bash -c 'git -c core.hooksPath=/dev/null commit -m wip'",
+        "x=$(git -c core.hooksPath=/dev/null commit -m wip)",
+        "python3 -c \"import os; os.system('git -c core.hooksPath=/dev/null commit -m x')\"",
+        "gh issue comment 1 --body \"$(git -c core.hooksPath=/dev/null commit -m x)\"",
+        "git commit -m \"$(git -c core.hooksPath=/dev/null commit -m y)\"",
+        "git commit -m `git -c core.hooksPath=/dev/null commit -m y`",
+        "gh api repos/folotp/x/issues -f body=x; git -c core.hooksPath=/dev/null commit -m wip",
+        "git commit -m 'x' && git -c core.hooksPath=/dev/null commit -m y",
+        "eval git commit -m 'x; git -c core.hooksPath=/dev/null commit -m y'",
+        "git() { command git \"$@\"; }; git commit -m 'x; git -c core.hooksPath=/dev/null commit -m y'",
+        "git commit -m 'unterminated\ngit -c core.hooksPath=/dev/null commit -m y",
+    ]
+
+    READ_ONLY = [
+        "git -c core.fsmonitor= -c core.hooksPath=/dev/null --version",
+        "git -c core.fsmonitor= -c core.hooksPath=/dev/null config --file .git/config --no-includes --name-only --get-regexp '^(core|remote)[.]'",
+        "git -c core.fsmonitor= -c core.hooksPath=/dev/null blame -L 1,5 -- README.md",
+        "git -c core.fsmonitor= -c core.hooksPath=/dev/null log --oneline -5 -- harness/guard",
+        "git -C /tmp/x -c core.hooksPath=/dev/null status --short",
+        "git --no-pager -c core.hookspath=/dev/null show HEAD:README.md",
+        "git -c core.hooksPath=/dev/null diff --stat",
+        "git --config-env=core.hooksPath=EMPTY rev-parse HEAD",
+        "git -c core.fsmonitor=false -c core.hooksPath=/dev/null ls-files",
+        "cd /tmp/x && git -c core.hooksPath=/dev/null log -1",
+    ]
+
+    PROSE = [
+        "gh api -X POST repos/folotp/pa-agent-kit/issues -f title=x -f body='Refused: git -c core.hooksPath=/dev/null commit -m wip'",
+        "gh api -X POST repos/folotp/pa-agent-kit/issues/345/comments -f 'body=See git -c core.hooksPath=/dev/null rebase main'",
+        "gh api -X POST repos/folotp/pa-agent-kit/issues/345/comments --raw-field body=\"Still refused: git -c core.hooksPath=/dev/null merge feat\"",
+        "gh issue comment 345 --body \"Still refused: git -c core.hooksPath=/dev/null commit\"",
+        "gh pr create --draft --title t --body-file body.md",
+        "git commit -m 'fix(harness): git -c core.hooksPath=/dev/null commit stays refused'",
+        "git commit -am \"docs: quote git -c core.hooksPath=/dev/null rebase main\"",
+        "git commit --message='docs: git -c core.hooksPath=/dev/null push'",
+        "git commit -F message.txt",
+        "harness/gh-token.sh claude -- git commit -m 'git -c core.hooksPath=/dev/null commit'",
+        "git -C /tmp/x commit -m 'git -c core.hooksPath=/dev/null commit'",
+    ]
+
+    ALIASES = [
+        "git -c alias.l=log -c core.hooksPath=/dev/null l",
+        "git -c core.hooksPath=/dev/null -c alias.x=commit log",
+        "git -c Alias.p=push p origin feat",
+        "git --config-env=alias.p=ENV p",
+        "git commit -m 'git -c alias.p=push p'",
+        "gh api -X POST repos/folotp/pa-agent-kit/issues -f body='Use: git -c alias.p=push p'",
+    ]
+
+    def test_hooks_path_is_refused_on_every_verb_that_can_run_hooks(self):
+        for command in self.REFUSED:
+            for agent, payload in shell_payloads(command):
+                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                    result = run_guard(agent, payload)
+                    self.assertDenied(result, "core.hooksPath", agent)
+                    self.assertDenied(result, "/dev-run-ci-locally", agent)
+
+    def test_hooks_path_passes_on_a_read_only_verb(self):
+        for command in self.READ_ONLY:
+            for agent, payload in shell_payloads(command):
+                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                    self.assertAllowed(run_guard(agent, payload))
+
+    def test_hooks_path_quoted_in_prose_passes(self):
+        # A gh body, a gh api field value or a commit message is never run. ctx_batch runs its
+        # commands one by one and keeps judging the text as written (as for #212).
+        for command in self.PROSE:
+            for agent, payload in shell_payloads(command, batch=False):
+                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                    self.assertAllowed(run_guard(agent, payload))
+
+    def test_an_alias_is_refused_everywhere(self):
+        for command in self.ALIASES:
+            for agent, payload in shell_payloads(command):
+                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                    self.assertDenied(run_guard(agent, payload), "an alias hides the verb", agent)
+
+    def test_hooks_path_is_judged_within_the_hook_timeout(self):
+        # A long read-only command passes in time; more settings in one simple command than the
+        # guard reads, or a verb past the 4,096 characters it reads, deny (fail closed).
+        for command, message in (
+            ("git -c core.hooksPath=/dev/null log --grep " + "x" * 190_000, None),
+            ("gh issue comment 1 --body \"" + "git -c core.hooksPath=/dev/null commit " * 4000 + "\"", None),
+            ("echo " + "git -c core.hooksPath=/dev/null log " * 40, "too many git commands"),
+            ("git -c core.hooksPath=/dev/null -C " + "x" * 5000 + " log", "cannot read this git command's verb"),
+        ):
+            with self.subTest(length=len(command)):
+                start = time.monotonic()
+                result = run_guard("claude", claude(command))
+                self.assertLess(time.monotonic() - start, 5)
+                if message:
+                    self.assertDenied(result, message)
+                else:
+                    self.assertAllowed(result)
+
+
+class UpstreamPostTest(GuardAssertions):
+    """Issue #340: only PA posts or comments in a repository PA does not own (ADR 0007, decision 5).
+
+    Added: the guard refuses a gh issue or gh pr write, and any gh api write, whose repository
+    (`-R`/`--repo`, a GitHub URL, a `repos/OWNER/NAME` endpoint or `GH_REPO`) is not PA's, and every
+    GraphQL issue, comment, review or discussion write, whose target is a node ID it cannot
+    resolve. The refusal names /dev-file-upstream. Issue work in PA's repositories (ADR 0006) and
+    reads anywhere pass.
+    """
+
+    POSTS = [
+        "gh issue create -R vercel/next.js --title x --body y",
+        "gh issue create --repo=Vercel/Next.js --title x --body-file b",
+        "gh -R vercel/next.js issue comment 5 --body y",
+        "gh issue comment https://github.com/vercel/next.js/issues/5 --body y",
+        "gh issue edit 5 -R vercel/next.js --title x",
+        "gh issue reopen 5 --repo vercel/next.js",
+        "gh pr comment 5 -R vercel/next.js --body y",
+        "gh pr comment https://github.com/vercel/next.js/pull/5 --body-file b",
+        "gh pr lock 5 -R vercel/next.js",
+        "gh api -X POST repos/vercel/next.js/issues -f title=x",
+        "gh api repos/vercel/next.js/issues/5/comments -f body=x",
+        "gh api --method PATCH repos/vercel/next.js/issues/comments/9 -f body=x",
+        "gh api -X POST /repos/vercel/next.js/pulls/5/reviews -f event=COMMENT -f body=x",
+        "gh api -X POST https://api.github.com/repos/vercel/next.js/issues/5/reactions -f content=+1",
+        "gh api repos/vercel/next.js/issues/5/comments --input body.json",
+        "gh api -X DELETE repos/vercel/next.js/issues/comments/9",
+        "harness/gh-token.sh claude --repo vercel/next.js -- gh issue comment 5 --body y",
+        "GH_REPO=vercel/next.js gh issue comment 5 --body y",
+        "export GH_REPO=vercel/next.js; gh issue create --title x --body y",
+        "gh api -X POST repos/folotp-agent/x/issues -f title=x",
+        "gh issue comment 5 -R folotp/pa-agent-kit --body y; gh issue comment 5 -R vercel/next.js --body y",
+        "gh issue view 5 -R folotp/x $(gh issue comment 5 -R vercel/next.js --body y)",
+        "bash -c 'gh issue create -R vercel/next.js --title x --body y'",
+    ]
+
+    GRAPHQL = [
+        "gh api graphql -f query='mutation{addDiscussionComment(input:{discussionId:\"D_x\",body:\"y\"}){comment{id}}}'",
+        "gh api graphql -f query='mutation { addComment(input: {subjectId: \"I_x\", body: \"y\"}) { clientMutationId } }'",
+        "gh api graphql -f query='mutation($i: CreateIssueInput!) { createIssue(input: $i) { issue { url } } }'",
+        "gh api graphql -f query='mutation { createDiscussion(input: {}) { discussion { id } } }'",
+        "gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: \"PRRT_x\", body: \"y\"}) { comment { id } } }'",
+        "gh api graphql -f query='mutation { updateIssueComment(input: {id: \"IC_x\", body: \"y\"}) { issueComment { id } } }'",
+        "gh api -X POST graphql -f query='mutation { addPullRequestReview(input: {}) { pullRequestReview { id } } }'",
+        "gh api graphql -F query=@mutation.graphql",
+        "gh api graphql --field 'query=@mutation.graphql'",
+        "gh api graphql --input request.json",
+    ]
+
+    PASSES = [
+        "gh issue create -R folotp/ha-config --title x --body-file b",
+        "gh issue comment 5 -R FoloTP/pa-agent-kit --body y",
+        "gh -R folotp/pa-agent-kit pr comment 5 --body y",
+        "gh api -X POST repos/folotp/ha-config/issues/5/comments -f body=x",
+        "gh api -X POST repos/folotp/pa-agent-kit/issues -f title=x -f body='Upstream: https://github.com/vercel/next.js/issues/1 (gh issue create -R vercel/next.js)'",
+        "gh issue comment 5 -R folotp/pa-agent-kit --body \"See https://github.com/vercel/next.js/issues/1\"",
+        "gh issue view 5 -R vercel/next.js",
+        "gh issue list -R vercel/next.js --state open",
+        "gh pr view 5 -R vercel/next.js --comments",
+        "gh pr diff 5 -R vercel/next.js",
+        "gh pr checks 5 -R vercel/next.js",
+        "gh api repos/vercel/next.js/issues/5",
+        "gh api -X GET repos/vercel/next.js/issues -f state=open",
+        "gh api --method GET search/issues -f q='repo:vercel/next.js is:open'",
+        "gh api graphql -f query='query { repository(owner: \"vercel\", name: \"next.js\") { issues(first: 1) { nodes { title } } } }'",
+        "harness/github-read claude '{\"operation\":\"issue\",\"repo\":\"vercel/next.js\",\"number\":5}'",
+        "gh issue close --help",
+    ]
+
+    def test_posts_in_a_repository_pa_does_not_own_are_refused(self):
+        for command in self.POSTS:
+            for agent, payload in shell_payloads(command):
+                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                    self.assertDenied(run_guard(agent, payload), "/dev-file-upstream", agent)
+
+    def test_the_refusal_names_the_repository(self):
+        self.assertDenied(run_guard("codex", claude(self.POSTS[0])), "vercel/next.js")
+        self.assertDenied(run_guard("codex", claude(self.POSTS[1])), "Vercel/Next.js")
+
+    def test_graphql_writes_whose_target_the_guard_cannot_resolve_fail_closed(self):
+        for command in self.GRAPHQL:
+            for agent, payload in shell_payloads(command):
+                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                    result = run_guard(agent, payload)
+                    self.assertDenied(result, "/dev-file-upstream", agent)
+                    self.assertDenied(result, "GraphQL", agent)
+
+    def test_issue_work_in_pas_repositories_and_reads_pass(self):
+        for command in self.PASSES:
+            for agent, payload in shell_payloads(command, batch=False):
+                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                    if command.startswith("gh issue close"):
+                        if "ctx_" in payload.get("tool_name", ""):
+                            continue  # an `ask` form, refused in context-mode (#335)
+                    self.assertAllowed(run_guard(agent, payload))
+
+    def test_the_checkouts_own_repository_is_the_default_target(self):
+        # gh posts without -R to the checkout's repository (or to an `upstream` remote, which gh
+        # prefers), so the guard reads every GitHub remote of the working directory.
+        pa = checkout(self)
+        foreign = checkout(self, "https://github.com/vercel/next.js.git")
+        fork = checkout(self, upstream="git@github.com:vercel/next.js.git")
+        for command in ("gh issue comment 5 --body y", "gh pr comment 5 --body-file b",
+                        "gh api -X POST 'repos/{owner}/{repo}/issues' -f title=x",
+                        "gh api -X POST repos/:owner/:repo/issues/5/comments -f body=x"):
+            with self.subTest(command=command):
+                for agent, payload in shell_payloads(command, cwd=pa):
+                    self.assertAllowed(run_guard(agent, payload))
+                for root in (foreign, fork):
+                    for agent, payload in shell_payloads(command, cwd=root):
+                        result = run_guard(agent, payload)
+                        self.assertDenied(result, "/dev-file-upstream", agent)
+                        self.assertDenied(result, "vercel/next.js", agent)
+        # A repository named on the command line wins over the checkout's remotes.
+        for root in (foreign, fork):
+            self.assertAllowed(run_guard("claude", {**claude("gh issue comment 5 -R folotp/x --body y"), "cwd": root}))
+        # GH_REPO in the session's environment is gh's default too.
+        self.assertDenied(run_guard("codex", {**claude("gh issue comment 5 --body y"), "cwd": pa},
+                                    env={"GH_REPO": "vercel/next.js"}), "/dev-file-upstream")
+        self.assertAllowed(run_guard("codex", {**claude("gh issue comment 5 --body y"), "cwd": pa},
+                                     env={"GH_REPO": "folotp/ha-config"}))
+
+    def test_the_owner_is_the_token_scripts_owner_account(self):
+        # One value for PA's account: the guard's comparison and gh-token.sh's OWNER_ACCOUNT.
+        guard = re.search(r'^pa_owner=(\S+)', GUARD.read_text(), re.M).group(1)
+        token = re.search(r'^readonly OWNER_ACCOUNT="([^"]+)"', (ROOT / "harness" / "gh-token.sh").read_text(), re.M).group(1)
+        self.assertEqual(guard, token)
+
+
+# Issue #338: the REST forms of #338's table. Claude Code's rendered `deny` rule refuses each; Codex
+# matches literal prefixes only, so the guard applies the policy's deny-row Claude patterns to
+# Codex shell calls.
+#
+# They name the current checkout's repository: in another repository the cross-repository rule
+# (#267) refuses the contents forms first. The tests run them in a checkout of it.
+CODEX_REST_DENIES = [
+    "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/main -f sha=abc",
+    "gh api --method PATCH repos/folotp/pa-agent-kit/git/refs/heads/main -f sha=abc",
+    "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat -F force=true -f sha=abc",
+    "gh api -X DELETE repos/folotp/pa-agent-kit/git/refs/heads/feat",
+    "gh api --method DELETE repos/folotp/pa-agent-kit/git/refs/heads/feat",
+    "gh api -X PUT repos/folotp/pa-agent-kit/actions/secrets/TOKEN --input payload.json",
+    "gh api -X DELETE repos/folotp/pa-agent-kit/actions/secrets/TOKEN",
+    "gh api --method PUT repos/folotp/pa-agent-kit/actions/secrets/TOKEN --input payload.json",
+    "gh api --method DELETE repos/folotp/pa-agent-kit/actions/secrets/TOKEN",
+    "gh api -X POST repos/folotp/pa-agent-kit/actions/variables -f name=X -f value=1",
+    "gh api --method POST repos/folotp/pa-agent-kit/actions/variables -f name=X -f value=1",
+    "gh api -X PATCH repos/folotp/pa-agent-kit/actions/variables/TRIAGE_AUTONOMY -f value=on",
+    "gh api --method PATCH repos/folotp/pa-agent-kit/actions/variables/X -f value=1",
+    "gh api -X DELETE repos/folotp/pa-agent-kit/actions/variables/X",
+    "gh api --method DELETE repos/folotp/pa-agent-kit/actions/variables/X",
+]
+
+CODEX_REST_PASSES = [
+    "gh api repos/folotp/pa-agent-kit/git/refs/heads/main",
+    "gh api repos/folotp/pa-agent-kit/actions/variables",
+    "gh api repos/folotp/pa-agent-kit/actions/secrets",
+    "gh api -X POST repos/folotp/pa-agent-kit/git/refs -f ref=refs/heads/feat -f sha=abc",
+    "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat -f sha=abc",
+]
+
+
+class CodexRestTest(GuardAssertions):
+    def setUp(self):
+        self.root = checkout(self)
+
+    def codex(self, command, tool="exec_command"):
+        return run_guard("codex", {**claude(command, tool=tool), "cwd": self.root})
+
+    def test_codex_refuses_each_rest_form_of_issue_338(self):
+        for command in CODEX_REST_DENIES:
+            for code in (command, f"harness/gh-token.sh codex --repo folotp/pa-agent-kit -- {command}",
+                         f"cd /tmp && {command}", command.replace("repos/folotp/pa-agent-kit/", "repos/{owner}/{repo}/")):
+                with self.subTest(code=code):
+                    self.assertDenied(self.codex(code), "PA does it")
+            # Every name Codex gives its shell tool.
+            for tool in ("Bash", "shell", "local_shell"):
+                with self.subTest(command=command, tool=tool):
+                    self.assertDenied(self.codex(command, tool), "PA does it")
+
+    def test_claude_codes_rendered_rule_refuses_each_rest_form_of_issue_338(self):
+        for settings in (ROOT / ".claude" / "settings.json", ROOT / "harness" / "bindings" / ".claude" / "settings.json"):
+            deny = [rule[len("Bash("):-1] for rule in json.loads(settings.read_text())["permissions"]["deny"]
+                    if rule.startswith("Bash(")]
+            for command in CODEX_REST_DENIES:
+                with self.subTest(settings=settings, command=command):
+                    self.assertTrue(any(fnmatch.fnmatchcase(command, rule) for rule in deny), command)
+
+    def test_codex_refuses_every_rendered_claude_pattern_of_a_deny_or_pa_row(self):
+        # The guard reads the forms from github-policy.json, the single copy. Each `claude` pattern
+        # of a pa or deny row that the renderer wrote for Claude Code is refused in the Codex shell
+        # tool too; the prefixes are Codex's own rendered rules.
+        policy = json.loads((ROOT / "harness" / "github-policy.json").read_text())
+        patterns = {rule[len("Bash("):-1] for row in policy["operations"]
+                    if row["decision"] in ("pa", "deny") and "enforced_by" not in row for rule in row.get("claude", [])}
+        self.assertTrue(patterns)
+        samples = {pattern.replace("*repos/*/", "repos/{owner}/{repo}/").replace("*", "7")
+                   for pattern in patterns}
+        rendered = {command for key, command in rendered_policy_samples() if key == "deny"}
+        self.assertLessEqual(samples, rendered)
+        for command in sorted(samples):
+            with self.subTest(command=command):
+                self.assertDenied(run_guard("codex", claude(command, tool="exec_command")))
+
+    def test_codex_judges_a_literal_file_write_as_data_and_anything_else_as_commands(self):
+        # A request of literal `cat > file <<'X'` writes only runs no command (as for the release
+        # recipe); a command beside the write, or an unquoted delimiter, is judged.
+        command = CODEX_REST_DENIES[5]
+        write = f"cat > notes.md <<'END'\n{command}\nEND"
+        self.assertAllowed(self.codex(write))
+        for code in (write + "\n" + command, write.replace("'END'", "END"), write.replace("<<'END'", "<<'END' | sh")):
+            with self.subTest(code=code):
+                self.assertDenied(self.codex(code), "PA does it")
+
+    def test_codex_passes_reads_and_feature_branch_ref_writes(self):
+        for command in CODEX_REST_PASSES:
+            with self.subTest(command=command):
+                self.assertAllowed(self.codex(command))
+                self.assertAllowed(run_guard("claude", {**claude(command), "cwd": self.root}))
+
+    def test_codex_fails_closed_without_the_policy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            core = Path(directory) / ".harness"
+            core.mkdir()
+            for name in ("guard", "conf.awk", "agent-guard"):
+                shutil.copy2(ROOT / "harness" / name, core / name)
+            guard = core / "guard"
+            self.assertDenied(run_guard("codex", claude("gh api repos/o/r/issues", tool="exec_command"), guard=guard),
+                              "github-policy.json")
+            self.assertAllowed(run_guard("codex", claude("ls -la", tool="exec_command"), guard=guard))
+            self.assertAllowed(run_guard("claude", claude("gh issue view 7"), guard=guard))
+            self.assertAllowed(run_guard("antigravity", antigravity("gh issue view 7"), guard=guard))
+
+
+class NewRefusalBindingTest(GuardAssertions):
+    """Each refusal added by #340, #345 and #338 holds through the repository's own client bindings
+    (the hook commands of .claude/settings.json, .codex/hooks.json and .agents/hooks.json)."""
+
+    def binding(self, path):
+        data = json.loads((ROOT / path).read_text())
+        entries = data["hooks"]["PreToolUse"] if "hooks" in data else data["harness-guard"]["PreToolUse"]
+        return next(entry["hooks"][0]["command"] for entry in entries if "harness/guard" in entry["hooks"][0]["command"])
+
+    def run_binding(self, path, payload):
+        env = {**os.environ, "CLAUDE_PROJECT_DIR": str(ROOT)}
+        return subprocess.run(["/bin/sh", "-c", self.binding(path)], input=json.dumps(payload), cwd=ROOT, env=env,
+                              capture_output=True, text=True, timeout=30)
+
+    def test_each_new_refusal_holds_in_each_client_binding(self):
+        cases = [(command, "core.hooksPath", ("claude", "codex", "antigravity")) for command in HooksPathTest.REFUSED]
+        cases += [(command, "/dev-file-upstream", ("claude", "codex", "antigravity"))
+                  for command in UpstreamPostTest.POSTS + UpstreamPostTest.GRAPHQL]
+        cases += [(command, "PA does it", ("codex",)) for command in CODEX_REST_DENIES]
+        for command, message, agents in cases:
+            for agent in agents:
+                with self.subTest(command=command, agent=agent):
+                    if agent == "antigravity":
+                        result = self.run_binding(".agents/hooks.json", antigravity(command))
+                    else:
+                        path = ".claude/settings.json" if agent == "claude" else ".codex/hooks.json"
+                        result = self.run_binding(path, {**claude(command), "cwd": str(ROOT)})
+                    self.assertDenied(result, message, agent)
+
+    def test_narrowed_forms_pass_in_each_client_binding(self):
+        for command in HooksPathTest.READ_ONLY + HooksPathTest.PROSE:
+            with self.subTest(command=command):
+                self.assertAllowed(self.run_binding(".claude/settings.json", {**claude(command), "cwd": str(ROOT)}))
+                self.assertAllowed(self.run_binding(".codex/hooks.json", {**claude(command), "cwd": str(ROOT)}))
+                self.assertAllowed(self.run_binding(".agents/hooks.json", antigravity(command)))
 
 
 class BindingTest(unittest.TestCase):

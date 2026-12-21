@@ -9,7 +9,8 @@
 # and the commands of its ctx_batch, docs 'context-mode tools') and denies:
 #   - always: a push to main or master, a push of every branch or of a wildcard refspec, a force
 #     push, a remote branch deletion, a git hook skipped (--no-verify, commit -n, -c
-#     core.hooksPath=), a git alias defined on the command line, a PR merged, marked ready or set
+#     core.hooksPath= on a verb that can run hooks, issue #345), a git alias defined on the command
+#     line, a PR merged, marked ready or set
 #     to auto-merge (PA's actions), a release created or edited other than as a draft, a local
 #     branch deleted by force (`git branch -D`, `-d -f`, `--delete --force`: nothing checked that
 #     it was merged; the core's prune script deletes only what GitHub shows merged), and the
@@ -20,16 +21,22 @@
 #     ask, or a mode the hook cannot see): the release verbs and baseline recovery.
 #   - a contents write (git push, a PR written, a gh api write on contents, refs, pulls or branches)
 #     that names another repository than the current checkout's (issue #267; issues pass);
+#   - a gh issue, gh pr or gh api write in a repository PA does not own, and every GraphQL issue,
+#     comment, review or discussion write, whose node-ID target it cannot resolve (issue #340);
 #   - in ctx_execute and ctx_batch only, every command form that github-policy.json renders into
 #     the clients' shell rules (ask, pa, and a deny GitHub does not enforce), because those rules
 #     do not apply to an MCP tool (issue #335; see `policy_forms` below);
+#   - in the Codex shell tool, each `claude` pattern of a pa or deny row of github-policy.json, which
+#     Codex's literal prefix rules cannot express (issue #338);
 # The agent-guard helper checks protected paths and forwards repository hooks after these rules.
 # Each denial names the sanctioned way instead (24i's refusal rule): a `/dev-` command or the exact
 # command to run, so that an agent never has to guess and never retries the refusal another way.
 # Anything else passes. Patterns are matched on the command text after shell quoting is removed,
 # so a commit message quoting a denied command is denied too: reword it. One exception (issue
 # #212): the single-quoted value of a gh prose flag (`gh issue comment N --body '…'`) is prose that
-# gh sends to GitHub, and is left out before matching; see `prose` below. Variables, aliases and
+# gh sends to GitHub, and is left out before matching; see `prose` below. The core.hooksPath and
+# repository-owner rules also leave out gh api field values, commit messages and double-quoted
+# prose (issues #345 and #340, `prose` with ext). Variables, aliases and
 # functions defined elsewhere, and interpreters (python -c, …), are not seen.
 #
 # Early warning, not the boundary: an agent with a shell can edit this file or its bindings. The
@@ -218,6 +225,14 @@ def quoted:
 # Everything else stays as written, so the rules still see the program, the group, the verb and
 # every other flag (`gh release create v1 --notes '…'` without --draft is still denied).
 #
+# With `--argjson ext true` the pass also masks prose that no rule of the main loop may skip but
+# two rules must (issues #345 and #340): the value of a gh api field (`-f body='…'`, `-f 'k=…'`,
+# `--raw-field`), a `git commit` message (`-m '…'`, `-am '…'`, `--message='…'`, through the git
+# options before the verb), and a double-quoted prose value (`--body "…"`). A double-quoted value
+# with a backtick, `$(` or `${` leaves the whole command unmasked. Only the core.hooksPath rule and
+# the repository-owner rule read this text: the field values hold the GraphQL documents and the
+# `state=closed`, `draft=false` and `force=true` fields that other rules judge.
+#
 # It leaves the whole command unmasked wherever its own reading of the shell's quoting could
 # differ from the shell's: an unterminated quote, a heredoc (`<<`), a comment, a backtick, or `$(`
 # or `${` outside single quotes (their nested quoting is not followed). A `(` or `)` ends the
@@ -231,22 +246,45 @@ prose='
 def flags:
   if . == "body" then ["--body", "--title", "-b", "-t"]
   elif . == "notes" then ["--notes", "--title", "-n", "-t"]
+  elif $ext and . == "api" then ["-f", "-F", "--field", "--raw-field"]
+  elif $ext and . == "commit" then ["-m", "--message"]
   else [] end;
+def gitword($w): $w == "git" or ($w | endswith("/git"));
 def advance($w):
   if .st == "start" then
-    if $w == "gh" then "gh" elif ($w | test("^(\\./)?\\.?harness/gh-token\\.sh$")) then "wrapper" else "other" end
+    if $w == "gh" then "gh" elif gitword($w) then "git" elif ($w | test("^(\\./)?\\.?harness/gh-token\\.sh$")) then "wrapper" else "other" end
   elif .st == "wrapper" then (if $w == "--" then "wrapped" else "wrapper" end)
-  elif .st == "wrapped" then (if $w == "gh" then "gh" else "other" end)
-  elif .st == "gh" then (if $w == "issue" or $w == "pr" then "issue" elif $w == "release" then "release" else "other" end)
+  elif .st == "wrapped" then (if $w == "gh" then "gh" elif gitword($w) then "git" else "other" end)
+  elif .st == "gh" then (if $w == "issue" or $w == "pr" then "issue" elif $w == "release" then "release" elif $w == "api" then "api" else "other" end)
   elif .st == "issue" then (if ($w | IN("create", "new", "comment", "edit", "review")) then "body" else "other" end)
   elif .st == "release" then (if ($w | IN("create", "new", "edit")) then "notes" else "other" end)
+  elif .st == "git" then
+    (if ($w | IN("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source")) then "gitvalue"
+     elif ($w | startswith("-")) then "git" elif $w == "commit" then "commit" else "other" end)
+  elif .st == "gitvalue" then "git"
   else .st end;
+# Whether a quote here starts the whole value of a prose flag: the next word after the flag, or
+# the rest of `--flag=`; with $ext also an attached commit message (`-m'…'`, `-am '…'`) and the
+# value after `key=` of a gh api field (`-f body='…'`).
+def prose_here:
+  (.st | flags) as $f
+  | ((.inw | not) and ((.prev | IN($f[])) or ($ext and .st == "commit" and (.prev | test("^-[asvq]+m$")))))
+    or (.inw and ((.w | IN($f[] | select(startswith("--")) + "="))
+                  or ($ext and .st == "commit" and (.w | test("^-[asvq]*m$")))
+                  or ($ext and .st == "api" and (.prev | IN($f[])) and (.w | test("^[A-Za-z0-9_.\\[\\]-]+=$")))));
 def endword: if .inw then .st = advance(.w) | .prev = .w | .w = "" | .inw = false else . end;
 def addc($c): .inw = true | .w = (if (.w | length) < 40 then .w + ([$c] | implode) else .w end);
 def mask:
   [foreach (explode[], null) as $c ({q: "", esc: false, dol: false, lt: false, st: "start", w: "", prev: "", inw: false, emit: []};
      if $c == null then .emit = (if .q != "" then [-1] else [] end)
      elif .q == "m" then .emit = [] | (if $c == 39 then .q = "" else . end)
+     elif .q == "M" then
+       .emit = []
+       | if .esc then .esc = false | .dol = false
+         elif $c == 92 then .esc = true
+         elif $c == 34 then .q = "" | .dol = false
+         elif $c == 96 or (.dol and ($c == 40 or $c == 123)) then .emit = [-1]
+         else .dol = ($c == 36) end
      elif .q == "s" then .emit = [$c] | (if $c == 39 then .q = "" else addc($c) end)
      elif .esc then .esc = false | .dol = false | .lt = false | .emit = [$c] | (if .q == "" and $c == 10 then . else addc($c) end)
      elif .q != "" then
@@ -263,11 +301,9 @@ def mask:
           elif .dol and $c == 34 then .q = "d"
           elif $c == 92 then .esc = true
           elif $c == 39 then
-            (.st | flags) as $f
-            | if ((.inw | not) and (.prev | IN($f[]))) or (.inw and (.w | IN($f[] | select(startswith("--")) + "=")))
-              then .q = "m" | .inw = true | .emit = [39, 39]
-              else .q = "s" | .inw = true end
-          elif $c == 34 then .q = "d" | .inw = true
+            if prose_here then .q = "m" | .inw = true | .emit = [39, 39] else .q = "s" | .inw = true end
+          elif $c == 34 then
+            if $ext and prose_here then .q = "M" | .inw = true | .emit = [34, 34] else .q = "d" | .inw = true end
           elif $c == 35 and (.inw | not) then .emit = [-1]
           elif $c == 10 or $c == 59 or $c == 38 or $c == 124 then endword | .st = "start" | .prev = ""
           elif $c == 40 or $c == 41 then endword | .st = "other"
@@ -336,9 +372,17 @@ abandoned_re="git-prune-abandoned[^[:space:]]*[[:space:]](.*[[:space:]])?--delet
 force_re="[[:space:]](--for[a-z-]*(=[^[:space:]]*)?|--mi[a-z]*|--al[a-z]*|--de[a-z]*|--pru[a-z]*)${end}|[[:space:]]-[^-[:space:]o=]*[fd]|[[:space:]]\+[^[:space:]]|[[:space:]]:|[*]"
 # commit -n is --no-verify: a short-flag cluster holding n before any value-taking flag.
 commit_n_re="[[:space:]]-[^-[:space:]mCcFtuS=]*n"
-# -c or --config-env setting an alias (it hides the verb) or core.hooksPath (it skips the hooks);
-# matched without case, as git reads the keys.
-config_re="[[:space:]](-c[[:space:]]*|--config-env[[:space:]=]+)(alias\.|core\.hookspath)"
+# -c or --config-env setting an alias, which hides the verb, anywhere in a git command (quoted
+# prose included); matched without case, as git reads the keys.
+alias_re="[[:space:]](-c[[:space:]]*|--config-env[[:space:]=]+)alias\."
+# Issue #345: git, its options before the verb (each with at most one value), and a -c or
+# --config-env that sets core.hooksPath. `refuse_hooks_skip` then reads the words exactly.
+hooks_setting_re="${sep}git${flags}[[:space:]]+(-c[[:space:]]*|--config-env[[:space:]=]+)core\.hookspath"
+# The git verbs that run no hook. With core.hooksPath set, any other verb, an unknown one included,
+# counts as one that runs hooks: the pre-commit, commit-msg and pre-push hooks the harness relies
+# on run on verbs that commit or push (commit, merge, rebase, am, cherry-pick, revert, pull, push),
+# and others run hooks of their own (checkout, switch, worktree, gc).
+readonly_git_verbs=" annotate blame cat-file config describe diff for-each-ref grep help log ls-files ls-tree name-rev rev-list rev-parse shortlog show show-ref status var version whatchanged "
 merge_re="${gh}pr${flags}[[:space:]]+(merge|ready)${end}|${gh}api[[:space:]].*pulls/[0-9]+/merge${end}"
 # Issue #267: contents (files, branches, PRs) are written only in the current checkout's repository.
 # A command that writes contents and names another repository (--repo or -R, which gh-token.sh and gh
@@ -351,6 +395,31 @@ prose_command_re="${gh}(issue|pr${flags}[[:space:]]+comment)${end}|${gh}api[[:sp
 repo_flag_re="[[:space:]](--repo[[:space:]=]+|-R[[:space:]=]*)([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
 repo_url_re="github[.]com[:/]([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
 repo_path_re="repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/"
+
+# Issue #340: only PA posts or comments in a repository PA does not own (ADR 0007, decision 5; the
+# policy's `upstream_post` row is `pa`). PA's account owns every repository of PA's; this is the
+# OWNER_ACCOUNT of gh-token.sh, and tests/test_guard.py keeps the two equal.
+pa_owner=folotp
+# A gh issue or gh pr verb (with gh's flags before the group and the verb). Every verb but these
+# reads writes an issue, a comment or a PR.
+gh_item_re="${gh}(issue|pr)${flags}[[:space:]]+([^-[:space:]][^[:space:]]*)"
+gh_item_reads=" view list status diff checks checkout "
+api_cmd_re="${gh}api[[:space:]]"
+graphql_re="${gh}api[[:space:]](.*[[:space:]])?graphql${end}"
+api_method_re="[[:space:]](-X|--method)([[:space:]=]|[A-Za-z])"
+api_write_method_re="[[:space:]](-X|--method)[[:space:]=]*([pP][oO][sS][tT]|[pP][aA][tT][cC][hH]|[pP][uU][tT]|[dD][eE][lL][eE][tT][eE])${end}"
+api_field_re="[[:space:]](-f|-F|--field|--raw-field|--input)([[:space:]=]|$)"
+# The endpoint's repository (`repos/OWNER/NAME`, also inside https://api.github.com/…), and gh's
+# placeholders for the current repository.
+api_repo_re="repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)([/?#[:space:]]|$)"
+api_placeholder_re="repos/(\{owner\}|:owner)/"
+gh_repo_env_re="GH_REPO=[\"']?([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
+# GraphQL mutations that write an issue, a comment, a review or a discussion. Their target is a
+# node ID, which the guard cannot resolve to a repository offline, so each one fails closed, in
+# PA's repositories too: the REST endpoints name the repository. A document the guard cannot read
+# (a file, --input) fails closed the same way.
+post_mutation_re="(createIssue|updateIssue|addComment|updateIssueComment|createDiscussion|updateDiscussion|addDiscussionComment|updateDiscussionComment|addPullRequestReview|addPullRequestReviewComment|addPullRequestReviewThread|addPullRequestReviewThreadReply|submitPullRequestReview|updatePullRequestReview|updatePullRequestReviewComment)"
+graphql_file_re="[[:space:]](--input([[:space:]=]|$)|(-F|--field)[[:space:]=]*[^[:space:]=]+=@)"
 release_create_re="${gh}release${flags}[[:space:]]+(create|new)${end}"
 release_edit_re="${gh}release${flags}[[:space:]]+edit${end}"
 api_release_re="${gh}api[[:space:]].*releases"
@@ -381,21 +450,153 @@ owner_skill_target() {
   [ -f "$cwd/$owner_skill" ] && [ ! -L "$cwd/$owner_skill" ] && [ ! -x "$cwd/$owner_skill" ]
 }
 
-# The repository the working directory's origin names (lower case, OWNER/NAME), or nothing.
-current_repo() {
-  local cwd url
-  cwd="$(printf '%s' "$payload" | jq -r '(.cwd // .toolCall.args.Cwd // empty) | strings' 2>/dev/null)" || return 0
+# The hook's working directory (absolute and present), or a failure.
+hook_cwd() {
+  local cwd
+  cwd="$(printf '%s' "$payload" | jq -r '(.cwd // .toolCall.args.Cwd // empty) | strings' 2>/dev/null)" || return 1
   [[ -n "$cwd" ]] || cwd=$PWD
-  [[ "$cwd" = /* && -d "$cwd" ]] || return 0
-  url="$(git -C "$cwd" remote get-url origin 2>/dev/null)" || return 0
-  url=${url%.git}
+  [[ "$cwd" = /* && -d "$cwd" ]] || return 1
+  printf '%s' "$cwd"
+}
+
+# OWNER/NAME of a GitHub remote URL, as written, or nothing.
+github_repo_of_url() {
+  local url=${1%.git}
   case "$url" in
     https://github.com/* | https://*@github.com/*) url=${url#*github.com/} ;;
     git@github.com:*) url=${url#git@github.com:} ;;
     ssh://git@github.com/*) url=${url#ssh://git@github.com/} ;;
     *) return 0 ;;
   esac
-  lower "$url"
+  printf '%s' "$url"
+}
+
+# The repository the working directory's origin names (lower case, OWNER/NAME), or nothing.
+current_repo() {
+  local cwd url
+  cwd="$(hook_cwd)" || return 0
+  url="$(git -C "$cwd" remote get-url origin 2>/dev/null)" || return 0
+  lower "$(github_repo_of_url "$url")"
+}
+
+# Succeeds when OWNER/NAME belongs to PA's account, compared without case.
+pa_repo() {
+  local owner=${1%%/*} status=1
+  shopt -s nocasematch
+  [[ "$owner" == "$pa_owner" ]] && status=0
+  shopt -u nocasematch
+  return "$status"
+}
+
+deny_upstream() {
+  deny "only PA posts, comments or writes in $1, a repository PA does not own (ADR 0007, decision 5): prepare the issue, comment or post with /dev-file-upstream, which hands PA the text and the target; for one of PA's repositories, name it (-R $pa_owner/<name>, repos/$pa_owner/<name>/…)"
+}
+
+# Sets post_target and succeeds when PART, one simple command with prose masked (see `prose`,
+# ext), writes through gh in a repository PA does not own: a gh issue or gh pr verb that is not a
+# read, or a gh api REST write (POST, PATCH, PUT, DELETE, or fields without GET or HEAD). The
+# repositories are every -R/--repo, GitHub URL, `repos/OWNER/NAME` endpoint and GH_REPO assignment
+# the command names. With none, gh's own default counts: GH_REPO in the hook's environment, else
+# every GitHub remote of the working directory (gh prefers an `upstream` remote to `origin`). An
+# endpoint with neither a repository nor a placeholder (`user/…`, `gists`) writes in no repository.
+# GraphQL writes are judged in the main loop (`post_mutation_re`), where their documents are read.
+post_target=""
+foreign_post_target() {
+  local part=$1 rest=$1 verb named line url
+  post_target=""
+  [[ "$part" == *gh* ]] || return 1
+  local write=""
+  while [[ "$rest" =~ $gh_item_re ]]; do
+    verb=${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}
+    rest=${rest#*"${BASH_REMATCH[0]}"}
+    if [[ "$gh_item_reads" != *" ${verb%%[\)\`]*} "* ]]; then write=item; break; fi
+  done
+  if [ -z "$write" ] && [[ "$part" =~ $api_cmd_re ]] && [[ ! "$part" =~ $graphql_re ]]; then
+    if [[ "$part" =~ $api_write_method_re ]] || { [[ ! "$part" =~ $api_method_re ]] && [[ "$part" =~ $api_field_re ]]; }; then
+      write=api
+    fi
+  fi
+  [ -n "$write" ] || return 1
+  local found=""
+  while IFS= read -r named; do
+    pa_repo "$named" || { post_target=$named; return 0; }
+    found=1
+  done < <(repos_matching "$repo_flag_re" 2 "$part"; repos_matching "$repo_url_re" 1 "$part"
+           repos_matching "$api_repo_re" 1 "$part"; repos_matching "$gh_repo_env_re" 1 "$ext_judged")
+  [ -z "$found" ] || return 1
+  [ "$write" = item ] || [[ "$part" =~ $api_placeholder_re ]] || return 1
+  if [ -n "${GH_REPO:-}" ]; then
+    pa_repo "$GH_REPO" && return 1
+    post_target=$GH_REPO
+    return 0
+  fi
+  local cwd
+  cwd="$(hook_cwd)" || return 1
+  while IFS= read -r line; do
+    url="$(github_repo_of_url "${line#* }")"
+    if [ -n "$url" ] && ! pa_repo "$url"; then post_target=$url; return 0; fi
+  done < <(git -C "$cwd" config --get-regexp '^remote\..*\.url$' 2>/dev/null)
+  return 1
+}
+
+# Issue #345: denies when PART, one simple command with prose masked (see `prose`, ext), runs git
+# with core.hooksPath set on a verb that can run hooks (any verb not in readonly_git_verbs), or
+# beside another config setting (-c or --config-env), which could start a program that inherits
+# it (a pager, an fsmonitor, a diff driver). Only `core.fsmonitor=` with an empty or false value may
+# sit beside it. Each git found by `hooks_setting_re` is read word by word from `git` to its verb:
+# -c and --config-env values are settings, -C, --git-dir, --work-tree, --namespace,
+# --super-prefix and --attr-source take the next word, any other word starting with `-` is an
+# option, the first other word is the verb. A -c after the verb is the verb's own option. The
+# first 4,096 characters are read; a git whose verb they do not reach, or more than 32 such
+# commands in one simple command, denies (fail closed, within the hook's timeout).
+refuse_hooks_skip() {
+  local rest=$1 tail invocation setting key value verb hooks other via i n count=0
+  local -a words
+  while :; do
+    shopt -s nocasematch
+    if ! [[ "$rest" =~ $hooks_setting_re ]]; then shopt -u nocasematch; return 0; fi
+    shopt -u nocasematch
+    count=$((count + 1))
+    [ "$count" -le 32 ] || deny "too many git commands set core.hooksPath for the guard to judge in time: split the command, and fix what a hook reports with /dev-run-ci-locally"
+    tail=${rest#*"${BASH_REMATCH[0]}"}
+    invocation="${BASH_REMATCH[0]#*git}$tail"
+    rest=$tail
+    set -f
+    # shellcheck disable=SC2206 # word splitting on blanks is the point; globbing is off
+    words=(${invocation:0:4096})
+    set +f
+    n=${#words[@]} i=0 hooks="" other="" verb=""
+    while [ "$i" -lt "$n" ] && [ "$i" -lt 64 ]; do
+      via=c
+      case ${words[i]} in
+        -c) setting=${words[i + 1]:-} i=$((i + 2)) ;;
+        --config-env) setting=${words[i + 1]:-} i=$((i + 2)) via=env ;;
+        --config-env=*) setting=${words[i]#--config-env=} i=$((i + 1)) via=env ;;
+        -c?*) setting=${words[i]#-c} i=$((i + 1)) ;;
+        -C | --git-dir | --work-tree | --namespace | --super-prefix | --attr-source) i=$((i + 2)); continue ;;
+        -*) i=$((i + 1)); continue ;;
+        *) verb=${words[i]%%[\)\`]*}; break ;;
+      esac
+      key=${setting%%=*}
+      case $key in
+        [cC][oO][rR][eE].[hH][oO][oO][kK][sS][pP][aA][tT][hH]) hooks=1 ;;
+        [cC][oO][rR][eE].[fF][sS][mM][oO][nN][iI][tT][oO][rR])
+          value=x
+          [ "$via" = c ] && [[ "$setting" == *=* ]] && value=${setting#*=}
+          case $value in "" | [fF][aA][lL][sS][eE] | 0 | [nN][oO] | [oO][fF][fF]) ;; *) other=$key ;; esac
+          ;;
+        *) other=$key ;;
+      esac
+    done
+    if [ "$i" -ge 64 ] || { [ -z "$verb" ] && [ "${#invocation}" -gt 4096 ]; }; then
+      deny "git -c core.hooksPath skips the hooks, and the guard cannot read this git command's verb: run the plain git command, and fix what a hook reports with /dev-run-ci-locally"
+    fi
+    [ -n "$hooks" ] || continue
+    [ -z "$other" ] || deny "git -c core.hooksPath beside -c $other: that setting can start a program that inherits hooksPath and skips the hooks; on a read-only verb only core.fsmonitor= may sit beside it. Run the plain git command, and fix what a hook reports with /dev-run-ci-locally"
+    if [ -n "$verb" ] && [[ "$readonly_git_verbs" != *" $verb "* ]]; then
+      deny "git -c core.hooksPath skips the hooks of git $verb: it is allowed only on a verb that runs no hook (log, blame, show, diff, status, config, …). Run the plain git command, and fix what a hook reports with /dev-run-ci-locally"
+    fi
+  done
 }
 
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
@@ -451,35 +652,56 @@ def ere:
   | if endswith(" *") then .[:-2] + "\u0001" else . end
   | gsub("[*]"; ".*") | gsub(" +"; "[[:space:]]+") | gsub("\u0001"; "([[:space:];&|)`]|$)");
 (.operations[] | select(.decision != "allow" and (has("enforced_by") | not)) | . as $row
- | (((.prefixes // [])[] | join(" ") + " *"), ((.claude // [])[] | ltrimstr("Bash(") | rtrimstr(")")))
- | [$row.decision, $row.operation, ere] | join("\t")), ([2] | implode)'
+ | (((.prefixes // [])[] | ["prefix", join(" ") + " *"]), ((.claude // [])[] | ["claude", (ltrimstr("Bash(") | rtrimstr(")"))]))
+ | [$row.decision, .[0], $row.operation, (.[1] | ere)] | join("\t")), ([2] | implode)'
 policy_lead='(^|[[:space:];&|(`/])'
 form_lines=()
+policy_loaded=""
 policy_any=""
+# Issue #338: Codex rules match literal argument prefixes only, so the renderer gives Codex no rule
+# for a `claude` pattern. In the Codex shell tool the guard refuses each `claude` pattern of a pa
+# or deny row (an ask row's patterns need a prompt the guard cannot give: GA4, #303). The
+# prefixes are Codex's own rendered rules.
+policy_codex_any=""
 
 load_policy_forms() {
-  local text decision operation re
+  local text decision kind operation re
+  policy_loaded=1
   text="$(jq -r "$policy_forms" "$guard_dir/github-policy.json" 2>/dev/null)"
-  [[ "$text" == *$'\002' ]] ||
-    deny "cannot read the core's GitHub policy ($core/github-policy.json), so this context-mode call cannot be judged: run the command through the shell tool, and tell PA, who runs \`./dev check\`"
-  while IFS=$'\t' read -r decision operation re; do
-    form_lines+=("$decision"$'\t'"$operation"$'\t'"$re")
+  if [[ "$text" != *$'\002' ]]; then
+    [ -z "$context_mode" ] ||
+      deny "cannot read the core's GitHub policy ($core/github-policy.json), so this context-mode call cannot be judged: run the command through the shell tool, and tell PA, who runs \`./dev check\`"
+    deny "cannot read the core's GitHub policy ($core/github-policy.json), so this call cannot be judged: tell PA, who runs \`./dev check\`"
+  fi
+  while IFS=$'\t' read -r decision kind operation re; do
+    form_lines+=("$decision"$'\t'"$kind"$'\t'"$operation"$'\t'"$re")
     policy_any="${policy_any:+$policy_any|}$re"
+    if [ "$kind" = claude ] && [ "$decision" != ask ]; then policy_codex_any="${policy_codex_any:+$policy_codex_any|}$re"; fi
   done < <(printf '%s' "${text%$'\002'}")
   [ -n "$policy_any" ] || deny "the core's GitHub policy ($core/github-policy.json) renders no form: tell PA, who runs \`./dev check\`"
   policy_any="$policy_lead($policy_any)"
+  [ -z "$policy_codex_any" ] || policy_codex_any="$policy_lead($policy_codex_any)"
 }
 
-# Denies when PART, one simple command of a context-mode payload, matches a rendered form.
+# Denies when PART, one simple command, matches a form of SCOPE: `context` (a context-mode
+# payload: every rendered form) or `codex` (a Codex shell call: the pa and deny rows' `claude`
+# patterns).
 refuse_policy_form() {
-  local line decision operation re
-  [ -n "$policy_any" ] || load_policy_forms
-  [[ "$1" =~ $policy_any ]] || return 0
+  local any line decision kind operation re
+  [ -n "$policy_loaded" ] || load_policy_forms
+  if [ "$2" = codex ]; then any=$policy_codex_any; else any=$policy_any; fi
+  [ -n "$any" ] && [[ "$1" =~ $any ]] || return 0
   for line in "${form_lines[@]}"; do
     # Split with expansions, not a here-string: bash 3.2 writes one to a temporary file.
     decision=${line%%$'\t'*} line=${line#*$'\t'}
+    kind=${line%%$'\t'*} line=${line#*$'\t'}
     operation=${line%%$'\t'*} re=${line#*$'\t'}
+    if [ "$2" = codex ] && { [ "$kind" != claude ] || [ "$decision" = ask ]; }; then continue; fi
     [[ "$1" =~ $policy_lead($re) ]] || continue
+    if [ "$2" = codex ]; then
+      [ "$decision" != pa ] || deny "$operation Codex's rules cannot express this form, so the guard refuses it in the Codex shell tool (folotp/pa-agent-kit#338). Prepare the exact target and content for PA to run as PA ($core/github-policy.md)"
+      deny "$operation Codex's rules cannot express this form, so the guard refuses it in the Codex shell tool (folotp/pa-agent-kit#338); PA does it ($core/github-policy.md)"
+    fi
     case "$decision" in
       ask) deny "$operation A context-mode tool cannot ask PA (folotp/pa-agent-kit#335). Run it only with PA's approval of this exact command: through the shell tool, where the client's rule asks PA when it has one for this form; where it has none ('What carries each form') or nobody can answer a prompt, follow 'When an ask cannot reach PA' first ($core/github-policy.md)" ;;
       pa) deny "$operation Prepare the exact target and content for PA to run as PA ($core/github-policy.md)" ;;
@@ -490,7 +712,10 @@ refuse_policy_form() {
 
 # Parse the entire request as standalone cat writes with literal input. A header
 # inside a quoted argument, nested shell or another heredoc does not start a write.
+# Past the line budget it denies, or with the argument `lenient` it fails (the request then
+# counts as not only literal writes, and every rule judges it).
 literal_file_writes() {
+  local over_budget=${1:-deny}
   local line delimiter="" seen="" path="[a-zA-Z0-9_./-]+" gap="[[:blank:]]*"
   local destination single_owner=1
   local marker="'([a-zA-Z_][a-zA-Z0-9_]*)'"
@@ -502,7 +727,10 @@ literal_file_writes() {
     # The byte limit still permits nearly 200,000 empty lines. Bound Bash work
     # before the header regexes, since clients allow a timed-out hook to pass.
     lines=$((lines + 1))
-    [ "$lines" -le 4096 ] || deny "too many lines to verify a literal file write in time: split the write into smaller requests"
+    if [ "$lines" -gt 4096 ]; then
+      [ "$over_budget" = lenient ] && return 1
+      deny "too many lines to verify a literal file write in time: split the write into smaller requests"
+    fi
     remaining=$((remaining - ${#line} - 1))
     if [ -n "$delimiter" ]; then
       if [ "$line" = "$delimiter" ]; then delimiter=""; fi
@@ -536,6 +764,14 @@ owner_recipe_write=""
 if [[ "$cmd" == *"<<"* && ( "$cmd" == *releases* || "$cmd" == *"$owner_skill"* ) ]] && literal_file_writes; then
   literal_writes=1
 fi
+# The rules added for #338, #340 and #345 skip a request of literal writes only, which runs no
+# command: the Codex policy forms, the repository-owner rule and the core.hooksPath rule. Past the
+# line budget such a request is judged by every rule instead (`lenient`).
+inert_writes="$literal_writes"
+if [ -z "$inert_writes" ] && [[ "$cmd" == *"<<"* && ( "$cmd" == *gh* || "$cmd" == *git* || "$cmd" == *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* ) ]] &&
+   literal_file_writes lenient; then
+  inert_writes=1
+fi
 
 # The text the rules read: the command with gh prose masked (see `prose`), or as written. The
 # \002 suffix shows that jq ran to the end (command substitution would also drop trailing
@@ -547,10 +783,32 @@ case "$tool" in
   *) shell_text=shell ;;
 esac
 if [ "$shell_text" = shell ] && [[ "$cmd" == *gh*\'* ]] && [[ ! "$cmd" =~ alias|function|gh[[:space:]]*\( ]]; then
-  judged="$(printf '%s' "$cmd" | jq -Rrsj "$prose" 2>/dev/null)"
+  judged="$(printf '%s' "$cmd" | jq -Rrsj --argjson ext false "$prose" 2>/dev/null)"
   [[ "$judged" == *$'\002' ]] || deny "cannot read the gh prose in the command: run \`./dev setup\` (it checks jq), then retry, or put the text in a file (\`--body-file <file>\`)"
   judged="${judged%$'\002'}"
 fi
+
+# The repository-owner rule (#340) and the core.hooksPath rule (#345) read the command with all
+# prose masked (`prose` with ext), in both views, so that a body, a field value or a commit message
+# that quotes a command is not judged as one; every other rule reads `judged`. A request of literal
+# file writes only (`inert_writes`) runs no command, so they skip it. When the wider mask changes
+# nothing (most commands), the two rules run on the main loop's simple commands; otherwise on
+# their own pass after it.
+prose_free=""
+if [ -z "$inert_writes" ] && [[ "$cmd" == *gh* || "$cmd" == *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* ]]; then
+  ext_judged="$cmd"
+  if [ "$shell_text" = shell ] && [[ "$cmd" == *[\'\"]* ]] && [[ ! "$cmd" =~ alias|function|g(h|it)[[:space:]]*\( ]]; then
+    ext_judged="$(printf '%s' "$cmd" | jq -Rrsj --argjson ext true "$prose" 2>/dev/null)"
+    [[ "$ext_judged" == *$'\002' ]] || deny "cannot read the prose in the command: run \`./dev setup\` (it checks jq), then retry, or put the text in a file (\`--body-file <file>\`, \`git commit -F <file>\`)"
+    ext_judged="${ext_judged%$'\002'}"
+  fi
+  if [ "$ext_judged" = "$judged" ]; then prose_free=inline; else prose_free=pass; fi
+fi
+
+judge_prose_free_part() {
+  ! foreign_post_target "$1" || deny_upstream "$post_target"
+  refuse_hooks_skip "$1"
+}
 
 # Read through a process substitution, not a here-document: bash writes a here-document to a
 # temporary file, and where it cannot (an unwritable TMPDIR, a sandbox) the loop read nothing and
@@ -591,15 +849,24 @@ while IFS= read -r part; do
     deny "the release verbs are not available in $unattended: PA runs them in a terminal; tell PA, who runs /dev-check-release-readiness, then the command it prints"
   fi
   if named="$(other_repo_written "$part")"; then
+    pa_repo "$named" || deny_upstream "$named"
     deny "files, branches and PRs are written only in this checkout's repository, not in $named: open or comment on an issue there instead (\`$core/gh-token.sh <bot> --repo $named -- gh api -X POST repos/$named/issues -f title=…\`), or tell PA to make the change in that repository's own session"
   fi
   [[ ! "$part" =~ $mutation_re ]] || deny "PA merges PRs and marks them ready: tell PA the PR number; /dev-status lists it"
+  # Issue #340: a GraphQL post names its target by node ID, so the guard cannot tell PA's
+  # repositories from others (read here, before any prose mask, where the document is visible).
+  if [[ "$part" =~ $graphql_re ]] && [[ "$part" =~ $graphql_file_re ]]; then
+    deny "the guard cannot read a GraphQL document from a file or --input, so it cannot tell a read from an issue, comment or discussion write: pass the document inline (-f query='…'). For a repository PA does not own, /dev-file-upstream prepares the post for PA"
+  fi
+  if [[ "$part" == *graphql* && "$part" == *mutation* ]] && [[ "$part" =~ $post_mutation_re ]]; then
+    deny "a GraphQL issue, comment, review or discussion write names its target by node ID, which the guard cannot resolve to a repository: in PA's repositories use the REST endpoint that names it (gh api -X POST repos/$pa_owner/<name>/issues/<n>/comments, …/pulls/<n>/comments/<id>/replies); for a repository PA does not own, /dev-file-upstream prepares the post for PA"
+  fi
   if [[ "$part" =~ $git_re ]]; then
     [[ "$part" != *--no-veri* ]] || deny "--no-verify skips the git hooks: fix what the hook reports; /dev-run-ci-locally runs the same checks"
     shopt -s nocasematch
-    if [[ "$part" =~ $config_re ]]; then
+    if [[ "$part" =~ $alias_re ]]; then
       shopt -u nocasematch
-      deny "git -c alias.* and -c core.hooksPath are refused: an alias hides the verb, hooksPath skips the hooks; run the plain git command, and fix what a hook reports with /dev-run-ci-locally"
+      deny "git -c alias.* is refused: an alias hides the verb; run the plain git command, and fix what a hook reports with /dev-run-ci-locally"
     fi
     shopt -u nocasematch
   fi
@@ -639,8 +906,25 @@ while IFS= read -r part; do
   if [ -n "$api_release" ] && [[ "$part" =~ $api_write_re ]] && [[ "$part" != *draft=true* ]]; then
     deny "releases stay drafts: a release written through gh api needs draft=true; PA publishes them, with /dev-plugin-release in the workshop or /dev-run-with-owner-token elsewhere"
   fi
-  [ -z "$context_mode" ] || refuse_policy_form "$part"
+  if [ -n "$context_mode" ]; then
+    refuse_policy_form "$part" context
+  elif [ "$agent" = codex ] && [ -z "$inert_writes" ]; then
+    refuse_policy_form "$part" codex
+  fi
+  [ "$prose_free" != inline ] || judge_prose_free_part "$part"
 done < <(printf '%s' "$judged" | jq -Rrs "$views" 2>/dev/null)
 [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
+
+if [ "$prose_free" = pass ]; then
+  complete=""
+  while IFS= read -r part; do
+    if [ "$part" = $'\002' ]; then
+      complete=1
+      continue
+    fi
+    judge_prose_free_part "$part"
+  done < <(printf '%s' "$ext_judged" | jq -Rrs "$views" 2>/dev/null)
+  [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
+fi
 
 judge_agent_call

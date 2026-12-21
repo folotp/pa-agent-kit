@@ -214,7 +214,7 @@
         "gh pr comment <pr> -R <upstream-owner>/<repo>",
         "gh api -X POST repos/<upstream-owner>/<repo>/issues or repos/<upstream-owner>/<repo>/issues/<number>/comments",
         "gh api graphql with addDiscussionComment and a discussion in an upstream repository",
-        "Repository ownership needs the guard and the PA handoff; no guard rule refuses these writes yet (folotp/pa-agent-kit#340). GA11 changes the attended upstream flow."
+        "Repository ownership depends on the target, so the guard carries it: it refuses these gh and REST writes when the repository is not PA's, and every GraphQL post mutation, whose node-ID target it cannot resolve (folotp/pa-agent-kit#340); the agent prepares the post with /dev-file-upstream. GA11 changes the attended upstream flow."
       ]
     },
     {
