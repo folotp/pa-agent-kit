@@ -257,17 +257,18 @@ class Work(apply.Writer):
         record["claim_transition"] = record.get("claim_transition", 0) + 1
 
     def writer_moved(self, loaded, to, since):
-        """Whether the newest status change is a machine identity's move from the recorded status to `to`.
+        """Whether the newest status change is this identity's move from the recorded status to `to`.
 
         That move is the visible first write of an interrupted transition (#317): it happened after `since`,
-        from the status the summary saw. A move by PA, or one GitHub's history cannot attribute, is never one.
+        from the status the summary saw. Only the holder's identity can adopt its reservation, so a move by
+        PA, by another machine identity, or one GitHub's history cannot attribute is never one.
         """
         _, _, extra, built, record = loaded
         seen = record.get("status_seen")
         move = facts.newest_status_change(extra["timeline"]) or {}
         return bool(built.facts.status == to and seen not in (None, to)
                     and move.get("previousStatus") == seen and move.get("status") == to
-                    and facts.login_of(move.get("actor")) in self.machine_logins
+                    and facts.login_of(move.get("actor")) == self.identity
                     and (move.get("createdAt") or "") > since)
 
     def require_settled_claim(self, loaded, interrupted=False):
@@ -635,7 +636,8 @@ class Work(apply.Writer):
         identity = str(intent.get("identity") or "").casefold()
         if identity != self.identity:
             raise Refusal("%s is held by %s; wait for it, or ask PA" % (name, identity or "an unnamed run"))
-        if name + "-stopped" in chain:
+        # A marker counts only at the holder's own commit: a leftover one, beside a ref made again, proves nothing.
+        if (chain.get(name + "-stopped") or {}).get("oid") == holder.get("oid"):
             return
         started = facts.moment(holder.get("committedDate"))
         if started is None:
@@ -1156,9 +1158,11 @@ class Work(apply.Writer):
             raise Refusal("PA returned this verification to In progress; submit fresh evidence")
         # An interrupted failure may already have linked blockers. Only the recorded result
         # from this same, still-active claim can finish adding its fix steps.
+        moved = False
         if current.status == "Todo":
-            if (prior and result == "fail" and not prior.get("todo_confirmed")
-                    and self.writer_moved(loaded, "Todo", prior.get("after", ""))):
+            moved = bool(prior and result == "fail" and not prior.get("todo_confirmed")
+                         and self.writer_moved(loaded, "Todo", prior.get("after", "")))
+            if moved:
                 prior["todo_confirmed"] = True  # the interrupted run's move to Todo is visible
             retry_confirmed = prior and result == "fail" and prior.get("todo_confirmed")
             if not retry_confirmed and (prior or current.pr == "none"):
@@ -1182,8 +1186,9 @@ class Work(apply.Writer):
         self.confirm_verification_parent(number, parent)
         if not prior:
             self.require_settled_claim(loaded)
-        # A recorded result resumes only once its run has stopped, and through one adopter.
-        self.reserve_claim_transition(loaded)
+        # A recorded result resumes only once its run has stopped, and through one adopter. A move confirmed
+        # from the timeline must be that run's, so its reservation must exist (as for release).
+        self.reserve_claim_transition(loaded, resume=moved)
         client = self.client_for(number)
         if not prior:
             marker = "<!-- harness-triage-result:%s -->" % key

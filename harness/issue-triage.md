@@ -156,7 +156,7 @@ the run. A retry reads it and does one of these:
 | The run that holds it may still be running: no `-stopped` marker, and less than 10 minutes since the reservation | Stops with "… is an active transition by … since …; retry after …". Wait until that time, then run the same command again |
 | The run stopped before sending any write. When a command stops, it prints "wrote nothing after reserving …" and leaves a `-stopped` marker | Takes over at once |
 | The run stopped after a write, and 10 minutes have passed | Takes over and finishes from what the issue shows, never sending again a write whose effect is visible. A release that already moved the issue to Todo records the release. A failing `complete` whose move to Todo shows in the timeline creates its Fix step |
-| A move the run cannot attribute (by PA, or with no reservation), a reservation by another identity, a reservation made before #317, or three takeovers that all stopped | Stops, with "ask PA". Inspect the issue and its `triage-reservations/` refs. Delete a ref only once you know its run stopped |
+| A move the run cannot attribute (by PA or another identity, or with no reservation), a reservation by another identity, a reservation made before #317, or three takeovers that all stopped | Stops, with "ask PA". Inspect the issue and its `triage-reservations/` refs. Delete a ref only once you know its run stopped |
 
 A takeover saves the summary first, with a history line naming the
 reservation. That save stops the original run if it resumes later. A

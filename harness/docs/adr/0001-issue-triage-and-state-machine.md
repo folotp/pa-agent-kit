@@ -681,8 +681,10 @@ transition then reserves a new name.
   PA.
 - **Resuming never replays an unconfirmed write.** The adopter reads the issue
   after the lease and sends only the writes whose effect is absent. A status
-  move is confirmed by the timeline: a machine identity's change from the
-  status the summary recorded, after the summary or the recorded result. An
+  move is confirmed by the timeline: the holder identity's change from the
+  status the summary recorded, after the summary or the recorded result, with
+  the reservation still present. A stop marker counts only at the holder's
+  own commit. An
   interrupted release finishes without its status write, and a failing
   `complete` creates its Fix step after its confirmed move to Todo. A move by
   PA, or one that GitHub's history cannot attribute, stays with PA, as does a

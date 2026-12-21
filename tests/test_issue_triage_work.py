@@ -1630,6 +1630,34 @@ class ReservationRecoveryTests(WorkFixture):
                 self.assertEqual(self.sim.issues[42]["status"], status)
                 self.assertEqual(len(self.sim.refs), 1)
 
+    @covers("AT-CD-20")
+    def test_a_failing_result_resumes_only_from_its_own_reserved_move(self):
+        for case in ("other identity", "no reservation"):
+            with self.subTest(case=case):
+                self.setUp()
+                self.interrupt_failure_after_todo()
+                move = self.status_events(to="Todo")[-1]
+                if case == "other identity":
+                    move["actor"] = {"login": gh.CODEX["login"]}
+                else:
+                    self.sim.refs.clear()
+                summary = self.sim.summary_of(42)
+                with self.assertRaisesRegex(Refusal, "ask PA"):
+                    self.run_work(after=self.STALE).complete(42, "fail", [self.URL])
+                self.assertEqual((list(self.sim.issues), self.sim.summary_of(42)), ([42], summary))
+
+    @covers("AT-CD-18")
+    def test_a_leftover_stop_marker_never_proves_a_new_holder_stopped(self):
+        self.claimed()
+        self.stopped_holders(1)
+        (base,) = [name for name in self.sim.refs if not name.endswith("-stopped")]
+        del self.sim.refs[base]  # PA deleted the reservation but not its marker
+        holder = self.run_work()
+        holder.reserve_claim_transition(holder.open_work(42))
+        with self.assertRaisesRegex(Refusal, "active transition"):
+            self.run_work().release(42)
+        self.assertEqual(sorted(self.chain()), ["-stopped", "base"])
+
     @covers("AT-CD-21")
     def test_exhausted_recoveries_go_to_pa(self):
         self.claimed()
