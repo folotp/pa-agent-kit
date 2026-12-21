@@ -568,9 +568,11 @@ stricter, never add one.
   steps. The reservation is an unlinked ref under `triage-reservations/`.
   On interruption, a retry can reuse steps that already exist. The step
   reservation records its run and has the claim transitions' lease (D6,
-  #317), but a stopped one is not adopted: finding a partial split's missing
-  steps is #318. Until then PA checks the reservation before authorizing
-  recovery of the missing steps.
+  #317). A verification's Fix and Redeploy steps are adopted with their
+  `complete`: the scan after the reservation finds what the stopped run
+  created, or refuses. A stopped split is not adopted, since finding a partial
+  split's missing steps is #318. Until then PA checks the reservation before
+  authorizing recovery of the missing steps.
 - `claim` refuses any parent with a recorded split: the work is in its steps.
   For an uncreated split it points to `split` or `take`.
 - **Inheritance.** Each step records its own scheduling in its summary: the
@@ -690,9 +692,11 @@ transition then reserves a new name.
   PA, or one that GitHub's history cannot attribute, stays with PA, as does a
   passing result that may be PA's rework decision.
 - **The adopter fences the holder.** Its first write saves the summary with
-  a history line naming the recovered ref. A holder that resumes after the
-  lease, such as on a Mac that slept, re-reads the summary before its next
-  confirmed write and stops. The window left is one write that the holder had
+  a history line naming the recovered ref. While a run holds an issue's
+  reservation, it re-reads the summary before every save and every hand-off
+  write (the question, PA's assignment, the status). A holder that resumes
+  after the lease, such as on a Mac that slept, therefore stops at its next
+  write. The window left is one write that the holder had
   already checked, which belongs to the same transition and is idempotent:
   the same window as a race with PA.
 

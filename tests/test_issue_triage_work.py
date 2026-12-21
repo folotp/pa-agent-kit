@@ -1658,6 +1658,46 @@ class ReservationRecoveryTests(WorkFixture):
             self.run_work().release(42)
         self.assertEqual(sorted(self.chain()), ["-stopped", "base"])
 
+    @covers("AT-CD-20")
+    def test_a_failing_result_resumes_after_its_fix_step_reservation_stopped(self):
+        self.claimed("verification")
+        holder = self.run_work()
+        find = holder.find_steps
+        scans = []
+
+        def stop_after_reserving(*args):
+            scans.append(args)
+            if len(scans) == 2:  # the scan after the Fix-step reservation
+                raise Refusal("step discovery interrupted")
+            return find(*args)
+
+        holder.find_steps = stop_after_reserving
+        with self.assertRaisesRegex(Refusal, "interrupted"):
+            holder.complete(42, "fail", [self.URL])
+        fix = [entry["ref"] for entry in holder.held if "-fix-" in entry["ref"]]
+        self.assertEqual(holder.stop_reservations(), fix)  # the claim transition had written; the Fix step had not
+        self.run_work(after=self.STALE).complete(42, "fail", [self.URL])
+        self.assertEqual(list(self.sim.issues), [42, 43])
+        self.assertEqual(self.sim.issues[42]["blocked_by"], [gh.REPO + "#43"])
+
+    @covers("AT-CD-22")
+    def test_a_sleeping_question_holder_cannot_reassign_pa_after_an_adopter_finished(self):
+        self.claimed()
+        holder = self.run_work()
+        ask = holder.ask
+
+        def sleep_after_posting(*args, **options):
+            posted = ask(*args, **options)
+            self.run_work(after=self.STALE).request_pa(42, "Can we proceed?")
+            self.assertIn(gh.OWNER["login"], [a["login"] for a in self.sim.issues[42]["assignees"]])
+            self.sim.act(gh.OWNER, 42, "unassign")  # PA answered and took the issue off the queue
+            return posted
+
+        holder.ask = sleep_after_posting
+        with self.assertRaisesRegex(Refusal, "summary changed"):
+            holder.request_pa(42, "Can we proceed?")
+        self.assertEqual(self.sim.issues[42]["assignees"], [])
+
     @covers("AT-CD-21")
     def test_exhausted_recoveries_go_to_pa(self):
         self.claimed()

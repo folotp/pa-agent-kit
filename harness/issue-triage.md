@@ -159,7 +159,8 @@ the run. A retry reads it and does one of these:
 | A move the run cannot attribute (by PA or another identity, or with no reservation), a reservation by another identity, a reservation made before #317, or three takeovers that all stopped | Stops, with "ask PA". Inspect the issue and its `triage-reservations/` refs. Delete a ref only once you know its run stopped |
 
 A takeover saves the summary first, with a history line naming the
-reservation. That save stops the original run if it resumes later. A
+reservation. The original run re-reads the summary before each of its later
+writes, so that save stops it if it resumes. A
 takeover costs at most 9 reads more than a fresh reservation: one read of
 the reservation's refs, one more per lost race, and the summary save.
 
@@ -173,9 +174,10 @@ R6 adds `take --reset-claim` for recovery when a run linked a branch before
 it recorded its claimant. Check the active claim and any open linked PR
 before approving that reset. Step creation reserves its split revision in
 the same way, and a retry waits for a running holder in the same way. A
-holder that stopped is not taken over yet: the retry stops with "ask PA to
-check what it created first" until #318 can find a partial split's missing
-steps reliably. Step discovery stops without
+failing `complete` takes over its stopped Fix-step creation with the rest of
+its result. A stopped `split` is not taken over yet: the retry stops with
+"ask PA to check what it created first" until #318 can find a partial
+split's missing steps reliably. Step discovery stops without
 creating issues if two pages cannot establish which steps already exist.
 
 The `github-issues` skill covers every issue action for agents (create,

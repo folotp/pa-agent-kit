@@ -90,10 +90,12 @@ class Work(apply.Writer):
         self.identity, self.client_name = identity.casefold(), client_name
         self.identities = None
         self.clock = clock or (lambda: datetime.now(timezone.utc))
-        self.held = []  # reservations this run won: ref, intent commit, repository id, writes sent at the win
+        self.held = []  # reservations this run won: number, ref, intent commit, repository id, writes at the win
+        self.reservation_writes = 0  # intent commits and refs: they touch no issue
 
     def writes_sent(self):
-        return sum(len(client.sent) for client in self.clients)
+        """The writes this run sent to issues: what can make a stop unclean (`stop_reservations`)."""
+        return sum(len(client.sent) for client in self.clients) - self.reservation_writes
 
     def open_work(self, number):
         loaded = self.load(number, scan_duplicates=False, identities=self.identities)
@@ -138,11 +140,7 @@ class Work(apply.Writer):
             sidebar = self.sidebar(number, final.closed)
         body = self.render(bundle, built._replace(context=context), record, derive.derive(final), final, report,
                            sidebar=sidebar)
-        # While this run holds a reservation of the issue, every save of it is confirmed: an adopter's fence
-        # stops a resumed holder.
-        held = any(entry["number"] == number for entry in self.held)
-        if (confirm_summary or held) and not self.same_summary(bundle, self.latest_summary(number)):
-            raise Refusal("the summary changed before the handoff could be saved")
+        self.check_fence(bundle, required=confirm_summary)
         if pre_save:
             pre_save()
         self.upsert(client, number, bundle, body, report)
@@ -153,6 +151,17 @@ class Work(apply.Writer):
         selected = self.latest_summary(number)
         if selected.get("id") != summary_id or selected.get("body") != self.summaries[number]["body"]:
             raise Refusal("the summary for #%d did not read back from a machine identity" % number)
+
+    def check_fence(self, bundle, required=False):
+        """Refuse when the summary changed under this run, checked when `required` or while it holds the issue.
+
+        Holding a reservation makes the check apply to every save and every handoff write: an adopter's fence
+        save then stops a holder that resumes after its lease (#317).
+        """
+        number = bundle["issue"]["number"]
+        if ((required or any(entry["number"] == number for entry in self.held))
+                and not self.same_summary(bundle, self.latest_summary(number))):
+            raise Refusal("the summary changed before the handoff could be saved")
 
     def latest_summary(self, number):
         trust = evidence.Trust(self.owner_id, self.machine_ids)
@@ -570,6 +579,16 @@ class Work(apply.Writer):
             raise Refusal("the relationship between #%d and #%d did not read back" % (number, target))
 
     def reserve_operation(self, number, operation, resume=False, adopt=True):
+        """`contend` for the reservation, keeping its own writes out of `writes_sent`."""
+        held, sent = len(self.held), self.writes_sent()
+        try:
+            return self.contend(number, operation, resume, adopt)
+        finally:
+            self.reservation_writes += self.writes_sent() - sent
+            for entry in self.held[held:]:
+                entry["writes"] = self.writes_sent()
+
+    def contend(self, number, operation, resume, adopt):
         """Win `operation`'s reservation for #number, or adopt it from a run of this identity that stopped (#317).
 
         The ref points at an intent commit naming the run (`create_reservation_commit`); GitHub's unique ref
@@ -648,8 +667,8 @@ class Work(apply.Writer):
                           % (name, identity, intent.get("client"), holder["committedDate"], timestamp(until)))
 
     def hold(self, number, name, commit, repository, depth):
-        self.held.append({"number": number, "ref": name, "commit": commit, "repository": repository,
-                          "writes": self.writes_sent()})
+        # `reserve_operation` records the writes at the win once its own writes are set apart.
+        self.held.append({"number": number, "ref": name, "commit": commit, "repository": repository, "writes": None})
         return depth > 0
 
     def stop_reservations(self):
@@ -681,8 +700,9 @@ class Work(apply.Writer):
             # one of the same stable step markers while this run was finding steps.
             group = "split" if not verification else identifiers[0]
             revision = text.revision(source_issue["title"], source_issue.get("body") or "")[:16]
-            # A stopped split goes to PA until its missing steps can be found reliably (#318).
-            self.reserve_operation(source, "%s-%s" % (group, revision), adopt=False)
+            # A stopped split goes to PA until #318 (D5). A Fix step is adopted with its verification: the scan
+            # after the reservation finds what the stopped run created, or refuses.
+            self.reserve_operation(source, "%s-%s" % (group, revision), adopt=bool(verification))
             existing = self.find_steps(source, expected, source_issue.get("created_at"))
         if check_scheduling:
             check_scheduling()
@@ -1066,9 +1086,11 @@ class Work(apply.Writer):
             self.release_record(record, [branch["name"] for branch in (loaded[2]["development"] or {}).get("linked_branches", [])])
         if reason == "question":
             marker = "<!-- harness-work-question:%s -->" % record["question_handoff"]["key"]
+            self.check_fence(bundle)
             require_write(self.ask(client, number, record, marker=marker))
         status = current.status
         if not self.owner_assigned(number):
+            self.check_fence(bundle)
             require_write(self.write(client, number, issue, rules.Write("assign_pa"), record))
         elif reason == "question":
             pending = record["question_handoff"]
@@ -1081,6 +1103,7 @@ class Work(apply.Writer):
                     raise Refusal("the question is pending because the move to Todo cannot be attributed; ask PA")
                 status = pending["status"]
         if status in (None, "Backlog"):
+            self.check_fence(bundle)
             require_write(self.set_status(client, number, issue, status or "Backlog", settle=True))
         if reason == "question":
             record.pop("question_handoff")

@@ -221,7 +221,7 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 | AT-CD-19 | A release stopped after its move to Todo, before its summary | After the lease, `release` records the release without sending the status write again. A machine move to Todo that no reservation records goes to PA |
 | AT-CD-20 | A failing `complete` stopped after its move to Todo, before it recorded that move | After the lease, the retry confirms the move from the timeline (its own identity, from the recorded status, after the result, with the reservation present) and creates the Fix step once. A move by PA or another identity, or one with no reservation, stays with PA |
 | AT-CD-21 | A reservation by another identity, one that does not record its run (made before #317), or a chain whose every recovery stopped | Refused, with a hand-off to PA; no write to the issue |
-| AT-CD-22 | The holder resumes after an adopter finished its transition (a Mac that slept) | The adopter's fence changed the summary, so the holder's next confirmed save refuses |
+| AT-CD-22 | The holder resumes after an adopter finished its transition (a Mac that slept) | The adopter's fence changed the summary, so the holder refuses at its next save or hand-off write; PA is not reassigned after unassigning |
 
 ## Trust and untrusted text
 
