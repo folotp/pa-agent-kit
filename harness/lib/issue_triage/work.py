@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import re
+import secrets
 
 from github_http import Refusal
 from github_read import COMMENT_ACTOR, EDITOR, STATUS, repo_query
@@ -584,8 +585,10 @@ class Work(apply.Writer):
             raise Refusal("no reservation records this interrupted transition; ask PA to inspect #%d's status "
                           "history" % number)
         client, commit = self.client_for(number), None
+        # The nonce keeps two runs' commits apart: git names a commit by its content, and two runs in the same
+        # second would otherwise build the same commit and each read the winner's ref as its own.
         intent = {INTENT: 1, "issue": number, "operation": operation, "identity": self.identity,
-                  "client": self.client_name}
+                  "client": self.client_name, "nonce": secrets.token_hex(8)}
         for depth in range(RECOVERIES + 1):
             name = base if not depth else "%s-recovery-%d" % (base, depth)
             if name not in chain:

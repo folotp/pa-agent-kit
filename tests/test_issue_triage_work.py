@@ -1662,6 +1662,14 @@ class ReservationRecoveryTests(WorkFixture):
             self.run_work().reserve_operation(42, "split-example", adopt=False)
         self.assertEqual(len(self.sim.refs), 2)
 
+    def test_two_runs_in_the_same_second_never_build_the_same_intent_commit(self):
+        """Live on test-repo#104, two adopters built one commit and both read the ref as their own win."""
+        first, second = self.run_work(), self.run_work()
+        first.reserve_operation(42, "transition-example")
+        with self.assertRaisesRegex(Refusal, "active transition"):
+            second.reserve_operation(42, "transition-example")
+        self.assertEqual(len(set(self.sim.commits) - {gh.BASE_OID}), 2)
+
     def test_a_lost_create_response_is_still_this_runs_win(self):
         self.claimed()
         run = self.run_work()
@@ -1679,3 +1687,35 @@ class ReservationRecoveryTests(WorkFixture):
         finally:
             self.sim.mutation = original
         self.assertEqual([entry["ref"] for entry in run.held], ["triage-reservations/issue-42-transition-example"])
+
+
+class LiveReservationChainTests(unittest.TestCase):
+    """The chain that the #317 live replay on folotp/test-repo#106 recorded, read by the same code."""
+
+    FIXTURE = Path(__file__).parent / "fixtures" / "issue_triage" / "reservation_chain" / "live-317.json"
+
+    def run_at(self, raw, clock, identity=gh.CLAUDE["login"]):
+        reader = Mock()
+        reader.graphql.return_value = raw
+        return work.Work(reader, Mock(), gh.REPO, gh.CONFIG, identity, "claude", clock=clock)
+
+    @covers("AT-CD-17", "AT-CD-18", "AT-CD-21")
+    def test_the_recorded_chain_reads_as_a_clean_stop_then_one_live_adopter(self):
+        from issue_triage import facts
+
+        raw = json.loads(self.FIXTURE.read_text())
+        base = min((node["name"] for node in raw["repository"]["refs"]["nodes"]), key=len)
+        recovery = base + "-recovery-1"
+        chain = self.run_at(raw, None).reservation_chain(base)
+        self.assertEqual(set(chain), {base, base + "-stopped", recovery})
+        intents = [json.loads(chain[name]["message"]) for name in (base, recovery)]
+        self.assertEqual({intent["identity"] for intent in intents}, {gh.CLAUDE["login"]})
+        self.assertNotEqual(intents[0]["nonce"], intents[1]["nonce"])
+        adopted = facts.moment(chain[recovery]["committedDate"]).replace(tzinfo=gh.EPOCH.tzinfo)
+        soon = self.run_at(raw, lambda: adopted + work.LEASE / 2)
+        soon.require_stopped(base, chain)  # the holder's stop marker
+        with self.assertRaisesRegex(Refusal, "active transition.*retry after"):
+            soon.require_stopped(recovery, chain)
+        self.run_at(raw, lambda: adopted + work.LEASE).require_stopped(recovery, chain)
+        with self.assertRaisesRegex(Refusal, "held by folotp-claude"):
+            self.run_at(raw, lambda: adopted + work.LEASE, gh.CODEX["login"]).require_stopped(recovery, chain)

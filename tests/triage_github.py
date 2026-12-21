@@ -11,7 +11,9 @@ nothing (idempotency) or that a refused write never reached GitHub.
 """
 
 from datetime import datetime, timedelta, timezone
+import hashlib
 import itertools
+import json
 import re
 import sys
 from pathlib import Path
@@ -289,7 +291,8 @@ class Sim:
         if path == "/graphql":
             return self.mutation(data["query"], data["variables"]), {}
         if path == "/repos/%s/git/commits" % REPO and verb == "POST":
-            sha = "%040x" % next(self.ids)
+            # Named by content, as git does, but without the date: two runs' identical intents collide.
+            sha = hashlib.sha1(json.dumps([data["message"], data["tree"], data["parents"]]).encode()).hexdigest()
             self.commits[sha] = {"message": data["message"], "committedDate": self.now(), "tree": data["tree"]}
             return {"sha": sha, "message": data["message"], "parents": [{"sha": p} for p in data["parents"]]}, {}
         if path == "/repos/%s/issues" % REPO:

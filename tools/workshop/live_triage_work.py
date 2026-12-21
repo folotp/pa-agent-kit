@@ -3,7 +3,8 @@
 
 v27 creates a disposable issue and races two linked-branch mutations. prepare
 creates a closed parent with a current, reviewed split summary using apply.
-R6 runs issue-triage take after the client asks for approval.
+R6 runs issue-triage take after the client asks for approval. recover replays
+#317's reservation recovery on an existing managed issue (default #104).
 See live_triage_work.md for the read-back commands.
 """
 import concurrent.futures
@@ -96,6 +97,71 @@ def prepare():
     print(f"Closed {repo}#{number}; ready for the R6 client-approved take.", flush=True)
 
 
+def recover(record=None):
+    """#317: a transition reservation, its lease, a clean stop and one-winner adoption, live.
+
+    Every run is a fresh Work with its own reader and read budget, as separate commands would be. The issue
+    needs no claim: an unclaimed issue's transitions reserve the same way. The winner's fence saves the summary.
+    """
+    import json
+    from datetime import datetime, timezone
+    from github_http import Refusal
+    from issue_triage import client, config, evidence, facts, work
+
+    number = int(os.environ.get("TRIAGE_RECOVER_ISSUE", "104"))
+    owner = repo.split("/")[0]
+
+    def run():
+        reader, _ = evidence.run_reader(repo)
+        return work.Work(reader, lambda scope: client.WorkClient(os.environ["GH_TOKEN"], repo, owner, scope),
+                         repo, config.load_remote(reader, repo), os.environ["GIT_AUTHOR_NAME"], os.environ["HARNESS_BOT"])
+
+    holder = run()
+    holder.reserve_claim_transition(holder.open_work(number))
+    ref = holder.held[0]["ref"]
+    chain = holder.reservation_chain(ref)
+    stamped = facts.moment(chain[ref]["committedDate"]).replace(tzinfo=timezone.utc)
+    print(f"won {ref}; GitHub stamped {chain[ref]['committedDate']}, local clock "
+          f"{(datetime.now(timezone.utc) - stamped).total_seconds():+.0f} s", flush=True)
+    rival = run()
+    try:
+        rival.reserve_claim_transition(rival.open_work(number))
+        raise AssertionError("a rival won a live reservation")
+    except Refusal as exc:
+        assert "active transition" in str(exc), exc
+        print("rival refused:", exc, flush=True)
+    assert holder.stop_reservations() == [ref], "no stop marker"
+    print("stop marker written", flush=True)
+    adopters = [run(), run()]
+    loads = [adopter.open_work(number) for adopter in adopters]
+    gate = threading.Barrier(2)
+    outcomes = [None, None]
+
+    def adopt(index):
+        gate.wait(timeout=10)
+        try:
+            adopters[index].reserve_claim_transition(loads[index])
+            outcomes[index] = "adopted " + adopters[index].held[-1]["ref"]
+        except Refusal as exc:
+            outcomes[index] = "refused: %s" % exc
+
+    threads = [threading.Thread(target=adopt, args=(index,)) for index in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    for outcome in outcomes:
+        print(outcome, flush=True)
+    assert sum(outcome.startswith("adopted") for outcome in outcomes) == 1, "not exactly one adopter"
+    raw = holder.reader.graphql(work.RESERVATION_CHAIN, {"owner": owner, "name": "test-repo", "query": ref}, repo)
+    names = sorted(node["name"] for node in raw["repository"]["refs"]["nodes"])
+    print("chain:", names, flush=True)
+    assert names == sorted([ref, ref + "-stopped", ref + "-recovery-1"]), "unexpected chain"
+    if record:
+        Path(record).write_text(json.dumps(raw, indent=2, sort_keys=True) + "\n")
+        print("recorded", record, flush=True)
+
+
 if __name__ == "__main__":
     import subprocess
 
@@ -104,7 +170,7 @@ if __name__ == "__main__":
         sys.exit("Run only from a checkout of folotp/test-repo.")
     if os.environ.get("HARNESS_BOT_REPO") != repo or not os.environ.get("GH_TOKEN"):
         sys.exit("Use the repository-scoped App wrapper.")
-    action = {"v27": probe, "prepare": prepare}.get(sys.argv[1] if len(sys.argv) == 2 else "")
-    if action is None:
-        sys.exit("Usage: live_triage_work.py v27|prepare")
-    action()
+    action = {"v27": probe, "prepare": prepare, "recover": recover}.get(sys.argv[1] if len(sys.argv) in (2, 3) else "")
+    if action is None or (len(sys.argv) == 3 and action is not recover):
+        sys.exit("Usage: live_triage_work.py v27|prepare|recover [fixture.json]")
+    action(*sys.argv[2:])

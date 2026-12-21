@@ -659,7 +659,9 @@ Its final summary save advances the counter or ends the claim. The next
 transition then reserves a new name.
 
 - **The reservation records its run.** The ref points at an intent commit
-  that names the issue, the operation, the identity and the client. The commit
+  that names the issue, the operation, the identity and the client. A random
+  nonce keeps two runs' commits distinct, since git names a commit by its
+  content (the live replay found two adopters sharing one). The commit
   reuses the default branch's tree, so it changes no file. GitHub's commit date
   starts a 10-minute lease. That is far above a command's run time, and long
   enough for GitHub's reads to settle a write whose response was lost.
