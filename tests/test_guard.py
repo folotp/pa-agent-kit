@@ -1183,6 +1183,12 @@ class UpstreamPostTest(GuardAssertions):
             with self.subTest(root=root):
                 self.assertDenied(run_guard("claude", {**claude("gh issue comment 5 --body hi"), "cwd": root}), "/dev-file-upstream")
         self.assertAllowed(run_guard("claude", {**claude("gh issue comment 5 --body hi"), "cwd": other_host}))
+        # A remote that is neither GitHub nor host:path (another forge over HTTPS, a local path)
+        # names no GitHub repository and leaves an ordinary comment allowed (Greptile, PR #366).
+        mixed = checkout(self, gitlab="https://gitlab.com/x/y.git", mirror="/srv/mirror.git")
+        for agent, payload in shell_payloads("gh issue comment 5 --body hi", cwd=mixed):
+            with self.subTest(agent=agent, tool=payload.get("tool_name")):
+                self.assertAllowed(run_guard(agent, payload))
         # Codex round 1 (PR #366): a GH_REPO assignment names the target of its own simple command
         # only; elsewhere in the request it may not apply, so the write must name its repository.
         # A masked field value before the endpoint keeps its place.

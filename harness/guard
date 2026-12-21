@@ -472,7 +472,7 @@ owner_skill_target() {
 # `workdir` (Codex; a relative one is joined to the hook's cwd), else the hook's cwd, as
 # agent-guard reads it.
 hook_cwd() {
-  local dirs cwd workdir
+  local dirs="" cwd="" workdir=""
   dirs="$(printf '%s' "$payload" | jq -r '[(.cwd // .toolCall.args.Cwd // ""), (.tool_input.workdir // "")] | map(strings) | select(length == 2) | join("\t")' 2>/dev/null)" || return 1
   [[ "$dirs" == *$'\t'* && "${dirs#*$'\t'}" != *$'\t'* ]] || return 1
   cwd=${dirs%%$'\t'*} workdir=${dirs#*$'\t'}
@@ -486,7 +486,8 @@ hook_cwd() {
 # OWNER/NAME path on another host (gh maps an SSH host alias to github.com through the SSH
 # configuration, which the guard does not read), or nothing (a path, another host's https URL).
 remote_repo_of() {
-  local url=${1%.git} host path
+  # Bash 4 and later call a declared but unassigned local unbound under `set -u`.
+  local url=${1%.git} host="" path=""
   remote_repo=""
   shopt -s nocasematch
   case "$url" in
@@ -535,7 +536,7 @@ deny_upstream() {
 # Sets endpoint to the endpoint argument of the gh api command in PART (its first word that is
 # neither an option nor an option's value), or to nothing.
 api_endpoint() {
-  local after i=0 n
+  local after="" i=0 n=0
   local -a words
   endpoint=""
   [[ "$1" =~ $api_cmd_re ]] || return 0
@@ -571,7 +572,7 @@ api_endpoint() {
 # GraphQL writes are judged in the main loop (`post_mutation_re`), where their documents are read.
 # post_target is a global, not printed output, so that no subshell is forked per simple command.
 foreign_post_target() {
-  local part=$1 rest=$1 verb named remote cwd write=""
+  local part=$1 rest=$1 verb="" named="" remote="" cwd="" write=""
   post_target=""
   [[ "$part" == *gh* ]] || return 1
   while [[ "$rest" =~ $gh_item_re ]]; do
@@ -649,7 +650,7 @@ deny_hooks() {
 }
 refuse_hooks_skip() {
   [[ "$1" == *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* ]] || return 0
-  local rest=$1 tail invocation setting key value verb hooks other via i n count=0
+  local rest=$1 tail="" invocation="" setting="" key="" value="" verb="" hooks="" other="" via="" i=0 n=0 count=0
   local -a words
   while :; do
     shopt -s nocasematch
@@ -768,7 +769,7 @@ policy_any=""
 policy_codex_any=""
 
 load_policy_forms() {
-  local text decision kind operation re
+  local text="" decision="" kind="" operation="" re=""
   text="$(jq -r "$policy_forms" "$guard_dir/github-policy.json" 2>/dev/null)"
   [[ "$text" == *$'\002' ]] ||
     deny "cannot read the core's GitHub policy ($core/github-policy.json), so this ${context_mode:+context-mode }call cannot be judged: ${context_mode:+run the command through the shell tool, and }tell PA, who runs \`./dev check\`"
@@ -789,7 +790,7 @@ load_policy_forms() {
 # payload: every rendered form) or `codex` (a Codex shell call: the pa and deny rows' `claude`
 # patterns).
 refuse_policy_form() {
-  local line decision operation re next
+  local line="" decision="" operation="" re="" next=""
   local -a forms
   [ -n "$policy_any" ] || load_policy_forms
   if [ "$2" = codex ]; then
