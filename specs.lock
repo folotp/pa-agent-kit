@@ -3,7 +3,7 @@
   "sources": {
     "agent-plugins-repo": {
       "kind": "git",
-      "revision": "01193ad39587f071ecb811f0b472c8a22c0fb840",
+      "revision": "3d00b03add3144cf21697ece5b233cb2af41d886",
       "url": "https://github.com/agentplugins/agent-plugins-spec.git"
     },
     "agent-skills-repo": {
@@ -23,17 +23,17 @@
     },
     "antigravity-hooks": {
       "kind": "page",
-      "sha256": "842b025e67ed8e44e3e285b7086915621723122cece8346da2f5958674773945",
+      "sha256": "e091b161a8871240a2b1d49338626428a2f1eed84178a13345ee7d4014ecd5bd",
       "url": "https://antigravity.google/docs/hooks"
     },
     "antigravity-rules": {
       "kind": "page",
-      "sha256": "a3841546dc7b8f2e1a8c41f1ceb82e6fca5c6787d57405465bf02e7cc49f3c7b",
+      "sha256": "1ca3d2622705473b95612157d8bdba3c0ac53410e7d7290c46dea9ae8a61284f",
       "url": "https://antigravity.google/docs/rules/"
     },
     "claude-agents": {
       "kind": "page",
-      "sha256": "33791adc95fbcbfc824b62fb75fddf72517ea086cd467dc6fc2b979c98c31fd2",
+      "sha256": "3562ea5459c3921aae3f828fe8bf134f305e53d7ca5c1218c552c48469ad402d",
       "url": "https://code.claude.com/docs/en/sub-agents.md"
     },
     "claude-plugin-marketplaces": {
@@ -43,12 +43,12 @@
     },
     "claude-plugins": {
       "kind": "page",
-      "sha256": "35c2c5c58c78680d908c7d6fcded41bebb92e51e171de5317a3409309ffe8450",
+      "sha256": "845982678a9b6006d2699faa1d7fe5ac56407e16bfa27d23c603a7bbff5a2f66",
       "url": "https://code.claude.com/docs/en/plugins-reference.md"
     },
     "claude-skills": {
       "kind": "page",
-      "sha256": "ff6a17a53790c00533cbe9c810123231e1a4e65e57a62cfa68960f98d9895c85",
+      "sha256": "d6488dd722900ad86c403c8e276a272e35220aab835ab2060ca97d9398c1a999",
       "url": "https://code.claude.com/docs/en/skills.md"
     },
     "codex-hooks": {
@@ -68,7 +68,7 @@
     },
     "copilot-instructions": {
       "kind": "page",
-      "sha256": "b3a6b839d6bc965eae81effe5e51aae8fe00370e2847b38b8387d673e0c36806",
+      "sha256": "cb859bc16a15b449ec8c2e962435c5243c962fe5c481aea499bd572b19c2392e",
       "url": "https://docs.github.com/en/copilot/concepts/prompting-and-context/custom-instructions"
     }
   }
