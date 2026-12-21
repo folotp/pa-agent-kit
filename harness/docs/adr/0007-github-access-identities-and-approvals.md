@@ -598,6 +598,7 @@ Initial probes ran on 2026-12-14 by the #262 method, with the agent account `fol
 | G1 | Claude Code cloud, connected through `/web-setup` | The API and a draft PR act as `folotp-agent`; `GH_TOKEN` is the `proxy-injected` placeholder; GraphQL refused (403); another private repository refused until attached ("not enabled for this session"); the commit author is `Claude <noreply@anthropic.com>` |
 | G3 | Codex cloud, connected as `folotp-agent`, token as an HTTP secret | API, GraphQL and another private repository work as `folotp-agent`; the session posted its results on #298 itself; a PR opened through the REST API is the agent's. Codex's Commit and Push buttons (no Create PR button) commit as PA (`folotp`, PA's personal address) |
 | GA2 | Codex Cloud, `folotp/test-repo` | With all four identity variables exported, plain HTTPS `git push` published the probe commit. GitHub attributed both author and committer to `folotp-agent`, and a draft PR was opened as `folotp-agent` through `gh api` using the HTTP secret. The PR was closed and `git push --delete` succeeded with `GH_TOKEN` and `GITHUB_TOKEN` unset, confirming the Git connection can write independently of those shell variables. |
+| F321 | Managed Codex Cloud task, Codex CLI `0.172.0-alpha.2` (2026-12-21, [#321](https://github.com/folotp/pa-agent-kit/issues/321)) | Reproduced GA2's read-only filesystem failure and, after filesystem approval, the HTTP 401 rejecting the runtime authentication token. The alternate reviewer commands also yielded no review. See [F321 evidence](#f321-independent-review-in-codex-cloud). |
 | G4 | Antigravity remote agents | Not on PA's plan; not used |
 | G5 | Codex local | The default sandbox has no network (DNS fails); escalated, plain `gh` reads as `folotp-agent`, another private repository included |
 | G6 | Claude Code local | `/steward` refuses ([`/steward` and the guard](#steward-and-the-guard)); it also needs the PR's branch checked out in the session's directory and a PR authored by `gh`'s account (details on #254). The sandbox refuses writes to `.git/config` |
@@ -607,6 +608,44 @@ Initial probes ran on 2026-12-14 by the #262 method, with the agent account `fol
 | G10 | Phone | The pre-filled release and issue links (a 3,000-character body) opened with every field filled |
 | G2 | — | Not needed: D holds |
 | F333 | `folotp-agent` through `gh`, `folotp/test-repo` (2026-12-21, #333) | PA ran the probe in a `gh` session signed in as `folotp-agent`. A sealed-box encrypted throwaway value (random, never printed) went to `PUT repos/folotp/test-repo/actions/secrets/GA_PROBE`: **201 Created**. A read-back returned 200 with the name. `DELETE` returned **204**, and a second read-back returned 404. The secret names before and after were identical (`ANTHROPIC_API_KEY` only). GitHub therefore accepts a collaborator's secret write and delete, as its REST documentation says: `actions_secrets` stays a rendered `deny` without `enforced_by` |
+
+### F321 independent review in Codex Cloud
+
+The task used the real [PR #351 commit `73ceecc`](https://github.com/folotp/pa-agent-kit/commit/73ceecc76eb6123b85efa443dcabdd14c03943dd)
+in a separate clean worktree against `origin/main` at
+`f9e6663c5668761f47776e5a44a14a1960af00e0`. `git status --porcelain=v1`
+was empty and `git diff --stat origin/main...HEAD` showed four changed files.
+The probe stayed on that head as the PR advanced.
+
+| Attempt | Observed result |
+|---|---|
+| `codex review --base origin/main` under the task's default permissions | Exit 1. The in-process app server failed to initialize with a read-only filesystem error. |
+| Same command with filesystem approval | Exit 1. Initialization reached the service, which returned HTTP 401 and reported it could not parse the authentication token. No review findings or verdict. |
+| Interactive CLI `/review` route | The terminal UI opened with filesystem approval and a supported terminal type, then asked to save a folder trust decision. The probe exited at that prompt. The non-interactive review commands below tested the reviewer without saving project trust. |
+| `codex exec review --base origin/main` with filesystem approval | Exit 1, same HTTP 401. The CLI's alternate review command produced no findings or verdict. |
+| `codex exec --ephemeral '<reviewer prompt>'` with filesystem approval | Exit 1, same HTTP 401. The fresh reviewer prompt named `origin/main...HEAD`, required the `AGENTS.md` guidelines and file/line findings or a zero-findings verdict, and prohibited changes and GitHub writes. |
+| `codex cloud list --limit 1` and `codex cloud exec --env <environment> --branch <branch> '<reviewer prompt>'` | The Cloud task API returned HTTP 401 for both. The submission produced no reviewer task. |
+| `codex login status` and the running environment's auth settings | The inherited CLI reported `Logged in using ChatGPT`, while requests returned HTTP 401. The managed runtime reported no configured credential bindings for an independent CLI login. The shell's `GH_TOKEN` authenticated GitHub as `folotp-agent`; no `OPENAI_API_KEY`, `CODEX_API_KEY` or `CODEX_ACCESS_TOKEN` was set. |
+| `codex login status` and `codex review --base origin/main` with a fresh writable `CODEX_HOME` | Login status reported `Not logged in`. Review got past the read-only filesystem and exited 1 with HTTP 401 for missing credentials. This tested writable state without reusing the inherited login. A separately provisioned ChatGPT login or API key was outside this probe. See [Codex authentication](https://developers.openai.com/codex/auth). |
+
+No in-task binding returned an independent review with the managed task's
+available authentication. The same real diff did receive a Normal-tier
+`/code-review medium` review in Claude Code, with the findings and fixing
+commit recorded on [PR #351](https://github.com/folotp/pa-agent-kit/pull/351#issuecomment-7903173344).
+[GA2's PR #322](https://github.com/folotp/pa-agent-kit/pull/322) also records
+PA running the standalone Normal-tier Codex reviewer outside the task and the
+commit that fixed its finding.
+The equal-outcome substitute is a separate authenticated reviewer session on the
+exact final base and head, with a recorded verdict and each finding fixed or
+answered before the PR is marked ready. This is an exception candidate pending
+PA's decision under [ADR 0003](../../../docs/adr/0003-same-behavior-in-every-client-and-session-kind.md),
+tracked as [#352](https://github.com/folotp/pa-agent-kit/issues/352) under the
+client parity issue #262. The [Codex review runbook](../../../docs/protected-main.md#codex-cloud-review)
+carries the handoff steps. The candidate can be retired once a supported entry
+point using the task's available authentication returns findings or an explicit
+zero-findings verdict on a clean committed diff.
+
+### Remaining probes
 
 One check remains, run first in the outline step that depends on it: the
 `release-tags` ruleset admitting the agent account (decision 6). The committed `ask`
