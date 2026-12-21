@@ -383,8 +383,8 @@ without it:
   subcommand; the post-review fixes have had a fresh review at tier Sensitive.
 
 **R6 (#240). `take`'s approval, the skill, the command, the generated plugin and the
-connector check.** Profile A, tier Sensitive. Local only, any client, with PA
-present to answer prompts. About 800 lines. Runs after R5, R7 (which builds
+connector check.** Profile A, tier Sensitive. Local only, Claude Code only
+(profile A has no Codex mapping), with PA present to answer prompts. About 800 lines. Runs after R5, R7 (which builds
 `migrate`), GA5 (#304) and GA9 (#308), whose dependencies include GA3's policy.
 
 - `take` and `migrate`: register their command entries; the `ask` rows for `take` and `migrate` are in
