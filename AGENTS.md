@@ -7,7 +7,10 @@ This file is the canonical instruction file for every agent working in this repo
 
 Same text in every repository that uses the harness core; copied from `harness/templates/AGENTS.shared.md` by the core sync. Change it in the core, not here.
 
-- Work on a named feature branch, in a separate worktree per editing agent under `~/Developer/Worktrees/<repo>/`. Never change another local checkout. Remove the rehearsal worktrees your session made before ending it.
+- Every editing agent works on its own named feature branch in its own Git worktree; two agents never share a worktree or a branch. Never change another local checkout.
+  - Local session: create the worktree under `~/Developer/Worktrees/<repo>/`.
+  - Cloud session: create it in the platform's managed worktree location; never require or write a Mac-local path.
+  - Cleanup: in both, remove the rehearsal worktrees your session made before ending it. Locally, PA removes the feature worktree and branch after the merge with `/dev-delete-merged-branches`; a cloud session has no lasting checkout to clean.
 - Commit, push and open PRs as your own bot identity; a person merges. Never merge, force-push, push to `main` or release, and never bypass main protection. The guard hook refuses these early; it is a warning, not the boundary.
 - In a repository with a Codex permission profile, start Codex without `-s` and omit `sandbox_mode` from loaded config so that the profile applies.
 - Use `./<core>/github-read <bot> JSON` for GitHub research in any accessible repository: public ones, and every one of PA's repositories, private included (`'{"operation":"issues","repo":"OWNER/NAME"}'`). The fixed command uses the existing read-only App grant, minted for the repository you name when PA owns it. Follow each returned page or cursor. A missing reader, access denial or rate limit is a read failure. Never unlock the upstream credential for research. See the core's `gh-token.md`.

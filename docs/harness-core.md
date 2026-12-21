@@ -495,7 +495,7 @@ Session 24h renamed the owner mode (24g row C6, PA's decision; the interface fre
 
 ## Agent files
 
-`AGENTS.md` is canonical and stays under 24,000 bytes (Antigravity's limit; Codex allows 32 KiB). It holds a short shared block between `harness:shared:begin` and `harness:shared:end`, the same text in every repository, then the repository's own rules; depth goes into skills. `CLAUDE.md` is `@AGENTS.md` plus Claude-only notes. Claude Code reads `AGENTS.md` alone when there is no `CLAUDE.md`, but the stub stays. Templates for the block, the stub and the symlink command: `harness/templates/`.
+`AGENTS.md` is canonical and stays under 24,000 bytes (Antigravity's limit; Codex allows 32 KiB). It holds a short shared block between `harness:shared:begin` and `harness:shared:end`, the same text in every repository, then the repository's own rules; depth goes into skills. Worktree locations by session kind are in "Where worktrees live" in `harness/README.md`. `CLAUDE.md` is `@AGENTS.md` plus Claude-only notes. Claude Code reads `AGENTS.md` alone when there is no `CLAUDE.md`, but the stub stays. Templates for the block, the stub and the symlink command: `harness/templates/`.
 
 Repository skills live in `.agents/skills/<name>/`. Claude Code does not load that folder directly; it loads it through `.claude/skills`, one committed directory symlink to `../.agents/skills`.
 

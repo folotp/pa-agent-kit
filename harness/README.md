@@ -23,6 +23,17 @@ A repository can name its kept root files in a top-level `harness.toml` array su
 | `x <command…>` | Any command under the pinned tools. |
 | `<verb>` | The repository's own verbs, from `harness.toml`'s `[verbs]`. |
 
+## Where worktrees live
+
+The shared block of `AGENTS.md` (`templates/AGENTS.shared.md`) sets one rule for every client: each editing agent works on its own named feature branch in its own Git worktree, never sharing either with another agent. Where that worktree lives depends on the session:
+
+| Session | Worktree location | Notes |
+|---|---|---|
+| Local | `~/Developer/Worktrees/<repo>/` | The only root `/dev-status`, `git-prune-abandoned.sh` and `harness-sync` know. The next section, on the agent sandbox, was probed here (Claude Code on macOS). |
+| Cloud | The platform's managed worktree location | No Mac-local path is required or written. The local tools above do not manage it: ADR 0003 row X7 records that a cloud container has no lasting checkout to upkeep or prune. The sandbox section below was not probed in cloud. |
+
+Cleanup: in both, remove the rehearsal worktrees a session made before it ends. Locally, the feature worktree and branch are removed after the merge with `/dev-delete-merged-branches`, at PA's request; a cloud session has nothing lasting to clean.
+
 ## Worktrees in the agent sandbox
 
 Probed 2026-12-06 (Claude Code on macOS, issues #184, #191 and #195). Claude Code's sandbox puts `<repo>/.git/worktrees` on its write deny list, inside the allowed checkout, although its write list also names the path. It then re-allows one entry, `.git/worktrees/<name>`, for each worktree the session has entered with its `EnterWorktree` tool. The session's sandbox settings show those entries under `allowWithinDeny`: an entry appears when its worktree is entered, and stays after `ExitWorktree` and after entering another worktree. Everything else under `.git/worktrees` stays read-only: creating the directory, adding a sibling entry, and writing in the entry of a worktree the session never entered, whoever created it. Branch refs (`.git/refs`) stay writable.
