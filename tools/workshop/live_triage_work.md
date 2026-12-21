@@ -45,3 +45,36 @@ The parent should be open and Todo with a directive recorded in its
 summary. The first step should be In progress with one linked branch and a
 claim record. The second should be Todo, blocked by the first. The brief
 should name the first step and its branch.
+
+## Reservation recovery (#317)
+
+Replays a claim transition's reservation on an existing managed issue of the
+test repository (`TRIAGE_RECOVER_ISSUE`, default #104). The issue needs no
+claim, since an unclaimed issue's transitions reserve the same way, and each
+step is a fresh run with its own read budget. The holder wins the
+reservation. A rival is refused while the lease runs. The holder then leaves
+a stop marker, and two concurrent adopters contend for `-recovery-1`:
+exactly one must win. The winner's fence saves the issue's summary. The
+optional argument records the chain read as a fixture.
+
+```sh
+cd <checkout of folotp/test-repo> && TRIAGE_RECOVER_ISSUE=106 ~/Developer/Worktrees/pa-agent-kit/triage-317/harness/gh-token.sh claude --repo folotp/test-repo -- python3 -B ~/Developer/Worktrees/pa-agent-kit/triage-317/tools/workshop/live_triage_work.py recover tests/fixtures/issue_triage/reservation_chain/live-317.json
+```
+
+The chain is keyed by the issue's claim snapshot, so a second replay on the
+same issue meets the first one's chain. Use another issue, or wait for the
+lease to end.
+
+The first run, on #104 (2026-12-21), found a defect: both adopters built
+the same intent commit in the same second, because git names a commit by its
+content. Each then read the winner's ref as its own lost-response win. The
+fence stopped the loser at its first save, but the election had failed. The
+intent now carries a nonce. The rerun on #106 refused the rival during the
+lease, wrote the stop marker, and refused one adopter with "active
+transition" while the other adopted `-recovery-1`. GitHub's commit date read
+3 s behind the local clock. `tests/fixtures/issue_triage/reservation_chain/live-317.json`
+is that run's chain, replayed by `LiveReservationChainTests`.
+
+An interrupted `release` and a resumed failing `complete` need a live claim.
+Making one needs PA's scheduling on a disposable issue, or an autonomy that
+allows it, so those two cases are proven offline (AT-CD-19, AT-CD-20).

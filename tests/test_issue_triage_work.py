@@ -69,17 +69,40 @@ class AtomicBranchTests(unittest.TestCase):
         self.assertEqual(api.request.call_count, 2)
 
 
-class Commands(unittest.TestCase):
+class WorkFixture(unittest.TestCase):
+    """Issue #42 in a simulated test-repo, and work runs on it with a clock relative to the simulation."""
+
+    # A later command: an earlier run that was interrupted has stopped, and its lease has passed (#317).
+    STALE = int(work.LEASE.total_seconds()) + 1
+    AFTER = STALE  # where `run_work`'s clock starts by default
+
     def setUp(self):
         self.sim = gh.Sim()
         self.runs = []
         self.sim.issue(42, type_name="Task")
 
-    def run_work(self, identity=gh.CLAUDE, client_name="claude"):
+    def run_work(self, identity=gh.CLAUDE, client_name="claude", after=None):
+        """A run whose clock reads `after` seconds past the simulation's newest stamp.
+
+        By default (`AFTER`) the run starts after every earlier run's lease. A competitor running at the
+        same time as another run passes `after=0`.
+        """
+        after = self.AFTER if after is None else after
         run = work.Work(self.sim, lambda scope: WorkClient("t", gh.REPO, gh.OWNER["login"], scope, api=self.sim),
-                        gh.REPO, self.sim.config, identity["login"], client_name)
+                        gh.REPO, self.sim.config, identity["login"], client_name,
+                        clock=lambda: self.sim.instant(after))
         self.runs.append(run)
         return run
+
+    def assert_only_recovery_writes(self, before, number, timeline):
+        """Since `before`, only a recovery's writes (#317): its intent commit and ref, and the summary fence.
+
+        GraphQL writes are not told apart in the log, so the unchanged timeline shows no status write was sent.
+        """
+        extra = [w for w in self.sim.writes()[len(before):]
+                 if not w[2].endswith("/git/commits") and w[2] != "/graphql" and "/issues/comments/" not in w[2]]
+        self.assertEqual(extra, [])
+        self.assertEqual(self.sim.issues[number]["timeline"], timeline)
 
     def schedule(self, deliverable=None, **plan_fields):
         from test_issue_triage_apply import plan
@@ -98,6 +121,8 @@ class Commands(unittest.TestCase):
             "issueField": {"name": "Risk"}, "options": [{"name": risk.title()}],
         })
 
+
+class Commands(WorkFixture):
     @covers("AT-AU-01", "AT-AU-03", "AT-AU-04")
     def test_autonomy_stop_and_risk_are_checked_before_branch_write(self):
         self.schedule()
@@ -224,10 +249,10 @@ class Commands(unittest.TestCase):
         question = self.run_work()
         reserve = question.reserve_operation
 
-        def release_during_ask(number, operation):
-            reserve(number, operation)
-            with self.assertRaisesRegex(Refusal, "reserve"):
-                self.run_work().release(number)
+        def release_during_ask(number, operation, **options):
+            reserve(number, operation, **options)
+            with self.assertRaisesRegex(Refusal, "active transition"):
+                self.run_work(after=0).release(number)
 
         question.reserve_operation = release_during_ask
         question.request_pa(42, "Can we proceed?")
@@ -241,11 +266,11 @@ class Commands(unittest.TestCase):
         self.schedule()
         self.run_work().take(42)
         asking = self.run_work()
-        before = self.sim.reservations.copy()
+        before = dict(self.sim.refs)
         asking.sidebar = Mock(side_effect=Refusal("sidebar temporarily unreadable"))
         with self.assertRaisesRegex(Refusal, "sidebar temporarily unreadable"):
             asking.request_pa(42, "Can we proceed?")
-        self.assertEqual(before, self.sim.reservations)
+        self.assertEqual(before, self.sim.refs)
         self.run_work().request_pa(42, "Can we proceed?")
 
     def test_interrupted_ask_reuses_its_posted_question(self):
@@ -661,10 +686,10 @@ class Commands(unittest.TestCase):
         stale = self.run_work()
         reserve = stale.reserve_operation
 
-        def competing(number, operation):
-            reserve(number, operation)
-            with self.assertRaisesRegex(Refusal, "reserve"):
-                self.run_work().release(42)
+        def competing(number, operation, **options):
+            reserve(number, operation, **options)
+            with self.assertRaisesRegex(Refusal, "active transition"):
+                self.run_work(after=0).release(42)
 
         stale.reserve_operation = competing
         stale.release(42)
@@ -722,7 +747,7 @@ class Commands(unittest.TestCase):
         with self.assertRaisesRegex(Refusal, "two-page limit"):
             self.run_work().split(42)
         self.assertEqual(self.sim.writes(), before)
-        self.assertEqual(self.sim.reservations, set())
+        self.assertEqual(self.sim.refs, {})
 
     def test_split_inherits_verified_legacy_scheduling(self):
         from test_issue_triage_apply import record
@@ -771,10 +796,10 @@ class Commands(unittest.TestCase):
         reserve = releasing.reserve_operation
         url = "https://github.com/%s/actions/runs/123" % gh.REPO
 
-        def complete_during_release(number, operation):
-            reserve(number, operation)
-            with self.assertRaisesRegex(Refusal, "reserve"):
-                self.run_work().complete(42, "pass", [url])
+        def complete_during_release(number, operation, **options):
+            reserve(number, operation, **options)
+            with self.assertRaisesRegex(Refusal, "active transition"):
+                self.run_work(after=0).complete(42, "pass", [url])
 
         releasing.reserve_operation = complete_during_release
         releasing.release(42)
@@ -787,11 +812,11 @@ class Commands(unittest.TestCase):
         self.schedule()
         self.run_work().take(42)
         releasing = self.run_work()
-        reservations = self.sim.reservations.copy()
+        reservations = dict(self.sim.refs)
         releasing.confirm_claim = Mock(side_effect=Refusal("transient read error"))
         with self.assertRaisesRegex(Refusal, "transient read error"):
             releasing.release(42)
-        self.assertEqual(self.sim.reservations, reservations)
+        self.assertEqual(self.sim.refs, reservations)
         self.run_work().release(42)
         self.assertEqual(self.sim.issues[42]["status"], "Todo")
 
@@ -923,10 +948,10 @@ class Commands(unittest.TestCase):
                 self.sim.act(gh.OWNER, 42, "status", to="Backlog")
 
         retry.confirm_claim = unschedule_after_claim_check
-        before = self.sim.writes()
+        before, timeline = self.sim.writes(), list(self.sim.issues[43]["timeline"])
         with self.assertRaisesRegex(Refusal, "parent needs trusted scheduling"):
             retry.complete(43, "pass", [url])
-        self.assertEqual(self.sim.writes(), before)
+        self.assert_only_recovery_writes(before, 43, timeline)
 
     def test_reconcile_preserves_a_manual_reassignment_before_verification_retry(self):
         from test_issue_triage_apply import record
@@ -1217,11 +1242,11 @@ class Commands(unittest.TestCase):
     def test_reconciliation_cannot_change_a_reserved_claim_transition(self):
         self.schedule("verification")
         self.run_work().take(42)
-        run = self.run_work()
+        run = self.run_work(after=0)
         reserve = run.reserve_operation
         snapshots = []
 
-        def reserve_without_mutation(number, operation):
+        def reserve_without_mutation(number, operation, **_):
             snapshots.append(operation)
 
         run.reserve_operation = reserve_without_mutation
@@ -1233,7 +1258,7 @@ class Commands(unittest.TestCase):
         self.assertEqual(snapshots[0], snapshots[1])
         run.reserve_operation = reserve
         reserve(42, snapshots[0])
-        with self.assertRaisesRegex(Refusal, "reserve"):
+        with self.assertRaisesRegex(Refusal, "active transition"):
             run.reserve_claim_transition(run.open_work(42))
 
     def test_claim_refuses_scope_changes_before_linking(self):
@@ -1350,11 +1375,11 @@ class Commands(unittest.TestCase):
 
                     retry.owner_assigned = close_during_retry
 
-                before = self.sim.writes()
+                before, timeline = self.sim.writes(), list(issue["timeline"])
                 message = "reset or reopened" if reset else "no longer open and linked"
                 with self.assertRaisesRegex(Refusal, message):
                     retry.complete(42, "pass", [url])
-                self.assertEqual(self.sim.writes(), before)
+                self.assert_only_recovery_writes(before, 42, timeline)
 
     def test_branch_to_pr_handoff_still_contends_for_the_same_reservation(self):
         self.schedule("verification")
@@ -1366,11 +1391,11 @@ class Commands(unittest.TestCase):
         development["pull_requests"] = [{"ref": gh.REPO + "#90", "state": "OPEN", "merged": False}]
         self.sim.pulls[90] = {"number": 90, "user": gh.CLAUDE, "draft": True,
                               "base": {"ref": "main", "repo": {"default_branch": "main"}}}
-        second = self.run_work()
+        second = self.run_work(after=0)
         loaded = second.open_work(42)
         second.owns_claim(loaded)
         self.assertEqual(second.claim_epoch(loaded), "pr:90")
-        with self.assertRaisesRegex(Refusal, "reserve"):
+        with self.assertRaisesRegex(Refusal, "active transition"):
             second.reserve_claim_transition(loaded)
 
     def test_fix_step_requires_the_empty_regression_test_heading(self):
@@ -1398,3 +1423,367 @@ class Commands(unittest.TestCase):
         with self.assertRaises(RequestFailed):
             self.run_work().complete(42, "pass", ["https://github.com/%s/actions/runs/999" % gh.REPO])
         self.assertEqual(len(self.sim.writes()), count)
+
+
+class ReservationRecoveryTests(WorkFixture):
+    """#317: an interrupted claim transition is recovered from what GitHub records, never by guessing."""
+
+    URL = "https://github.com/%s/actions/runs/123" % gh.REPO
+    AFTER = 0  # a run here starts at once, unless the test lets the lease pass
+
+    def stopped_holders(self, count):
+        """`count` runs in turn reserve the next transition, write nothing and leave a stop marker."""
+        for _ in range(count):
+            run = self.run_work()
+            run.reserve_claim_transition(run.open_work(42))
+            self.assertEqual(len(run.stop_reservations()), 1)
+
+    def claimed(self, deliverable=None):
+        self.schedule(deliverable)
+        self.run_work().take(42)
+        self.assertEqual(self.sim.issues[42]["status"], "In progress")
+
+    def chain(self):
+        return sorted(name.split("transition-", 1)[1][20:] or "base" for name in self.sim.refs if "-transition-" in name)
+
+    def status_events(self, number=42, to=None):
+        return [event for event in self.sim.issues[number]["timeline"]
+                if event["__typename"] == "ProjectV2ItemStatusChangedEvent" and to in (None, event["status"])]
+
+    def reads(self, since):
+        return sum(1 for entry in self.sim.log[since:] if entry[0] == "read")
+
+    @covers("AT-CD-17")
+    def test_a_live_reservation_refuses_until_its_lease_ends(self):
+        self.claimed()
+        holder = self.run_work()
+        holder.reserve_claim_transition(holder.open_work(42))
+        summary, events = self.sim.summary_of(42), len(self.status_events())
+        with self.assertRaisesRegex(Refusal, "active transition by folotp-claude.*retry after"):
+            self.run_work(after=self.STALE - 60).release(42)
+        self.assertEqual((self.sim.summary_of(42), len(self.status_events())), (summary, events))
+        self.assertEqual(self.chain(), ["base"])
+        self.run_work(after=self.STALE).release(42)
+        self.assertEqual(self.sim.issues[42]["status"], "Todo")
+        self.assertEqual(self.chain(), ["-recovery-1", "base"])
+
+    @covers("AT-CD-18")
+    def test_a_clean_stop_is_adopted_at_once_by_one_winner(self):
+        self.claimed()
+        holder = self.run_work()
+        holder.reserve_claim_transition(holder.open_work(42))
+        self.assertEqual(holder.stop_reservations(), [next(iter(holder.held))["ref"]])
+        adopter, rival = self.run_work(), self.run_work()
+        reserve = adopter.reserve_operation
+
+        def rival_during_adoption(number, operation, **options):
+            adopted = reserve(number, operation, **options)
+            with self.assertRaisesRegex(Refusal, "active transition"):
+                rival.release(42)
+            return adopted
+
+        adopter.reserve_operation = rival_during_adoption
+        moves = len(self.status_events(to="Todo"))
+        adopter.release(42)
+        self.assertEqual(self.chain(), ["-recovery-1", "-stopped", "base"])
+        self.assertEqual(len(self.status_events(to="Todo")), moves + 1)
+        self.assertIn("recovered", self.sim.summary_of(42))
+        self.assertNotIn('"claim":', self.sim.summary_of(42))
+
+    @covers("AT-CD-18")
+    def test_a_stop_after_any_write_keeps_the_lease(self):
+        self.claimed()
+        holder = self.run_work()
+        holder.save = Mock(side_effect=Refusal("summary save interrupted"))
+        with self.assertRaisesRegex(Refusal, "interrupted"):
+            holder.release(42)
+        self.assertEqual(holder.stop_reservations(), [])
+        with self.assertRaisesRegex(Refusal, "active transition"):
+            self.run_work().release(42)
+
+    @covers("AT-CD-19")
+    def test_an_interrupted_release_finishes_without_resending_its_status_write(self):
+        self.claimed()
+        holder = self.run_work()
+        holder.save = Mock(side_effect=Refusal("summary save interrupted"))
+        with self.assertRaisesRegex(Refusal, "interrupted"):
+            holder.release(42)
+        self.assertEqual(self.sim.issues[42]["status"], "Todo")
+        self.assertIn('"claim":', self.sim.summary_of(42))
+        with self.assertRaisesRegex(Refusal, "active transition"):
+            self.run_work().release(42)
+        before = len(self.status_events())
+        start = len(self.sim.log)
+        self.run_work(after=self.STALE).release(42)
+        self.assertEqual(len(self.status_events()), before)
+        self.assertNotIn('"claim":', self.sim.summary_of(42))
+        self.assertIn("issue-42", json.dumps(self.record()["released"]))
+        self.assertLessEqual(self.reads(start), 40)
+        self.sim.config["autonomy"] = "low"
+        self.set_risk("low")
+        self.assertEqual(self.run_work().claim(42)[0], "issue-42-2")
+
+    @covers("AT-CD-19")
+    def test_a_move_to_todo_without_a_reservation_stays_with_pa(self):
+        self.claimed()
+        self.sim.act(gh.CLAUDE, 42, "status", to="Todo")
+        refs, summary = dict(self.sim.refs), self.sim.summary_of(42)
+        with self.assertRaisesRegex(Refusal, "no reservation records.*ask PA"):
+            self.run_work(after=self.STALE).release(42)
+        self.assertEqual((self.sim.refs, self.sim.summary_of(42)), (refs, summary))
+
+    @covers("AT-CD-19", "AT-CD-22")
+    def test_a_frozen_holder_cannot_save_after_an_adopter_finished_its_release(self):
+        self.claimed()
+        holder = self.run_work()
+        save = holder.save
+
+        def wake_after_adoption(*args, **options):
+            self.run_work(after=self.STALE).release(42)
+            adopted = self.sim.summary_of(42)
+            with self.assertRaisesRegex(Refusal, "summary changed"):
+                save(*args, **options)
+            self.assertEqual(self.sim.summary_of(42), adopted)
+            raise Refusal("stopped")
+
+        holder.save = wake_after_adoption
+        moves = len(self.status_events(to="Todo"))
+        with self.assertRaisesRegex(Refusal, "stopped"):
+            holder.release(42)
+        self.assertEqual(len(self.status_events(to="Todo")), moves + 1)
+        self.assertNotIn('"claim":', self.sim.summary_of(42))
+
+    def record(self):
+        from test_issue_triage_apply import record
+        return record(self.sim, 42)
+
+    def interrupt_failure_after_todo(self):
+        self.claimed("verification")
+        holder = self.run_work()
+        save = holder.save
+
+        def stop_at_todo_confirmation(client, loaded, final, **options):
+            if final.status == "Todo" and not final.blocked_by_open:
+                raise Refusal("todo confirmation interrupted")
+            return save(client, loaded, final, **options)
+
+        holder.save = stop_at_todo_confirmation
+        with self.assertRaisesRegex(Refusal, "interrupted"):
+            holder.complete(42, "fail", [self.URL])
+        self.assertEqual(self.sim.issues[42]["status"], "Todo")
+        self.assertEqual(list(self.sim.issues), [42])
+
+    @covers("AT-CD-20")
+    def test_a_failing_verification_resumes_from_its_confirmed_move_to_todo(self):
+        self.interrupt_failure_after_todo()
+        with self.assertRaisesRegex(Refusal, "active transition"):
+            self.run_work().complete(42, "fail", [self.URL])
+        moves = len(self.status_events(to="Todo"))
+        start = len(self.sim.log)
+        self.run_work(after=self.STALE).complete(42, "fail", [self.URL])
+        self.assertEqual(len(self.status_events(to="Todo")), moves)
+        self.assertEqual(list(self.sim.issues), [42, 43])
+        self.assertEqual(self.sim.issues[42]["blocked_by"], [gh.REPO + "#43"])
+        self.assertTrue(self.record()["results"][-1]["settled"])
+        self.assertLessEqual(self.reads(start), 150)
+
+    @covers("AT-CD-20")
+    def test_a_move_to_todo_by_pa_keeps_the_failing_result_with_pa(self):
+        self.claimed("verification")
+        holder = self.run_work()
+        save = holder.save
+
+        def stop_after_result(*args, **options):
+            save(*args, **options)
+            raise Refusal("result recorded before status write")
+
+        holder.save = stop_after_result
+        with self.assertRaisesRegex(Refusal, "before status write"):
+            holder.complete(42, "fail", [self.URL])
+        self.sim.act(gh.OWNER, 42, "status", to="Todo")
+        summary, moves = self.sim.summary_of(42), len(self.status_events())
+        with self.assertRaisesRegex(Refusal, "PA reset the verification|ask PA"):
+            self.run_work(after=self.STALE).complete(42, "fail", [self.URL])
+        self.assertEqual(list(self.sim.issues), [42])
+        self.assertEqual((self.sim.summary_of(42), len(self.status_events())), (summary, moves))
+
+    @covers("AT-CD-21")
+    def test_reservations_that_do_not_record_this_identitys_stopped_run_go_to_pa(self):
+        self.claimed()
+        holder = self.run_work()
+        holder.reserve_claim_transition(holder.open_work(42))
+        (name,) = self.sim.refs
+        recorded = json.loads(self.sim.commits[self.sim.refs[name]]["message"])
+        for oid, message, expected in (
+                (gh.BASE_OID, None, "does not record its run.*ask PA"),
+                (None, {"identity": "folotp-codex[bot]"}, "held by folotp-codex.*ask PA")):
+            with self.subTest(expected=expected):
+                if message:
+                    intent = dict(recorded, **message)
+                    oid = "%040x" % 1
+                    self.sim.commits[oid] = {"message": json.dumps(intent), "committedDate": "2026-12-13T00:00:01Z",
+                                             "tree": gh.BASE_TREE}
+                self.sim.refs[name] = oid
+                status = self.sim.issues[42]["status"]
+                with self.assertRaisesRegex(Refusal, expected):
+                    self.run_work(after=self.STALE).release(42)
+                self.assertEqual(self.sim.issues[42]["status"], status)
+                self.assertEqual(len(self.sim.refs), 1)
+
+    @covers("AT-CD-20")
+    def test_a_failing_result_resumes_only_from_its_own_reserved_move(self):
+        for case in ("other identity", "no reservation"):
+            with self.subTest(case=case):
+                self.setUp()
+                self.interrupt_failure_after_todo()
+                move = self.status_events(to="Todo")[-1]
+                if case == "other identity":
+                    move["actor"] = {"login": gh.CODEX["login"]}
+                else:
+                    self.sim.refs.clear()
+                summary = self.sim.summary_of(42)
+                with self.assertRaisesRegex(Refusal, "ask PA"):
+                    self.run_work(after=self.STALE).complete(42, "fail", [self.URL])
+                self.assertEqual((list(self.sim.issues), self.sim.summary_of(42)), ([42], summary))
+
+    @covers("AT-CD-18")
+    def test_a_leftover_stop_marker_never_proves_a_new_holder_stopped(self):
+        self.claimed()
+        self.stopped_holders(1)
+        (base,) = [name for name in self.sim.refs if not name.endswith("-stopped")]
+        del self.sim.refs[base]  # PA deleted the reservation but not its marker
+        holder = self.run_work()
+        holder.reserve_claim_transition(holder.open_work(42))
+        with self.assertRaisesRegex(Refusal, "active transition"):
+            self.run_work().release(42)
+        self.assertEqual(sorted(self.chain()), ["-stopped", "base"])
+
+    @covers("AT-CD-20")
+    def test_a_failing_result_resumes_after_its_fix_step_reservation_stopped(self):
+        self.claimed("verification")
+        holder = self.run_work()
+        find = holder.find_steps
+        scans = []
+
+        def stop_after_reserving(*args):
+            scans.append(args)
+            if len(scans) == 2:  # the scan after the Fix-step reservation
+                raise Refusal("step discovery interrupted")
+            return find(*args)
+
+        holder.find_steps = stop_after_reserving
+        with self.assertRaisesRegex(Refusal, "interrupted"):
+            holder.complete(42, "fail", [self.URL])
+        fix = [entry["ref"] for entry in holder.held if "-fix-" in entry["ref"]]
+        self.assertEqual(holder.stop_reservations(), fix)  # the claim transition had written; the Fix step had not
+        self.run_work(after=self.STALE).complete(42, "fail", [self.URL])
+        self.assertEqual(list(self.sim.issues), [42, 43])
+        self.assertEqual(self.sim.issues[42]["blocked_by"], [gh.REPO + "#43"])
+
+    @covers("AT-CD-22")
+    def test_a_sleeping_question_holder_cannot_reassign_pa_after_an_adopter_finished(self):
+        self.claimed()
+        holder = self.run_work()
+        ask = holder.ask
+
+        def sleep_after_posting(*args, **options):
+            posted = ask(*args, **options)
+            self.run_work(after=self.STALE).request_pa(42, "Can we proceed?")
+            self.assertIn(gh.OWNER["login"], [a["login"] for a in self.sim.issues[42]["assignees"]])
+            self.sim.act(gh.OWNER, 42, "unassign")  # PA answered and took the issue off the queue
+            return posted
+
+        holder.ask = sleep_after_posting
+        with self.assertRaisesRegex(Refusal, "summary changed"):
+            holder.request_pa(42, "Can we proceed?")
+        self.assertEqual(self.sim.issues[42]["assignees"], [])
+
+    @covers("AT-CD-21")
+    def test_exhausted_recoveries_go_to_pa(self):
+        self.claimed()
+        self.stopped_holders(work.RECOVERIES + 1)
+        self.assertEqual(len(self.chain()), 2 * (work.RECOVERIES + 1))
+        with self.assertRaisesRegex(Refusal, "every recovery.*ask PA"):
+            self.run_work(after=self.STALE).release(42)
+        self.assertEqual(self.sim.issues[42]["status"], "In progress")
+
+    @covers("AT-CD-18")
+    def test_an_adoption_stays_within_nine_reads_of_a_fresh_win(self):
+        """The bound stated in harness/issue-triage.md: a resume read, a chain read per lost create, the fence."""
+        cost = []
+        for stopped in (0, work.RECOVERIES):
+            self.setUp()
+            self.claimed()
+            self.stopped_holders(stopped)
+            run = self.run_work()
+            loaded = run.open_work(42)
+            start = len(self.sim.log)
+            run.reserve_claim_transition(loaded, resume=bool(stopped))
+            cost.append(self.reads(start))
+        self.assertLessEqual(cost[1] - cost[0], 1 + 4 + 4)
+
+    def test_a_stopped_split_reservation_is_never_adopted_before_318(self):
+        holder = self.run_work()
+        holder.reserve_operation(42, "split-example")
+        self.assertEqual(len(holder.stop_reservations()), 1)
+        with self.assertRaisesRegex(Refusal, "stopped before it finished; ask PA"):
+            self.run_work().reserve_operation(42, "split-example", adopt=False)
+        self.assertEqual(len(self.sim.refs), 2)
+
+    def test_two_runs_in_the_same_second_never_build_the_same_intent_commit(self):
+        """Live on test-repo#104, two adopters built one commit and both read the ref as their own win."""
+        first, second = self.run_work(), self.run_work()
+        first.reserve_operation(42, "transition-example")
+        with self.assertRaisesRegex(Refusal, "active transition"):
+            second.reserve_operation(42, "transition-example")
+        self.assertEqual(len(set(self.sim.commits) - {gh.BASE_OID}), 2)
+
+    def test_a_lost_create_response_is_still_this_runs_win(self):
+        self.claimed()
+        run = self.run_work()
+        original = self.sim.mutation
+
+        def lost_response(query, variables):
+            result = original(query, variables)
+            if "createRef" in query:
+                return {"errors": [{"message": "timeout"}]}
+            return result
+
+        self.sim.mutation = lost_response
+        try:
+            self.assertFalse(run.reserve_operation(42, "transition-example"))
+        finally:
+            self.sim.mutation = original
+        self.assertEqual([entry["ref"] for entry in run.held], ["triage-reservations/issue-42-transition-example"])
+
+
+class LiveReservationChainTests(unittest.TestCase):
+    """The chain that the #317 live replay on folotp/test-repo#106 recorded, read by the same code."""
+
+    FIXTURE = Path(__file__).parent / "fixtures" / "issue_triage" / "reservation_chain" / "live-317.json"
+
+    def run_at(self, raw, clock, identity=gh.CLAUDE["login"]):
+        reader = Mock()
+        reader.graphql.return_value = raw
+        return work.Work(reader, Mock(), gh.REPO, gh.CONFIG, identity, "claude", clock=clock)
+
+    @covers("AT-CD-17", "AT-CD-18", "AT-CD-21")
+    def test_the_recorded_chain_reads_as_a_clean_stop_then_one_live_adopter(self):
+        from issue_triage import facts
+
+        raw = json.loads(self.FIXTURE.read_text())
+        base = min((node["name"] for node in raw["repository"]["refs"]["nodes"]), key=len)
+        recovery = base + "-recovery-1"
+        chain = self.run_at(raw, None).reservation_chain(base)
+        self.assertEqual(set(chain), {base, base + "-stopped", recovery})
+        intents = [json.loads(chain[name]["message"]) for name in (base, recovery)]
+        self.assertEqual({intent["identity"] for intent in intents}, {gh.CLAUDE["login"]})
+        self.assertNotEqual(intents[0]["nonce"], intents[1]["nonce"])
+        adopted = facts.moment(chain[recovery]["committedDate"]).replace(tzinfo=gh.EPOCH.tzinfo)
+        soon = self.run_at(raw, lambda: adopted + work.LEASE / 2)
+        soon.require_stopped(base, chain)  # the holder's stop marker
+        with self.assertRaisesRegex(Refusal, "active transition.*retry after"):
+            soon.require_stopped(recovery, chain)
+        self.run_at(raw, lambda: adopted + work.LEASE).require_stopped(recovery, chain)
+        with self.assertRaisesRegex(Refusal, "held by folotp-claude"):
+            self.run_at(raw, lambda: adopted + work.LEASE, gh.CODEX["login"]).require_stopped(recovery, chain)

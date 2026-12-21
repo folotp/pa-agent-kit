@@ -143,8 +143,26 @@ summary, retry with the same evidence. The retry reuses the recorded result and
 recovers the bot's review assignment when the issue timeline confirms it.
 When PA has returned the verification to In progress, record fresh evidence.
 If GitHub's native status history cannot tell whether PA requested rework,
-the command leaves the result pending. See the interrupted reservation
-recovery finding in the R5 handoff.
+the command leaves the result pending.
+
+**Retrying an interrupted transition** (ADR 0001, D6; #317). `release`,
+`request-review`, `complete` and `ask` each reserve the claim's next
+transition before their first write. The reservation is a ref,
+`triage-reservations/issue-<n>-transition-<hash>`, at a commit that names
+the run. A retry reads it and does one of these:
+
+| What the retry finds | What it does |
+|---|---|
+| The run that holds it may still be running: no `-stopped` marker, and less than 10 minutes since the reservation | Stops with "… is an active transition by … since …; retry after …". Wait until that time, then run the same command again |
+| The run stopped before sending any write. When a command stops, it prints "wrote nothing after reserving …" and leaves a `-stopped` marker | Takes over at once |
+| The run stopped after a write, and 10 minutes have passed | Takes over and finishes from what the issue shows, never sending again a write whose effect is visible. A release that already moved the issue to Todo records the release. A failing `complete` whose move to Todo shows in the timeline creates its Fix step |
+| A move the run cannot attribute (by PA or another identity, or with no reservation), a reservation by another identity, a reservation made before #317, or three takeovers that all stopped | Stops, with "ask PA". Inspect the issue and its `triage-reservations/` refs. Delete a ref only once you know its run stopped |
+
+A takeover saves the summary first, with a history line naming the
+reservation. The original run re-reads the summary before each of its later
+writes, so that save stops it if it resumes. A
+takeover costs at most 9 reads more than a fresh reservation: one read of
+the reservation's refs, one more per lost race, and the summary save.
 
 Run the work commands from the issue repository's checkout through its local
 App wrapper. To add a Redeploy operation after a failed verification,
@@ -154,10 +172,12 @@ A released branch stays available. A new claim after release uses a new
 deterministic branch name so GitHub can decide who won its creation.
 R6 adds `take --reset-claim` for recovery when a run linked a branch before
 it recorded its claimant. Check the active claim and any open linked PR
-before approving that reset. When a run stops after
-reserving step creation or a claim transition, the error names the
-reservation ref. Inspect the issue and confirm that the creator stopped
-before repairing an incomplete operation. Step discovery stops without
+before approving that reset. Step creation reserves its split revision in
+the same way, and a retry waits for a running holder in the same way. A
+failing `complete` takes over its stopped Fix-step creation with the rest of
+its result. A stopped `split` is not taken over yet: the retry stops with
+"ask PA to check what it created first" until #318 can find a partial
+split's missing steps reliably. Step discovery stops without
 creating issues if two pages cannot establish which steps already exist.
 
 The `github-issues` skill covers every issue action for agents (create,

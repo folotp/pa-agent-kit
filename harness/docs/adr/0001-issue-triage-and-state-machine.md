@@ -566,9 +566,13 @@ stricter, never add one.
   implementer reserves the source and split revision through GitHub's unique
   ref creation. Concurrent runs cannot create separate copies of the same
   steps. The reservation is an unlinked ref under `triage-reservations/`.
-  On interruption, a retry can reuse steps that already exist. If only
-  part of the split exists, PA checks the reservation before authorizing
-  recovery of the missing steps.
+  On interruption, a retry can reuse steps that already exist. The step
+  reservation records its run and has the claim transitions' lease (D6,
+  #317). A verification's Fix and Redeploy steps are adopted with their
+  `complete`: the scan after the reservation finds what the stopped run
+  created, or refuses. A stopped split is not adopted, since finding a partial
+  split's missing steps is #318. Until then PA checks the reservation before
+  authorizing recovery of the missing steps.
 - `claim` refuses any parent with a recorded split: the work is in its steps.
   For an uncreated split it points to `split` or `take`.
 - **Inheritance.** Each step records its own scheduling in its summary: the
@@ -646,6 +650,55 @@ so the claim records the client beside the identity, for attribution only.
 Any session of the agent account may continue, release or complete its
 claim; the atomic branch creation still lets only one session win it. The
 agent account never accepts what it claimed or evidenced (D8, D15).
+
+**Transitions of a claim, and their recovery** (R5, #320; #317). A release,
+`request-review`, `complete`, `ask` and `take --reset-claim` change a claim
+in several writes. One claim snapshot (the claim generation and the summary's
+transition counter) admits one transition at a time. The command reserves
+it through GitHub's unique ref creation,
+`triage-reservations/issue-<n>-transition-<hash>`, before its first write.
+Its final summary save advances the counter or ends the claim. The next
+transition then reserves a new name.
+
+- **The reservation records its run.** The ref points at an intent commit
+  that names the issue, the operation, the identity and the client. A random
+  nonce keeps two runs' commits distinct, since git names a commit by its
+  content (the live replay found two adopters sharing one). The commit
+  reuses the default branch's tree, so it changes no file. GitHub's commit date
+  starts a 10-minute lease. That is far above a command's run time, and long
+  enough for GitHub's reads to settle a write whose response was lost.
+- **A resumer tells three cases apart**, with one read of the reservation's
+  refs:
+  - *active*: the lease is running and no stop marker exists. It refuses and
+    names the time to retry.
+  - *stopped before any mutation*: the holder wrote `<ref>-stopped` because
+    it sent no write after its win. The resumer adopts at once.
+  - *stopped with writes*: the lease has passed. The resumer adopts and
+    resumes from what the issue shows.
+
+  Adoption is itself a unique ref creation (`-recovery-1` to `-recovery-3`),
+  so two resumers still have one winner. It is open only to the holder's
+  identity. A reservation that names another identity, one with no intent
+  commit (made before #317), and a chain whose every recovery stopped go to
+  PA.
+- **Resuming never replays an unconfirmed write.** The adopter reads the issue
+  after the lease and sends only the writes whose effect is absent. A status
+  move is confirmed by the timeline: the holder identity's change from the
+  status the summary recorded, after the summary or the recorded result, with
+  the reservation still present. A stop marker counts only at the holder's
+  own commit. An
+  interrupted release finishes without its status write, and a failing
+  `complete` creates its Fix step after its confirmed move to Todo. A move by
+  PA, or one that GitHub's history cannot attribute, stays with PA, as does a
+  passing result that may be PA's rework decision.
+- **The adopter fences the holder.** Its first write saves the summary with
+  a history line naming the recovered ref. While a run holds an issue's
+  reservation, it re-reads the summary before every save and every hand-off
+  write (the question, PA's assignment, the status). A holder that resumes
+  after the lease, such as on a Mac that slept, therefore stops at its next
+  write. The window left is one write that the holder had
+  already checked, which belongs to the same transition and is idempotent:
+  the same window as a race with PA.
 
 **"Fix issue #n now"** (PA, 2026-12-07; row 92). The session runs
 `issue-triage take <n>`, which **always needs PA's yes**: `take` is an `ask`
@@ -1691,6 +1744,7 @@ what holds now.
 | 90 | 2026-12-13 | D3: PA is assigned only where PA's direct action is needed (a request, PA's review); an issue ready to schedule waits in the Backlog unassigned, and PA pulls from it (PA, #237) |
 | 91 | 2026-12-13 | D3, D7, D9 refined by R4 (#237): row 6 is found against the status the summary recorded, since GitHub keeps no event for a native status change (#289, PA's decision pending); the cycle check follows open blockers; another repository's readable issue is linked; an error answer is settled by the read-back (#291) |
 | 92 | 2026-12-14 | Aligned in place with harness ADR 0007 (#298; PA's decisions of 2026-12-14): the agent account in every session, no credential of PA's, PA's acts prepared by the agent, `take` and `migrate` as `ask` rows with no prompt in the command (replacing the owner-Keychain option pending on #239), one identity for every client, the new emergency stop, chat-connector issues as agent-created, the GraphQL limit. Triage's Actions writer stays `GITHUB_TOKEN` (PA, #307; ADR 0007 decision 11). Applied by the impact assessment on #166; approved by PA on 2026-12-14 (PR #315): `take`'s approval, chat-connector issues, the emergency stop, the pause risk and machine acceptance |
+| 93 | 2026-12-20 | D5, D6 refined by the R5 finding #317: a claim transition's reservation records its run in an intent commit with a 10-minute lease and a stop marker, a stopped holder's identity adopts it through one-winner recovery refs, a resumer sends only the writes the issue does not show, and the adopter's summary save fences the holder. Pending PA's approval in the PR |
 
 ## Links
 

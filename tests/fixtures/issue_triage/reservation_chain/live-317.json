@@ -1,0 +1,35 @@
+{
+  "repository": {
+    "refs": {
+      "nodes": [
+        {
+          "name": "triage-reservations/issue-106-transition-3ac3a1c747eec2f6d8e9",
+          "target": {
+            "committedDate": "2026-12-21T01:21:34Z",
+            "message": "{\"client\": \"claude\", \"harness-reservation\": 1, \"identity\": \"folotp-claude[bot]\", \"issue\": 106, \"nonce\": \"f6f9a9d802a79f04\", \"operation\": \"transition-3ac3a1c747eec2f6d8e9\"}",
+            "oid": "e9b0bb32faa245463eef19b29f75f0e0f9d39d32"
+          }
+        },
+        {
+          "name": "triage-reservations/issue-106-transition-3ac3a1c747eec2f6d8e9-recovery-1",
+          "target": {
+            "committedDate": "2026-12-21T01:21:58Z",
+            "message": "{\"client\": \"claude\", \"harness-reservation\": 1, \"identity\": \"folotp-claude[bot]\", \"issue\": 106, \"nonce\": \"e3d7b4bb74e85080\", \"operation\": \"transition-3ac3a1c747eec2f6d8e9\"}",
+            "oid": "f3f032aef51b1cbbc03a87031c9bd87f6449b9c2"
+          }
+        },
+        {
+          "name": "triage-reservations/issue-106-transition-3ac3a1c747eec2f6d8e9-stopped",
+          "target": {
+            "committedDate": "2026-12-21T01:21:34Z",
+            "message": "{\"client\": \"claude\", \"harness-reservation\": 1, \"identity\": \"folotp-claude[bot]\", \"issue\": 106, \"nonce\": \"f6f9a9d802a79f04\", \"operation\": \"transition-3ac3a1c747eec2f6d8e9\"}",
+            "oid": "e9b0bb32faa245463eef19b29f75f0e0f9d39d32"
+          }
+        }
+      ],
+      "pageInfo": {
+        "hasNextPage": false
+      }
+    }
+  }
+}

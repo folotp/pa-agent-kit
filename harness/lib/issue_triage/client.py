@@ -14,6 +14,8 @@ Every write is counted against `MAX_WRITES`; a run that reaches it stops with `W
 re-reading and read-back go through the run's `github_read.Reader`, so they spend the one read budget (D11).
 """
 
+import re
+
 from github_http import GitHub, Refusal, repo_name
 
 MAX_WRITES = 60  # one run's ceiling; a normal run makes a handful
@@ -189,6 +191,19 @@ class WorkClient(Client):
     def add_step(self, parent, step_id):
         self._check(self.repo, parent)
         return self._send(self._issue_path(parent, "/sub_issues"), data={"sub_issue_id": step_id}, expected=201)
+
+    def create_reservation_commit(self, number, tree, parent, message):
+        """An unreferenced commit that records who reserved an operation; GitHub stamps its date (#317).
+
+        It reuses the default branch's tree, so no file changes. It is only reachable from the reservation ref.
+        """
+        self._check(self.repo, number)
+        created = self._send("/repos/%s/git/commits" % self.repo,
+                             data={"message": message, "tree": tree, "parents": [parent]}, expected=201)
+        sha = (created or {}).get("sha", "") if isinstance(created, dict) else ""
+        if not re.fullmatch(r"[a-f0-9]{40}", sha):
+            raise WriteRefused("GitHub did not return the reservation commit")
+        return sha
 
     def reserve_operation(self, number, repository, oid, ref):
         """An existing reservation cannot win. Leave ownership visible if the creator is interrupted."""
