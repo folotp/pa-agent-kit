@@ -5,7 +5,7 @@ a claim summary or status. Commands that change a step's state use the same stat
 adapter and read-back as reconcile. Only these commands can create issues.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 import re
@@ -19,8 +19,22 @@ from .sanitize import sanitize
 
 BASE = (
     "query($owner:String!,$name:String!) { repository(owner:$owner,name:$name) {"
-    " id nameWithOwner defaultBranchRef { target { oid } } } }"
+    " id nameWithOwner defaultBranchRef { target { oid ... on Commit { tree { oid } } } } } }"
 )
+# A reservation and its recovery chain (#317): the ref, `-recovery-1` to `-recovery-<RECOVERIES>`, and each one's
+# `-stopped` marker. The query is a substring of every name in the chain and of no other reservation's name.
+RESERVATION = "triage-reservations/issue-%d-%s"
+RESERVATION_CHAIN = (
+    "query($owner:String!,$name:String!,$query:String!) { repository(owner:$owner,name:$name) {"
+    ' refs(refPrefix:"refs/heads/",query:$query,first:20) {'
+    " nodes { name target { oid ... on Commit { message committedDate } } } pageInfo { hasNextPage } } } }"
+)
+INTENT = "harness-reservation"
+# A run holds a reservation it cannot prove stopped for this long after GitHub stamped its intent commit. It is
+# far above a command's run time (150 reads, about 20 s of status settling per status write) and lets GitHub's
+# reads settle a write whose response was lost. Measured against the local clock, which NTP keeps close.
+LEASE = timedelta(minutes=10)
+RECOVERIES = 3  # stopped recoveries in a row before PA must look
 WORK_ISSUE = (
     f"title body state issueType {{ name }} author {{ {COMMENT_ACTOR} }} lastEditedAt {EDITOR}"
     f" status {{ {STATUS} }} comments(last:100) {{"
@@ -34,8 +48,9 @@ SPLIT_STEP_SNAPSHOT = repo_query(
 TAKE_CHOICES = "Stop, wait, or ask PA to explicitly reset the claim with take --reset-claim."
 
 
-def timestamp():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+def timestamp(at=None):
+    """A GitHub-style UTC stamp (`2026-12-12T12:00:00Z`) of `at`, by default now: `facts.moment` reads it back."""
+    return (at or datetime.now(timezone.utc)).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def require(outcome):
@@ -63,10 +78,21 @@ def branch_name(number, released):
 class Work(apply.Writer):
     """An explicit run as the configured bot identity supplied by the local App wrapper."""
 
-    def __init__(self, reader, make_client, repo, configuration, identity, client_name):
-        super().__init__(reader, make_client, repo, configuration)
+    def __init__(self, reader, make_client, repo, configuration, identity, client_name, clock=None):
+        self.clients = []  # every client of this run, so `writes_sent` counts each write the run sends
+
+        def tracked(scope):
+            self.clients.append(make_client(scope))
+            return self.clients[-1]
+
+        super().__init__(reader, tracked, repo, configuration)
         self.identity, self.client_name = identity.casefold(), client_name
         self.identities = None
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.held = []  # reservations this run won: ref, intent commit, repository id, writes sent at the win
+
+    def writes_sent(self):
+        return sum(len(client.sent) for client in self.clients)
 
     def open_work(self, number):
         loaded = self.load(number, scan_duplicates=False, identities=self.identities)
@@ -111,7 +137,10 @@ class Work(apply.Writer):
             sidebar = self.sidebar(number, final.closed)
         body = self.render(bundle, built._replace(context=context), record, derive.derive(final), final, report,
                            sidebar=sidebar)
-        if confirm_summary and not self.same_summary(bundle, self.latest_summary(number)):
+        # While this run holds a reservation of the issue, every save of it is confirmed: an adopter's fence
+        # stops a resumed holder.
+        held = any(entry["number"] == number for entry in self.held)
+        if (confirm_summary or held) and not self.same_summary(bundle, self.latest_summary(number)):
             raise Refusal("the summary changed before the handoff could be saved")
         if pre_save:
             pre_save()
@@ -163,13 +192,25 @@ class Work(apply.Writer):
     def status(self, client, issue, name, expected=None):
         require_write(self.set_status(client, issue["number"], issue, name, verify_wait=True, expected=expected))
 
-    def reserve_claim_transition(self, loaded):
-        """Serialize explicit transitions from the same claim, summary and status snapshot."""
+    def reserve_claim_transition(self, loaded, resume=False):
+        """Serialize explicit transitions from the same claim, summary and status snapshot.
+
+        A run that adopts a stopped holder's reservation first saves the summary with a history line. That save
+        fences the holder: each of its later saves re-reads the summary first (`save`) and stops on the change. `resume` is for
+        a transition whose first write is already visible; its reservation must exist.
+        """
         self.confirm_claim(loaded)
-        _, issue, _, _, record = loaded
+        _, issue, _, built, record = loaded
         snapshot = json.dumps([self.claim_generation(loaded), record.get("claim_transition", 0)])
-        self.reserve_operation(issue["number"], "transition-" + sha256(snapshot.encode()).hexdigest()[:20])
+        operation = "transition-" + sha256(snapshot.encode()).hexdigest()[:20]
+        adopted = self.reserve_operation(issue["number"], operation, resume=resume)
         self.confirm_claim(loaded)
+        if adopted:
+            self.history(record, "%s: %s (%s) recovered %s" % (self.today, self.identity, self.client_name,
+                                                               self.held[-1]["ref"]))
+            self.save(self.client_for(issue["number"]), loaded, built.facts, confirm_summary=True)
+            # The fence read back, so a stop from here on is still clean.
+            self.held[-1]["writes"] = self.writes_sent()
 
     def claim_generation(self, loaded):
         # A trusted linked PR can carry a recorded branch claim after its branch disappears.
@@ -214,12 +255,27 @@ class Work(apply.Writer):
     def advance_claim_transition(record):
         record["claim_transition"] = record.get("claim_transition", 0) + 1
 
-    def require_settled_claim(self, loaded):
+    def writer_moved(self, loaded, to, since):
+        """Whether the newest status change is a machine identity's move from the recorded status to `to`.
+
+        That move is the visible first write of an interrupted transition (#317): it happened after `since`,
+        from the status the summary saw. A move by PA, or one GitHub's history cannot attribute, is never one.
+        """
+        _, _, extra, built, record = loaded
+        seen = record.get("status_seen")
+        move = facts.newest_status_change(extra["timeline"]) or {}
+        return bool(built.facts.status == to and seen not in (None, to)
+                    and move.get("previousStatus") == seen and move.get("status") == to
+                    and facts.login_of(move.get("actor")) in self.machine_logins
+                    and (move.get("createdAt") or "") > since)
+
+    def require_settled_claim(self, loaded, interrupted=False):
+        """Refuse while another transition is unfinished. `interrupted`: this command resumes its own status move."""
         _, _, _, built, record = loaded
         latest = self.latest_verification_result(loaded)
         pending = latest and not latest.get("settled")
-        if (built.facts.status != record.get("status_seen") or pending or record.get("question_handoff")
-                or (record.get("review") or {}).get("pending")):
+        if ((built.facts.status != record.get("status_seen") and not interrupted) or pending
+                or record.get("question_handoff") or (record.get("review") or {}).get("pending")):
             raise Refusal("the claim has an unfinished transition; finish it before changing the claim")
 
     def owns_claim(self, loaded):
@@ -259,7 +315,7 @@ class Work(apply.Writer):
             current = current.with_(reopened=False)
         require(rules.transition(current, rules.Event("claim", actor=rules.MACHINE,
                                                          author_trusted=True, autonomy_ok=True)))
-        repository, oid = self.branch_base()
+        repository, oid, _ = self.branch_base()
         fresh_development = self.read("issue-development", number)
         fresh_pull = facts.read_pulls(self.reader, self.repo, fresh_development)
         live_refs = {branch["name"] for branch in fresh_development["linked_branches"]}
@@ -291,12 +347,15 @@ class Work(apply.Writer):
         return branch, issue
 
     def branch_base(self):
+        """The repository's node ID, and its default branch's head commit and tree."""
         owner, name = self.repo.split("/")
         base = self.reader.graphql(BASE, {"owner": owner, "name": name}, self.repo).get("repository") or {}
-        oid = ((base.get("defaultBranchRef") or {}).get("target") or {}).get("oid", "")
-        if base.get("nameWithOwner", "").casefold() != self.repo.casefold() or not re.fullmatch(r"[a-f0-9]{40}", oid):
+        target = (base.get("defaultBranchRef") or {}).get("target") or {}
+        oid, tree = target.get("oid", ""), (target.get("tree") or {}).get("oid", "")
+        if (base.get("nameWithOwner", "").casefold() != self.repo.casefold()
+                or not all(re.fullmatch(r"[a-f0-9]{40}", value) for value in (oid, tree))):
             raise Refusal("the default branch could not be resolved")
-        return base["id"], oid
+        return base["id"], oid, tree
 
     def require_parent(self, relations):
         link = (relations or {}).get("parent")
@@ -335,15 +394,19 @@ class Work(apply.Writer):
         loaded = self.open_work(number)
         bundle, issue, _, built, record = loaded
         self.owns_claim(loaded)
-        self.require_settled_claim(loaded)
-        require(rules.transition(built.facts, rules.Event("release")))
+        # An interrupted release already moved the issue to Todo: finish it without resending that write.
+        interrupted = self.writer_moved(loaded, "Todo", facts.summary_since(bundle.get("summary")))
+        self.require_settled_claim(loaded, interrupted=interrupted)
+        before = built.facts.with_(status=record["status_seen"]) if interrupted else built.facts
+        require(rules.transition(before, rules.Event("release")))
         if built.facts.pr != "none":
             raise Refusal("close the linked PR before releasing; an open linked PR is an active claim")
         client = self.client_for(number)
         branch = facts.claim_of(record)["branch"]
-        self.reserve_claim_transition(loaded)
-        # Todo with the branch still linked remains in-progress until the release is recorded.
-        self.status(client, issue, "Todo", expected=built.facts.status)
+        self.reserve_claim_transition(loaded, resume=interrupted)
+        if not interrupted:
+            # Todo with the branch still linked remains in-progress until the release is recorded.
+            self.status(client, issue, "Todo", expected=built.facts.status)
         self.release_record(record, [branch])
         self.history(record, "%s: released by %s (%s)" % (self.today, self.identity, self.client_name))
         self.save(client, loaded, built.facts.with_(status="Todo", claim=False))
@@ -385,17 +448,18 @@ class Work(apply.Writer):
             if (review.get("by") != self.identity or review.get("artifact") != artifact
                     or review.get("pr") != built.context["pr"] or current.status not in ("In progress", "In review")):
                 raise Refusal("finish the recorded review request before changing it")
-            self.confirm_claim(loaded)
             rework = facts.newest_status_change(loaded[2]["timeline"])
-            if (current.status == "In progress" and rework and rework.get("previousStatus") == "In review"
-                    and facts.login_of(rework.get("actor")) == self.owner.casefold()
-                    and (rework.get("createdAt") or "") > review.get("after", "")):
+            returned = (current.status == "In progress" and rework and rework.get("previousStatus") == "In review"
+                        and facts.login_of(rework.get("actor")) == self.owner.casefold()
+                        and (rework.get("createdAt") or "") > review.get("after", ""))
+            if current.status == "In progress" and not returned:
+                raise Refusal("review is pending and In progress may be PA's rework decision; ask PA before retrying")
+            self.reserve_claim_transition(loaded)
+            if returned:
                 review.pop("pending")
                 self.advance_claim_transition(record)
                 self.save(client, loaded, current, confirm_summary=True)
                 raise Refusal("PA returned this review to In progress")
-            if current.status == "In progress":
-                raise Refusal("review is pending and In progress may be PA's rework decision; ask PA before retrying")
         else:
             self.require_settled_claim(loaded)
             require(rules.transition(current, rules.Event("request_review", evidence=True)))
@@ -503,14 +567,102 @@ class Work(apply.Writer):
                 and linked(self.relationships(target), reverse, reciprocal)):
             raise Refusal("the relationship between #%d and #%d did not read back" % (number, target))
 
-    def reserve_operation(self, number, operation):
-        ref = "refs/heads/triage-reservations/issue-%d-%s" % (number, operation)
-        repository, oid = self.branch_base()
+    def reserve_operation(self, number, operation, resume=False, adopt=True):
+        """Win `operation`'s reservation for #number, or adopt it from a run of this identity that stopped (#317).
+
+        The ref points at an intent commit naming the run (`create_reservation_commit`); GitHub's unique ref
+        creation elects one winner, also among runs that contend to adopt (`-recovery-<n>`). Returns whether
+        this run adopted a stopped holder's reservation, so the caller resumes from what the issue records.
+        `resume`: the reservation must already exist. `adopt=False` hands a stopped holder's reservation to PA
+        instead. Refuses while the holder may be running and whenever the chain does not prove a stopped run
+        of this identity.
+        """
+        base = RESERVATION % (number, operation)
+        repository, oid, tree = self.branch_base()
+        chain = self.reservation_chain(base) if resume else {}
+        if resume and base not in chain:
+            raise Refusal("no reservation records this interrupted transition; ask PA to inspect #%d's status "
+                          "history" % number)
+        client, commit = self.client_for(number), None
+        intent = {INTENT: 1, "issue": number, "operation": operation, "identity": self.identity,
+                  "client": self.client_name}
+        for depth in range(RECOVERIES + 1):
+            name = base if not depth else "%s-recovery-%d" % (base, depth)
+            if name not in chain:
+                # Written only when a name is free to try, and reused by every later depth.
+                commit = commit or client.create_reservation_commit(number, tree, oid, json.dumps(intent, sort_keys=True))
+                try:
+                    client.reserve_operation(number, repository, commit, "refs/heads/" + name)
+                    return self.hold(number, name, commit, repository, depth)
+                except Refusal as exc:
+                    chain = self.reservation_chain(base)
+                    if name not in chain:
+                        raise Refusal("could not reserve %s; retry (%s)" % (name, exc)) from None
+            if commit and chain[name]["oid"] == commit:  # this run's own creation, whose response was lost
+                return self.hold(number, name, commit, repository, depth)
+            self.require_stopped(name, chain)
+            if not adopt:
+                raise Refusal("%s stopped before it finished; ask PA to check what it created first" % name)
+        raise Refusal("every recovery of %s stopped; ask PA to inspect #%d and its reservation refs" % (base, number))
+
+    def reservation_chain(self, base):
+        """{name: {"oid", "message", "committedDate"}} for the reservation `base` and its recovery chain."""
+        owner, repo = self.repo.split("/")
+        refs = (self.reader.graphql(RESERVATION_CHAIN, {"owner": owner, "name": repo, "query": base},
+                                    self.repo).get("repository") or {}).get("refs") or {}
+        if (refs.get("pageInfo") or {}).get("hasNextPage"):
+            raise Refusal("GitHub did not return every ref of %s; ask PA to inspect them" % base)
+        pattern = re.compile(re.escape(base) + r"(-recovery-[1-9])?(-stopped)?")
+        return {node["name"]: dict(node.get("target") or {}) for node in refs.get("nodes") or ()
+                if pattern.fullmatch(node.get("name") or "")}
+
+    def require_stopped(self, name, chain):
+        """Refuse unless the holder of `name` is a run of this identity that is known to have stopped.
+
+        Stopped means a `-stopped` marker (it sent no write after its win), or a lease that has passed: by then
+        any write it sent has landed or failed, so the adopter's fresh reads settle what happened.
+        """
+        holder = chain[name]
         try:
-            self.client_for(number).reserve_operation(number, repository, oid, ref)
-        except Refusal as exc:
-            raise Refusal("could not reserve this operation; wait for its creator or ask PA to inspect %s (%s)"
-                          % (ref, exc)) from None
+            intent = json.loads(holder.get("message") or "")
+        except ValueError:
+            intent = None
+        if not isinstance(intent, dict) or intent.get(INTENT) != 1:
+            raise Refusal("%s does not record its run; ask PA to confirm that run stopped, then delete the ref" % name)
+        identity = str(intent.get("identity") or "").casefold()
+        if identity != self.identity:
+            raise Refusal("%s is held by %s; wait for it, or ask PA" % (name, identity or "an unnamed run"))
+        if name + "-stopped" in chain:
+            return
+        started = facts.moment(holder.get("committedDate"))
+        if started is None:
+            raise Refusal("%s has no readable start; ask PA to inspect it" % name)
+        until = started.replace(tzinfo=timezone.utc) + LEASE
+        if self.clock() < until:
+            raise Refusal("%s is an active transition by %s (%s) since %s; retry after %s"
+                          % (name, identity, intent.get("client"), holder["committedDate"], timestamp(until)))
+
+    def hold(self, number, name, commit, repository, depth):
+        self.held.append({"number": number, "ref": name, "commit": commit, "repository": repository,
+                          "writes": self.writes_sent()})
+        return depth > 0
+
+    def stop_reservations(self):
+        """Mark each reservation this run won and wrote nothing after as stopped, so a retry adopts it at once.
+
+        Best effort: a marker that cannot be written leaves the lease to end the hold. Returns the marked refs.
+        """
+        marked, sent = [], self.writes_sent()
+        for entry in self.held:
+            if sent != entry["writes"]:
+                continue
+            try:
+                self.client_for(entry["number"]).reserve_operation(entry["number"], entry["repository"],
+                                                                   entry["commit"], "refs/heads/%s-stopped" % entry["ref"])
+            except Refusal:
+                continue
+            marked.append(entry["ref"])
+        return marked
 
     def create_steps(self, source, source_issue, parent, specs, identifiers, scheduling, verification=None,
                      check_scheduling=None):
@@ -524,7 +676,8 @@ class Work(apply.Writer):
             # one of the same stable step markers while this run was finding steps.
             group = "split" if not verification else identifiers[0]
             revision = text.revision(source_issue["title"], source_issue.get("body") or "")[:16]
-            self.reserve_operation(source, "%s-%s" % (group, revision))
+            # A stopped split goes to PA until its missing steps can be found reliably (#318).
+            self.reserve_operation(source, "%s-%s" % (group, revision), adopt=False)
             existing = self.find_steps(source, expected, source_issue.get("created_at"))
         if check_scheduling:
             check_scheduling()
@@ -866,7 +1019,7 @@ class Work(apply.Writer):
                 raise Refusal("the writer that reserved the question must resume it")
             if record.get("questions") != [question]:
                 raise Refusal("finish the recorded question before asking a different one")
-            self.confirm_claim(loaded)
+            self.reserve_claim_transition(loaded)
             marker = "<!-- harness-work-question:%s -->" % pending["key"]
             posted = next((comment for comment in bundle["comments"]
                            if comment["author"]["provenance"] == "machine"
@@ -954,7 +1107,7 @@ class Work(apply.Writer):
         if (not changed_after or change.get("previousStatus") != "In review"
                 or change.get("status") != "In progress" or facts.login_of(change.get("actor")) != self.owner.casefold()):
             raise Refusal("verification is pending and In progress may be PA's rework decision; ask PA before retrying")
-        self.confirm_claim(loaded)
+        self.reserve_claim_transition(loaded)
         result.pop("review_assignment")
         if built.facts.pa_assigned:
             self.recover_assignment(loaded, pending)
@@ -998,21 +1151,25 @@ class Work(apply.Writer):
         if (last and last.get("settled") and current.status == "In progress" and last["result"] == result == "pass"
                 and last["evidence"] == urls):
             raise Refusal("PA returned this verification to In progress; submit fresh evidence")
+        # An interrupted failure may already have linked blockers. Only the recorded result
+        # from this same, still-active claim can finish adding its fix steps.
+        if current.status == "Todo":
+            if (prior and result == "fail" and not prior.get("todo_confirmed")
+                    and self.writer_moved(loaded, "Todo", prior.get("after", ""))):
+                prior["todo_confirmed"] = True  # the interrupted run's move to Todo is visible
+            retry_confirmed = prior and result == "fail" and prior.get("todo_confirmed")
+            if not retry_confirmed and (prior or current.pr == "none"):
+                raise Refusal("a pending result has no confirmed move to Todo; ask PA to inspect the status history")
+            if retry_confirmed:
+                current = current.with_(blocked_by_open=False)
         if prior and prior["result"] == "pass" and not current.closed:
             if current.status == "In progress":
                 self.retire_verification_pass(loaded, prior)
             if (current.status == "In review" and result == "pass"
                     and prior["evidence"] == urls and prior.get("redeploy") == redeploy):
+                self.reserve_claim_transition(loaded)
                 self.settle_verification_review(self.client_for(number), loaded, current, prior, parent)
                 return
-        # An interrupted failure may already have linked blockers. Only the recorded result
-        # from this same, still-active claim can finish adding its fix steps.
-        if current.status == "Todo":
-            retry_confirmed = prior and result == "fail" and prior.get("todo_confirmed")
-            if not retry_confirmed and (prior or current.pr == "none"):
-                raise Refusal("a pending result has no confirmed move to Todo; see interrupted reservation recovery")
-            if retry_confirmed:
-                current = current.with_(blocked_by_open=False)
         outcome = require(rules.transition(current, rules.Event(
             "complete", result=result, evidence=True, failed_results=failures, needs_redeploy=redeploy)))
         if prior and (prior["result"] != result or prior["evidence"] != urls or prior.get("redeploy") != redeploy):
@@ -1022,9 +1179,8 @@ class Work(apply.Writer):
         self.confirm_verification_parent(number, parent)
         if not prior:
             self.require_settled_claim(loaded)
-            self.reserve_claim_transition(loaded)
-        else:
-            self.confirm_claim(loaded)
+        # A recorded result resumes only once its run has stopped, and through one adopter.
+        self.reserve_claim_transition(loaded)
         client = self.client_for(number)
         if not prior:
             marker = "<!-- harness-triage-result:%s -->" % key

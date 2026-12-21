@@ -216,6 +216,12 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 | AT-CD-14 | `claim` or `take` on an outsider's issue | Refused |
 | AT-CD-15 | "Fix #n now" where an `ask` cannot reach PA (ADR 0007, building block P) | `take` is not run; the request is queued through block P's fallback, using the question for PA (a comment and the assignment) |
 | AT-CD-16 | The core's GitHub policy loses its `issue-triage take` or `issue-triage migrate` row, either becomes anything but `ask`, or a form that runs the command (a direct path, an interpreter, `./dev`) escapes the rendered rule | A triage regression test fails (the rendering per client is GA3's and GA5's) |
+| AT-CD-17 | A claim transition (release, `request-review`, `complete`, `ask`) meets its reservation while the holder's lease is running | Refused with the ref, the holder and the time to retry; no write to the issue (#317) |
+| AT-CD-18 | The holder of a reservation stopped without sending a write after its win | It leaves a stop marker, and a retry adopts the reservation at once; of two concurrent adopters, one wins its recovery ref and the other is refused. A holder that sent any write leaves no marker, and its lease holds |
+| AT-CD-19 | A release stopped after its move to Todo, before its summary | After the lease, `release` records the release without sending the status write again. A machine move to Todo that no reservation records goes to PA |
+| AT-CD-20 | A failing `complete` stopped after its move to Todo, before it recorded that move | After the lease, the retry confirms the move from the timeline (a machine identity, from the recorded status, after the result) and creates the Fix step once. A move by PA stays with PA |
+| AT-CD-21 | A reservation by another identity, one that does not record its run (made before #317), or a chain whose every recovery stopped | Refused, with a hand-off to PA; no write to the issue |
+| AT-CD-22 | The holder resumes after an adopter finished its transition (a Mac that slept) | The adopter's fence changed the summary, so the holder's next confirmed save refuses |
 
 ## Trust and untrusted text
 

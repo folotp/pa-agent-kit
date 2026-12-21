@@ -368,6 +368,9 @@ def work_command(command, args):
             result = "Asked PA on #%d." % number
     except (Refusal, evidence.EvidenceError, statuses.UnknownStatus) as exc:
         print("issue-triage: %s stopped: %s" % (command, exc), file=sys.stderr)
+        for ref in run.stop_reservations():
+            print("issue-triage: %s wrote nothing after reserving %s; a retry can take it over now"
+                  % (command, ref), file=sys.stderr)
         return 1
     print(result)
     return 0

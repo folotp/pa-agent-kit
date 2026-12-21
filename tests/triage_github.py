@@ -10,6 +10,7 @@ Every request is logged in `sim.log` as `(kind, detail)`, so a test can assert t
 nothing (idempotency) or that a refused write never reached GitHub.
 """
 
+from datetime import datetime, timedelta, timezone
 import itertools
 import re
 import sys
@@ -22,6 +23,8 @@ from github_http import RequestFailed  # noqa: E402
 from issue_triage import apply as writer, client as client_module  # noqa: E402
 
 REPO = "folotp/test-repo"
+EPOCH = datetime(2026, 12, 13, tzinfo=timezone.utc)  # the day of `Sim.now`'s stamps
+BASE_OID, BASE_TREE = "a" * 40, "b" * 40
 OWNER = {"id": 425038, "login": "folotp", "type": "User"}
 CLAUDE = {"id": 356433820, "login": "folotp-claude[bot]", "type": "Bot"}
 CODEX = {"id": 356462494, "login": "folotp-codex[bot]", "type": "Bot"}
@@ -54,16 +57,23 @@ class Sim:
         self.config = dict(CONFIG, mode=mode)
         self.write_actor = CLAUDE
         self.ids = itertools.count(7_000_000_001)
-        self.clock = itertools.count(1)
+        self.ticks = 0  # seconds after EPOCH of the newest stamp
         self.foreign = {}  # "owner/repo#n" -> issue of another repository the reader can see
-        self.variable, self.reservations = None, set()
+        self.variable = None
+        self.refs = {}  # full ref name -> oid; created only through createRef (reservations and their markers)
+        self.commits = {BASE_OID: {"message": "Base commit", "committedDate": "2026-12-01T00:00:00Z", "tree": BASE_TREE}}
         self.pulls = {}  # number -> pull request (REST)
 
     # -- setup ------------------------------------------------------------------------------------------------
 
     def now(self):
-        tick = next(self.clock)
+        self.ticks += 1
+        tick = self.ticks
         return "2026-12-13T%02d:%02d:%02dZ" % (tick // 3600 % 24, tick // 60 % 60, tick % 60)
+
+    def instant(self, later=0):
+        """The simulated time `later` seconds after the newest stamp: what a run's clock reads."""
+        return EPOCH + timedelta(seconds=self.ticks + later)
 
     def issue(self, number, author=CLAUDE, title=None, body=None, type_name="Bug", status=None, state="open",
               created=None):
@@ -257,7 +267,13 @@ class Sim:
             return {"repository": repository}
         if "defaultBranchRef" in query:
             return {"repository": {"id": "R_example", "nameWithOwner": REPO,
-                                   "defaultBranchRef": {"target": {"oid": "a" * 40}}}}
+                                   "defaultBranchRef": {"target": {"oid": BASE_OID, "tree": {"oid": BASE_TREE}}}}}
+        if "refs(refPrefix" in query:
+            nodes = [{"name": name.removeprefix("refs/heads/"),
+                      "target": {"oid": oid, "message": self.commits[oid]["message"],
+                                 "committedDate": self.commits[oid]["committedDate"]}}
+                     for name, oid in sorted(self.refs.items()) if variables["query"] in name]
+            return {"repository": {"refs": {"nodes": nodes, "pageInfo": {"hasNextPage": False}}}}
         raise AssertionError("the simulation has no query %s" % query)
 
     def rest(self, path, repo, **kwargs):
@@ -272,6 +288,10 @@ class Sim:
         self.log.append(("write", verb, path))
         if path == "/graphql":
             return self.mutation(data["query"], data["variables"]), {}
+        if path == "/repos/%s/git/commits" % REPO and verb == "POST":
+            sha = "%040x" % next(self.ids)
+            self.commits[sha] = {"message": data["message"], "committedDate": self.now(), "tree": data["tree"]}
+            return {"sha": sha, "message": data["message"], "parents": [{"sha": p} for p in data["parents"]]}, {}
         if path == "/repos/%s/issues" % REPO:
             number = max(self.issues, default=0) + 1
             return self.raw(self.issue(number, title=data["title"], body=data["body"],
@@ -341,9 +361,9 @@ class Sim:
         number = int(variables.get("issue", "I_0").split("_")[1]) if "issue" in variables else None
         if "createRef" in query:
             ref = variables["ref"]
-            if ref in self.reservations:
+            if ref in self.refs:
                 return {"errors": [{"message": "Reference already exists"}]}
-            self.reservations.add(ref)
+            self.refs[ref] = variables["oid"]
             return {"data": {"createRef": {"ref": {"name": ref.removeprefix("refs/heads/")}}}}
         if "createLinkedBranch" in query:
             branches = self.issues[number]["development"]["linked_branches"]
