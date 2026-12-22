@@ -260,9 +260,11 @@ cleanup_inspection_step() {
 #
 # One request per branch and one per merged PR made cleanup cost branches x merged PRs.
 # These readers return the same facts in a few GraphQL requests. They decide nothing:
-# the caller owns the proof. Any failed request is a failure of the whole read.
+# the caller owns the proof. Any failed request is a failure of the whole read. They run on the
+# token already in GH_TOKEN; the fixed reader (lib/github_read.py) mints its own per request.
 
 # jq: a PR's commits, oldest first, comma-joined; "-" when one page does not hold them all.
+pr_commits_graphql='commits(first:100){totalCount nodes{commit{oid}}}'
 pr_commits_jq='def commits: .commits | if .totalCount > 0 and .totalCount == (.nodes | length)
   then [.nodes[].commit.oid] | join(",") else "-" end;'
 
@@ -273,7 +275,7 @@ branch_pr_records() {
   local slug=$1 index declarations selections fields
   local -a values
   shift
-  fields='nodes{state headRefName number headRefOid commits(first:100){totalCount nodes{commit{oid}}}}'
+  fields='nodes{state headRefName number headRefOid '"$pr_commits_graphql}"
   while [ "$#" -gt 0 ]; do
     index=0 declarations="" selections=""
     values=()
@@ -303,7 +305,7 @@ load_merged_prs() {
     [ -z "$merged_cursor" ] || after=(-f "after=$merged_cursor")
     # shellcheck disable=SC2016 # GraphQL variables, not shell ones.
     page=$(gh api graphql -f owner="${slug%%/*}" -f name="${slug#*/}" ${after[@]+"${after[@]}"} \
-      -f query='query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){pullRequests(states:MERGED,first:100,after:$after,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number headRefOid headRefName updatedAt commits(first:100){totalCount nodes{commit{oid}}}}}}}' \
+      -f query='query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){pullRequests(states:MERGED,first:100,after:$after,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number headRefOid headRefName updatedAt '"$pr_commits_graphql}}}}" \
       --jq "$pr_commits_jq"' .data.repository.pullRequests |
         "\(.pageInfo.hasNextPage) \(.pageInfo.endCursor // "-") \(if .nodes == [] then 0 else .nodes[-1].updatedAt | fromdateiso8601 end)",
         (.nodes[] | "\(.number) \(.headRefOid) \(.headRefName) \(commits)")') || return 1

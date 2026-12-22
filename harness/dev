@@ -428,12 +428,13 @@ core_checks() {
 # anything is uncommitted or untracked, or Git cannot tell, so that nothing is recorded or reused.
 checked_state() {
   local changes
-  changes=$(git status --porcelain 2>/dev/null) || return 0
+  changes=$(git -c core.fsmonitor=false -c core.untrackedCache=false status --porcelain --untracked-files=all 2>/dev/null) || return 0
   [ -n "$changes" ] || git rev-parse --verify -q HEAD || true
 }
 
 # The repository's own offline check (harness.toml `check`): it must contact nothing.
-# DEV_REUSE_CHECK, set by update-local-repo alone, skips it when it already passed on this exact
+# DEV_REUSE_CHECK, set by update-local-repo alone (a variable, since the main checkout's older ./dev
+# would refuse an unknown argument), skips it when it already passed on this exact
 # commit in this checkout (#355): the check reads tracked files, so it would pass again. Only that
 # verb writes the record, inside this checkout's Git directory; where it cannot, the next run checks
 # again. The tool, hook and core checks before it always run, and a plain `./dev check` never skips.

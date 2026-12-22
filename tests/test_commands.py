@@ -66,7 +66,7 @@ class CommandsTest(unittest.TestCase):
             "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
-            **install_gh_graphql_stub(bin_dir), "GH_OPEN_PRS_BY_HEAD": str(self.work / "open_heads"),
+            **install_gh_graphql_stub(bin_dir),
             "GH_MERGED_PRS": str(self.work / "merged"), "GH_OPEN_PRS": str(self.work / "open_prs"),
             "GH_OPEN_HEADS": str(self.work / "open_heads"),
             "GH_RELEASES": str(self.work / "releases"),

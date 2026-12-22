@@ -51,7 +51,7 @@ class PruneTest(unittest.TestCase):
             # The script's scratch index goes under TMPDIR; the agent sandbox refuses /tmp itself.
             "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
             "GH_MERGED_PRS": str(self.fixture), "GH_PR_COMMITS": str(self.commits),
-            "GH_OPEN_PRS_BY_HEAD": str(self.work / "open"), "GH_CALLS": str(self.work / "calls"),
+            "GH_OPEN_HEADS": str(self.work / "open"), "GH_CALLS": str(self.work / "calls"),
             **install_gh_graphql_stub(bin_dir),
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_NOSYSTEM": "1",
@@ -227,7 +227,7 @@ exec /usr/bin/git "$@"
         log.unlink(missing_ok=True)
         return lines
 
-    def unrelated_prs(self, count, updated=""):
+    def unrelated_prs(self, count):
         """Merged PRs of other branches whose objects are local and whose paths match no local commit."""
         base = self.git(self.repo, "rev-parse", "main")
         for number in range(1000, 1000 + count):
@@ -237,7 +237,7 @@ exec /usr/bin/git "$@"
                                   text=True, input=f"100644 blob {blob}\tother-{number}\n").stdout.strip()
             oid = self.git(self.repo, "commit-tree", tree, "-p", base, "-m", str(number))
             with self.fixture.open("a") as f:
-                f.write(f"other-{number} {number} {oid} {updated}\n")
+                f.write(f"other-{number} {number} {oid}\n")
             with self.commits.open("a") as f:
                 f.write(f"{number} {oid}\n")
 
@@ -263,7 +263,9 @@ exec /usr/bin/git "$@"
 
     def test_repository_wide_read_stops_at_prs_older_than_the_tip(self):
         self.new_branch("wip/new", worktree=True)
-        self.unrelated_prs(101, updated="1000000000")
+        old = self.git(self.repo, "rev-parse", "main")
+        self.fixture.write_text("".join(f"old-{n} {n} {old} 1000000000\n" for n in range(101)))
+        self.commits.write_text("".join(f"{n} {old}\n" for n in range(101)))
         self.assertEqual(self.prune("--all"), 0, self.out)
         self.assertEqual(len(self.calls()), 2)
         # A tip as old as those PRs could be in any of them: every page is read.
@@ -300,9 +302,7 @@ exec /usr/bin/git "$@"
 
     def test_failed_repository_wide_read_keeps_the_branch(self):
         self.new_branch("wip/a", worktree=True)
-        stub = self.work / "bin/gh-graphql"
-        stub.write_text(stub.read_text().replace("else:\n    start =", "else:\n    sys.exit(1)\n    start ="))
-        self.assertEqual(self.prune("--all"), 1, self.out)
+        self.assertEqual(self.prune("--all", GH_MERGED_LIST_FAIL="1"), 1, self.out)
         self.assertIn("KEEP wip/a: could not list merged pull requests from other branches", self.out)
         self.assertTrue(self.has_branch("wip/a"))
 

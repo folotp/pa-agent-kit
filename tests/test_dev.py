@@ -717,7 +717,11 @@ class UpdateLocalRepoTest(unittest.TestCase):
         self.assertEqual(runs(), 1)
         # The core checks still run on an unchanged commit.
         self.git(self.clone, "config", "core.hooksPath", "elsewhere")
-        self.assertEqual(run_dev(self.clone, "check", env={**self.env, "DEV_REUSE_CHECK": "1"}).returncode, 1)
+        env = clean_env(hooks=False, DEV_REUSE_CHECK="1",
+                        MISE_TRUSTED_CONFIG_PATHS=self.env["MISE_TRUSTED_CONFIG_PATHS"])
+        refused = run_dev(self.clone, "check", env=env)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("git hooks are not the core's", refused.stderr)
 
     def test_prunes_with_a_bot_token_and_asks_for_a_restart_after_agent_files_change(self):
         self.upstream_commit("AGENTS.md")

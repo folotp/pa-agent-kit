@@ -231,7 +231,7 @@ fi
 # match_pr CANDIDATES TIP [LABEL]: CANDIDATES has "<number> <head oid> <commits>" lines.
 match_pr() {
   local candidates=$1 candidate_tip=$2 label=${3:-} number oid commits
-  while read -r number oid commits; do
+  while read -r number oid _; do
     if [ "$oid" = "$candidate_tip" ]; then
       printf 'PR #%s merged at %s%s\n' "$number" "${candidate_tip:0:7}" "$label"
       return 0
@@ -299,7 +299,7 @@ for b in ${branches[@]+"${branches[@]}"}; do
       other_heads=$(awk -v branch="$b" 'NF && $3 != branch { print $1, $2, $4 }' < <(printf '%s\n' "$merged_prs"))
       [ -z "$other_heads" ] || other_heads=$(likely_prs "$tip" "$other_heads")
     fi
-    if [ -z "$other_heads" ] || ! match=$(match_pr "$other_heads" "$tip" " from another branch"); then
+    if ! match=$(match_pr "$other_heads" "$tip" " from another branch"); then
       if [ -z "$heads" ]; then
         if [ "$all" = 1 ]; then open=$((open + 1)); continue; fi
         refuse "$b" "no merged pull request matches this branch"

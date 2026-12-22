@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # A stub of `gh api graphql` for the batched pull request reads of harness/lib/branch-cleanup.sh. It
 # answers in GitHub's JSON and applies the caller's own --jq program with the real jq. Fixture files
 # named by the environment: GH_MERGED_PRS ("<branch> <number> <head> [<updated epoch>]" lines, newest
-# first), GH_PR_COMMITS ("<number> <oid>" lines), GH_OPEN_PRS_BY_HEAD ("<branch> <number>" lines).
+# first), GH_PR_COMMITS ("<number> <oid>" lines), GH_OPEN_HEADS ("<branch> <number>" lines). GH_MERGED_LIST_FAIL makes the repository-wide read fail.
 GH_GRAPHQL_STUB = r"""
 import json, os, subprocess, sys, time
 args, fields, program = sys.argv[1:], {}, ""
@@ -33,13 +33,15 @@ def node(state, branch, number, head, updated=None):
     return {"state": state, "headRefName": branch, "number": int(number), "headRefOid": head, "updatedAt": stamp,
             "commits": {"totalCount": max(1, len(oids)), "nodes": [{"commit": {"oid": o}} for o in oids[:100]]}}
 merged = [node("MERGED", *row) for row in rows("GH_MERGED_PRS")]
-opened = [node("OPEN", branch, number, "0" * 40) for branch, number in rows("GH_OPEN_PRS_BY_HEAD")]
+opened = [node("OPEN", branch, number, "0" * 40) for branch, number in rows("GH_OPEN_HEADS")]
 if "b0" in fields:
     repository = {}
     for key, branch in fields.items():
         if key[0] == "b" and key[1:].isdigit():
             for alias, prs, limit in (("m", merged, 50), ("o", opened, 1)):
                 repository[alias + key[1:]] = {"nodes": [p for p in prs if p["headRefName"] == branch][:limit]}
+elif os.environ.get("GH_MERGED_LIST_FAIL"):
+    sys.exit(1)
 else:
     start = int(fields.get("after", 0))
     repository = {"pullRequests": {"nodes": merged[start:start + 100],
