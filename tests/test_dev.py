@@ -184,7 +184,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertIn("fake mise invoked", ordinary.stderr)
 
     def test_preset_marker_does_not_bypass_verification(self):
-        env = clean_env(DEV_UNDER_MISE="1")
+        env = clean_env(DEV_UNDER_MISE="1", MISE_TRUSTED_CONFIG_PATHS=str(ROOT))
         result = run_dev(ROOT, "check", env=env)
         self.assertNotEqual(result.returncode, 0)
         self.assertRegex(result.stderr, r"resolved outside mise|not found under mise")
