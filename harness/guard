@@ -199,6 +199,9 @@ fi
 # shellcheck disable=SC2016 # jq program, not shell
 view_defs='
 def blank: . == 32 or . == 9 or . == 10 or . == 11 or . == 12 or . == 13;
+# Without quotes, escapes, dollar markers or shell separators, both views copy
+# the input, including its newlines. Keep both outputs for the same rule checks.
+def has_view_syntax: test("[\"\u0027\\\\$;&|]");
 def flat:
   [foreach (explode[], null) as $c ({bs: false, dol: false, emit: []};
      if $c == null then .emit = (if .dol then [36] else [] end)
@@ -253,13 +256,15 @@ def quoted:
          end
      end'"$view_step_close"';
      .emit[])] | implode;
+def both_views: if has_view_syntax then (flat, quoted) else (., .) end;
+def quoted_view: if has_view_syntax then quoted else . end;
 '
 view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|upstream|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED"))), ([2] | implode)'
-views="$view_defs((flat, quoted)$view_lines"
+views="$view_defs(both_views$view_lines"
 # The quote-aware view alone, for the #364 rewrite.
-views_quoted="$view_defs((quoted)$view_lines"
+views_quoted="$view_defs(quoted_view$view_lines"
 # The whole text in that view, one line per simple command, for `read_closure_target`.
-view_text="${view_defs}quoted"
+view_text="${view_defs}quoted_view"
 
 # Prose that gh sends to GitHub (issue #212). The flat view splits a multi-line argument into
 # lines and reads each as code, which `bash -c '…'` needs; but the text of `gh issue comment N
