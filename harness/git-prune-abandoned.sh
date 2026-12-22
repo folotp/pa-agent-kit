@@ -44,7 +44,7 @@ if [ "$mode" = --outside-worktrees ]; then
     while IFS= read -r -d '' path && IFS= read -r -d '' ref; do
       case "$path/" in
         "$allowed/"*) ;;
-        *) printf '%s\t%q\n' "$ref" "$path" ;;
+        *) printf '%s\t%q\n' "${ref%%:*}" "$path" ;;
       esac
     done
   }

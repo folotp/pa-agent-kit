@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Wraps the core verb `./dev update-local-repo`, run as the bot so that the fetch and the prune of merged branches use the bot's token. It is idempotent: a second run says "already up to date" and takes seconds. The `timing:` line shows each step's duration; see [How long an update takes](../../README.md#how-long-an-update-takes).
 
-Primary-checkout discovery and cleanup safety use `<core>/lib/branch-cleanup.sh`; merged proof stays in the same prune engine used by standalone cleanup and status. See [Shared branch cleanup](../../README.md#shared-branch-cleanup).
+Primary-checkout discovery and cleanup safety use `<core>/lib/branch-cleanup.sh`; merged proof stays in the same prune engine used by standalone cleanup and status, including branches with no commits beyond `main` and detached worktrees. See [Shared branch cleanup](../../README.md#shared-branch-cleanup).
 
 `<core>` is `.harness` in a repository that syncs the core and `harness` in the workshop (`pa-agent-kit`); run from the repository root. `<bot>` is your own GitHub App: `claude` in Claude Code, `codex` in Codex, `antigravity` in Antigravity.
 

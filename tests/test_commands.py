@@ -323,7 +323,7 @@ exec /usr/bin/git "$@"
         self.assertEqual(self.lines[1:6], [
             '  - PR #7 "Work in progress" is a draft: mark it ready on GitHub once its work is done: https://github.com/example/demo/pull/7',
             '  - PR #8 "Done work" is ready: review and merge it on GitHub: https://github.com/example/demo/pull/8',
-            "  - local branches merged on GitHub: feat/merged: /dev-delete-merged-branches feat/merged",
+            "  - local branches and detached worktrees whose work is merged: feat/merged: /dev-delete-merged-branches feat/merged",
             "  - draft release tool/v1.2.0 waits to be published: /dev-run-with-owner-token",
             "  - core harness-v1.10 is out; this repository has harness-v1.0: /dev-harness-sync harness-v1.10",
         ])
@@ -341,10 +341,30 @@ exec /usr/bin/git "$@"
             f"rehearsal/outside at {misplaced.resolve()}: /dev-delete-abandoned-branches rehearsal/outside",
             self.out,
         )
-        self.assertIn("detached at", self.out)
+        spare = (self.work / "spare").resolve()
+        self.assertIn(f"detached at {spare}: /dev-delete-merged-branches --dry-run --worktree {spare}", self.out)
         self.assertNotIn("rehearsal/inside", self.out)
         self.assertNotIn(f"main at {self.repo.resolve()}", self.out)
         self.assertNotIn("no open PR", self.out)
+
+    def test_online_status_names_merged_detached_worktrees_by_path(self):
+        self.git("update-ref", "refs/remotes/origin/main", "main")
+        spare = self.home / "Developer/Worktrees/demo/spare copy"
+        self.git("worktree", "add", "-q", "--detach", str(spare))
+        self.git("branch", "leftover")
+        for path in (self.repo / ".git/worktrees/spare-copy/HEAD", self.repo / ".git/refs/heads/leftover"):
+            os.utime(path, (0, 0))  # past the window in which --all leaves a new checkout alone
+        self.assertEqual(self.run_commands("next", "--online", GH_TOKEN="fixture"), 0, self.err)
+        path = str(spare.resolve()).replace(" ", "\\ ")
+        named = f"--worktree {path} leftover"
+        self.assertIn(f"whose work is merged: {named}: /dev-delete-merged-branches {named}\n", self.out)
+        self.assertNotIn("/dev-delete-abandoned-branches", self.out)
+        # With a commit of its own it waits for PA's decision instead.
+        self.git("commit", "-q", "--allow-empty", "-m", "only here", cwd=spare)
+        os.utime(self.repo / ".git/worktrees/spare-copy/HEAD", (0, 0))
+        self.assertEqual(self.run_commands("next", "--online", GH_TOKEN="fixture"), 0, self.err)
+        self.assertIn(f"detached worktree kept, for your decision: {path}: "
+                      f"/dev-delete-merged-branches --dry-run --worktree {path}\n", self.out)
 
     def test_online_status_lists_only_verified_abandoned_branches(self):
         self.git("update-ref", "refs/remotes/origin/main", "main")
