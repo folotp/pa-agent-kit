@@ -708,9 +708,14 @@ class UpdateLocalRepoTest(unittest.TestCase):
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertIn("./dev setup passed (repository check not repeated: it passed at ", again.stdout)
         self.assertEqual(runs(), 3)
-        # An explicit check never skips, and a new commit is checked.
-        self.assertEqual(run_dev(self.clone, "check", env=self.env).returncode, 0)
+        # An explicit check never skips, and its failure makes the next update check again.
+        (self.dir / "broken").touch()
+        self.assertNotEqual(run_dev(self.clone, "check", env=self.env).returncode, 0)
         self.assertEqual(runs(), 4)
+        self.assertNotEqual(self.update().returncode, 0)
+        self.assertEqual(runs(), 5)
+        (self.dir / "broken").unlink()
+        # A new commit is checked.
         self.upstream_commit()
         log.unlink()
         self.assertEqual(self.update().returncode, 0)

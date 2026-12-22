@@ -887,6 +887,17 @@ exec /usr/bin/git "$@"
         self.assertTrue(self.has_branch("fix/k"))
         self.assertIn("could not ask GitHub (HTTP 401: Bad credentials", self.out)
 
+    def test_silent_github_failure_is_not_read_as_no_pull_request(self):
+        branch, _ = self.rebased_and_squashed(pr_branch="different-pr-head")
+        (self.work / "open").write_text(f"{branch} 139\n")
+        stub = self.work / "bin/gh"
+        failed = self.work / "failed-once"
+        stub.write_text(stub.read_text().replace(
+            "case ", f'[ -e "{failed}" ] || {{ touch "{failed}"; exit 1; }}\ncase ', 1))
+        self.assertEqual(self.prune("--all"), 1, self.out)
+        self.assertIn(f"KEEP {branch}: could not ask GitHub (gh failed without a message)", self.out)
+        self.assertTrue(self.has_branch(branch))
+
     # --- what the core version adds
 
     def test_main_and_master_are_protected_without_harness_toml(self):

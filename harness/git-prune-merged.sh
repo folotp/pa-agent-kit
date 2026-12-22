@@ -262,8 +262,10 @@ open=0
 # Every branch's own PRs, read once for the whole run (#355).
 pr_records="" pr_error=""
 if [ "${#branches[@]}" -gt 0 ]; then
-  pr_records=$(branch_pr_records "$repo_slug" "${branches[@]}" 2>&1) ||
+  pr_records=$(branch_pr_records "$repo_slug" "${branches[@]}" 2>&1) || {
     pr_error=$(printf '%s' "$pr_records" | tr '\n' ' ' | cut -c 1-300)
+    pr_error=${pr_error:-gh failed without a message} # A silent failure is not "no pull request".
+  }
 fi
 
 for b in ${branches[@]+"${branches[@]}"}; do

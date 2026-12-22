@@ -432,10 +432,18 @@ checked_state() {
   [ -n "$changes" ] || git rev-parse --verify -q HEAD || true
 }
 
-# The repository's own offline check (harness.toml `check`): it must contact nothing.
+# Run the repository's own offline check (harness.toml `check`), which must contact nothing. A
+# failure under any verb also forgets an earlier pass, so that the next update checks again.
+require_repository_check() {
+  run_check "$check_command" && return 0
+  rm -f -- "$(git rev-parse --git-path dev-check-passed 2>/dev/null)" 2>/dev/null || true
+  die "check failed: $check_command" "fix what it reports, then /dev-run-ci-locally"
+}
+
+# The repository check as `./dev check` runs it.
 # DEV_REUSE_CHECK, set by update-local-repo alone (a variable, since the main checkout's older ./dev
 # would refuse an unknown argument), skips it when it already passed on this exact
-# commit in this checkout (#355): the check reads tracked files, so it would pass again. Only that
+# commit in this checkout (#355). Ignored files and the environment are not part of that state. Only that
 # verb writes the record, inside this checkout's Git directory; where it cannot, the next run checks
 # again. The tool, hook and core checks before it always run, and a plain `./dev check` never skips.
 repository_check() {
@@ -450,7 +458,7 @@ repository_check() {
       return 0
     fi
   fi
-  run_check "$check_command" || die "check failed: $check_command" "fix what it reports, then /dev-run-ci-locally"
+  require_repository_check
   if [ -n "$record" ] && [ -n "$state" ] && [ "$(checked_state)" = "$state" ]; then
     { printf '%s\n' "$state" >"$record"; } 2>/dev/null || true
   fi
@@ -482,7 +490,7 @@ case "$cmd" in
       die "core operator documentation check failed" "fix what it reports, then /dev-run-ci-locally"
     if [ -n "$check_command" ]; then
       echo "== check"
-      run_check "$check_command" || die "check failed: $check_command" "fix what it reports, then /dev-run-ci-locally"
+      require_repository_check
     fi
     [ -n "$checks" ] || die "harness.toml: no checks"
     while IFS="$(printf '\t')" read -r name command_line; do

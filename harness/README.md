@@ -91,7 +91,7 @@ Set the top-level `secret_paths` array in `harness.toml` to protect paths named 
 
 `./dev update-local-repo` prints one line before its ending, for example `update-local-repo: timing: fetch and fast-forward 1s, setup 1s, cleanup 5s`. An up-to-date run takes seconds; a pull adds one run of the repository's own check. A step that grows over time is a regression to report (#355).
 
-- **Setup.** Setup always verifies the tools, hooks and core checks. The verb skips only the `check` command of `harness.toml`, and only when it last passed on the same commit of a clean main checkout. It keeps that commit ID in `dev-check-passed` in the checkout's Git directory. A failed check records nothing, so the next run repeats it. `./dev check`, `./dev setup` and `./dev ci` never skip it.
+- **Setup.** Setup always verifies the tools, hooks and core checks. The verb skips only the `check` command of `harness.toml`, and only when it last passed on the same commit of a clean main checkout. It keeps that commit ID in `dev-check-passed` in the checkout's Git directory. A failed check, under any verb, removes the record, so the next run repeats it. Ignored files and the environment are not part of that state: if a `check` depends on them, run `./dev check` after changing them. `./dev check`, `./dev setup` and `./dev ci` never skip it.
 - **Cleanup.** The merged prune reads pull requests in batches: one request for up to 20 local branches, then one per 100 merged pull requests, shared by all branches. `lib/branch-cleanup.sh` owns these reads. They do not change what counts as merged.
 
 ## Shared branch cleanup
