@@ -452,7 +452,7 @@ Where it does not apply, the way out is unchanged: `--body-file <file>` or `--no
 
 **Wider prose** (issues #345, #340, #363 and #365). Every rule that judges a command reads a text with more prose left out: also the value of a `gh api` field (`-f body='…'`, `-f 'body=…'`, `--field`, `--raw-field`), a `git commit` message (`-m '…'`, `-am '…'`, `--message='…'`, after git's own options such as `-C <dir>`), and a double-quoted prose value (`--body "…"`) unless it holds a backtick, `$(` or `${`. A masked value keeps its place as one word (`'_'`), so the endpoint after `-f 'body=…'` is still read as the endpoint. The limits above hold for this mask too, and a command that mentions `git (` outside the prose is left as written.
 
-A literal counts as prose only when the flag before it is an option itself. In `git commit --trailer -m '--no-verify'` the `-m` is the trailer's value and the literal a live option, and in `gh release create v1 --draft --notes --notes '--draft=false'` the second `--notes` is the first one's value. So a flag right after another option counts only when that option holds its value (`--repo=o/r`, `-XPOST`) or is one the guard knows to take none (`--draft`, `--amend`, `-a`, …); after any other option, a redirection or a `--`, the text is judged. The way out of a refusal there is to put the prose flag first, or `--body-file`, `--notes-file` or `git commit -F`.
+A literal counts as prose only when the flag before it is an option itself. In `git commit --trailer -m '--no-verify'` the `-m` is the trailer's value and the literal a live option, and in `gh release create v1 --draft --notes --notes '--draft=false'` the second `--notes` is the first one's value and the literal would publish the release (PA's step, `/dev-plugin-release`). So a flag right after another option counts only when that option holds its value (`--repo=o/r`, `-XPOST`) or is one the guard knows to take none (`--draft`, `--amend`, `-a`, …); after any other option, a redirection or a `--`, the text is judged. The way out of a refusal there is to put the prose flag first, or `--body-file`, `--notes-file` or `git commit -F`.
 
 **Which text each rule reads** (issue #365). `ProseRulesTest` in `tests/test_guard.py` runs one command per row in every client and in context-mode, quoted as prose and as code, and fails when this table and its own list differ.
 
@@ -486,8 +486,8 @@ A literal counts as prose only when the flag before it is an option itself. In `
 | GraphQL document from a file | fields | `query=@file` is a field value; the policy's GraphQL forms are judged with it |
 | GraphQL posts | fields | the mutation is in the `query` field |
 | GraphQL closures and commits | fields | the mutation and the path are in the `query` field |
-| releases through `gh api` | fields | `draft=true` and `draft=false` are field values |
-| `gh api` forms of the policy, in every spelling | call | `force=true`, `ref=…` and `draft=false` are field values |
+| releases through `gh api` | fields | `draft=true` and `draft=false` are field values; PA publishes with `/dev-plugin-release` |
+| `gh api` forms of the policy, in every spelling | call | `force=true` and `ref=…` are field values |
 | workflow files and closures through `gh api` | call | `state=closed` and a tree's `path` are field values |
 | `-c alias.*` | written | the suite keeps this refusal in quoted text (K3, #345) until PA decides otherwise |
 
