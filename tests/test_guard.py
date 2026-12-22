@@ -1254,6 +1254,144 @@ CODEX_REST_PASSES = [
 ]
 
 
+# Issue #364: gh reads a method in any case and in every pflag spelling (`-XPATCH`, `-X patch`,
+# `--method=DELETE`), sends POST when a field is given without one, and takes the force field
+# from -F, -f, --field or --raw-field, attached or not, with any value but false. The policy's
+# `claude` patterns name one spelling each, so the guard rewrites a gh api call into that
+# spelling (upper-case `-X METHOD` right after `gh api`, `-F force=true`) and applies the pa and
+# deny rows' patterns to the result, in every client and in context-mode.
+SPELLING_DENIES = [
+    "gh api --method PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat -F force=true",
+    "gh api -XPATCH repos/folotp/pa-agent-kit/git/refs/heads/feat -F force=true",
+    "gh api -X patch repos/folotp/pa-agent-kit/git/refs/heads/feat -F force=true",
+    "gh api repos/folotp/pa-agent-kit/git/refs/heads/feat -X PATCH --field force=true",
+    "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat -F force=1",
+    "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat -f force=true -f sha=abc",
+    "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat -Fforce=true",
+    "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat --raw-field=force=yes",
+    "gh api --method=DELETE repos/folotp/pa-agent-kit/git/refs/heads/feat",
+    "gh api -X Delete repos/folotp/pa-agent-kit/git/refs/heads/feat",
+    "gh api --method=patch repos/folotp/pa-agent-kit/git/refs/heads/main -f sha=abc",
+    "gh api -X delete repos/folotp/pa-agent-kit/actions/secrets/TOKEN",
+    "gh api -XPUT repos/folotp/pa-agent-kit/actions/secrets/TOKEN --input payload.json",
+    "gh api repos/folotp/pa-agent-kit/actions/variables -f name=X -f value=1",
+    "gh api --method=patch repos/folotp/pa-agent-kit/actions/variables/X -f value=1",
+    # /code-review high on the #364 change: pflag's `=` forms, -i clusters, --input bodies, and
+    # the policy's own spelling where no rendered rule matches (`command gh`, a path, Antigravity).
+    "gh api -X=PATCH repos/folotp/pa-agent-kit/git/refs/heads/main -f sha=x",
+    "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat -F=force=true",
+    "gh api -iXDELETE repos/folotp/pa-agent-kit/git/refs/heads/feat",
+    "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat -iFforce=true",
+    "gh api repos/folotp/pa-agent-kit/actions/variables --input=body.json",
+    "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat --input body.json",
+    "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat -F 'force=true'",
+    "command gh api -X DELETE repos/folotp/pa-agent-kit/git/refs/heads/feat",
+    "/opt/homebrew/bin/gh api -X DELETE repos/folotp/pa-agent-kit/git/refs/heads/feat",
+    "gh api -X DELETE repos/folotp/pa-agent-kit/git/refs/heads/feat",
+    # The second /code-review high: quotes the shell removes, values of other options, tabs,
+    # and quoted shell code.
+    "\\gh api -X DELETE repos/folotp/pa-agent-kit/git/refs/heads/feat",
+    '"gh" api -X delete repos/folotp/pa-agent-kit/git/refs/heads/feat',
+    "gh 'api' -X delete repos/folotp/pa-agent-kit/git/refs/heads/feat",
+    "gh api -X delete repos/folotp/pa-agent-kit/git/refs/heads/feat -t -XGET",
+    "gh api -X delete repos/folotp/pa-agent-kit/git/refs/heads/feat -f -X=GET",
+    "gh api -X\tdelete repos/folotp/pa-agent-kit/git/refs/heads/feat",
+    "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat -F\tforce=1",
+    "bash -c 'gh api -X delete repos/folotp/pa-agent-kit/git/refs/heads/feat'",
+    'x="$(gh api -X delete repos/folotp/pa-agent-kit/git/refs/heads/feat)"',
+]
+
+SPELLING_PASSES = [
+    "gh api -X get repos/folotp/pa-agent-kit/git/refs/heads/feat",
+    "gh api -X patch repos/folotp/pa-agent-kit/git/refs/heads/feat -f sha=abc",
+    "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat -F force=false -f sha=abc",
+    "gh api -X GET repos/folotp/pa-agent-kit/actions/variables -f per_page=5",
+    "gh api repos/folotp/pa-agent-kit/actions/secrets",
+    "gh api -X POST repos/folotp/pa-agent-kit/issues -f title=x --input body.json",
+]
+
+# Prose in a quoted body is one word for the #364 rewrite, not the call (/code-review high). The
+# Codex projection (#338) and context-mode's forms (#335) read field values, where the GraphQL
+# forms sit, so they still refuse such prose: folotp/pa-agent-kit#365 records that.
+SPELLING_PROSE_PASSES = [
+    "gh api -X POST repos/folotp/pa-agent-kit/issues/5/comments -f body='never run gh api -X DELETE repos/o/r/git/refs/heads/x'",
+    "gh api repos/folotp/pa-agent-kit/issues/5/comments -f body='see repos/o/r/actions/variables here'",
+]
+SPELLING_CLIENTS = (("claude", "Bash"), ("antigravity", None))
+
+
+# In context-mode every rendered form is refused (#335), so another spelling of an ask row's form
+# is refused there too.
+CONTEXT_SPELLING_DENIES = [
+    "gh api -X put repos/folotp/pa-agent-kit/contents/.github/workflows/ci.yml --input f.json",
+    "gh api -XPOST repos/folotp/pa-agent-kit/git/refs -f ref=refs/tags/x/v1 -f sha=a",
+    "gh api -X POST repos/folotp/pa-agent-kit/git/refs -F ref=refs/tags/x/v1 -f sha=a",
+    "gh api -X POST repos/folotp/pa-agent-kit/git/refs -f sha=a -f ref=refs/tags/x/v1",
+    "gh api -XPOST repos/folotp/pa-agent-kit/git/refs -fref=refs/tags/x/v1",
+    "gh api --method=patch repos/folotp/pa-agent-kit/releases/7 -f draft" + "=false",
+]
+
+
+class SpellingTest(GuardAssertions):
+    """Issue #364: the pa and deny rows' gh api forms are refused in every spelling gh accepts."""
+
+    def test_every_spelling_of_a_denied_rest_form_is_refused_in_every_client(self):
+        root = checkout(self)
+        # Every client refuses each; in Codex and context-mode the policy's own spelling meets the
+        # Codex projection (#338) or context-mode's forms (#335) first, so the message names #364
+        # only where the rewrite is what refuses it.
+        for command in SPELLING_DENIES:
+            for agent, payload in shell_payloads(command, cwd=root):
+                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                    result = run_guard(agent, payload)
+                    if (agent, payload.get("tool_name")) in SPELLING_CLIENTS:
+                        self.assertDenied(result, "folotp/pa-agent-kit#364", agent)
+                    else:
+                        self.assertDenied(result, "", agent)
+
+    def test_context_mode_refuses_every_spelling_of_every_rendered_form(self):
+        # The release rules refuse a release write first, with their own message.
+        root = checkout(self)
+        for command in CONTEXT_SPELLING_DENIES:
+            for agent, payload in shell_payloads(command, cwd=root):
+                if "ctx_" not in payload.get("tool_name", ""):
+                    continue
+                with self.subTest(command=command, agent=agent, tool=payload["tool_name"]):
+                    message = "releases stay drafts" if "/releases/" in command else "folotp/pa-agent-kit#364"
+                    self.assertDenied(run_guard(agent, payload), message, agent)
+
+    def test_a_padded_call_is_denied_in_time(self):
+        root = checkout(self)
+        command = f"gh api -XPATCH repos/folotp/pa-agent-kit/git/refs/heads/main -f sha=x " + "a " * 60000
+        payload = {**claude(command), "cwd": root}
+        self.assertDenied(self.judged_in_time(lambda: run_guard("claude", payload)), "512 words")
+
+    def test_the_merge_rule_refuses_its_spellings_first(self):
+        root = checkout(self)
+        for agent, payload in shell_payloads("gh api -XPUT repos/folotp/pa-agent-kit/pulls/5/merge", cwd=root):
+            with self.subTest(agent=agent, tool=payload.get("tool_name")):
+                self.assertDenied(run_guard(agent, payload), "PA merges PRs", agent)
+
+    def test_other_spellings_of_allowed_calls_pass(self):
+        root = checkout(self)
+        for command in SPELLING_PASSES:
+            for agent, payload in shell_payloads(command, cwd=root):
+                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                    self.assertAllowed(run_guard(agent, payload))
+        for command in SPELLING_PROSE_PASSES:
+            for agent, payload in shell_payloads(command, cwd=root):
+                if (agent, payload.get("tool_name")) in SPELLING_CLIENTS:
+                    with self.subTest(command=command, agent=agent):
+                        self.assertAllowed(run_guard(agent, payload))
+
+    def test_the_codex_projection_still_names_issue_338(self):
+        # The policy's own spelling meets the Codex projection (#338) first in Codex, and the #364
+        # rule in the other clients (Claude Code's rendered deny also refuses it there).
+        root = checkout(self)
+        self.assertDenied(run_guard("codex", {**claude(CODEX_REST_DENIES[0], tool="exec_command"), "cwd": root}), "#338")
+        self.assertDenied(run_guard("claude", {**claude(CODEX_REST_DENIES[0]), "cwd": root}), "#364")
+
+
 class CodexRestTest(GuardAssertions):
     def setUp(self):
         self.root = checkout(self)
@@ -1351,12 +1489,17 @@ class NewRefusalBindingTest(GuardAssertions):
                                                                 "GH_REPO=", "gh pr comment 5 -R"))]
     GRAPHQL = [c for c in UpstreamPostTest.GRAPHQL if "addDiscussionComment" in c or "query=@" in c]
     CODEX = [c for c in CODEX_REST_DENIES if c.startswith("gh api -X ")]
+    # With the placeholders, as gh resolves them, so that no binding's working directory meets the
+    # cross-repository rule (#267) first.
+    SPELLINGS = [c.replace("repos/folotp/pa-agent-kit/", "repos/{owner}/{repo}/") for c in SPELLING_DENIES
+                 if c.startswith(("gh api -XPATCH", "gh api --method=DELETE", "gh api repos/"))]
 
     def test_each_new_refusal_holds_in_each_client_binding(self):
-        self.assertEqual((len(self.HOOKS), len(self.POSTS), len(self.GRAPHQL)), (6, 10, 4))
+        self.assertEqual((len(self.HOOKS), len(self.POSTS), len(self.GRAPHQL), len(self.SPELLINGS)), (6, 10, 4, 5))
         cases = [(command, "core.hooksPath", ("claude", "codex", "antigravity")) for command in self.HOOKS]
         cases += [(command, "/dev-file-upstream", ("claude", "codex", "antigravity")) for command in self.POSTS + self.GRAPHQL]
         cases += [(command, "PA does it", ("codex",)) for command in self.CODEX]
+        cases += [(command, "folotp/pa-agent-kit#364", ("claude", "codex", "antigravity")) for command in self.SPELLINGS]
         for command, message, agents in cases:
             for agent in agents:
                 with self.subTest(command=command, agent=agent):

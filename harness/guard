@@ -211,6 +211,8 @@ def quoted:
      end;
      .emit[])] | implode;
 ((flat, quoted) | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|upstream|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL"))), ([2] | implode)'
+# The quote-aware view alone, for the #364 rewrite.
+views_quoted=${views/"((flat, quoted)"/"((quoted)"}
 
 # Prose that gh sends to GitHub (issue #212). The flat view splits a multi-line argument into
 # lines and reads each as code, which `bash -c '…'` needs; but the text of `gh issue comment N
@@ -555,6 +557,129 @@ api_endpoint() {
   done
 }
 
+# Issue #364: sets api_canonical to the gh api call in PART written in the policy's own spelling,
+# or to nothing when PART calls no gh api. gh reads a method in any case and in every pflag form
+# (`-X PATCH`, `-XPATCH`, `-X=PATCH`, `--method=patch`, after the endpoint too, after gh api's
+# boolean -i in a short cluster such as `-iXDELETE`), sends POST when a field or --input is given
+# without a method and GET otherwise, and reads the force field from -F, -f, --field or
+# --raw-field, attached (`-Fforce=true`, `-F=force=1`, `--field=force=1`) or not. The policy's
+# `claude` patterns name one spelling (`gh api -X PATCH … -F force=true`), so the rewrite is, in
+# this order: `gh api -X METHOD` in upper case; the options, each with the value it takes (pflag
+# reads the next word as that value even when it starts with -); the endpoint; each field in
+# both -f and -F spellings, as the patterns name either (`-f ref=…`, `-F draft=false`), `ref=`
+# first because the release-tag forms name it right after the endpoint; and `-F force=true` for
+# a force field with any value but false or 0, or for an --input body, which the guard cannot
+# read. PART comes from the quote-aware view, where a quoted argument with blanks is one word
+# holding \001: it becomes `_`, so prose in a body is not read as the call. Past 512 words the
+# guard denies rather than run past the hook timeout.
+canonical_api_call() {
+  local inner="" global="" after="" word="" value="" method="" force="" field="" i=0 n=0 IFS=$' \t'
+  local -a words options positional fields
+  api_canonical=""
+  [[ "$1" =~ $api_cmd_re ]] || return 0
+  inner=${BASH_REMATCH[0]#"${BASH_REMATCH[1]}"}
+  global=${inner#gh}
+  global=${global%api*}
+  after=${1#*"${BASH_REMATCH[0]}"}
+  set -f
+  # shellcheck disable=SC2206 # word splitting on blanks and tabs is the point; globbing is off
+  words=($global $after)
+  set +f
+  n=${#words[@]}
+  [ "$n" -le 512 ] || deny "cannot read this gh api call in time (more than 512 words): put its fields in a file (\`--input <file>\`)"
+  # A quoted argument with blanks (\001 in this view) is prose, never a form's word.
+  for ((i = 0; i < n; i++)); do [[ "${words[i]}" != *$'\001'* ]] || words[i]=_; done
+  options=() positional=() fields=()
+  i=0
+  while [ "$i" -lt "$n" ]; do
+    word=${words[i]} value=${words[i + 1]:-}
+    # gh api's one boolean short flag, -i, may lead a cluster (`-iXDELETE`, `-iFforce=true`).
+    while [[ "$word" == -i?* ]]; do word="-${word:2}"; done
+    case $word in
+      -X | --method) method=$value i=$((i + 2)); continue ;;
+      -X=*) method=${word#-X=} i=$((i + 1)); continue ;;
+      -X?*) method=${word#-X} i=$((i + 1)); continue ;;
+      --method=*) method=${word#--method=} i=$((i + 1)); continue ;;
+      -f | -F | --field | --raw-field) i=$((i + 2)) ;;
+      -[fF]=*) value=${word:3} i=$((i + 1)) ;;
+      -[fF]?*) value=${word:2} i=$((i + 1)) ;;
+      --field=* | --raw-field=*) value=${word#*=} i=$((i + 1)) ;;
+      # A body read from a file or stdin can set force; the guard cannot read it.
+      --input) options+=("$word" "$value") field=1 force=1 i=$((i + 2)); continue ;;
+      --input=*) options+=("$word") field=1 force=1 i=$((i + 1)); continue ;;
+      # Every other option that takes a value takes the next word, even one starting with -.
+      -H | --header | -q | --jq | -t | --template | --hostname | --cache | -p | --preview)
+        options+=("$word" "$value") i=$((i + 2)); continue ;;
+      -*) options+=("$word") i=$((i + 1)); continue ;;
+      *) positional+=("$word") i=$((i + 1)); continue ;;
+    esac
+    field=1
+    if [[ "$value" == force=* ]]; then
+      case ${value#force=} in [fF][aA][lL][sS][eE] | 0) ;; *) force=1 ;; esac
+      continue
+    fi
+    # Each field in both spellings, as the patterns name either (`-f ref=…`, `-F draft=false`);
+    # ref first, as the release-tag forms name it right after the endpoint.
+    if [[ "$value" == ref=* ]]; then
+      fields=("-f $value -F $value" ${fields[@]+"${fields[@]}"})
+    else
+      fields+=("-f $value -F $value")
+    fi
+  done
+  shopt -s nocasematch
+  case $method in
+    "") if [ -n "$field" ]; then method=POST; else method=GET; fi ;;
+    get) method=GET ;;
+    post) method=POST ;;
+    patch) method=PATCH ;;
+    put) method=PUT ;;
+    delete) method=DELETE ;;
+    head) method=HEAD ;;
+  esac
+  shopt -u nocasematch
+  IFS=' '
+  api_canonical="${1%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}gh api -X $method${options[*]+ ${options[*]}}${positional[*]+ ${positional[*]}}${fields[*]+ ${fields[*]}}${force:+ -F force=true}"
+}
+
+# Issue #364: judges TEXT, simple commands of the quote-aware view, by the policy's spelling of
+# each gh api call in it. A quoted argument that is shell code (after -c or eval, or holding `$(`
+# or a backtick) is judged as commands too: `bash -c 'gh api …'`, `x="$(gh api …)"`.
+judge_api_spelling() {
+  local part="" word="" previous="" code="" IFS=$' \t'
+  local -a words
+  while IFS= read -r part; do
+    [[ "$part" =~ $api_cmd_re ]] && { canonical_api_call "$part"; refuse_policy_form "$api_canonical" "${context_mode:+context-}spelling"; }
+    [[ "$part" == *$'\001'* ]] || continue
+    set -f
+    # shellcheck disable=SC2206 # word splitting on blanks is the point; globbing is off
+    words=($part)
+    set +f
+    previous=""
+    for word in "${words[@]}"; do
+      # shellcheck disable=SC2016 # the literal text $( and a backtick, not expansions
+      if [[ "$word" == *$'\001'* ]] && { [ "$previous" = -c ] || [ "$previous" = eval ] || [[ "$word" == *'$('* || "$word" == *'`'* ]]; }; then
+        code=$word
+        # shellcheck disable=SC2016 # the literal text $( and a backtick, not expansions
+        [[ "$code" != *'$('* ]] || code=${code#*'$('}
+        [[ "$code" != *'`'* ]] || code=${code#*'`'}
+        code=$(printf '%s' "$code" | tr '\001;&|`' '     ' | tr -d '()$')
+        judge_api_spelling_code "$code"
+      fi
+      previous=${word##*/}
+    done
+  done < <(printf '%s\n' "$1")
+}
+
+# One level of quoted shell code: TEXT with blanks for separators; each `gh api` in it starts a call.
+judge_api_spelling_code() {
+  local rest=$1
+  while [[ "$rest" =~ $api_cmd_re ]]; do
+    rest=${rest#*"${BASH_REMATCH[0]}"}
+    canonical_api_call "gh api $rest"
+    refuse_policy_form "$api_canonical" "${context_mode:+context-}spelling"
+  done
+}
+
 # Sets post_target and succeeds when PART, one simple command with prose masked (see `prose`,
 # ext), writes through gh in a repository PA does not own: a gh issue or gh pr verb that is not a
 # read, or a gh api REST write (POST, PATCH, PUT, DELETE, or fields without GET or HEAD).
@@ -787,35 +912,37 @@ load_policy_forms() {
 }
 
 # Denies when PART, one simple command, matches a form of SCOPE: `context` (a context-mode
-# payload: every rendered form) or `codex` (a Codex shell call: the pa and deny rows' `claude`
-# patterns).
+# payload: every rendered form), `codex` (a Codex shell call: the pa and deny rows' `claude`
+# patterns), or for a gh api call rewritten in the policy's spelling (#364) `spelling` (any
+# client's shell tool: the pa and deny rows' patterns) or `context-spelling` (context-mode: every
+# rendered form).
 refuse_policy_form() {
-  local line="" decision="" operation="" re="" next=""
+  local line="" decision="" operation="" re="" next="" note=""
   local -a forms
   [ -n "$policy_any" ] || load_policy_forms
-  if [ "$2" = codex ]; then
+  if [ "$2" = codex ] || [ "$2" = spelling ]; then
     [ -n "$policy_codex_any" ] && [[ "$1" =~ $policy_codex_any ]] || return 0
     forms=("${codex_lines[@]}")
   else
     [[ "$1" =~ $policy_any ]] || return 0
     forms=("${form_lines[@]}")
   fi
+  [[ "$2" != *spelling ]] || note=" gh reads this call as the policy's form \`$1\`, so the guard refuses it in every spelling and client (folotp/pa-agent-kit#364)."
   for line in "${forms[@]}"; do
     # Split with expansions, not a here-string: bash 3.2 writes one to a temporary file.
     decision=${line%%$'\t'*} line=${line#*$'\t'}
     operation=${line%%$'\t'*} re=${line#*$'\t'}
     [[ "$1" =~ $policy_lead($re) ]] || continue
-    if [ "$2" = codex ]; then
-      case "$decision" in
-        pa) next="Prepare the exact target and content for PA to run as PA" ;;
-        *) next="PA does it" ;;
-      esac
-      deny "$operation Codex's rules cannot express this form, so the guard refuses it in the Codex shell tool (folotp/pa-agent-kit#338); $next ($core/github-policy.md)"
-    fi
     case "$decision" in
-      ask) deny "$operation A context-mode tool cannot ask PA (folotp/pa-agent-kit#335). Run it only with PA's approval of this exact command: through the shell tool, where the client's rule asks PA when it has one for this form; where it has none ('What carries each form') or nobody can answer a prompt, follow 'When an ask cannot reach PA' first ($core/github-policy.md)" ;;
-      pa) deny "$operation Prepare the exact target and content for PA to run as PA ($core/github-policy.md)" ;;
-      *) deny "$operation The client's rule refuses it in the shell tool too; PA does it ($core/github-policy.md)" ;;
+      pa) next="Prepare the exact target and content for PA to run as PA" ;;
+      *) next="PA does it" ;;
+    esac
+    [ "$2" != spelling ] || deny "$operation$note $next ($core/github-policy.md)"
+    [ "$2" != codex ] || deny "$operation Codex's rules cannot express this form, so the guard refuses it in the Codex shell tool (folotp/pa-agent-kit#338); $next ($core/github-policy.md)"
+    case "$decision" in
+      ask) deny "$operation A context-mode tool cannot ask PA (folotp/pa-agent-kit#335).$note Run it only with PA's approval of this exact command: through the shell tool, where the client's rule asks PA when it has one for this form; where it has none ('What carries each form') or nobody can answer a prompt, follow 'When an ask cannot reach PA' first ($core/github-policy.md)" ;;
+      pa) deny "$operation$note Prepare the exact target and content for PA to run as PA ($core/github-policy.md)" ;;
+      *) deny "$operation$note The client's rule refuses it in the shell tool too; PA does it ($core/github-policy.md)" ;;
     esac
   done
 }
@@ -1050,6 +1177,29 @@ if [ -z "$literal_writes" ]; then
     [[ ! "$part" =~ $hooks_env_re ]] || hooks_env_seen=1
   done
   for part in ${ext_parts[@]+"${ext_parts[@]}"}; do judge_prose_free_part "$part"; done
+fi
+
+# Issue #364: every spelling gh accepts of a pa or deny row's gh api form (in context-mode, of
+# every rendered form), in every client: the call rewritten in the policy's spelling is judged
+# by the policy's patterns. The policy's own spelling is judged too: Antigravity has no rendered
+# rule yet (GA5), and a rendered Claude Code rule does not match `command gh …` or a path to gh.
+# The quote-aware view only (`views_quoted`), so that a quoted body stays one word.
+# The views drop quotes, so `\gh api`, `"gh" api` and `gh 'api'` read as gh api; the main
+# loop's simple commands say whether any call is there.
+api_seen=""
+for part in ${main_parts[@]+"${main_parts[@]}"}; do
+  [[ ! "$part" =~ ${gh}api ]] || { api_seen=1; break; }
+done
+if [ -z "$literal_writes" ] && [ -n "$api_seen" ]; then
+  complete=""
+  while IFS= read -r part; do
+    if [ "$part" = $'\002' ]; then
+      complete=1
+      continue
+    fi
+    judge_api_spelling "$part"
+  done < <(printf '%s' "$judged" | jq -Rrs "$views_quoted" 2>/dev/null)
+  [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 fi
 
 judge_agent_call
