@@ -223,6 +223,26 @@ class GuardAssertions(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertEqual(result.stderr, "")
 
+    # The environment of the guard runs of the two helpers below.
+    ENV = None
+
+    def assertDeniedEverywhere(self, command, *messages, tools=""):
+        """Every shell tool whose name holds TOOLS refuses COMMAND, with each of MESSAGES."""
+        for agent, payload in shell_payloads(command):
+            tool = payload.get("tool_name", "")
+            if tools in tool:
+                with self.subTest(command=command, agent=agent, tool=tool):
+                    result = run_guard(agent, payload, env=self.ENV)
+                    for message in messages or ("",):
+                        self.assertDenied(result, message, agent)
+
+    def assertAllowedEverywhere(self, command, batch=True):
+        """Every shell tool passes COMMAND; without BATCH, all but ctx_batch, which runs its
+        commands one by one and judges the text as written (as for #212)."""
+        for agent, payload in shell_payloads(command, batch=batch):
+            with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                self.assertAllowed(run_guard(agent, payload, env=self.ENV))
+
     def judged_in_time(self, call, budget=HOOK_TIMEOUT / 2):
         """The result of CALL, a guard run, after checking its time.
 
@@ -1206,35 +1226,25 @@ class StoredConfigTest(GuardAssertions):
         "gh api -X POST repos/folotp/pa-agent-kit/issues/363/comments -f body=\"See git config alias.co checkout\"",
     ]
 
-    def assertAllDenied(self, commands, message, way):
-        for command in commands:
-            for agent, payload in shell_payloads(command):
-                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
-                    result = run_guard(agent, payload)
-                    self.assertDenied(result, message, agent)
-                    self.assertDenied(result, way, agent)
-
     def test_a_stored_hooks_path_write_is_refused(self):
-        self.assertAllDenied(self.HOOKS, "core.hooksPath", "`./dev setup`")
+        for command in self.HOOKS:
+            self.assertDeniedEverywhere(command, "core.hooksPath", "`./dev setup`")
 
     def test_a_stored_alias_write_is_refused(self):
-        self.assertAllDenied(self.ALIASES, "alias hides the verb", "run the plain git command")
+        for command in self.ALIASES:
+            self.assertDeniedEverywhere(command, "alias hides the verb", "run the plain git command")
 
     def test_opening_the_config_in_an_editor_is_refused(self):
-        self.assertAllDenied(self.EDITS, "git config edit", "`git config --list`")
+        for command in self.EDITS:
+            self.assertDeniedEverywhere(command, "git config edit", "`git config --list`")
 
     def test_reads_other_keys_and_setup_pass(self):
         for command in self.READS:
-            for agent, payload in shell_payloads(command):
-                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
-                    self.assertAllowed(run_guard(agent, payload))
+            self.assertAllowedEverywhere(command)
 
     def test_a_config_write_quoted_in_prose_passes(self):
-        # ctx_batch runs its commands one by one and is judged as written (as for #212).
         for command in self.PROSE:
-            for agent, payload in shell_payloads(command, batch=False):
-                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
-                    self.assertAllowed(run_guard(agent, payload))
+            self.assertAllowedEverywhere(command, batch=False)
 
     def test_config_writes_are_judged_within_the_hook_timeout(self):
         # More git config calls in one simple command than the guard reads, or a call past the 4,096
@@ -1305,7 +1315,7 @@ class ProseRulesTest(GuardAssertions):
     an attended session would ask about is then a denial.
     """
 
-    CLOUD = {"CLAUDE_CODE_REMOTE": "true"}
+    ENV = {"CLAUDE_CODE_REMOTE": "true"}
 
     # The issue's three examples, then the forms the wider mask leaves out.
     EXAMPLES = [
@@ -1377,23 +1387,10 @@ class ProseRulesTest(GuardAssertions):
     ]
 
     def judge(self, agent, payload):
-        return run_guard(agent, payload, env=self.CLOUD)
+        return run_guard(agent, payload, env=self.ENV)
 
     def rules(self, *kinds):
         return [(name, command) for name, kind, command in PROSE_RULES if kind in kinds]
-
-    def assertRefusedEverywhere(self, command, context_only=False):
-        for agent, payload in shell_payloads(command):
-            tool = payload.get("tool_name", "")
-            if context_only and "ctx_" not in tool:
-                continue
-            with self.subTest(command=command, agent=agent, tool=tool):
-                self.assertDenied(self.judge(agent, payload), "", agent)
-
-    def assertPassesAsShellText(self, command):
-        for agent, payload in shell_payloads(command, batch=False):
-            with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
-                self.assertAllowed(self.judge(agent, payload))
 
     def test_the_documentation_lists_every_rule_with_the_text_it_reads(self):
         text = (ROOT / "docs" / "harness-core.md").read_text()
@@ -1404,7 +1401,7 @@ class ProseRulesTest(GuardAssertions):
     def test_each_rule_refuses_its_command_in_every_client(self):
         for name, _, command in PROSE_RULES:
             with self.subTest(rule=name):
-                self.assertRefusedEverywhere(command, name == CONTEXT_ONLY)
+                self.assertDeniedEverywhere(command, tools="ctx_" if name == CONTEXT_ONLY else "")
 
     def test_each_rule_refuses_its_command_where_a_shell_runs_the_text(self):
         for name, kind, command in PROSE_RULES:
@@ -1427,7 +1424,7 @@ class ProseRulesTest(GuardAssertions):
     def test_prose_that_quotes_a_command_passes_for_every_rule_but_the_alias(self):
         for name, command in self.rules("wide", "fields", "call"):
             with self.subTest(rule=name):
-                self.assertPassesAsShellText(f"git commit -m 'docs: {command} is refused'")
+                self.assertAllowedEverywhere(f"git commit -m 'docs: {command} is refused'", batch=False)
                 for quoting in (f"git commit -am \"docs: {command} is refused\"", f"gh issue comment 5 --body \"Refused:\n{command}\n\""):
                     with self.subTest(quoting=quoting):
                         # A `$` before a letter is an expansion in double quotes, but runs nothing.
@@ -1436,7 +1433,7 @@ class ProseRulesTest(GuardAssertions):
     def test_a_gh_api_field_that_quotes_a_command_passes_unless_the_rule_reads_fields(self):
         for name, command in self.rules("wide", "call"):
             with self.subTest(rule=name):
-                self.assertPassesAsShellText(f"{API_COMMENT} 'body=See {command} here'")
+                self.assertAllowedEverywhere(f"{API_COMMENT} 'body=See {command} here'", batch=False)
                 self.assertAllowed(self.judge("claude", claude(f"{API_COMMENT} body=\"See:\n{command}\"")))
         for name, command in self.rules("fields"):
             with self.subTest(rule=name):
@@ -1444,20 +1441,20 @@ class ProseRulesTest(GuardAssertions):
 
     def test_the_alias_rule_reads_quoted_text(self):
         for _, command in self.rules("written"):
-            self.assertRefusedEverywhere(f"git commit -m 'docs: {command}'")
-            self.assertRefusedEverywhere(f"{API_COMMENT} 'body=See {command}'")
+            self.assertDeniedEverywhere(f"git commit -m 'docs: {command}'")
+            self.assertDeniedEverywhere(f"{API_COMMENT} 'body=See {command}'")
 
     def test_the_examples_of_issue_365_pass(self):
         for command in self.EXAMPLES:
-            self.assertPassesAsShellText(command)
+            self.assertAllowedEverywhere(command, batch=False)
 
     def test_text_that_is_no_prose_is_still_judged(self):
         for command in self.NOT_PROSE:
-            self.assertRefusedEverywhere(command)
+            self.assertDeniedEverywhere(command)
 
     def test_a_form_in_a_field_value_is_refused_however_it_is_quoted(self):
         for command in self.FIELDS:
-            self.assertRefusedEverywhere(command)
+            self.assertDeniedEverywhere(command)
 
     def test_a_long_double_quoted_body_is_judged_in_time(self):
         # Issue #365: 50 KB in 2,200 lines took 4.5 s when each line was judged as a command. The
