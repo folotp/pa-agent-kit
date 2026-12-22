@@ -1167,7 +1167,16 @@ while IFS= read -r part; do
 done < <(printf '%s' "$judged" | jq -Rrs "$views" 2>/dev/null)
 [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 
-if [ -z "$literal_writes" ]; then
+# The views drop quotes, so the main loop's simple commands show whether any calls gh or sets
+# core.hooksPath, also as `g"h"` or `core.hooks''Path`; a request with neither skips the pass,
+# and its two jq runs over the whole text (a third of a 180 KB commit message's time).
+prose_free_needed="" api_seen=""
+for part in ${main_parts[@]+"${main_parts[@]}"}; do
+  if [[ "$part" =~ ${gh} ]] || [[ "$part" == *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* ]]; then prose_free_needed=1; fi
+  [[ ! "$part" =~ ${gh}api ]] || api_seen=1
+  [ -z "$prose_free_needed" ] || [ -z "$api_seen" ] || break
+done
+if [ -z "$literal_writes" ] && [ -n "$prose_free_needed" ]; then
   if [ "$shell_text" = shell ] && [[ "$cmd" == *[\'\"]* ]] && [[ ! "$cmd" =~ alias|function|g(h|it)[[:space:]]*\( ]]; then
     ext_judged="$(printf '%s' "$cmd" | jq -Rrsj --argjson ext true "$prose" 2>/dev/null)"
     [[ "$ext_judged" == *$'\002' ]] || deny "cannot read the prose in the command: run \`./dev setup\` (it checks jq), then retry, or put the text in a file (\`--body-file <file>\`, \`git commit -F <file>\`)"
@@ -1207,10 +1216,6 @@ fi
 # The quote-aware view only (`views_quoted`), so that a quoted body stays one word.
 # The views drop quotes, so `\gh api`, `"gh" api` and `gh 'api'` read as gh api; the main
 # loop's simple commands say whether any call is there.
-api_seen=""
-for part in ${main_parts[@]+"${main_parts[@]}"}; do
-  [[ ! "$part" =~ ${gh}api ]] || { api_seen=1; break; }
-done
 if [ -z "$literal_writes" ] && [ -n "$api_seen" ]; then
   complete=""
   while IFS= read -r part; do
