@@ -436,9 +436,10 @@ cd_re="(^|[;&|(\`{"$'\n'"])[[:space:]]*((builtin|command)[[:space:]]+)?(cd|pushd
 # editor, a less preprocessor, git's own GIT_* settings such as GIT_PAGER or GIT_EXTERNAL_DIFF).
 hooks_env_re="(^|[^A-Za-z0-9_])(GIT_[A-Z0-9_]+|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL)="
 # Verb options that start a program: `-O` (alone or in a short bundle, `-iO…`) and every unique
-# prefix of --open-files-in-pager (`--op…`) and --ext-diff (`--ext…`); config's -e and --edit.
+# prefix of --open-files-in-pager (`--op…`) and --ext-diff (`--ext…`); config's -e, alone or in a
+# short bundle (`-ze`), and every prefix of --edit.
 hooks_launch_re="[[:space:]](-[A-Za-z0-9]*O|--op[a-z-]*|--ext[-a-z]*)([^[:space:]]*)"
-hooks_edit_re="[[:space:]](-e|--ed[a-z]*)([[:space:]=]|$)"
+hooks_edit_re="[[:space:]](-[A-Za-z]*e[A-Za-z]*|--ed[a-z]*)([[:space:]=]|$)"
 graphql_file_re="[[:space:]](--input([[:space:]=]|$)|(-F|--field)[[:space:]=]*[^[:space:]=]+=@)"
 release_create_re="${gh}release${flags}[[:space:]]+(create|new)${end}"
 release_edit_re="${gh}release${flags}[[:space:]]+edit${end}"
@@ -557,6 +558,18 @@ api_endpoint() {
   done
 }
 
+# Sets unbundled to TEXT with gh api's one boolean short flag, -i, taken out of each short-option
+# cluster it leads (`-iXDELETE` → `-XDELETE`, `-iFbody=x` → `-Fbody=x`), so that the rules that
+# read -X, -f and -F see the option gh reads. Codex round 2 on PR #366.
+unbundle_i() {
+  local rest=$1 out=""
+  while [[ "$rest" =~ ([[:space:]])-i+([XfF]) ]]; do
+    out="$out${rest%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
+    rest=${rest#*"${BASH_REMATCH[0]}"}
+  done
+  unbundled="$out$rest"
+}
+
 # Issue #364: sets api_canonical to the gh api call in PART written in the policy's own spelling,
 # or to nothing when PART calls no gh api. gh reads a method in any case and in every pflag form
 # (`-X PATCH`, `-XPATCH`, `-X=PATCH`, `--method=patch`, after the endpoint too, after gh api's
@@ -638,6 +651,9 @@ canonical_api_call() {
   esac
   shopt -u nocasematch
   IFS=' '
+  # The refusal message names this summary only: a header or field value can hold a token.
+  api_summary="gh api -X $method ${positional[0]:-}"
+  api_summary=${api_summary%%\?*}
   api_canonical="${1%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}gh api -X $method${options[*]+ ${options[*]}}${positional[*]+ ${positional[*]}}${fields[*]+ ${fields[*]}}${force:+ -F force=true}"
 }
 
@@ -662,7 +678,7 @@ judge_api_spelling() {
         # shellcheck disable=SC2016 # the literal text $( and a backtick, not expansions
         [[ "$code" != *'$('* ]] || code=${code#*'$('}
         [[ "$code" != *'`'* ]] || code=${code#*'`'}
-        code=$(printf '%s' "$code" | tr '\001;&|`' '     ' | tr -d '()$')
+        code=$(printf '%s' "$code" | tr '\001' ' ' | tr ';&|`' '[\n*]' | tr -d '()$')
         judge_api_spelling_code "$code"
       fi
       previous=${word##*/}
@@ -670,14 +686,21 @@ judge_api_spelling() {
   done < <(printf '%s\n' "$1")
 }
 
-# One level of quoted shell code: TEXT with blanks for separators; each `gh api` in it starts a call.
+# One level of quoted shell code: TEXT with one simple command per line. Each `gh api` in a line
+# starts a call that ends at the next one, so a later call never lends its method to an earlier
+# one (Greptile on PR #366).
 judge_api_spelling_code() {
-  local rest=$1
-  while [[ "$rest" =~ $api_cmd_re ]]; do
-    rest=${rest#*"${BASH_REMATCH[0]}"}
-    canonical_api_call "gh api $rest"
-    refuse_policy_form "$api_canonical" "${context_mode:+context-}spelling"
-  done
+  local line="" rest="" call=""
+  while IFS= read -r line; do
+    rest=$line
+    while [[ "$rest" =~ $api_cmd_re ]]; do
+      rest=${rest#*"${BASH_REMATCH[0]}"}
+      call=$rest
+      if [[ "$call" =~ $api_cmd_re ]]; then call=${call%%"${BASH_REMATCH[0]}"*}; fi
+      canonical_api_call "gh api $call"
+      refuse_policy_form "$api_canonical" "${context_mode:+context-}spelling"
+    done
+  done < <(printf '%s\n' "$1")
 }
 
 # Sets post_target and succeeds when PART, one simple command with prose masked (see `prose`,
@@ -746,16 +769,24 @@ foreign_post_target() {
     post_target="gh's default after the command changes directory: name the repository"
     return 0
   fi
-  cwd="$(hook_cwd)" || return 1
-  while IFS= read -r remote; do
-    remote_repo_of "$(git -C "$cwd" remote get-url "$remote" 2>/dev/null)"
-    case $remote_repo in
-      "") ;;
-      "?") post_target="remote $remote, which may be an SSH alias of github.com"; return 0 ;;
-      *) pa_repo "$remote_repo" || { post_target=$remote_repo; return 0; } ;;
-    esac
-  done < <(git -C "$cwd" remote 2>/dev/null)
-  return 1
+  # The working directory's remotes are read once per request (Codex round 2 on PR #366: a
+  # request of many default-target writes otherwise ran past the hook timeout).
+  if [ -z "$default_target_read" ]; then
+    default_target_read=1
+    if cwd="$(hook_cwd)"; then
+      while IFS= read -r remote; do
+        remote_repo_of "$(git -C "$cwd" remote get-url "$remote" 2>/dev/null)"
+        case $remote_repo in
+          "") ;;
+          "?") default_target="remote $remote, which may be an SSH alias of github.com"; break ;;
+          *) pa_repo "$remote_repo" || { default_target=$remote_repo; break; } ;;
+        esac
+      done < <(git -C "$cwd" remote 2>/dev/null)
+    fi
+  fi
+  [ -n "$default_target" ] || return 1
+  post_target=$default_target
+  return 0
 }
 
 # Issue #345: denies when PART, one simple command with prose masked (see `prose`, ext), runs git
@@ -927,7 +958,7 @@ refuse_policy_form() {
     [[ "$1" =~ $policy_any ]] || return 0
     forms=("${form_lines[@]}")
   fi
-  [[ "$2" != *spelling ]] || note=" gh reads this call as the policy's form \`$1\`, so the guard refuses it in every spelling and client (folotp/pa-agent-kit#364)."
+  [[ "$2" != *spelling ]] || note=" gh reads this call (\`$api_summary …\`) as the policy's form, so the guard refuses it in every spelling and client (folotp/pa-agent-kit#364)."
   for line in "${forms[@]}"; do
     # Split with expansions, not a here-string: bash 3.2 writes one to a temporary file.
     decision=${line%%$'\t'*} line=${line#*$'\t'}
@@ -1035,10 +1066,13 @@ fi
 # it skips the pass.
 ext_judged="$cmd"
 ext_parts=() main_parts=()
-gh_repo_assigned="" gh_repo_values="" hooks_env_seen=""
+gh_repo_assigned="" gh_repo_values="" hooks_env_seen="" default_target_read="" default_target=""
+api_summary="" unbundled=""
 
 judge_prose_free_part() {
-  ! foreign_post_target "$1" || deny_upstream "$post_target"
+  local part=$1
+  [[ "$part" != *[[:space:]]-i?* ]] || { unbundle_i "$part"; part=$unbundled; }
+  ! foreign_post_target "$part" || deny_upstream "$post_target"
   refuse_hooks_skip "$1"
 }
 
@@ -1087,7 +1121,9 @@ while IFS= read -r part; do
   [[ ! "$part" =~ $mutation_re ]] || deny "PA merges PRs and marks them ready: tell PA the PR number; /dev-status lists it"
   # Issue #340: a GraphQL post names its target by node ID, so the guard cannot tell PA's
   # repositories from others (read here, before any prose mask, where the document is visible).
-  if [[ "$part" =~ $graphql_re ]] && [[ "$part" =~ $graphql_file_re ]]; then
+  unbundled=$part
+  [[ "$part" != *[[:space:]]-i?* ]] || unbundle_i "$part"
+  if [[ "$unbundled" =~ $graphql_re ]] && [[ "$unbundled" =~ $graphql_file_re ]]; then
     deny "the guard cannot read a GraphQL document from a file or --input, so it cannot tell a read from an issue, comment or discussion write: pass the document inline (-f query='…'). For a repository PA does not own, /dev-file-upstream prepares the post for PA"
   fi
   if [[ "$part" == *graphql* && "$part" == *mutation* ]] && [[ "$part" =~ $post_mutation_re ]]; then

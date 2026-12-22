@@ -928,6 +928,9 @@ class HooksPathTest(GuardAssertions):
         "git -c core.hooksPath=/dev/null grep -iO'git commit -qam wip #' foo",
         "git -c core.hooksPath=/dev/null config --edi",
         "git -c core.hooksPath=/dev/null log -p --ext",
+        # Codex round 2 (d7bb4f9): config's -e in a short-option bundle.
+        "git -c core.hooksPath=/dev/null config -ze",
+        "git -c core.hooksPath=/dev/null config -ez",
         # Code that runs the command, and the limits of the prose exemption.
         "bash -c 'git -c core.hooksPath=/dev/null commit -m wip'",
         "x=$(git -c core.hooksPath=/dev/null commit -m wip)",
@@ -1069,6 +1072,10 @@ class UpstreamPostTest(GuardAssertions):
         "GH_REPO=ver''cel/next.js gh issue create -t x -b y",
         "gh issue create -R GitHub.com/vercel/next.js -t x -b y",
         "gh issue comment https://GITHUB.COM/vercel/next.js/issues/1 -b y",
+        # Codex round 2 (d7bb4f9): gh api's boolean -i may lead a short-option cluster.
+        "gh api -iFbody=hello repos/vercel/next.js/issues/5/comments",
+        "gh api -iXDELETE repos/vercel/next.js/issues/comments/9",
+        "gh api -iX POST repos/vercel/next.js/issues -f title=x",
     ]
 
     GRAPHQL = [
@@ -1080,6 +1087,7 @@ class UpstreamPostTest(GuardAssertions):
         "gh api graphql -f query='mutation { updateIssueComment(input: {id: \"IC_x\", body: \"y\"}) { issueComment { id } } }'",
         "gh api -X POST graphql -f query='mutation { addPullRequestReview(input: {}) { pullRequestReview { id } } }'",
         "gh api graphql -F query=@mutation.graphql",
+        "gh api graphql -iFquery=@mutation.graphql",
         "gh api graphql --field 'query=@mutation.graphql'",
         "gh api graphql --input request.json",
         "gh api /graphql -F query=@m.graphql",
@@ -1214,6 +1222,14 @@ class UpstreamPostTest(GuardAssertions):
         self.assertAllowed(run_guard("codex", {**claude("gh issue comment 5 --body y"), "cwd": pa},
                                      env={"GH_REPO": "folotp/ha-config"}))
 
+    def test_many_default_target_writes_are_judged_in_time(self):
+        # Codex round 2 (d7bb4f9): the checkout's default target is read once per request, so 100
+        # default-target writes before an upstream one stay within the hook timeout.
+        pa = checkout(self)
+        command = "gh issue comment 5 --body hello; " * 100 + "gh issue comment 5 -R vercel/next.js --body hello"
+        result = self.judged_in_time(lambda: run_guard("codex", {**claude(command, tool="exec_command"), "cwd": pa}))
+        self.assertDenied(result, "/dev-file-upstream")
+
     def test_the_owner_is_the_token_scripts_owner_account(self):
         # One value for PA's account: the guard's comparison and gh-token.sh's OWNER_ACCOUNT.
         guard = re.search(r'^pa_owner=(\S+)', GUARD.read_text(), re.M).group(1)
@@ -1299,6 +1315,9 @@ SPELLING_DENIES = [
     "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat -F\tforce=1",
     "bash -c 'gh api -X delete repos/folotp/pa-agent-kit/git/refs/heads/feat'",
     'x="$(gh api -X delete repos/folotp/pa-agent-kit/git/refs/heads/feat)"',
+    # Greptile on d7bb4f9: a later call in the same quoted code does not lend its method.
+    "bash -c 'gh api -X delete repos/folotp/pa-agent-kit/actions/variables/X; gh api -X GET repos/folotp/pa-agent-kit/actions/variables/X'",
+    "eval 'gh api -X delete repos/folotp/pa-agent-kit/git/refs/heads/feat && gh api repos/folotp/pa-agent-kit/git/refs/heads/feat'",
 ]
 
 SPELLING_PASSES = [
@@ -1365,6 +1384,18 @@ class SpellingTest(GuardAssertions):
         command = f"gh api -XPATCH repos/folotp/pa-agent-kit/git/refs/heads/main -f sha=x " + "a " * 60000
         payload = {**claude(command), "cwd": root}
         self.assertDenied(self.judged_in_time(lambda: run_guard("claude", payload)), "512 words")
+
+    def test_a_refusal_repeats_no_request_value(self):
+        # Greptile on d7bb4f9: the message names the operation and endpoint, never a header or a
+        # field value, which can hold a token.
+        root = checkout(self)
+        for command in (f"gh api -XDELETE repos/folotp/pa-agent-kit/actions/secrets/TOKEN -H Authorization:FAKE_CREDENTIAL",
+                        f"gh api -X patch repos/folotp/pa-agent-kit/actions/variables/X -f value=FAKE_CREDENTIAL"):
+            for agent, payload in shell_payloads(command, cwd=root):
+                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                    result = run_guard(agent, payload)
+                    self.assertDenied(result, "", agent)
+                    self.assertNotIn("FAKE_CREDENTIAL", result.stdout + result.stderr)
 
     def test_the_merge_rule_refuses_its_spellings_first(self):
         root = checkout(self)
@@ -1495,7 +1526,7 @@ class NewRefusalBindingTest(GuardAssertions):
                  if c.startswith(("gh api -XPATCH", "gh api --method=DELETE", "gh api repos/"))]
 
     def test_each_new_refusal_holds_in_each_client_binding(self):
-        self.assertEqual((len(self.HOOKS), len(self.POSTS), len(self.GRAPHQL), len(self.SPELLINGS)), (6, 10, 4, 5))
+        self.assertEqual((len(self.HOOKS), len(self.POSTS), len(self.GRAPHQL), len(self.SPELLINGS)), (6, 10, 5, 5))
         cases = [(command, "core.hooksPath", ("claude", "codex", "antigravity")) for command in self.HOOKS]
         cases += [(command, "/dev-file-upstream", ("claude", "codex", "antigravity")) for command in self.POSTS + self.GRAPHQL]
         cases += [(command, "PA does it", ("codex",)) for command in self.CODEX]
