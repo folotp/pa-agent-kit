@@ -181,6 +181,21 @@ cmd="$(printf '%s' "$payload" | jq -r "$cmd_path"' | if . == null then "" elif t
 # Only the simple commands that could match a rule are passed on (they name git, gh, dev, gate or
 # a PullRequest mutation); a final \002 line proves that jq ran to the end. Characters are code
 # points: 9-13 and 32 blanks, 10 newline, 34 ", 36 $, 39 single quote, 59 ;, 38 &, 92 \, 124 |.
+#
+# View 2 handles one character at a time. For a command with `$'`, that step becomes a function
+# (view_step_open, view_step_close) behind the reader of a numeric escape's digits. Any other
+# command runs the step alone, because each test per character costs a long command time that a slow
+# CI runner does not have (the timing tests of tests/test_guard.py).
+view_step_open="" view_step_close="" view_state=""
+if [[ "$cmd" == *"$"\'* ]]; then
+  view_state="num: null, " view_step_open="def step:"
+  # shellcheck disable=SC2016 # jq program, not shell
+  view_step_close=';
+     if .num == null then step
+     elif $c != null and .num.left > 0 and ($c | digit) < .num.base then
+       .num |= (.v = .v * .base + ($c | digit) | .n += 1 | .left -= 1) | .emit = []
+     else (.num | decoded) as $char | .num = null | step | .emit = $char + .emit end'
+fi
 # shellcheck disable=SC2016 # jq program, not shell
 view_defs='
 def blank: . == 32 or . == 9 or . == 10 or . == 11 or . == 12 or . == 13;
@@ -205,21 +220,18 @@ def decoded:
     | if . <= 32 then [1] elif . > 1114111 or (. >= 55296 and . <= 57343) then [63] else [.] end
   end;
 def quoted:
-  [foreach (explode[], null) as $c ({q: "", esc: false, dol: false, num: null, emit: []};
-     if .num and $c != null and .num.left > 0 and ($c | digit) < .num.base then
-       .num |= (.v = .v * .base + ($c | digit) | .n += 1 | .left -= 1) | .emit = []
-     else
-     (if .num then (.num | decoded) else [] end) as $char
-     | .num = null
-     | if $c == null then .emit = (if .dol then [36] else [] end)
-     elif .esc and .q == "a" and $c >= 48 and $c <= 55 then
-       .esc = false | .emit = [] | .num = {base: 8, left: 2, v: ($c - 48), n: 1, letter: $c}
-     elif .esc and .q == "a" and ($c == 120 or $c == 117 or $c == 85) then
-       .esc = false | .emit = []
-       | .num = {base: 16, left: (if $c == 120 then 2 elif $c == 117 then 4 else 8 end), v: 0, n: 0, letter: $c}
-     elif .esc and .q == "a" and ($c == 110 or $c == 116 or $c == 114 or $c == 102 or $c == 118) then
-       .esc = false | .emit = [1]
-     elif .esc then .esc = false | .emit = (if $c == 10 then [] elif ($c | blank) then [1] else [$c] end)
+  [foreach (explode[], null) as $c ({q: "", esc: false, dol: false, '"$view_state"'emit: []};
+     '"$view_step_open"'
+     if $c == null then .emit = (if .dol then [36] else [] end)
+     elif .esc then
+       .esc = false
+       | if .q == "a" and $c >= 48 and $c <= 55 then
+           .emit = [] | .num = {base: 8, left: 2, v: ($c - 48), n: 1, letter: $c}
+         elif .q == "a" and ($c == 120 or $c == 117 or $c == 85) then
+           .emit = []
+           | .num = {base: 16, left: (if $c == 120 then 2 elif $c == 117 then 4 else 8 end), v: 0, n: 0, letter: $c}
+         elif .q == "a" and ($c == 110 or $c == 116 or $c == 114 or $c == 102 or $c == 118) then .emit = [1]
+         else .emit = (if $c == 10 then [] elif ($c | blank) then [1] else [$c] end) end
      elif .dol and $c == 39 then .dol = false | .q = "a" | .emit = []
      elif .dol and $c == 34 then .dol = false | .q = "d" | .emit = []
      else
@@ -239,9 +251,7 @@ def quoted:
            elif ($c == 39 and .q == "a") or ($c == 34 and .q == "d") then .q = "" | .emit = []
            elif ($c | blank) then .emit = [1] else .emit = [$c] end
          end
-     end
-     | if $char == [] then . else .emit = $char + .emit end
-     end;
+     end'"$view_step_close"';
      .emit[])] | implode;
 '
 view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|upstream|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED"))), ([2] | implode)'
