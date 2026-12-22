@@ -113,46 +113,121 @@ class SyncTest(unittest.TestCase):
         )
         self.assertEqual(verified.returncode, 0, verified.stderr)
 
-    def test_sync_preserves_other_claude_settings_and_refuses_conflicting_ask_rules(self):
+    def assert_policy_check(self, code):
+        result = subprocess.run(["python3", "-B", str(self.consumer / ".harness/lib/github_policy.py"), "--check"],
+                                cwd=self.consumer, capture_output=True, text=True)
+        self.assertEqual(result.returncode, code, result.stderr)
+
+    def test_sync_keeps_repository_ask_and_deny_entries_across_core_changes(self):
+        """Issue #342: a repository with its own rules adopts the policy beside them, and keeps them when
+        a later core retires and adds rendered rules."""
         dest = ".claude/settings.json"
-        own = {"env": {"TEST": "keep"}, "permissions": {"allow": ["Bash(gh pr view *)"]}}
-        current = self.keep_binding(dest, json.dumps(own))
-        self.assertEqual(current.returncode, 0, current.stderr)
+        own = {"env": {"TEST": "keep"},
+               "permissions": {"allow": ["Bash(gh pr view *)"], "ask": ["Bash(rm *)"], "deny": ["Read(./.env)"]}}
+        first = self.keep_binding(dest, json.dumps(own))
+        self.assertEqual(first.returncode, 0, first.stderr)
+        core = json.loads(self.binding(dest))["permissions"]
         settings = json.loads((self.consumer / dest).read_text())
         self.assertEqual(settings["env"], own["env"])
         self.assertIn("Bash(gh pr view *)", settings["permissions"]["allow"])
-        for key in ("ask", "deny"):
-            self.assertEqual(settings["permissions"][key],
-                             json.loads(self.binding(dest))["permissions"][key])
-        settings["permissions"]["ask"].append("Bash(rm *)")
+        self.assertEqual(settings["permissions"]["ask"], ["Bash(rm *)", *core["ask"]])
+        self.assertEqual(settings["permissions"]["deny"], ["Read(./.env)", *core["deny"]])
+        # The repository adds a rule in the middle of the generated ones.
+        settings["permissions"]["ask"].insert(3, "Bash(sudo *)")
         (self.consumer / dest).write_text(json.dumps(settings))
         git(self.consumer, "add", "-A")
         git(self.consumer, "commit", "-qm", "custom ask rule")
-        head = git(self.consumer, "rev-parse", "HEAD")
-        refused = self.sync("--keep-root", dest, rev="harness-v0.1^0")
-        self.assertEqual(refused.returncode, 1)
-        self.assertIn("permissions.ask differs from the previous core", refused.stderr)
-        self.assertEqual(git(self.consumer, "rev-parse", "HEAD"), head)
-        self.assertEqual(git(self.consumer, "status", "--porcelain"), "")
+        self.assert_policy_check(0)
 
-    def test_first_adoption_names_the_policy_owned_key_holding_repository_rules(self):
+        policy = self.workshop / "harness/github-policy.json"
+        rows = json.loads(policy.read_text())
+        rows["operations"] = [row for row in rows["operations"] if row["id"] != "triage_take_or_migrate"]
+        rows["operations"].append({"id": "fixture_refusal", "operation": "Archive a repository",
+                                   "decision": "deny", "prefixes": [["gh", "repo", "archive"]]})
+        policy.write_text(json.dumps(rows))
+        rendered = subprocess.run(["python3", "-B", str(self.workshop / "harness/lib/github_policy.py"), "--write"],
+                                  capture_output=True, text=True)
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        git(self.workshop, "commit", "-qam", "fixture policy change")
+        newer = json.loads(self.binding(dest))["permissions"]
+        retired = set(core["ask"]) - set(newer["ask"])
+        self.assertTrue(retired)
+        self.assertIn("Bash(gh repo archive *)", set(newer["deny"]) - set(core["deny"]))
+
+        following = self.sync("--keep-root", dest, rev="main")
+        self.assertEqual(following.returncode, 0, following.stderr)
+        merged = json.loads((self.consumer / dest).read_text())
+        self.assertEqual(sorted(merged["permissions"]["ask"]), sorted(["Bash(rm *)", "Bash(sudo *)", *newer["ask"]]))
+        self.assertLess(merged["permissions"]["ask"].index("Bash(sudo *)"), 4, "kept in place")
+        self.assertEqual(sorted(merged["permissions"]["deny"]), sorted(["Read(./.env)", *newer["deny"]]))
+        self.assertEqual(merged["permissions"]["deny"][0], "Read(./.env)", "kept in place")
+        self.assertEqual(merged["env"], own["env"])
+        for rule in retired:
+            self.assertIn(f"`{rule}`", following.stdout, "the report names each entry it removed")
+        self.assert_policy_check(0)
+
+    def test_sync_restores_a_rendered_refusal_the_repository_removed_or_moved_to_ask(self):
+        """Issue #342: a repository `ask` in place of a rendered `deny` never survives as the only rule."""
         dest = ".claude/settings.json"
-        own = {"permissions": {"deny": ["Read(./.env)"]}}
-        refused = self.keep_binding(dest, json.dumps(own))
-        self.assertEqual(refused.returncode, 1)
-        self.assertIn("permissions.deny holds repository rules", refused.stderr)
-        self.assertNotIn("differs from the previous core", refused.stderr)
+        first = self.keep_binding(dest, "{}")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        settings = json.loads((self.consumer / dest).read_text())
+        moved = settings["permissions"]["deny"].pop(0)
+        settings["permissions"]["ask"].append(moved)
+        (self.consumer / dest).write_text(json.dumps(settings))
+        git(self.consumer, "add", "-A")
+        git(self.consumer, "commit", "-qm", "move a refusal to ask")
+        self.assert_policy_check(1)
+        git(self.workshop, "commit", "-q", "--allow-empty", "-m", "next core")
+        result = self.sync("--keep-root", dest, rev="main")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        permissions = json.loads((self.consumer / dest).read_text())["permissions"]
+        self.assertIn(moved, permissions["deny"])
+        self.assertIn(moved, permissions["ask"], "the repository's entry stays; the deny decides first")
+        self.assert_policy_check(0)
+
+    def test_an_ask_or_deny_that_is_not_a_list_of_rules_is_refused_before_writing(self):
+        dest = ".claude/settings.json"
+        for value in ("Bash(rm *)", {"Bash(rm *)": True}, [["Bash(rm *)"]]):
+            with self.subTest(value=value):
+                own = {"permissions": {"ask": value}}
+                refused = self.keep_binding(dest, json.dumps(own))
+                self.assert_refused_before_writing(refused, git(self.consumer, "rev-parse", "HEAD"))
+                self.assertIn(f"{dest}: permissions.ask must be a list of rule strings", refused.stderr)
+                self.assertEqual(json.loads((self.consumer / dest).read_text()), own)
+
+    def test_a_replaced_key_still_refuses_repository_values(self):
+        """The `replace` mode stays for keys the core owns whole: a repository value is never dropped."""
+        path = self.workshop / "harness/binding-ownership.json"
+        path.write_text(json.dumps({"version": 1, "bindings": {".claude/settings.json": {
+            "owned": [{"key": ["permissions", "ask"], "mode": "replace"}]}}}))
+        git(self.workshop, "commit", "-qam", "fixture replaced key")
+        dest = ".claude/settings.json"
+        refused = self.keep_binding(dest, json.dumps({"permissions": {"ask": ["Bash(rm *)"]}}), rev="main")
+        self.assert_refused_before_writing(refused, git(self.consumer, "rev-parse", "HEAD"))
+        self.assertIn(f"{dest}: permissions.ask holds repository rules, and the core now owns that key",
+                      refused.stderr)
 
     def test_the_ownership_declaration_matches_what_the_policy_renders(self):
-        """Issue #334: sync replaces exactly the Claude keys the renderer owns and checks, and refuses
-        to keep the Codex rules file it writes whole; the two statements cannot drift apart."""
+        """Issues #334, #342: sync merges the rendered entries of exactly the Claude keys the renderer
+        checks, by the same merge, and refuses to keep the Codex rules file it writes whole; the two
+        statements cannot drift apart."""
         spec = importlib.util.spec_from_file_location("policy_renderer", ROOT / "harness/lib/github_policy.py")
         renderer = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(renderer)
         declared = json.loads((ROOT / "harness/binding-ownership.json").read_text())["bindings"]
         claude = declared[renderer.CLAUDE.as_posix()]["owned"]
-        self.assertEqual([entry["key"] for entry in claude if entry["mode"] == "replace"],
+        self.assertEqual([entry["key"] for entry in claude if entry["mode"] == "entries"],
                          [["permissions", key] for key in renderer.CLAUDE_KEYS])
+        spec = importlib.util.spec_from_file_location("sync_script", ROOT / "tools/sync/sync.py")
+        sync = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sync)
+        for current, previous, incoming in (
+                ([], [], ["a", "b"]), (["own"], [], ["a"]), (["a", "own", "b"], ["a", "b"], ["b", "c"]),
+                (["own", "a"], ["a"], []), ([["odd"], "a"], [], ["b"]), (["b", "a"], ["a", "b"], ["a", "b"])):
+            with self.subTest(current=current, previous=previous, incoming=incoming):
+                self.assertEqual(sync.merge_entries(current, previous, incoming),
+                                 renderer.merge_entries(current, previous, incoming))
         self.assertIn("generated", declared[renderer.CODEX.as_posix()])
         self.assertIn("binding-ownership.json", (ROOT / "harness/core.files").read_text().split())
 
@@ -185,17 +260,6 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(git(self.consumer, "rev-parse", "HEAD"), head)
         self.assertEqual(git(self.consumer, "status", "--porcelain"), "")
         self.assertEqual(git(self.consumer, "branch", "--list", "harness-sync/*"), "")
-
-    def test_first_adoption_refuses_a_non_core_ask_rule_before_writing(self):
-        """Issue #334: a kept settings file whose own `ask` holds a rule the core does not render
-        cannot adopt the policy, which replaces that key; nothing is written."""
-        dest = ".claude/settings.json"
-        own = {"env": {"TEST": "keep"}, "permissions": {"ask": ["Bash(rm *)"], "allow": ["Bash(ls *)"]}}
-        refused = self.keep_binding(dest, json.dumps(own))
-        self.assert_refused_before_writing(refused, git(self.consumer, "rev-parse", "HEAD"))
-        self.assertIn(f"{dest}: permissions.ask holds repository rules, and the core now owns that key",
-                      refused.stderr)
-        self.assertEqual(json.loads((self.consumer / dest).read_text()), own)
 
     def test_a_kept_generated_binding_is_refused_before_writing(self):
         """Issue #334: the core generates `.codex/rules/github.rules` whole, so it cannot be kept."""

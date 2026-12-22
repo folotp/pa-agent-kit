@@ -23,8 +23,10 @@ What it writes in the target, on a new branch `harness-sync/<rev>`, in one commi
      in place. Ambiguous guard ownership refuses the sync before the branch is created.
      The selected core's `binding-ownership.json` declares the rest of what the core owns in a kept
      binding (issue #334): keys merged by `append` (the template's missing entries after the
-     repository's own) or `replace` (the template's value, refused when the kept value is neither
-     the previous core's nor the new one), and files generated whole, which cannot be kept. One
+     repository's own), by `entries` (issue #342: the previous core's entries leave, the template's
+     are added, the repository's own stay in place) or by `replace` (the template's value, refused
+     when the kept value is neither the previous core's nor the new one), and files generated whole,
+     which cannot be kept. One
      planner (plan_kept_bindings) decides all of it before the branch is created; install() merges
      it once the guard is wired. A core older than the declaration is read with LEGACY_OWNERSHIP.
   2b. Starting points (STARTERS), written only where the target has none and never compared after:
@@ -528,7 +530,7 @@ def template_change(target, source, template):
 
 
 OWNERSHIP = "binding-ownership.json"
-OWNED_MODES = ("append", "replace")
+OWNED_MODES = ("append", "entries", "replace")
 # A core older than binding-ownership.json (every tag up to harness-v1.7) had no GitHub policy: sync
 # owned only the reader entries of the Claude settings, appended. Such a core is read with this.
 LEGACY_OWNERSHIP = {".claude/settings.json": {"owned": [
@@ -542,6 +544,7 @@ def binding_ownership(files):
 
     `owned` lists the (key path, mode) pairs of a JSON binding that the core owns inside a kept
     file: `append` adds the template's missing entries to a list and keeps the repository's own;
+    `entries` also removes the previous core's entries that the new template no longer has;
     `replace` makes the value the template's, and refuses a value that neither the previous core
     nor the new one wrote. `generated` is None, or the advice given when the sync refuses a kept,
     differing copy of a file that the core generates whole. Read from the core's files at the
@@ -598,52 +601,82 @@ def owned_value(settings, key, default=None):
     return node.get(key[-1], default)
 
 
-def replaced_values(target, files, kept, ownership):
-    """Plan the `replace` keys of each kept binding: {binding: {key path: the new core's value}}.
+def merge_entries(current, previous, incoming):
+    """The `entries` merge of one list: the previous core's entries that the incoming core no longer
+    has leave, its missing entries are appended, and every other entry, the repository's, keeps its
+    place. An entry the repository wrote itself but equal to a core one counts as the core's.
+    `github_policy.py` merges the same way in the workshop; a test compares the two."""
+    retired = [entry for entry in previous if entry not in incoming]
+    kept = [entry for entry in current if entry not in retired]
+    return kept + [entry for entry in incoming if entry not in kept]
 
-    A kept value must be the previous core's (committed under the consumer's `.harness/`) or the
-    new one; any other refuses the sync. A file that does not parse, or whose owned keys do not
-    sit in objects, is skipped: the retained-binding report already names how to repair it.
+
+def rule_list(value, where):
+    """`value` as a list of strings (absent is empty), or SyncError naming `where`."""
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(entry, str) for entry in value):
+        raise SyncError(f"{where} must be a list of rule strings. Repair it, then sync again.")
+    return value
+
+
+def planned_values(target, files, kept, ownership):
+    """Plan the owned keys of each kept binding: {binding: {key path: new value}}.
+
+    `append` and `entries` keys merge the kept list (merge_entries); only `entries` retires what
+    the previous core (committed under the consumer's `.harness/`) wrote. The kept value of a
+    `replace` key must be the previous core's or the new one; any other refuses the sync. A file
+    that does not parse, a key that does not sit in an object and an `append` key that is not a
+    list are left alone: the retained-binding report or `./dev check` names what to repair.
     Writes nothing."""
     plans = {}
     for dest, (owned, _) in sorted(ownership.items()):
-        keys = [key for key, mode in owned if mode == "replace"]
         path = target / dest
-        if dest not in kept or not keys or not path.is_file():
+        if dest not in kept or not owned or not path.is_file():
             continue
         try:
             current = json.loads(path.read_bytes())
-            mine = {key: owned_value(current, key) for key in keys}
         except (ValueError, UnicodeError):
             continue
         source = f"bindings/{dest}"
         previous = previous_template(target, source)
-        try:
-            expected = json.loads(files[source][1])
-            old = json.loads(previous[1]) if previous else {}
-            values = {key: owned_value(expected, key, MISSING) for key in keys}
-            before = {key: owned_value(old, key) for key in keys}
-        except ValueError as error:
-            raise SyncError(f"{dest}: cannot read the owned keys of the core template ({error})")
-        for key in keys:
+        plans[dest] = {}
+        for key, mode in owned:
             name = ".".join(key)
-            if values[key] is MISSING:
-                raise SyncError(f"{dest}: {OWNERSHIP} declares {name} owned, and the core template lacks it")
-            if mine[key] in (before[key], values[key]):
+            try:
+                mine = owned_value(current, key)
+            except ValueError:
                 continue
-            if before[key] is None:
-                raise SyncError(f"{dest}: {name} holds repository rules, and the core now owns that key "
-                                f"({OWNERSHIP}). Propose the rules for the core or remove them, then sync again.")
-            raise SyncError(f"{dest}: {name} differs from the previous core. "
-                            "Review the local rules before adopting the core's value.")
-        plans[dest] = values
+            try:
+                incoming = owned_value(json.loads(files[source][1]), key, MISSING)
+                before = owned_value(json.loads(previous[1]), key) if previous else None
+            except ValueError as error:
+                raise SyncError(f"{dest}: cannot read the owned keys of the core template ({error})")
+            if mode == "append":
+                if isinstance(incoming, list) and (mine is None or isinstance(mine, list)):
+                    plans[dest][key] = merge_entries(mine or [], [], incoming)
+                continue
+            if incoming is MISSING:
+                raise SyncError(f"{dest}: {OWNERSHIP} declares {name} owned, and the core template lacks it")
+            if mode == "entries":
+                plans[dest][key] = merge_entries(rule_list(mine, f"{dest}: {name}"),
+                                                 rule_list(before, f".harness/{source}: {name}"),
+                                                 rule_list(incoming, f"the core's {source}: {name}"))
+                continue
+            if mine not in (before, incoming):
+                if before is None:
+                    raise SyncError(f"{dest}: {name} holds repository rules, and the core now owns that key "
+                                    f"({OWNERSHIP}). Propose the rules for the core or remove them, then sync again.")
+                raise SyncError(f"{dest}: {name} differs from the previous core. "
+                                "Review the local rules before adopting the core's value.")
+            plans[dest][key] = incoming
     return plans
 
 
 def plan_kept_bindings(target, files, kept):
     """The one plan of what the core owns in the kept bindings, against the previous core's
-    templates and the incoming ones: the parsed declaration, the guard groups to replace in place,
-    and the values of the `replace` keys. Writes nothing; raises SyncError on any ownership it
+    templates and the incoming ones: the guard groups to replace in place,
+    and the values of the owned keys. Writes nothing; raises SyncError on any ownership it
     cannot decide, so `main` calls it before the branch is created.
 
     A file the core generates whole holds nothing of the repository's: a kept, differing copy would
@@ -654,54 +687,39 @@ def plan_kept_bindings(target, files, kept):
         if advice and dest in kept and path.is_file() and path.read_bytes() != files[f"bindings/{dest}"][1]:
             raise SyncError(f"{dest} is generated by the core and cannot be kept: {advice}, "
                             "then sync without keeping the generated file")
-    return {"ownership": ownership,
-            "guard": binding_replacements(target, root_files(files), files, kept),
-            "replace": replaced_values(target, files, kept, ownership)}
+    return {"guard": binding_replacements(target, root_files(files), files, kept),
+            "values": planned_values(target, files, kept, ownership)}
 
 
-def merge_owned_keys(target, files, kept, ownership, replace):
-    """Merge each kept binding's owned keys (`binding_ownership`), once its guard is wired.
+def merge_owned_keys(target, plans):
+    """Write each kept binding's planned values (`planned_values`), once its guard is wired.
 
-    Only a file that the synced `check-bindings` passes is changed: the guard comes first. An
-    `append` key gets the template's missing entries after the repository's own; a `replace` key
-    gets its planned value. Every other setting keeps its place and value. Returns report lines."""
+    Only a file that the synced `check-bindings` passes is changed: the guard comes first. Every
+    other setting keeps its place and value. Returns report lines, which name each list entry that
+    leaves the file, so that the reviewer sees every removed rule."""
     report = []
-    for dest, (owned, _) in sorted(ownership.items()):
-        path = target / dest
-        if dest not in kept or not owned or not path.is_file():
-            continue
+    for dest, values in plans.items():
         findings, other = binding_findings(target, [dest])
         if findings or other:
             continue
+        path = target / dest
         original = path.read_text(encoding="utf-8")
         current = json.loads(original)
-        expected = json.loads(files[f"bindings/{dest}"][1])
         changed = []
-        for key, mode in owned:
-            if mode == "replace" and key not in replace.get(dest, {}):
-                continue
-            if mode == "append" and not isinstance(owned_value(expected, key), list):
+        for key, value in values.items():
+            before = owned_value(current, key)
+            if before == value:
                 continue
             parent = current
             for part in key[:-1]:
-                parent = parent.setdefault(part, {}) if isinstance(parent, dict) else None
-            if not isinstance(parent, dict):
-                continue
-            if mode == "replace":
-                if parent.get(key[-1]) != replace[dest][key]:
-                    parent[key[-1]] = replace[dest][key]
-                    changed.append(f"`{'.'.join(key)}` refreshed")
-                continue
-            values = parent.setdefault(key[-1], [])
-            if not isinstance(values, list):
-                continue
-            missing = [entry for entry in owned_value(expected, key) if entry not in values]
-            if missing:
-                values.extend(missing)
-                changed.append(f"`{'.'.join(key)}` given the core's missing entries")
+                parent = parent.setdefault(part, {})
+            parent[key[-1]] = value
+            removed = [f"`{entry}`" for entry in before if entry not in value] if isinstance(before, list) else []
+            changed.append(f"`{'.'.join(key)}` given the core's entries"
+                           + (f", without the previous core's {', '.join(removed)}" if removed else ""))
         if changed:
             path.write_text(json_like(current, original), encoding="utf-8")
-            report.append(f"- `{dest}`: core-owned keys merged ({', '.join(changed)}); other settings retained")
+            report.append(f"- `{dest}`: core-owned keys merged ({'; '.join(changed)}); other settings retained")
     return report
 
 
@@ -809,7 +827,7 @@ def install(target, rev, commit, files, kept=(), changes=None, seed_mise=False, 
         report.extend(merge_core_bindings(target, files, kept_bindings))
 
     # After the guard merge: owned keys are merged only into a binding whose guard is wired.
-    report.extend(merge_owned_keys(target, files, kept, plan["ownership"], plan["replace"]))
+    report.extend(merge_owned_keys(target, plan["values"]))
     report.extend(f"- Replaced the previous core guard in place in `{dest}`." for dest in plan["guard"])
     if "templates/ci.yml" in files and not runs_dev_ci(target):
         report.append(
