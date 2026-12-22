@@ -1182,7 +1182,7 @@ refuse_config_write() {
 
 # Judges the words after one `config` (refuse_config_write). Reads its caller's `call`.
 judge_config_call() {
-  local word="" bundle="" action="" verb="" key="" key_seen="" value_seen="" section="" skip="" options=1 open=0 last=""
+  local word="" bundle="" action="" verb="" key="" key_seen="" value_seen="" section="" skip="" reading_options=1 open=0 last=""
   for word in "$@"; do
     [ -z "$last" ] || break
     # Parentheses and backticks that the call itself opens (`--file $(…)/config`) stay part of it.
@@ -1194,14 +1194,14 @@ judge_config_call() {
     # A redirection: its file is the next word when it is not attached.
     if [[ "$word" =~ ^[0-9]*[\<\>]+(.*)$ ]]; then [ -n "${BASH_REMATCH[1]}" ] || skip=1; continue; fi
     [ -n "$word" ] || continue
-    if [ -n "$options" ]; then
+    if [ -n "$reading_options" ]; then
       case $word in
-        --) options=""; continue ;;
+        --) reading_options=""; continue ;;
         --*=*) continue ;;
         --ge*) action=${action:-read}; continue ;;
         --l*) [[ "$word" == --lo* ]] || action=${action:-read}; continue ;;
-        --ad* | --ap* | --rep*) action=write; continue ;;
-        --uns*) action=write; continue ;;
+        --ad* | --ap* | --rep*) action="write"; continue ;;
+        --uns*) action="write"; continue ;;
         --rem* | --ren*) action=section; continue ;;
         --ed*) deny_config edit ;;
         --fil* | --b* | --t* | --def* | --com* | --v* | --ur*) skip=1; continue ;;
@@ -1224,13 +1224,13 @@ judge_config_call() {
       if [ -z "$verb$action" ]; then
         verb=$word
         case $word in
-          get | list) action=read; continue ;;
-          set | unset) action=write; continue ;;
+          get | list) action="read"; continue ;;
+          set | unset) action="write"; continue ;;
           rename-section | remove-section) action=section; continue ;;
           edit) deny_config edit ;;
         esac
       fi
-      options=""
+      reading_options=""
     fi
     if [ -n "$key_seen" ]; then value_seen=1; fi
     case $word in
