@@ -5,8 +5,14 @@
 
 # owner/name for the repository whose PRs the operator can act on.
 github_origin() {
+  local expression='s#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+)/?$#\2#p'
+  # Preserve the merged entry point's older standalone URL grammar. The bot
+  # wrapper and abandoned/status paths retain their stricter origin contract.
+  if [ "${1:-}" = merged ]; then
+    expression='s#^.*github\.com[:/]([^/]+/[^/]+)$#\1#p'
+  fi
   git remote get-url origin 2>/dev/null |
-    sed -En 's#^(https://([^/]*@)?github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+)/?$#\3#p' |
+    sed -En "$expression" |
     sed 's/\.git$//' || true
 }
 
@@ -158,17 +164,19 @@ check_cleanup_worktree() {
 # without removing anything because an editor made the worktree dirty; checking
 # out the whole tree would overwrite the very edits Git protected.
 restore_removed_tracked_files() {
-  local wt=$1 deleted path failed=0
-  deleted=$(git -C "$wt" ls-files --deleted) || return 1
+  local wt=$1 ref=$2 expected=$3 deleted path failed=0
+  check_cleanup_identity "$wt" "$ref" "$expected" || return 1
+  deleted=$(git --git-dir="$expected" --work-tree="$wt" ls-files --deleted) || return 1
   [ -n "$deleted" ] || return 0
   # Parse NUL-delimited paths, and verify the producer again after restoration:
   # failure inside process substitution alone would not fail the caller.
   while IFS= read -r -d '' path; do
     [ ! -e "$wt/$path" ] && [ ! -L "$wt/$path" ] || continue
-    git -C "$wt" --literal-pathspecs checkout -q -- "$path" || failed=1
-  done < <(git -C "$wt" ls-files --deleted -z)
+    check_cleanup_identity "$wt" "$ref" "$expected" || return 1
+    git --git-dir="$expected" --work-tree="$wt" --literal-pathspecs checkout -q -- "$path" || failed=1
+  done < <(git --git-dir="$expected" --work-tree="$wt" ls-files --deleted -z)
   [ "$failed" = 0 ] || return 1
-  deleted=$(git -C "$wt" ls-files --deleted) || return 1
+  deleted=$(git --git-dir="$expected" --work-tree="$wt" ls-files --deleted) || return 1
   [ -z "$deleted" ]
 }
 
@@ -192,7 +200,8 @@ remove_cleanup_worktree() {
       elif [[ "$removal_output" != *"contains modified or untracked files"* &&
               ( "$removal_output" == "error: failed to delete"* ||
                 "$removal_output" == *$'\nerror: failed to delete'* ) ]] &&
-          restore_removed_tracked_files "$wt" &&
+          check_cleanup_identity "$wt" "$3" "$expected_git" &&
+          restore_removed_tracked_files "$wt" "$3" "$expected_git" &&
           check_cleanup_worktree "$2" "$wt" "$3" "$4" deny; then
         # Git's removal error proves filesystem removal started. A dirty-worktree
         # refusal (or an unknown failure) must preserve deliberate tracked deletions.

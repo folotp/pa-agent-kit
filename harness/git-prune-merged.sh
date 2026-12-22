@@ -95,7 +95,7 @@ protected=$(protected_branch_names "$here_dir" "$top") ||
 # owner/name from the origin remote: https://github.com/o/n(.git) or git@github.com:o/n(.git)
 origin_url=$(git remote get-url origin 2>/dev/null) || stop "no origin remote"
 [ -n "$origin_url" ] || stop "no origin remote"
-repo_slug=$(github_origin)
+repo_slug=$(github_origin merged)
 [ -n "$repo_slug" ] || stop "origin is not a GitHub remote"
 
 # Prove a rewritten local history against an ordered prefix of the merged PR, comparing

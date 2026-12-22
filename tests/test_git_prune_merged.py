@@ -723,6 +723,8 @@ exec "$REAL_GIT" "$@"
         self.git(self.repo, "remote", "set-url", "origin", "https://fixture-only@github.com/example/demo.git")
         self.assertEqual(self.prune("--dry-run", "feature"), 0, self.out)
         self.assertNotIn("fixture-only", self.out)
+        self.git(self.repo, "remote", "set-url", "origin", "ssh://github.com/example/demo.git")
+        self.assertEqual(self.prune("--dry-run", "feature"), 0, self.out)
         self.git(self.repo, "remote", "set-url", "origin", "https://fixture-only@example.invalid/demo.git")
         self.assertEqual(self.prune("--dry-run", "feature"), 2, self.out)
         self.assertNotIn("fixture-only", self.out)

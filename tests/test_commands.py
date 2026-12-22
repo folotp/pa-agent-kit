@@ -759,17 +759,34 @@ fi
         stub = self.work / "bin/git"
         stub.write_text('''#!/bin/bash
 if [ "$1 $2" = "worktree remove" ]; then
-  rm -f "$3/.git" "$3/harness.toml"
+  rm -f "$3/harness.toml"
+  touch "$REMOVAL_MARKER"
   echo 'error: failed to delete: simulated partial removal' >&2
   exit 1
 fi
+if [ "$1" = -C ] && [ "$2" = "$FIXTURE_WORKTREE" ] && [ "${7:-}" = status ] && [ -f "$REMOVAL_MARKER" ]; then
+  /usr/bin/git "$@"
+  result=$?
+  rm -f "$2/.git"
+  exit "$result"
+fi
 ''' + stub.read_text().removeprefix("#!/bin/bash\n"))
-        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1, self.out)
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal",
+                                           REMOVAL_MARKER=str(self.work / "removal-started"),
+                                           FIXTURE_WORKTREE=os.path.realpath(wt)), 1, self.out)
         self.assertFalse((self.repo / "harness.toml").exists())
         self.assertFalse((wt / "harness.toml").exists())
         self.assertIn("inspect incomplete worktree recovery", self.out)
         self.assertIn("git worktree list --porcelain", self.out)
         self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
+    def test_abandoned_credentialed_origin_keeps_its_existing_refusal(self):
+        self.git("branch", "rehearsal")
+        self.git("remote", "set-url", "origin", "https://fixture-only@github.com/example/demo.git")
+        self.assertEqual(self.run_abandoned("rehearsal"), 2, self.out)
+        self.assertIn("origin is not a GitHub remote", self.out)
+        self.assertNotIn("fixture-only", self.out)
+        self.assertNotIn("next: to delete:", self.out)
 
     def test_online_commands_ignore_gh_on_the_caller_path(self):
         other = self.work / "caller"
