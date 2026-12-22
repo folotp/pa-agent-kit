@@ -18,6 +18,7 @@ Same text in every repository that uses the harness core; copied from `harness/t
 - Local macOS Codex with per-command approvals: from the current repository root, first run `git ls-files -- .harness/gh-token.sh harness/gh-token.sh` in the sandbox. Use the single path it prints, including any leading dot. If the result is empty or ambiguous, stop and report it.
 - For a bot scope check, use `<returned path> codex --read-only --info` with `sandbox_permissions="require_escalated"`, the repository workdir and a justification naming the operation. Each bot, explicitly authorized owner operation, or attended upstream submission uses exact-command escalation without a prefix rule. PA approves the separate Keychain prompt for personal credentials. Follow /dev-file-upstream for upstream publication and /dev-run-with-owner-token for owner operations.
 - Apply the core's `github-policy.md` for GitHub approval decisions. Its section 'When an ask cannot reach PA' gives the handoff.
+- Pick the session's model and effort from `harness/model-selection.md` in the workshop or `.harness/model-selection.md` in a consumer.
 - Run `./dev check` before committing and `./dev ci` before pushing. Do not run a bumper or deploy command against real files merely to test it.
 - Never open secret files (`.env`, key, state or credential files, local settings); check for patterns only. Never print, log or store a token.
 - Keep hostnames, addresses and personal details out of commits, PR text and docs.
