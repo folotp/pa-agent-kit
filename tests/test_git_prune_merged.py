@@ -15,6 +15,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from repo_fixtures import clone_local
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "harness" / "git-prune-merged.sh"
 CONF_AWK = ROOT / "harness" / "conf.awk"
@@ -124,8 +126,8 @@ class PruneTest(unittest.TestCase):
 
         bare = self.work / "origin.git"
         upstream = self.work / "github"
-        self.git(self.work, "clone", "-q", "--bare", str(self.repo), str(bare))
-        self.git(self.work, "clone", "-q", str(bare), str(upstream))
+        clone_local(self.git, self.work, self.repo, bare, bare=True)
+        clone_local(self.git, self.work, bare, upstream)
         (upstream / shared_file).write_text(base_text.replace("old footer", "upstream footer"))
         self.git(upstream, "add", shared_file)
         self.git(upstream, "commit", "-qm", "update base")

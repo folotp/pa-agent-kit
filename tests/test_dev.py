@@ -13,6 +13,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from repo_fixtures import clone_local, copy_core
+
 ROOT = Path(__file__).resolve().parent.parent
 MINIMAL_PATH = "/usr/bin:/bin"
 MISE_LOCATIONS = ("/opt/homebrew/bin/mise", "/usr/local/bin/mise")
@@ -53,20 +55,7 @@ class FixtureRepo:
     def __init__(self, test, harness_toml):
         self.dir = Path(tempfile.mkdtemp(prefix="dev-test.")).resolve()
         test.addCleanup(shutil.rmtree, self.dir, True)
-        (self.dir / "harness").mkdir()
-        shutil.copytree(ROOT / "harness" / "lib", self.dir / "harness" / "lib")
-        shutil.copy2(ROOT / "dev", self.dir / "dev")
-        for name in ("dev", "conf.awk", "gate", "check-pins.rb", "check-dependabot", "check-bindings", "check-shell", "skill-links", "commands", "git-prune-abandoned.sh"):
-            shutil.copy2(ROOT / "harness" / name, self.dir / "harness" / name)
-        shutil.copytree(ROOT / "harness" / "githooks", self.dir / "harness" / "githooks")
-        # The guard bindings, so that the binding check (24g F5) passes as in the workshop.
-        shutil.copytree(ROOT / "harness" / "bindings", self.dir / "harness" / "bindings")
-        for name in (".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json"):
-            (self.dir / name).parent.mkdir(exist_ok=True)
-            shutil.copy2(ROOT / name, self.dir / name)
-        shutil.copy2(ROOT / "harness/github-policy.json", self.dir / "harness/github-policy.json")
-        (self.dir / ".codex/rules").mkdir()
-        shutil.copy2(ROOT / ".codex/rules/github.rules", self.dir / ".codex/rules/github.rules")
+        copy_core(self.dir)
         for name in ("mise.toml", "mise.lock"):
             shutil.copy2(ROOT / name, self.dir / name)
         (self.dir / "harness.toml").write_text(harness_toml)
@@ -195,7 +184,7 @@ class DispatcherTest(unittest.TestCase):
         self.assertIn("fake mise invoked", ordinary.stderr)
 
     def test_preset_marker_does_not_bypass_verification(self):
-        env = clean_env(DEV_UNDER_MISE="1")
+        env = clean_env(DEV_UNDER_MISE="1", MISE_TRUSTED_CONFIG_PATHS=str(ROOT))
         result = run_dev(ROOT, "check", env=env)
         self.assertNotEqual(result.returncode, 0)
         self.assertRegex(result.stderr, r"resolved outside mise|not found under mise")
@@ -487,8 +476,8 @@ class HooksTest(unittest.TestCase):
         self.git(source.dir, "init", "-q", "-b", "main")
         self.git(source.dir, "add", "-A")
         self.git(source.dir, "commit", "-q", "-m", "fixture")
-        self.git(self.dir, "clone", "-q", "--bare", "--no-hardlinks", str(source.dir), str(self.dir / "origin.git"))  # see test_commands
-        self.git(self.dir, "clone", "-q", str(self.dir / "origin.git"), str(self.clone))
+        clone_local(self.git, self.dir, source.dir, self.dir / "origin.git", bare=True)
+        clone_local(self.git, self.dir, self.dir / "origin.git", self.clone)
 
     def test_terminal_step_from_arbitrary_linked_worktree_returns_to_primary(self):
         primary = self.dir / 'primary "$repo"'
@@ -569,9 +558,9 @@ class UpdateLocalRepoTest(unittest.TestCase):
         self.git(source.dir, "init", "-q", "-b", "main")
         self.git(source.dir, "add", "-A")
         self.git(source.dir, "commit", "-q", "-m", "fixture")
-        self.git(self.dir, "clone", "-q", "--bare", "--no-hardlinks", str(source.dir), str(self.dir / "origin.git"))  # see test_commands
-        self.git(self.dir, "clone", "-q", str(self.dir / "origin.git"), str(self.clone))
-        self.git(self.dir, "clone", "-q", str(self.dir / "origin.git"), str(self.other))
+        clone_local(self.git, self.dir, source.dir, self.dir / "origin.git", bare=True)
+        clone_local(self.git, self.dir, self.dir / "origin.git", self.clone)
+        clone_local(self.git, self.dir, self.dir / "origin.git", self.other)
 
     def upstream_commit(self, path="notes.txt"):
         target = self.other / path

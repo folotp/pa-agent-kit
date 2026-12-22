@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from repo_fixtures import clone_local
+
 SPEC = importlib.util.spec_from_file_location(
     "tag_release", Path(__file__).resolve().parents[1] / "scripts" / "tag-release.py")
 tr = importlib.util.module_from_spec(SPEC)
@@ -27,7 +29,7 @@ class TagReleaseTests(unittest.TestCase):
         self.remote = root / "remote.git"
         self.repo = root / "work"
         git(root, "init", "-q", "--bare", "-b", "main", str(self.remote))
-        git(root, "clone", "-q", str(self.remote), str(self.repo))
+        clone_local(git, root, self.remote, self.repo)
         git(self.repo, "config", "user.email", "test@example.invalid")
         git(self.repo, "config", "user.name", "Test")
         (self.repo / ".claude-plugin").mkdir()

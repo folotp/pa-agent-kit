@@ -181,6 +181,13 @@ name the source and missing target.
 
 `tests/test_dev.py` runs the real dispatcher in subprocesses with a hand-built environment (minimal `PATH`, no `DEV_UNDER_MISE`). It covers: tools resolved under mise from a hook's `PATH`, with their versions; a tool outside mise refused; a preset `DEV_UNDER_MISE` not bypassing verification; `ci` order and stop at first failure; `pipefail` in check commands; every `harness.toml` refusal; the usage message; a missing mise; the git hooks from a fresh clone. Its other tests give git `core.hooksPath` through the environment, as after `./dev setup`, so they do not depend on how the running clone was set up. `tests/test_gate.py` covers every refusal of the gate ('Gate wrapper') and runs the release entry point end to end; `tests/test_gh_token.py` the token script without a Keychain or network; `tests/test_guard.py` the guard in the three payload shapes and the bindings ('Guard'); the guard and token tests need `jq` on the system `PATH`. The suite needs the pinned tools: run `./dev setup` first.
 
+The dispatcher and gate fixtures use [`tests/repo_fixtures.py`](../tests/repo_fixtures.py)
+to copy the tracked files named by `harness/core.files` from the working checkout. The
+helper installs both binding trees at the fixture root with workshop paths and runs
+`harness/skill-links --install` so skill discovery matches the copied core. Scratch
+repositories clone with `--no-hardlinks` so Git copies the objects and avoids a
+hardlink check racing a pack write in the source.
+
 ## Open questions
 
 No question waits on PA. What the core accepts as limits, after session 24c (Codex rows C1, C4 and C19 of the phase 3 review, and what 24c left as is):

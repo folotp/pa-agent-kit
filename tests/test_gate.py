@@ -18,6 +18,8 @@ import time
 import unittest
 from pathlib import Path
 
+from repo_fixtures import clone_local, copy_core
+
 ROOT = Path(__file__).resolve().parent.parent
 GATE = ROOT / "harness" / "gate"
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
@@ -121,7 +123,7 @@ class GitFixture:
         self.origin = self.dir / "origin.git"
         self.work = self.dir / "work"
         git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
-        git(self.dir, "clone", "-q", str(self.origin), str(self.work))
+        clone_local(git, self.dir, self.origin, self.work)
         git(self.work, "checkout", "-q", "-b", "main")
         (self.work / ".gitignore").write_text("mise.local.toml\n.tool-versions\n.config/\n*.auto.tfvars\n")
         (self.work / "guarded").write_text("v1\n")
@@ -743,10 +745,7 @@ class ScriptFixture:
     def __init__(self, test, toml):
         self.dir = Path(tempfile.mkdtemp(prefix="gate-script."))
         test.addCleanup(shutil.rmtree, self.dir, True)
-        (self.dir / "harness").mkdir()
-        shutil.copytree(ROOT / "harness" / "lib", self.dir / "harness" / "lib")
-        for name in ("gate", "conf.awk", "dev", "gh-token.sh"):
-            shutil.copy2(ROOT / "harness" / name, self.dir / "harness" / name)
+        copy_core(self.dir)
         (self.dir / "harness.toml").write_text('profile = "live-config"\n' + toml)
         release = self.dir / "release.sh"
         release.write_text("#!/bin/sh\nexit 0\n")
@@ -926,22 +925,9 @@ class ReleaseFixture:
         (fake_bin / "gh").chmod(0o755)
         self.origin, self.work = self.dir / "origin.git", self.dir / "work"
         git(self.dir, "init", "-q", "--bare", "-b", "main", str(self.origin))
-        git(self.dir, "clone", "-q", str(self.origin), str(self.work))
+        clone_local(git, self.dir, self.origin, self.work)
         git(self.work, "checkout", "-q", "-b", "main")
-        (self.work / "harness").mkdir()
-        shutil.copytree(ROOT / "harness" / "lib", self.work / "harness" / "lib")
-        for name in ("gate", "conf.awk", "dev", "gh-token.sh", "check-pins.rb", "check-dependabot", "check-bindings", "check-shell", "skill-links"):
-            shutil.copy2(ROOT / "harness" / name, self.work / "harness" / name)
-        shutil.copytree(ROOT / "harness" / "githooks", self.work / "harness" / "githooks")
-        # The guard bindings, as in the workshop, so that `./dev check`'s binding check (24g F5) passes.
-        shutil.copytree(ROOT / "harness" / "bindings", self.work / "harness" / "bindings")
-        for name in (".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json"):
-            (self.work / name).parent.mkdir(exist_ok=True)
-            shutil.copy2(ROOT / name, self.work / name)
-        shutil.copy2(ROOT / "harness/github-policy.json", self.work / "harness/github-policy.json")
-        (self.work / ".codex/rules").mkdir()
-        shutil.copy2(ROOT / ".codex/rules/github.rules", self.work / ".codex/rules/github.rules")
-        shutil.copy2(ROOT / "dev", self.work / "dev")
+        copy_core(self.work)
         git(self.work, "config", "core.hooksPath", "harness/githooks")  # as `./dev setup` leaves it
         files = {
             "harness.toml": toml,

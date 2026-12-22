@@ -13,6 +13,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from repo_fixtures import clone_local
+
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 REQUIRED_CONTEXT = "Marketplace validation"
 
@@ -301,7 +303,7 @@ class MiseBumpTemplateTest(unittest.TestCase):
                 git(source, "add", "-A")
                 git(source, "commit", "-qm", "base")
                 target = root / "publish"
-                git(root, "clone", "-q", str(source), str(target))
+                clone_local(git, root, source, target)
                 (source / "mise.lock").write_text("updated fixture lock\n")
                 if outside_rename:
                     locks = source / ".mise/locks"
