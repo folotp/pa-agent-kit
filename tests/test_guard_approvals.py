@@ -185,7 +185,7 @@ class ClosureAuthorTest(ApprovalAssertions):
 
     def test_an_unattended_session_is_refused_what_needs_pa(self):
         for command in (self.PLAIN[0].format(n=PA), self.PLAIN[10].format(n=PA), self.UNCERTAIN[0], self.UNCERTAIN[-1],
-                        WorkflowFileFormsTest.CHANGES[9], WorkflowFileFormsTest.CHANGES[10],
+                        WorkflowFileFormsTest.CHANGES[11], WorkflowFileFormsTest.CHANGES[12],
                         "HARNESS_APPROVED_WORKFLOW_PUSH=0123abc git push origin HEAD:refs/heads/feat"):
             for mode, env in (("bypassPermissions", {}), ("dontAsk", {}), ("default", {"CLAUDE_CODE_REMOTE": "true"})):
                 with self.subTest(command=command, mode=mode, env=env):
@@ -306,6 +306,8 @@ class WorkflowFileFormsTest(ApprovalAssertions):
         "gh api repos/{owner}/{repo}/contents/.github/workflows/ci.yml --method=put -f content=eA==",
         "gh api -X PUT repos/{owner}/{repo}/contents/.github%2Fworkflows%2fci.yml -f content=eA==",
         "gh api -X PUT repos/{owner}/{repo}/contents/%2egithub/%77orkflows/ci.yml -f content=eA==",
+        "gh api -X PUT $'repos/folotp/pa-agent-kit/contents/.github/\\167orkflows/ci.yml' -f content=eA==",
+        "gh api -X PUT $'repos/folotp/pa-agent-kit/contents/\\x2egithub/\\u0077orkflows/ci.yml' -f content=eA==",
         "gh api -X PUT repos/{owner}/{repo}/contents/docs/../.github/x/../workflows/ci.yml -f content=eA==",
         "gh api -X POST repos/{owner}/{repo}/git/trees -f base_tree=a -f 'tree[][path]=.github/workflows/ci.yml' -f 'tree[][sha]=b'",
         "gh api repos/{owner}/{repo}/git/trees -f 'tree[][path]=.github' -f 'tree[][type]=tree' -f 'tree[][sha]=b'",
@@ -332,6 +334,15 @@ class WorkflowFileFormsTest(ApprovalAssertions):
     def test_a_change_without_a_push_needs_pa_in_each_client(self):
         for command in self.CHANGES:
             self.assertNeedsPA(command, ".github/workflows/")
+
+    def test_a_denial_of_the_helper_is_the_only_decision(self):
+        # Greptile on 804c23c: Antigravity got the helper's denial, then the guard's, two JSON objects.
+        toml = self.root / "harness.toml"
+        toml.write_text('secret_paths = ["private.txt"]\n')
+        command = "gh api -X PUT repos/{owner}/{repo}/contents/.github/workflows/ci.yml --input private.txt"
+        for agent, payload in self.payloads(command):
+            with self.subTest(agent=agent):
+                self.assertDenied(self.judge(agent, payload), "agent-guard", agent)
 
     def test_other_files_and_reads_pass(self):
         for command in self.OTHERS:
@@ -389,8 +400,8 @@ class ApprovalBindingTest(ApprovalAssertions):
             (f"gh api -X PATCH repos/{{owner}}/{{repo}}/issues/{PA} -f state=closed", "which folotp opened"),
             (ClosureAuthorTest.UNCERTAIN[-1], "by node ID"),
             (WorkflowFileFormsTest.CHANGES[0], ".github/workflows/"),
-            (WorkflowFileFormsTest.CHANGES[9], "Git tree"),
-            (WorkflowFileFormsTest.CHANGES[10], "GraphQL commit"),
+            (WorkflowFileFormsTest.CHANGES[11], "Git tree"),
+            (WorkflowFileFormsTest.CHANGES[12], "GraphQL commit"),
             ("HARNESS_APPROVED_WORKFLOW_PUSH=0123abc git push origin HEAD:refs/heads/feat", "HARNESS_APPROVED_WORKFLOW_PUSH"),
             ("git push origin HEAD:refs/heads/feat", None),
         ]

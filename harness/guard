@@ -87,10 +87,12 @@ judge_agent_call() {
   fi
   if [ -n "$paths" ] || [ -e "$root/.agents/hooks/agent-guard.json" ] || [ -L "$root/.agents/hooks/agent-guard.json" ]; then
     # Keep the helper's protocol and diagnostics. An unexpected invocation failure still denies.
-    local status=0
-    printf '%s' "$payload" | "$guard_dir/agent-guard" "$agent" "$paths" || status=$?
+    # The helper prints on stdout only Antigravity's denial, with status 0: it is the one decision
+    # Antigravity expects, so nothing may follow it.
+    local status=0 decision=""
+    decision="$(printf '%s' "$payload" | "$guard_dir/agent-guard" "$agent" "$paths")" || status=$?
     case "$status" in
-      0) ;;
+      0) [ -z "$decision" ] || { printf '%s\n' "$decision"; exit 0; } ;;
       2) exit 2 ;;
       *) deny "agent-guard did not run ($status): tell PA, who runs \`./dev check\`" ;;
     esac
@@ -172,7 +174,9 @@ cmd="$(printf '%s' "$payload" | jq -r "$cmd_path"' | if . == null then "" elif t
 # quotes are dropped, and the blanks inside a quoted or escaped argument become \001, so the
 # argument stays one word. A quoted separator then does not cut a command in two
 # (`git -C '/tmp/a;b' push origin HEAD:main`), and text inside an argument is not an option
-# (`--notes 'use --draft'` is no draft flag). Escapes are not decoded: `$'\x6d'` stays as written.
+# (`--notes 'use --draft'` is no draft flag). The escapes of `$'…'` are decoded as bash and zsh do
+# (`$'ma\x69n'` is main): octal, \x, \u and \U, and the blanks such as \n. A decoded blank or
+# control character becomes \001 too, so it never starts a command or an option.
 #
 # Only the simple commands that could match a rule are passed on (they name git, gh, dev, gate or
 # a PullRequest mutation); a final \002 line proves that jq ran to the end. Characters are code
@@ -193,9 +197,28 @@ def flat:
                          else [$c] end)
      end;
      .emit[])] | implode;
+def digit: if . >= 48 and . <= 57 then . - 48 elif . >= 97 and . <= 102 then . - 87 elif . >= 65 and . <= 70 then . - 55 else 99 end;
+# The character of a numeric escape: base, digits still allowed, value, digits read, letter.
+def decoded:
+  if .n == 0 then [.letter]
+  else (if .base == 8 then .v % 256 else .v end)
+    | if . <= 32 then [1] elif . > 1114111 or (. >= 55296 and . <= 57343) then [63] else [.] end
+  end;
 def quoted:
-  [foreach (explode[], null) as $c ({q: "", esc: false, dol: false, emit: []};
-     if $c == null then .emit = (if .dol then [36] else [] end)
+  [foreach (explode[], null) as $c ({q: "", esc: false, dol: false, num: null, emit: []};
+     if .num and $c != null and .num.left > 0 and ($c | digit) < .num.base then
+       .num |= (.v = .v * .base + ($c | digit) | .n += 1 | .left -= 1) | .emit = []
+     else
+     (if .num then (.num | decoded) else [] end) as $char
+     | .num = null
+     | if $c == null then .emit = (if .dol then [36] else [] end)
+     elif .esc and .q == "a" and $c >= 48 and $c <= 55 then
+       .esc = false | .emit = [] | .num = {base: 8, left: 2, v: ($c - 48), n: 1, letter: $c}
+     elif .esc and .q == "a" and ($c == 120 or $c == 117 or $c == 85) then
+       .esc = false | .emit = []
+       | .num = {base: 16, left: (if $c == 120 then 2 elif $c == 117 then 4 else 8 end), v: 0, n: 0, letter: $c}
+     elif .esc and .q == "a" and ($c == 110 or $c == 116 or $c == 114 or $c == 102 or $c == 118) then
+       .esc = false | .emit = [1]
      elif .esc then .esc = false | .emit = (if $c == 10 then [] elif ($c | blank) then [1] else [$c] end)
      elif .dol and $c == 39 then .dol = false | .q = "a" | .emit = []
      elif .dol and $c == 34 then .dol = false | .q = "d" | .emit = []
@@ -216,6 +239,8 @@ def quoted:
            elif ($c == 39 and .q == "a") or ($c == 34 and .q == "d") then .q = "" | .emit = []
            elif ($c | blank) then .emit = [1] else .emit = [$c] end
          end
+     end
+     | if $char == [] then . else .emit = $char + .emit end
      end;
      .emit[])] | implode;
 '
@@ -802,7 +827,7 @@ read_closure_target() {
   local -a words repos
   closure_target="" repos=()
   text="$(printf '%s' "$cmd" | jq -Rrs "$view_text" 2>/dev/null)" || return 0
-  # The view drops the `$` of `$'\61'`, whose escapes the shell decodes: read the request itself.
+  # Shells differ on the escapes of `$'…'` (bash 3.2 has no \u), so no number is read from one.
   [[ "$cmd" != *\$[\'\"]* ]] || return 0
   # shellcheck disable=SC2016 # the literal characters $ and `, not expansions
   [[ -n "$text" && "$text" != *$'\n'* && "$text" != *['$`']* && "$text" != *[\<\>]\(* ]] || return 0

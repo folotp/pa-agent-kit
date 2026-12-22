@@ -1361,6 +1361,7 @@ SPELLING_DENIES = [
     "gh api --method=DELETE repos/folotp/pa-agent-kit/git/refs/heads/feat",
     "gh api -X DELETE repos/folotp/pa-agent-kit/git%2Frefs%2fheads/feat",
     "gh api -X DELETE repos/folotp/pa-agent-kit/git/r%65fs/heads/feat",
+    "gh api -X DELETE $'repos/folotp/pa-agent-kit/git/r\\145fs/heads/feat'",
     "gh api -X Delete repos/folotp/pa-agent-kit/git/refs/heads/feat",
     "gh api --method=patch repos/folotp/pa-agent-kit/git/refs/heads/main -f sha=abc",
     "gh api -X delete repos/folotp/pa-agent-kit/actions/secrets/TOKEN",
