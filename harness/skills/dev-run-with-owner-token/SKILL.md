@@ -16,7 +16,7 @@ Follow the core's [GitHub approval guide](../../github-policy.md#when-an-ask-can
 
 | Operation | Command after the checkout prefix |
 |---|---|
-| Push a branch containing workflow changes | `<core>/gh-token.sh owner -- git push origin HEAD:refs/heads/<branch>` |
+| Push a branch containing workflow changes | `HARNESS_APPROVED_WORKFLOW_PUSH=<full reviewed SHA> <core>/gh-token.sh owner -- git push origin HEAD:refs/heads/<branch>` |
 | Dispatch a workflow | `<core>/gh-token.sh owner -- gh workflow run <workflow-file-or-id> --repo <owner>/<repo> --ref <branch-or-tag>` |
 | Rerun a CI run's failed jobs | `<core>/gh-token.sh owner -- gh run rerun <run-id> --repo <owner>/<repo> --failed` |
 | Delete a reviewed remote branch | `<core>/gh-token.sh owner -- git push origin --delete <branch>` |
@@ -25,6 +25,8 @@ Follow the core's [GitHub approval guide](../../github-policy.md#when-an-ask-can
 | List PA's repositories | `<core>/gh-token.sh owner -- gh repo list <owner> --limit 100` |
 | Verify owner identity | `<core>/gh-token.sh owner -- gh api user --jq .login` |
 | Set up or move the Keychain item | Use the owner-token section of `<core>/gh-token.md`. PA handles the credential steps. |
+
+For a workflow push, show PA the workflow diff first and fill in the full SHA of the commit PA reviewed (`git rev-parse HEAD`). The core's `pre-push` hook refuses the push without it, and a later commit needs a new review and SHA.
 
 For dispatch, confirm the workflow supports `workflow_dispatch`, the workflow exists on the default branch, and PA approved the ref and any inputs. Include the agreed inputs in the command. Read back the run URL and ref through the bot wrapper.
 

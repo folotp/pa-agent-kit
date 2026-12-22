@@ -1,8 +1,8 @@
 #!/bin/sh
 # Core git hook (finding K14). `./dev setup` installs it through core.hooksPath = <core>/githooks,
 # and `./dev check` refuses when that is not the active hooks path. Refuses any push to main or
-# master (changes reach main only through a PR that PA merges), runs `./dev check`, then the
-# repository's own `.githooks/pre-push`, with the same arguments and the same ref lines on stdin,
+# master (changes reach main only through a PR that PA merges) and any push whose new commits change
+# .github/workflows/ that PA did not approve (below), runs `./dev check`, then the repository's own `.githooks/pre-push`, with the same arguments and the same ref lines on stdin,
 # when it has an executable one. Bypassable with --no-verify, which the guard denies to agents:
 # a convenience, not a control (GitHub's protection of main is the control where it exists).
 # stdin, one line per ref: <local ref> <local sha> <remote ref> <remote sha>
@@ -21,6 +21,36 @@ printf '%s\n' "$refs" | while read -r _ _ remote_ref _; do
       exit 1
       ;;
   esac
+done || exit 1
+
+# Workflow files are PA's to approve, push by push (ADR 0007, decision 4). Only this hook sees the
+# exact commits, in every client and however the push is written (`git -C`, a script). New commits
+# are those that neither the remote's tracking branches nor the pushed branch's old tip hold. Each
+# is judged on its own, so a change that a later commit undid counts: it stays in the pushed
+# history, and a run can be started from it. A merge counts only for what differs from all its
+# parents (-c), so merging an updated main needs no approval.
+# awk drops the header that git prints for a merge with no such file.
+# The approval names the exact commit, so it covers one tip and expires with it. The guard asks PA
+# before an agent's command may set the variable (attended Claude Code), or refuses it (elsewhere).
+remote="${1:-origin}"
+git config --get "remote.$remote.url" >/dev/null 2>&1 || remote=origin # a push to a plain URL
+printf '%s\n' "$refs" | while read -r _ local_sha remote_ref remote_sha; do
+  case "$local_sha" in *[!0]*) ;; *) continue ;; esac # a deletion, or no ref at all
+  [ "${HARNESS_APPROVED_WORKFLOW_PUSH:-}" != "$local_sha" ] || continue
+  git cat-file -e "$remote_sha^{commit}" 2>/dev/null || remote_sha=""
+  commits="$(git rev-list "$local_sha" --not --remotes="$remote" ${remote_sha:+"$remote_sha"})" &&
+    files="$(printf '%s\n' "$commits" | git diff-tree --stdin --root -r -c --name-only --format='commit %h %s' -- ':(top).github/workflows')" || {
+    echo "pre-push: refused: cannot read the commits pushed to $remote_ref, so cannot tell whether they change .github/workflows/; run 'git fetch $remote', then push again." >&2
+    exit 1
+  }
+  changed="$(printf '%s\n' "$files" | awk '
+    /^commit / { head = substr($0, 8); next }
+    NF { if (head != "") print "  " head; head = ""; print "    " $0 }')" || exit 1
+  [ -n "$changed" ] || continue
+  echo "pre-push: refused: the push to $remote_ref changes .github/workflows/, which PA approves push by push. Commits and files:" >&2
+  printf '%s\n' "$changed" >&2
+  echo "  Show PA the change, then run the same push with HARNESS_APPROVED_WORKFLOW_PUSH=$local_sha in front: in an attended Claude Code session PA is asked to approve it; elsewhere follow 'When an ask cannot reach PA' in the core's github-policy.md." >&2
+  exit 1
 done || exit 1
 root="$(git rev-parse --show-toplevel)" || exit 1
 "$root/dev" check || exit 1

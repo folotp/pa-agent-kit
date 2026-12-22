@@ -20,7 +20,7 @@ DECISIONS = {"allow", "ask", "pa", "deny"}
 # Rendered decision per client: (Claude Code permissions key, Codex prefix_rule decision).
 # `pa` renders as a deny: only PA's identity may act, so the agent never runs it.
 RENDERED = {"ask": ("ask", "prompt"), "pa": ("deny", "forbidden"), "deny": ("deny", "forbidden")}
-ROW_KEYS = {"id", "operation", "decision", "prefixes", "claude", "contextual", "enforced_by"}
+ROW_KEYS = {"id", "operation", "decision", "prefixes", "claude", "guard", "contextual", "enforced_by"}
 # Agents run GitHub writes through the core's bot wrapper (`<core>/gh-token.sh <bot> [--repo R] -- CMD`)
 # until the plain agent login replaces it. Each rule is therefore rendered a second time behind the
 # wrapper, for the bots only: the owner mode is PA's own attended procedure.
@@ -61,13 +61,15 @@ def policy_rows(path):
                 or not all(isinstance(arg, str) and PLAIN_WORD.fullmatch(arg) for arg in prefix)
                 for prefix in prefixes):
             raise ValueError(f"{path.name}: {key} prefixes must be lists of plain literal arguments")
-        for name in ("claude", "contextual"):
+        for name in ("claude", "guard", "contextual"):
             values = row.get(name, [])
             if not isinstance(values, list) or not all(map(nonempty, values)):
                 raise ValueError(f"{path.name}: {key} {name} must be a list of strings")
-        if any(not re.fullmatch(r"Bash\(.+\)", rule) for rule in row.get("claude", [])):
-            raise ValueError(f"{path.name}: {key} Claude rules must be Bash rules")
-        if not any(row.get(name) for name in ("prefixes", "claude", "contextual")):
+        if any(not re.fullmatch(r"Bash\(.+\)", rule) for name in ("claude", "guard") for rule in row.get(name, [])):
+            raise ValueError(f"{path.name}: {key} Claude and guard rules must be Bash rules")
+        if "guard" in row and decision == "allow":
+            raise ValueError(f"{path.name}: {key} allows its forms, so the guard has nothing to decide")
+        if not any(row.get(name) for name in ("prefixes", "claude", "guard", "contextual")):
             raise ValueError(f"{path.name}: {key} is missing command forms")
     return policy["operations"]
 
@@ -75,9 +77,10 @@ def policy_rows(path):
 def client_rules(rows):
     """Leave normal client approvals in place for allow; GitHub handles its own denies.
 
-    Only `prefixes` and `claude` render. `contextual` documents forms no client rule can
-    express; the guard or GitHub keeps carrying them. Every rule is also rendered behind the
-    bot wrapper (WRAPPER_PATHS, WRAPPER_BOTS).
+    Only `prefixes` and `claude` render. `guard` lists forms the guard decides by their target,
+    which a rendered rule would decide the same way for every target. `contextual` documents
+    forms no client rule can express; the guard or GitHub keeps carrying them. Every rule is also
+    rendered behind the bot wrapper (WRAPPER_PATHS, WRAPPER_BOTS).
     """
     claude = {key: [] for key in CLAUDE_KEYS}
     codex = ["# Generated from the core's github-policy.json. Edit the policy and regenerate."]

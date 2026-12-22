@@ -43,21 +43,24 @@
         "Bash(gh api *repos/*/contents/.github/workflows/* -X DELETE *)"
       ],
       "contextual": [
-        "git push origin HEAD:refs/heads/<feature> when the commits change .github/workflows/: a content check (the guard or the core pre-push hook) refuses it unless PA approved that push in the session. ADR 0007 decision 4 (folotp/pa-agent-kit#330); GA4 (folotp/pa-agent-kit#303) builds it.",
+        "git push origin HEAD:refs/heads/<feature> when the new commits change .github/workflows/: the core pre-push hook refuses it unless HARNESS_APPROVED_WORKFLOW_PUSH names the pushed commit, and the guard asks PA before a command may set that variable, or refuses it where it cannot ask. ADR 0007 decision 4 (folotp/pa-agent-kit#330).",
         "gh api -X PUT 'repos/{owner}/{repo}/contents/.github/workflows/<file>' --input <file>",
         "gh api -X DELETE 'repos/{owner}/{repo}/contents/.github/workflows/<file>' --input <file>",
         "gh api -X POST 'repos/{owner}/{repo}/git/trees' with a workflow file in the tree before moving a ref",
-        "gh api graphql with createCommitOnBranch and workflow paths in the input"
+        "gh api graphql with createCommitOnBranch and workflow paths in the input",
+        "The guard carries the REST, Git tree and GraphQL forms in every client: it asks PA in an attended Claude Code session and refuses elsewhere."
       ]
     },
     {
       "id": "close_or_delete",
-      "operation": "Get PA's approval before closing or deleting an issue or PR; until the guard checks who opened it, this covers the agent's own items too.",
+      "operation": "Get PA's approval before closing or deleting an issue or PR that the agent did not open.",
       "decision": "ask",
-      "prefixes": [["gh", "issue", "close"], ["gh", "issue", "delete"], ["gh", "pr", "close"]],
-      "claude": [
+      "guard": [
+        "Bash(gh issue close *)", "Bash(gh issue delete *)", "Bash(gh pr close *)",
         "Bash(gh api *repos/*/issues/*state=closed*)",
-        "Bash(gh api *repos/*/pulls/*state=closed*)",
+        "Bash(gh api *repos/*/pulls/*state=closed*)"
+      ],
+      "claude": [
         "Bash(gh api graphql *closeIssue*)",
         "Bash(gh api graphql *closePullRequest*)",
         "Bash(gh api graphql *deleteIssue*)"
@@ -66,7 +69,7 @@
         "gh api -X PATCH 'repos/{owner}/{repo}/issues/<number>' -f state=closed",
         "gh api -X PATCH 'repos/{owner}/{repo}/pulls/<number>' -f state=closed",
         "gh api graphql with closeIssue, closePullRequest or deleteIssue; GitHub has no delete-PR operation",
-        "Native rules cannot see who opened the target, so the rendered ask covers every closure until a guard check looks up the author; once proven, the ask narrows to items the agent did not open. ADR 0007, Initial policy content (folotp/pa-agent-kit#331); GA4 (folotp/pa-agent-kit#303) builds it."
+        "Native rules cannot see who opened the target, so the guard looks it up for the guard forms: an item opened by the agent account or one of its Apps passes; for any other item, or when the lookup fails, the guard asks PA in an attended Claude Code session and refuses elsewhere. The rendered ask keeps only the GraphQL forms, whose node ID the guard does not resolve. ADR 0007, Initial policy content (folotp/pa-agent-kit#331)."
       ]
     },
     {

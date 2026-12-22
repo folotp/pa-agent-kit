@@ -1,0 +1,560 @@
+"""Tests of what the core decides by content before PA is asked (ADR 0007, block P):
+
+- the closure of an issue or a PR, by who opened it (#331): the agent's own item passes, any other
+  item, or one the guard cannot read, needs PA's approval;
+- a change of `.github/workflows/` (#330): the `pre-push` hook reads the pushed commits, the guard
+  reads the GitHub API forms and the variable that states PA's approval of one push;
+- which client carries each refusal of the guard's suite (#303), so that a refusal leaves the guard
+  only once every client's rendered rule carries it.
+
+"Needs PA's approval" is a permission prompt in an attended Claude Code Bash call and a refusal in
+every other call. No test reads GitHub: the guard runs from a copy of the core whose `github-read`
+is a stand-in.
+"""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import test_guard  # its test classes by module name only: an imported class would run here a second time
+from test_github_policy import BOTS, RENDERER, codex_rules
+from test_guard import (
+    ALWAYS_DENIED, CODEX_REST_DENIES, HOOK_TIMEOUT, ROOT, SPELLING_DENIES, SYSTEM_PATH, GuardAssertions, antigravity,
+    checkout, claude, claude_rule_matches, run_guard, shell_payloads,
+)
+
+QUEUE = "When an ask cannot reach PA"
+RENDERED_ASK = json.loads((ROOT / ".claude/settings.json").read_text())["permissions"]["ask"]
+# Issue numbers of the stand-in reader, by who opened them.
+APP, PA, FAILS, HANGS, AGENT, OTHER_NUMBER, STRANGER = 1, 2, 3, 4, 5, 6, 7
+READER = """#!/bin/sh
+echo "$1 $2" >> "$(dirname "$0")/reads"
+number="${2##*:}"; number="${number%\\}}"
+case "$number" in
+  1) login='folotp-claude[bot]' ;;
+  3) echo unreadable >&2; exit 1 ;;
+  4) exec sleep 8 ;;
+  5) login=folotp-agent ;;
+  6) login=folotp-agent number=99 ;;
+  7) login='folotp-stranger[bot]' ;;
+  *) login=folotp ;;
+esac
+printf '{"items":{"number":%s,"user":{"login":"%s"}},"next":null}\\n' "$number" "$login"
+"""
+
+
+class ApprovalAssertions(GuardAssertions):
+    def setUp(self):
+        """A checkout of folotp/pa-agent-kit that holds a copy of the core with the stand-in reader."""
+        self.root = Path(checkout(self))
+        self.core = self.root / "harness"
+        self.core.mkdir()
+        for name in ("guard", "conf.awk", "agent-guard", "github-policy.json"):
+            shutil.copy2(ROOT / "harness" / name, self.core / name)
+        (self.core / "github-read").write_text(READER)
+        (self.core / "github-read").chmod(0o755)
+        self.guard = self.core / "guard"
+
+    def judge(self, agent, payload, **options):
+        return run_guard(agent, payload, guard=self.guard, **options)
+
+    def payloads(self, command, cwd=None):
+        """Every shell tool but context-mode's, which refuses each form of the policy (#335)."""
+        return [(agent, payload) for agent, payload in shell_payloads(command, cwd=str(cwd or self.root), batch=False)
+                if "ctx_" not in payload.get("tool_name", "")]
+
+    def assertAsksPA(self, result, message=""):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        decision = json.loads(result.stdout)["hookSpecificOutput"]
+        self.assertEqual(decision["permissionDecision"], "ask")
+        self.assertIn(message, decision["permissionDecisionReason"])
+
+    def assertNeedsPA(self, command, message="", cwd=None):
+        """PA is asked in an attended Claude Code Bash call; Codex and Antigravity are refused."""
+        with self.subTest(command=command):
+            for agent, payload in self.payloads(command, cwd):
+                if agent == "claude":
+                    self.assertAsksPA(self.judge(agent, payload), message)
+                else:
+                    result = self.judge(agent, payload)
+                    self.assertDenied(result, message, agent)
+                    self.assertDenied(result, QUEUE, agent)
+
+    def assertPasses(self, command, cwd=None):
+        with self.subTest(command=command):
+            for agent, payload in self.payloads(command, cwd):
+                self.assertAllowed(self.judge(agent, payload))
+
+    def reads(self):
+        path = self.core / "reads"
+        return path.read_text().splitlines() if path.exists() else []
+
+
+class ClosureAuthorTest(ApprovalAssertions):
+    PLAIN = [
+        "gh issue close {n}",
+        "gh issue close {n} --reason completed --comment 'Done; see the PR (merged)'",
+        "gh issue close {n} -c \"it's fixed\" -r 'not planned'",
+        "gh issue delete {n} --yes",
+        "gh pr close {n} -c superseded",
+        "gh -R folotp/ha-config issue close {n}",
+        "gh issue close {n} --repo=FoloTP/ha-config",
+        "gh issue close https://github.com/folotp/ha-config/issues/{n}",
+        "harness/gh-token.sh claude -- gh issue close {n}",
+        "./.harness/gh-token.sh codex --repo folotp/ha-config -- gh issue close {n} -R folotp/ha-config",
+        "gh api -X PATCH repos/folotp/ha-config/issues/{n} -f state=closed -f state_reason=completed",
+        "gh api -X PATCH repos/folotp/ha-config/issues/{n} -f state=open -f state=closed",
+        "gh api repos/{{owner}}/{{repo}}/issues/{n} --method=patch --raw-field 'state=closed'",
+        "gh api -X PATCH 'repos/{{owner}}/{{repo}}/pulls/{n}' -F state=closed",
+    ]
+
+    # Closures whose target or effect the guard cannot be sure of: PA decides, whoever opened it.
+    # Each names an item the agent opened, which a wrong reading would let pass.
+    UNCERTAIN = [
+        "gh issue close 1; gh issue close 2",
+        "gh issue close 1 && ls",
+        "gh issue close 1\ngh issue close 2",
+        "ls | xargs gh issue close 1",
+        "gh issue close 1 2",
+        "gh issue close $N",
+        "gh issue close 1 -c \"$(cat note)\"",
+        "gh issue close 1 -c `date`",
+        "gh issue close 1 -c * ",
+        "gh issue close 1 -c {a,2}",
+        "gh issue close",
+        "gh pr close feature-branch",
+        "gh pr close 1 --delete-branch",
+        "gh pr close 1 -d",
+        "gh issue close 1 --frobnicate 2",
+        "bash -c 'gh issue close 1'",
+        "command gh issue close 1",
+        "GH_REPO=folotp/ha-config gh issue close 1",
+        "cd /tmp && gh issue close 1 -R folotp/ha-config",
+        "g\"h\" issue close 1 -R folotp/ha-config -R folotp/network-config",
+        "harness/gh-token.sh claude --repo folotp/ha-config -- gh issue close 1",
+        "gh api -X PATCH repos/folotp/ha-config/issues/1 -F state=@state.txt",
+        "gh api -X PATCH repos/folotp/ha-config/issues/1 -f state=closed --hostname ghe.example.com",
+        "gh api -X PATCH repos/folotp/ha-config/issues/$N -f state=closed",
+        "gh api -X PATCH \"repos/folotp/ha-config/issues/$(cat num)\" -f state=closed",
+        "gh api -X PATCH repos/folotp/ha-config/issues/$(</tmp/n) -f state=closed",
+        "gh api -X PATCH \"$URL\" -f state=closed",
+        "gh api -X PATCH 'repos/folotp/ha-config/issues/1?state=closed'",
+        "gh api -X PATCH repos/folotp/ha-config/issues/1 -f \"state=$(echo closed)\"",
+        "bash -lc 'gh api -X PATCH repos/folotp/ha-config/issues/1 -f state=closed'",
+        "gh issue close $'\\61'",
+        "bash -c 'gh api -X PATCH repos/folotp/ha-config/issues/1 -f state=closed'",
+        "gh api graphql -f query='mutation { closeIssue(input: {issueId: \"I_x\"}) { clientMutationId } }'",
+        "gh api -X POST graphql -f query='mutation { closePullRequest(input: {pullRequestId: \"PR_x\"}) { clientMutationId } }'",
+        "gh api graphql -f query='mutation { deleteIssue(input: {issueId: \"I_x\"}) { clientMutationId } }'",
+    ]
+
+    NO_CLOSURE = [
+        "gh issue close --help",
+        "gh issue view 2",
+        "gh issue reopen 2",
+        "gh issue list --state closed",
+        "gh issue comment 2 --body 'Then run gh issue close 2'",
+        "gh api -X PATCH repos/folotp/ha-config/issues/2 -f state=open",
+        "gh api -X PATCH repos/folotp/ha-config/issues/2 -f title=x -F body=@body.md",
+        "gh api -X GET repos/folotp/ha-config/issues -f state=closed",
+        "gh api -X POST repos/{owner}/{repo}/statuses/$SHA -f state=success",
+        "gh api -X PATCH repos/{owner}/{repo}/issues/2 -f 'body=Set state=closed by hand'",
+        "gh api -X POST repos/{owner}/{repo}/issues/$N/comments -f body=x",
+        "gh api repos/folotp/ha-config/issues/2/comments -f body='run gh issue close 2'",
+        "gh api graphql -f query='query { repository(owner: \"folotp\", name: \"x\") { issue(number: 2) { closed } } }'",
+        "git commit -m 'docs: explain gh issue close 2'",
+    ]
+
+    def test_the_agents_own_item_passes(self):
+        for form in self.PLAIN:
+            self.assertPasses(form.format(n=APP))
+        self.assertPasses(self.PLAIN[0].format(n=AGENT))
+
+    def test_anyone_elses_item_needs_pa(self):
+        for form in self.PLAIN:
+            self.assertNeedsPA(form.format(n=PA), "which folotp opened")
+        # An App that only looks like one of the agents' is not one.
+        self.assertNeedsPA(self.PLAIN[0].format(n=STRANGER), "which folotp-stranger[bot] opened")
+
+    def test_an_unattended_session_is_refused_what_needs_pa(self):
+        for command in (self.PLAIN[0].format(n=PA), self.PLAIN[10].format(n=PA), self.UNCERTAIN[0], self.UNCERTAIN[-1],
+                        WorkflowFileFormsTest.CHANGES[9], WorkflowFileFormsTest.CHANGES[10],
+                        "HARNESS_APPROVED_WORKFLOW_PUSH=0123abc git push origin HEAD:refs/heads/feat"):
+            for mode, env in (("bypassPermissions", {}), ("dontAsk", {}), ("default", {"CLAUDE_CODE_REMOTE": "true"})):
+                with self.subTest(command=command, mode=mode, env=env):
+                    self.assertDenied(self.judge("claude", {**claude(command, mode), "cwd": str(self.root)}, env=env), QUEUE)
+
+    def test_every_guard_form_of_the_policy_is_judged_in_each_client(self):
+        # The renderer leaves these forms out, so a form listed here that no rule of the guard judged
+        # would pass everywhere but in context-mode.
+        examples = {
+            "Bash(gh issue close *)": "gh issue close 2",
+            "Bash(gh issue delete *)": "gh issue delete 2",
+            "Bash(gh pr close *)": "gh pr close 2",
+            "Bash(gh api *repos/*/issues/*state=closed*)": "gh api -X PATCH repos/{owner}/{repo}/issues/2 -f state=closed",
+            "Bash(gh api *repos/*/pulls/*state=closed*)": "gh api -X PATCH repos/{owner}/{repo}/pulls/2 -f state=closed",
+        }
+        policy = json.loads((self.core / "github-policy.json").read_text())
+        self.assertEqual({form for row in policy["operations"] for form in row.get("guard", [])}, set(examples))
+        for command in examples.values():
+            self.assertNeedsPA(command, "which folotp opened")
+
+    def test_the_agents_logins_are_those_the_core_declares(self):
+        account = re.search(r'^AGENT_ACCOUNT = "(.+)"$', (ROOT / "harness/lib/issue_triage/config.py").read_text(), re.M)[1]
+        logins = re.search(r'^agent_logins="(.+)"$', self.guard.read_text(), re.M)[1].split()
+        self.assertEqual(logins, [account] + [f"folotp-{bot}[bot]" for bot in BOTS])
+
+    def test_the_lookup_reads_the_item_that_gh_would_close(self):
+        for command, repo in (("gh issue close 1", "folotp/pa-agent-kit"),
+                              ("gh pr close 1 -R folotp/ha-config", "folotp/ha-config"),
+                              ("gh issue close https://github.com/folotp/network-config/issues/1", "folotp/network-config"),
+                              ("gh api -X PATCH repos/{owner}/{repo}/issues/1 -f state=closed", "folotp/pa-agent-kit")):
+            with self.subTest(command=command):
+                if command.startswith("gh pr"):
+                    # A PR of another repository meets the cross-repository rule (#267) first.
+                    self.assertDenied(self.judge("codex", {**claude(command), "cwd": str(self.root)}), "only in this checkout's")
+                    continue
+                self.assertAllowed(self.judge("codex", {**claude(command), "cwd": str(self.root)}))
+                agent, request = self.reads()[-1].split(" ", 1)
+                self.assertEqual(agent, "codex")
+                self.assertEqual(json.loads(request), {"operation": "issue", "repo": repo, "number": 1})
+
+    def test_an_unreadable_author_needs_pa(self):
+        for number in (FAILS, OTHER_NUMBER):
+            self.assertNeedsPA(f"gh issue close {number}", "GitHub did not say who opened it")
+
+    def test_a_reader_that_hangs_is_given_up_within_the_hook_timeout(self):
+        payload = {**claude(f"gh issue close {HANGS}"), "cwd": str(self.root)}
+        # Wall time is what counts against the client's timeout; the CPU budget only bounds the guard.
+        self.assertAsksPA(self.judged_in_time(lambda: self.judge("claude", payload), budget=HOOK_TIMEOUT),
+                          "GitHub did not say who opened it")
+
+    def test_the_lookup_spends_only_the_time_the_helper_left(self):
+        # The agent-guard helper may use 8 of the hook's 10 seconds: a full lookup after it would end
+        # past the timeout, where the client lets the closure through.
+        (self.core / "agent-guard").write_text("#!/bin/sh\ncat >/dev/null\nexec sleep 5\n")
+        (self.root / ".agents/hooks").mkdir(parents=True)
+        (self.root / ".agents/hooks/agent-guard.json").write_text("{}")
+        payload = {**claude(f"gh issue close {HANGS}"), "cwd": str(self.root)}
+        self.assertAsksPA(self.judged_in_time(lambda: self.judge("claude", payload), budget=HOOK_TIMEOUT),
+                          "GitHub did not say who opened it")
+
+    def test_a_closure_the_guard_cannot_read_needs_pa_without_a_lookup(self):
+        for command in self.UNCERTAIN:
+            self.assertNeedsPA(command)
+        self.assertEqual(self.reads(), [])
+
+    def test_an_uncertain_default_repository_needs_pa(self):
+        fork = checkout(self, upstream="https://github.com/folotp/ha-config.git")
+        chosen = checkout(self)
+        subprocess.run(["git", "-C", chosen, "config", "remote.origin.gh-resolved", "folotp/ha-config"], check=True,
+                       env={"PATH": SYSTEM_PATH})
+        for root in (fork, chosen):
+            self.assertNeedsPA("gh issue close 1", cwd=root)
+        payload = {**claude("gh issue close 1"), "cwd": str(self.root)}
+        self.assertAsksPA(self.judge("claude", payload, env={"GH_REPO": "folotp/ha-config"}))
+        self.assertEqual(self.reads(), [])
+
+    def test_other_commands_pass_without_a_lookup(self):
+        for command in self.NO_CLOSURE:
+            self.assertPasses(command)
+        self.assertEqual(self.reads(), [])
+
+    def test_context_mode_refuses_every_closure(self):
+        # Every form the policy lists is refused there (#335), and gh's other spellings too.
+        for command in ("gh issue close 1", "gh -R folotp/ha-config issue close 1", "gh pr close 1",
+                        "gh api -X PATCH repos/folotp/ha-config/issues/1 -f state=closed"):
+            for agent, payload in shell_payloads(command, cwd=str(self.root)):
+                if "ctx_" in payload.get("tool_name", "") and " -R " not in command:
+                    with self.subTest(command=command, agent=agent, tool=payload["tool_name"]):
+                        self.assertDenied(self.judge(agent, payload), "", agent)
+        payload = {**claude("x"), "tool_name": "mcp__x__ctx_execute", "cwd": str(self.root),
+                   "tool_input": {"language": "shell", "code": "gh -R folotp/ha-config issue close 2"}}
+        self.assertDenied(self.judge("claude", payload), QUEUE)
+
+    def test_a_denial_wins_over_the_question(self):
+        command = "gh issue close 2; git push origin HEAD:main"
+        for agent, payload in self.payloads(command):
+            self.assertDenied(self.judge(agent, payload), "pushes to main", agent)
+
+    def test_plain_gh_reads_where_the_reader_has_no_credential(self):
+        # A Claude Code cloud session has no Keychain; its own gh acts as the agent account (G1).
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        gh = bin_dir / "gh"
+        gh.write_text('#!/bin/sh\n[ "$*" = "api repos/folotp/pa-agent-kit/issues/3" ] || exit 1\n'
+                      'echo \'{"number":3,"user":{"login":"folotp-agent"}}\'\n')
+        gh.chmod(0o755)
+        payload = {**claude(f"gh issue close {FAILS}"), "cwd": str(self.root)}
+        self.assertAllowed(self.judge("claude", payload, env={"CLAUDE_CODE_REMOTE": "true"}, path=f"{bin_dir}:{SYSTEM_PATH}"))
+
+
+class WorkflowFileFormsTest(ApprovalAssertions):
+    """Issue #330: the ways to change a workflow file on GitHub that meet no `pre-push` hook."""
+
+    CHANGES = [
+        "gh api -X PUT repos/folotp/pa-agent-kit/contents/.github/workflows/ci.yml --input f.json",
+        "gh api --method DELETE repos/{owner}/{repo}/contents/.github/workflows/ci.yml -f sha=a -f message=m",
+        "gh api -XPUT repos/{owner}/{repo}/contents/.github/workflows/ci.yml -f content=eA==",
+        "gh api repos/{owner}/{repo}/contents/.github/workflows/ci.yml --method=put -f content=eA==",
+        "gh api -X PUT repos/{owner}/{repo}/contents/.github%2Fworkflows%2fci.yml -f content=eA==",
+        "gh api -X PUT repos/{owner}/{repo}/contents/%2egithub/%77orkflows/ci.yml -f content=eA==",
+        "gh api -X PUT repos/{owner}/{repo}/contents/docs/../.github/x/../workflows/ci.yml -f content=eA==",
+        "gh api -X POST repos/{owner}/{repo}/git/trees -f base_tree=a -f 'tree[][path]=.github/workflows/ci.yml' -f 'tree[][sha]=b'",
+        "gh api repos/{owner}/{repo}/git/trees -f 'tree[][path]=.github' -f 'tree[][type]=tree' -f 'tree[][sha]=b'",
+        "gh api -X POST repos/{owner}/{repo}/git/trees --input tree.json",
+        "gh api graphql -f query='mutation { createCommitOnBranch(input: {fileChanges: {additions: [{path: \".github/workflows/ci.yml\", contents: \"eA==\"}]}}) { commit { oid } } }'",
+        "gh api graphql -f query='mutation { createCommitOnBranch(input: {fileChanges: {additions: [{path: \"\\u002egithub/workflows/ci.yml\", contents: \"eA==\"}]}}) { commit { oid } } }'",
+        "bash -c 'gh api -X PUT repos/folotp/pa-agent-kit/contents/.github/workflows/ci.yml -f content=eA=='",
+        "bash -lc 'gh api -X PUT repos/folotp/pa-agent-kit/contents/.github/workflows/ci.yml -f content=eA=='",
+        "gh api -X PUT \"repos/{owner}/{repo}/contents/.github/workflows/$(basename a b)\" -f content=eA==",
+        "gh api -X PUT \"repos/{owner}/{repo}/contents/$FILE\" -f content=eA==",
+        "gh api repos/{owner}/{repo}/git/trees -f \"tree[][path]=$FILE\" -f 'tree[][sha]=b'",
+    ]
+    OTHERS = [
+        "gh api repos/{owner}/{repo}/contents/.github/workflows/ci.yml",
+        "gh api -X PUT repos/{owner}/{repo}/contents/docs/a.md -f content=eA== -f message=m",
+        "gh api -X POST repos/{owner}/{repo}/git/trees -f base_tree=a -f 'tree[][path]=docs/a.md' -f 'tree[][sha]=b'",
+        "gh api 'repos/{owner}/{repo}/git/trees/main?recursive=1'",
+        "gh api graphql -f query='mutation { createCommitOnBranch(input: {fileChanges: {additions: [{path: \"docs/a.md\", contents: \"eA==\"}]}}) { commit { oid } } }'",
+        "gh workflow list",
+        "git push origin HEAD:refs/heads/feat",
+        "git add .github/workflows/ci.yml",
+    ]
+
+    def test_a_change_without_a_push_needs_pa_in_each_client(self):
+        for command in self.CHANGES:
+            self.assertNeedsPA(command, ".github/workflows/")
+
+    def test_other_files_and_reads_pass(self):
+        for command in self.OTHERS:
+            self.assertPasses(command)
+
+    def test_a_cloud_session_leaves_the_policys_own_spelling_to_the_rendered_ask(self):
+        # GA1: the rendered `ask` prompts PA in a Claude Code cloud session in these two modes.
+        cloud = {"CLAUDE_CODE_REMOTE": "true"}
+        rendered = "gh api -X PUT repos/folotp/pa-agent-kit/contents/.github/workflows/ci.yml -f content=eA=="
+        self.assertTrue(claude_rule_matches(rendered, RENDERED_ASK))
+        for mode in ("default", "acceptEdits"):
+            self.assertAllowed(self.judge("claude", {**claude(rendered, mode), "cwd": str(self.root)}, env=cloud))
+        for command, mode in ((rendered, "bypassPermissions"), (rendered, "auto"), (f"command {rendered}", "default"),
+                              (rendered.replace("PUT", "put"), "default"), (rendered.replace("PUT", "'PUT'"), "default")):
+            with self.subTest(command=command, mode=mode):
+                self.assertDenied(self.judge("claude", {**claude(command, mode), "cwd": str(self.root)}, env=cloud), QUEUE)
+
+    def test_the_approval_of_a_push_is_pas(self):
+        for command in ("HARNESS_APPROVED_WORKFLOW_PUSH=0123abc git push origin HEAD:refs/heads/feat",
+                        "HARNESS_APPROVED_WORKFLOW_PUSH=0123abc harness/gh-token.sh claude -- git push origin HEAD:refs/heads/feat",
+                        "export HARNESS_APPROVED_WORKFLOW_PUSH=0123abc",
+                        "env HARNESS_APPROVED_WORKFLOW_PUSH=0123abc ./push.sh",
+                        "printf -v HARNESS_APPROVED_WORKFLOW_PUSH %s 0123abc; export HARNESS_APPROVED_WORKFLOW_PUSH; git push",
+                        "read -r HARNESS_APPROVED_WORKFLOW_PUSH < sha",
+                        "name=HARNESS_APPROVED_WORKFLOW_PUSH; export \"$name=0123abc\"",
+                        "python3 -c 'import os; os.environ[\"HARNESS_APPROVED_WORKFLOW_PUSH\"] = \"0123abc\"'",
+                        "bash -c 'HARNESS_\"\"APPROVED_WORKFLOW_PUSH=0123abc git push'"):
+            self.assertNeedsPA(command, "HARNESS_APPROVED_WORKFLOW_PUSH")
+        for agent, payload in shell_payloads("HARNESS_APPROVED_WORKFLOW_PUSH=0123abc git push", cwd=str(self.root)):
+            if "ctx_" in payload.get("tool_name", ""):
+                with self.subTest(agent=agent, tool=payload["tool_name"]):
+                    self.assertDenied(self.judge(agent, payload), QUEUE)
+        self.assertPasses("grep -rn HARNESS_APPROVED_WORKFLOW_PUSH harness")
+        self.assertPasses("git commit -m 'docs: explain HARNESS_APPROVED_WORKFLOW_PUSH=<sha>'")
+
+
+class ApprovalBindingTest(ApprovalAssertions):
+    """The same decisions through each client's committed hook command."""
+
+    def through_binding(self, agent, command):
+        path = {"claude": ".claude/settings.json", "codex": ".codex/hooks.json", "antigravity": ".agents/hooks.json"}[agent]
+        data = json.loads((ROOT / path).read_text())
+        entries = data["hooks"]["PreToolUse"] if "hooks" in data else data["harness-guard"]["PreToolUse"]
+        hook = next(entry["hooks"][0]["command"] for entry in entries if "harness/guard" in entry["hooks"][0]["command"])
+        payload = antigravity(command) if agent == "antigravity" else {**claude(command), "cwd": str(self.root)}
+        if agent == "antigravity":
+            payload["toolCall"]["args"]["Cwd"] = str(self.root)
+        return subprocess.run(["/bin/sh", "-c", hook], input=json.dumps(payload), cwd=self.root, capture_output=True, text=True,
+                              env={**os.environ, "CLAUDE_PROJECT_DIR": str(self.root), "CLAUDE_CODE_REMOTE": ""}, timeout=30)
+
+    def test_each_decision_holds_in_each_client_binding(self):
+        cases = [
+            (f"gh issue close {APP}", None),
+            (f"gh issue close {PA}", "which folotp opened"),
+            (f"gh api -X PATCH repos/{{owner}}/{{repo}}/issues/{PA} -f state=closed", "which folotp opened"),
+            (ClosureAuthorTest.UNCERTAIN[-1], "by node ID"),
+            (WorkflowFileFormsTest.CHANGES[0], ".github/workflows/"),
+            (WorkflowFileFormsTest.CHANGES[9], "Git tree"),
+            (WorkflowFileFormsTest.CHANGES[10], "GraphQL commit"),
+            ("HARNESS_APPROVED_WORKFLOW_PUSH=0123abc git push origin HEAD:refs/heads/feat", "HARNESS_APPROVED_WORKFLOW_PUSH"),
+            ("git push origin HEAD:refs/heads/feat", None),
+        ]
+        for command, message in cases:
+            for agent in ("claude", "codex", "antigravity"):
+                with self.subTest(command=command, agent=agent):
+                    result = self.through_binding(agent, command)
+                    if message is None:
+                        self.assertAllowed(result)
+                    elif agent == "claude":
+                        self.assertAsksPA(result, message)
+                    else:
+                        self.assertDenied(result, message, agent)
+
+
+class WorkflowPushTest(unittest.TestCase):
+    """The core's `pre-push` hook on pushes whose new commits change `.github/workflows/`. It runs in
+    git, so the same in every client; no guard is involved."""
+
+    def git(self, *args, check=True, **env):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(self.clone), *args],
+                              env={"PATH": SYSTEM_PATH, "HOME": str(self.dir), **env}, capture_output=True, text=True, check=check)
+
+    def commit(self, path, text="x\n"):
+        target = self.clone / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", f"change {path}")
+        return self.git("rev-parse", "HEAD").stdout.strip()
+
+    def push(self, *args, **env):
+        return self.git("push", *(args or ("origin", "HEAD:refs/heads/feat")), check=False, **env)
+
+    def assertRefused(self, result, text="changes .github/workflows/"):
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pre-push: refused", result.stderr)
+        self.assertIn(text, result.stderr)
+
+    def assertPushed(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="workflow-push."))
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.clone = self.dir / "clone"
+        self.clone.mkdir()
+        self.git("init", "-q", "-b", "main")
+        (self.clone / "dev").write_text("#!/bin/sh\nexit 0\n")
+        (self.clone / "dev").chmod(0o755)
+        self.commit(".github/workflows/ci.yml")
+        subprocess.run(["git", "init", "-q", "--bare", str(self.dir / "origin.git")], check=True, env={"PATH": SYSTEM_PATH})
+        self.git("remote", "add", "origin", str(self.dir / "origin.git"))
+        self.git("push", "-q", "origin", "main")
+        self.git("config", "core.hooksPath", str(ROOT / "harness" / "githooks"))
+        self.git("switch", "-q", "-c", "feat")
+
+    def test_a_push_without_a_workflow_change_passes(self):
+        self.commit("docs/a.md")
+        self.assertPushed(self.push())
+        self.commit("docs/.github/workflows/not-one.yml")
+        self.assertPushed(self.push())
+
+    def test_a_push_with_a_workflow_change_is_refused_however_it_is_written(self):
+        self.commit("docs/a.md")
+        tip = self.commit(".github/workflows/new.yml")
+        self.commit("docs/b.md")
+        for args in ((), ("-u", "origin", "feat"), (str(self.dir / "origin.git"), "HEAD:refs/heads/feat"),
+                     ("origin", "HEAD:refs/tags/x"), ("origin", "HEAD:refs/heads/a", f"{tip}~1:refs/heads/b")):
+            with self.subTest(args=args):
+                self.assertRefused(self.push(*args), "change .github/workflows/new.yml")
+        self.assertEqual(self.git("ls-remote", "origin", "refs/heads/feat", "refs/tags/x").stdout, "")
+
+    def test_a_change_that_a_later_commit_or_a_merge_undid_is_refused(self):
+        self.commit(".github/workflows/ci.yml", "secret\n")
+        self.commit(".github/workflows/ci.yml")
+        self.assertRefused(self.push())
+        self.git("switch", "-q", "-c", "merged", "main")
+        self.git("merge", "-q", "-s", "ours", "-m", "merge", "feat")
+        self.assertRefused(self.push("origin", "HEAD:refs/heads/merged"))
+
+    def test_the_approval_covers_exactly_one_tip(self):
+        first = self.commit(".github/workflows/new.yml")
+        self.assertRefused(self.push(HARNESS_APPROVED_WORKFLOW_PUSH="1"), f"HARNESS_APPROVED_WORKFLOW_PUSH={first}")
+        self.assertRefused(self.push(HARNESS_APPROVED_WORKFLOW_PUSH=first[:12]))
+        self.assertPushed(self.push(HARNESS_APPROVED_WORKFLOW_PUSH=first))
+        self.commit("docs/a.md")
+        self.assertPushed(self.push())  # GitHub already holds the approved change.
+        self.commit(".github/workflows/new.yml", "y\n")
+        self.assertRefused(self.push(HARNESS_APPROVED_WORKFLOW_PUSH=first))
+
+    def test_merging_an_updated_main_and_deleting_a_branch_need_no_approval(self):
+        self.commit("docs/a.md")
+        self.assertPushed(self.push())
+        self.git("switch", "-q", "main")
+        self.commit(".github/workflows/ci.yml", "from main\n")
+        self.git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "main")
+        self.git("switch", "-q", "feat")
+        self.git("merge", "-q", "-m", "merge main", "main")
+        self.assertPushed(self.push())
+        self.assertPushed(self.push("origin", ":refs/heads/feat"))
+
+    def test_unreadable_commits_are_refused(self):
+        self.commit("docs/a.md")
+        hook = ROOT / "harness" / "githooks" / "pre-push"
+        result = subprocess.run([str(hook), "origin", "url"], cwd=self.clone, input=f"refs/heads/x {'1' * 40} refs/heads/x {'0' * 40}\n",
+                                env={"PATH": SYSTEM_PATH, "HOME": str(self.dir)}, capture_output=True, text=True)
+        self.assertRefused(result, "cannot read the commits")
+
+
+def codex_rule_matches(command, rules):
+    """Whether a rendered prefix_rule matches the argument vector of COMMAND, as Codex reads it."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    return any(len(words) >= len(rule) and all(word in part if isinstance(part, list) else word == part
+                                               for word, part in zip(words, rule)) for rule in rules)
+
+
+class CarrierTest(unittest.TestCase):
+    """What carries each refusal of the guard's suite (#303). A family of refusals can leave the guard
+    only when the rendered rules of every client refuse all its commands. None can today: each has
+    forms that neither Claude Code's nor Codex's rules match, and Antigravity has no rendered rule
+    (GA5). This test fails when that changes, which is the signal to move the family."""
+
+    def families(self):
+        def pick(*words):
+            return [command for command in ALWAYS_DENIED if any(word in command for word in words)]
+
+        hooks = pick("--no-verify", "commit -n", "commit -anm", "hooksPath", "hookspath", "alias.")
+        families = {
+            "push to main": [c for c in pick("main", "ma\"\"in", "master") if c not in hooks],
+            "force push, every branch, remote deletion": [c for c in pick(
+                " --force", " -f origin", "+feat", "--delete", " :feat", "--all", "heads/*", "origin :", "-fu", "-uf",
+                "--forc ", "--del ") if c not in hooks],
+            "skipped hooks and aliases": hooks + test_guard.HooksPathTest.REFUSED + test_guard.HooksPathTest.ALIASES,
+            "merge and ready": pick(" merge ", " ready ", "/merge", "mergePull", "markPull", "enablePull"),
+            "releases stay drafts": pick(" release ", "/releases"),
+            "forced local branch deletion": test_guard.GuardTest.BRANCH_FORCE_DELETES,
+            "abandoned branch deletion": test_guard.GuardTest.ABANDONED_DELETES,
+            "contents of another repository": test_guard.GuardTest.CROSS_REPO_WRITES,
+            "posts in a repository PA does not own": test_guard.UpstreamPostTest.POSTS + test_guard.UpstreamPostTest.GRAPHQL,
+            "ref, secret and variable writes": CODEX_REST_DENIES + SPELLING_DENIES,
+        }
+        self.assertEqual(set(ALWAYS_DENIED) - {c for commands in families.values() for c in commands}, set())
+        return families
+
+    def test_no_refusal_family_is_wholly_carried_by_the_rendered_rules(self):
+        for base in (ROOT, ROOT / "harness" / "bindings"):
+            deny = json.loads((base / ".claude/settings.json").read_text())["permissions"]["deny"]
+            forbidden = [rule["pattern"] for rule in codex_rules(base / ".codex/rules/github.rules")
+                         if rule["decision"] == "forbidden"]
+            for family, commands in self.families().items():
+                with self.subTest(base=base, family=family):
+                    self.assertTrue([c for c in commands if not claude_rule_matches(c, deny)],
+                                    "Claude Code's rendered deny carries this whole family")
+                    self.assertTrue([c for c in commands if not codex_rule_matches(c, forbidden)],
+                                    "Codex's rendered rules carry this whole family")
+
+    def test_antigravity_has_no_rendered_rule_yet(self):
+        # When GA5 (#304) adds its adapter, compare each family with Antigravity's rules above too.
+        self.assertNotIn(".agents", (ROOT / "harness" / RENDERER).read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
