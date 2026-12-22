@@ -19,7 +19,7 @@ MODEL = re.compile(
     r"|(?P<id>(?:claude-[\w-]+-\d|gpt-\d|gemini-[\da-z]|antigravity-\d)[\w.-]*)"
     r"|(?:"
     r"(?:--model\b|(?<!\w)/model\b)(?:=|\s+)"
-    r"|\bcodex\b(?:[^\n;`|&\\]|\\\n)*?"
+    r"|\bcodex\b[^\n;`|&]*?"
     r"(?:[ \t]+-m\b(?:=|\s+)|[ \t]+(?:-c|--config)\b(?:=|\s+)[\x27\x22]?model\s*=\s*)"
     r")[`\x27\x22]?(?P<flag>[\w.-]+)"
     r")(?![\w-])",
@@ -34,7 +34,7 @@ EFFORT = re.compile(
 PROFILE = re.compile(r"\b(?i:profile)(?:[ \t]*\n[ \t]*|[ \t]+)([A-Z])\b")
 REQUIRES_CODEX = re.compile(r"\bCodex\s+(?:only|cloud|local)\b", re.IGNORECASE)
 SESSION = re.compile(r"^\*\*((?:GA|R)\d+)\b[^\n]*(?:\n(?!\s*\n)[^\n]+)*", re.MULTILINE)
-PROMPT_HEADER = re.compile(r"^### ((?:GA|R)\d+)\b[^\n]*\n\n([^\n]+(?:\n(?!\s*\n)[^\n]+)*)", re.MULTILINE)
+PROMPT_HEADER = re.compile(r"^### ((?:GA|R)\d+)\b[^\n]*\n(?:[ \t]*\n)*([^\n]+(?:\n(?!\s*\n)[^\n]+)*)", re.MULTILINE)
 CODEX_PAIR = re.compile(r"^([\w.-]+)`?\s*/\s*`?([\w-]+)$")
 
 
@@ -63,7 +63,8 @@ def model_id(match):
 
 def drift_errors(guide, plan):
     """The guide owns model choices. Diagnose stale pairs before generic duplication."""
-    catalogue = {row[0] for row in table_rows(guide, "Model catalogue", 8)}
+    catalogue = {row[0]: row[2] for row in table_rows(guide, "Model catalogue", 8)}
+    codex_models = {model for model, clients in catalogue.items() if clients.startswith("Codex ")}
     lookup = {
         (row[0], effort): cell
         for row in table_rows(guide, "Claude Code to Codex lookup", 6)
@@ -73,9 +74,16 @@ def drift_errors(guide, plan):
         name.strip("*"): (model, effort)
         for name, _, model, effort in table_rows(guide, "Profiles", 4)
     }
-    for match in MODEL.finditer(plan):
+    # Join shell continuations and Markdown code-span wraps, preserving offsets for diagnostics.
+    selectors = re.sub(r"\\\n", "  ", plan)
+    selectors = re.sub(
+        r"(?<!`)\x60([^`\n]+(?:\n[^`\n]+)+)\x60(?!`)",
+        lambda match: match[0].replace("\n", " "),
+        selectors,
+    )
+    for match in MODEL.finditer(selectors):
         model = model_id(match)
-        effort_match = EFFORT.match(plan, match.end())
+        effort_match = EFFORT.match(selectors, match.end())
         effort = effort_match[1].lower() if effort_match else "medium"
         effort = {"extra high": "xhigh", "light": "low"}.get(effort, effort)
         if model not in catalogue:
@@ -93,17 +101,21 @@ def drift_errors(guide, plan):
         if profile not in profiles:
             yield f"line {line}: Profile {profile}: profile missing from the guide"
             continue
-        # The session header and the profile can span multiple lines in one paragraph.
-        paragraph_start = plan.rfind("\n\n", 0, match.start())
-        paragraph = plan[paragraph_start + 2 if paragraph_start >= 0 else 0:match.start()]
-        if REQUIRES_CODEX.search(paragraph):
-            cell = lookup.get(profiles[profile], "no mapping")
-            if cell == "no mapping":
+        cell = lookup.get(profiles[profile], "no mapping")
+        if cell == "no mapping":
+            # A client declaration can span multiple lines or follow the profile.
+            paragraph_start = plan.rfind("\n\n", 0, match.start())
+            paragraph_end = plan.find("\n\n", match.end())
+            paragraph = plan[
+                paragraph_start + 2 if paragraph_start >= 0 else 0:
+                paragraph_end if paragraph_end >= 0 else len(plan)
+            ]
+            if REQUIRES_CODEX.search(paragraph):
                 yield f"line {line}: Profile {profile}: no mapping for the Codex session"
-                continue
-            target = CODEX_PAIR.fullmatch(cell)
-            if not target or target[1] not in catalogue or target[2] not in EFFORTS:
-                yield f"line {line}: Profile {profile}: invalid Codex mapping {cell!r}"
+            continue
+        target = CODEX_PAIR.fullmatch(cell)
+        if not target or target[1] not in codex_models or target[2] not in EFFORTS:
+            yield f"line {line}: Profile {profile}: invalid Codex mapping {cell!r}"
 
     # Session titles and prompt headings share the same session ID.
     sessions = {
@@ -112,8 +124,12 @@ def drift_errors(guide, plan):
     }
     for match in PROMPT_HEADER.finditer(plan):
         session_id, preamble = match.groups()
-        if set(PROFILE.findall(preamble)) != sessions.get(session_id):
-            line = plan.count("\n", 0, match.start(2)) + 1
+        prompt_profiles = set(PROFILE.findall(preamble))
+        session_profiles = sessions.get(session_id)
+        line = plan.count("\n", 0, match.start(2)) + 1
+        if not prompt_profiles or not session_profiles:
+            yield f"line {line}: {session_id}: profile required in the session declaration and launch header"
+        elif prompt_profiles != session_profiles:
             yield f"line {line}: {session_id}: launch profile differs from the session declaration"
 
 
@@ -155,7 +171,7 @@ class ModelSelectionDriftTests(unittest.TestCase):
             "Codex cloud, a task with write access to\n"
             "the repository. Profile A.\n\n"
             "Any client. Profile\nE.\n\n"
-            "Five mandatory runs: Claude Code local, Codex local. Profile A.\n\n"
+            "Profile A. Five mandatory runs: Claude Code local, Codex local.\n\n"
             "Codex only. Profile D.\n\n"
             "Claude Code only. Profile A."
         )
@@ -166,28 +182,39 @@ class ModelSelectionDriftTests(unittest.TestCase):
         ])
 
     def test_refuses_wrapped_and_configured_model_selectors(self):
-        continuation = chr(92) + "\n"
+        continuation = "\\\n"
         prompt = (
             f'codex -c model_reasoning_effort=high {continuation}  -m "unlisted-model"\n'
-            "codex -c 'model=\"unlisted-model\"'"
+            f"codex -c {continuation}  'model=\"unlisted-model\"'\n"
+            "`codex\n-m unlisted-model`"
         )
         self.assertEqual(list(drift_errors(self.guide, prompt)), [
             "line 1: unlisted-model: model missing from the catalogue",
             "line 3: unlisted-model: model missing from the catalogue",
+            "line 5: unlisted-model: model missing from the catalogue",
         ])
 
     def test_codex_mapping_target_is_in_the_catalogue(self):
-        guide = self.guide.replace("`gpt-6.2-sol` / `medium`", "`gpt-99-sol` / `medium`")
-        self.assertEqual(
-            list(drift_errors(guide, "Codex cloud. Profile D.")),
-            ["line 1: Profile D: invalid Codex mapping 'gpt-99-sol` / `medium'"],
-        )
+        for model in ("gpt-99-sol", "claude-sonnet-5-5"):
+            guide = self.guide.replace("`gpt-6.2-sol` / `medium`", f"`{model}` / `medium`")
+            with self.subTest(model=model):
+                self.assertEqual(
+                    list(drift_errors(guide, "Any client. Profile D.")),
+                    [f"line 1: Profile D: invalid Codex mapping '{model}` / `medium'"],
+                )
 
     def test_launch_profile_agrees_with_its_session(self):
-        plan = "**GA6. Release.** Profile B.\n\n### GA6 (#305)\n\nAny client. Profile C."
+        plan = "**GA6. Release.** Profile B.\n\n### GA6 (#305)\n\n\nAny client. Profile C."
         self.assertEqual(
             list(drift_errors(self.guide, plan)),
-            ["line 5: GA6: launch profile differs from the session declaration"],
+            ["line 6: GA6: launch profile differs from the session declaration"],
+        )
+
+    def test_requires_launch_profile_even_if_session_profile_is_removed(self):
+        plan = "**GA6. Release.** Any client.\n\n### GA6 (#305)\n\nAny client."
+        self.assertEqual(
+            list(drift_errors(self.guide, plan)),
+            ["line 5: GA6: profile required in the session declaration and launch header"],
         )
 
     def test_refuses_model_missing_from_catalogue(self):
