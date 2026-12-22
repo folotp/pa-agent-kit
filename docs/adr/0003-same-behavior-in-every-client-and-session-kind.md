@@ -1,6 +1,6 @@
 # 0003 — Same behavior in every client and session kind
 
-- **Status:** Accepted
+- **Status:** Accepted; Normal-tier Codex review binding amended by [0004](0004-independent-review-with-codex-subagents.md)
 - **Date:** 2026-12-11
 - **Deciders:** PA (repository owner)
 - **Consulted:** Claude, author of this record

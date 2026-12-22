@@ -666,22 +666,20 @@ The probe stayed on that head as the PR advanced.
 | `codex login status` and the running environment's auth settings | The inherited CLI reported `Logged in using ChatGPT`, while requests returned HTTP 401. The managed runtime reported no configured credential bindings for an independent CLI login. The shell's `GH_TOKEN` authenticated GitHub as `folotp-agent`; no `OPENAI_API_KEY`, `CODEX_API_KEY` or `CODEX_ACCESS_TOKEN` was set. |
 | `codex login status` and `codex review --base origin/main` with a fresh writable `CODEX_HOME` | Login status reported `Not logged in`. Review got past the read-only filesystem and exited 1 with HTTP 401 for missing credentials. This tested writable state without reusing the inherited login. A separately provisioned ChatGPT login or API key was outside this probe. See [Codex authentication](https://developers.openai.com/codex/auth). |
 
-No in-task binding returned an independent review with the managed task's
-available authentication. The same real diff did receive a Normal-tier
+The standalone CLI paths tested in F321 returned no independent verdict with
+the managed task's available authentication. The same real diff did receive a Normal-tier
 `/code-review medium` review in Claude Code, with the findings and fixing
 commit recorded on [PR #351](https://github.com/folotp/pa-agent-kit/pull/351#issuecomment-7903173344).
 [GA2's PR #322](https://github.com/folotp/pa-agent-kit/pull/322) also records
 PA running the standalone Normal-tier Codex reviewer outside the task and the
 commit that fixed its finding.
-The equal-outcome substitute is a separate authenticated reviewer session on the
-exact final base and head, with a recorded verdict and each finding fixed or
-answered before the PR is marked ready. This is an exception candidate pending
-PA's decision under [ADR 0003](../../../docs/adr/0003-same-behavior-in-every-client-and-session-kind.md),
-tracked as [#352](https://github.com/folotp/pa-agent-kit/issues/352) under the
-client parity issue #262. The [Codex review runbook](../../../docs/protected-main.md#codex-cloud-review)
-carries the handoff steps. The candidate can be retired once a supported entry
-point using the task's available authentication returns findings or an explicit
-zero-findings verdict on a clean committed diff.
+
+[Issue #352](https://github.com/folotp/pa-agent-kit/issues/352) tested built-in
+Codex subagents against the same exact diff on managed Cloud and local macOS.
+Both independently verified the checkout and returned the P1 finding about
+Cloud post-merge cleanup. PA approved a shared Normal-tier Codex binding in
+[ADR 0004](../../../docs/adr/0004-independent-review-with-codex-subagents.md).
+The standalone authentication failure remains part of the F321 evidence.
 
 ### Remaining probes
 
