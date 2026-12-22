@@ -186,6 +186,22 @@ class SyncTest(unittest.TestCase):
         self.assertIn(moved, permissions["ask"], "the repository's entry stays; the deny decides first")
         self.assert_policy_check(0)
 
+    def test_a_merge_the_sync_cannot_do_reports_the_retired_entries(self):
+        """Issue #342 review: `.harness/` moves to the new template even when the kept file cannot be
+        merged, so the report is the last place that tells a retired entry from the repository's."""
+        dest = ".claude/settings.json"
+        stored = json.loads(self.binding(dest))
+        stored["permissions"]["deny"].append("Bash(gh retired *)")
+        path = self.consumer / ".harness/bindings" / dest
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(stored))
+        own = {"disableAllHooks": True, "permissions": {"deny": ["Read(./.env)", "Bash(gh retired *)"]}}
+        result = self.keep_binding(dest, json.dumps(own))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads((self.consumer / dest).read_text()), own)
+        self.assertIn(f"- `{dest}`: core-owned keys NOT merged", result.stdout)
+        self.assertIn("remove the previous core's: from `permissions.deny` `Bash(gh retired *)`\n", result.stdout)
+
     def test_an_ask_or_deny_that_is_not_a_list_of_rules_is_refused_before_writing(self):
         dest = ".claude/settings.json"
         for value in ("Bash(rm *)", {"Bash(rm *)": True}, [["Bash(rm *)"]]):

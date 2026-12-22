@@ -696,16 +696,15 @@ def merge_owned_keys(target, plans):
 
     Only a file that the synced `check-bindings` passes is changed: the guard comes first. Every
     other setting keeps its place and value. Returns report lines, which name each list entry that
-    leaves the file, so that the reviewer sees every removed rule."""
+    leaves the file, so that the reviewer sees every removed rule. An unchanged file is reported with
+    the entries still to remove: `.harness/` already holds the new template, so the next sync could
+    not tell them from the repository's own."""
     report = []
     for dest, values in plans.items():
-        findings, other = binding_findings(target, [dest])
-        if findings or other:
-            continue
         path = target / dest
         original = path.read_text(encoding="utf-8")
         current = json.loads(original)
-        changed = []
+        changed, retired = [], []
         for key, value in values.items():
             before = owned_value(current, key)
             if before == value:
@@ -714,12 +713,22 @@ def merge_owned_keys(target, plans):
             for part in key[:-1]:
                 parent = parent.setdefault(part, {})
             parent[key[-1]] = value
+            name = f"`{'.'.join(key)}`"
             removed = [f"`{entry}`" for entry in before if entry not in value] if isinstance(before, list) else []
-            changed.append(f"`{'.'.join(key)}` given the core's entries"
+            changed.append(f"{name} given the core's entries"
                            + (f", without the previous core's {', '.join(removed)}" if removed else ""))
-        if changed:
-            path.write_text(json_like(current, original), encoding="utf-8")
-            report.append(f"- `{dest}`: core-owned keys merged ({'; '.join(changed)}); other settings retained")
+            if removed:
+                retired.append(f"from {name} {', '.join(removed)}")
+        if not changed:
+            continue
+        findings, other = binding_findings(target, [dest])
+        if findings or other:
+            report.append(f"- `{dest}`: core-owned keys NOT merged, because the core guard is not verified in it. "
+                          f"Wire the guard, then add the entries `./dev check` names from `.harness/bindings/{dest}`"
+                          + (f" and remove the previous core's: {'; '.join(retired)}" if retired else ""))
+            continue
+        path.write_text(json_like(current, original), encoding="utf-8")
+        report.append(f"- `{dest}`: core-owned keys merged ({'; '.join(changed)}); other settings retained")
     return report
 
 

@@ -4,6 +4,7 @@ import ast
 import fnmatch
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -220,6 +221,7 @@ class GitHubPolicyTest(unittest.TestCase):
                         self.assertEqual(active.read_bytes(), changed)
                     active.write_bytes(original)
 
+    @unittest.skipIf(os.geteuid() == 0, "root ignores the read-only mode")
     def test_a_write_that_cannot_reach_the_active_file_leaves_the_template(self):
         """The template on disk is the record of the previous rendering: were it written first, a
         refused write of the active file (the agent sandbox) would leave retired entries there for good."""
