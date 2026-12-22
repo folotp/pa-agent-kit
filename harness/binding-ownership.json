@@ -5,8 +5,8 @@
       "owned": [
         {"key": ["permissions", "allow"], "mode": "append"},
         {"key": ["sandbox", "excludedCommands"], "mode": "append"},
-        {"key": ["permissions", "ask"], "mode": "replace"},
-        {"key": ["permissions", "deny"], "mode": "replace"}
+        {"key": ["permissions", "ask"], "mode": "entries"},
+        {"key": ["permissions", "deny"], "mode": "entries"}
       ]
     },
     ".codex/rules/github.rules": {

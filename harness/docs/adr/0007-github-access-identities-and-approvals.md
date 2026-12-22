@@ -242,6 +242,15 @@ as `deny`):
   the verb, short-flag clusters and abbreviations, and Antigravity has no rendered rule
   before GA5. A test compares them, so that a family leaves once every client carries it.
 - `./dev check` fails when a rendered file drifts from the policy.
+- In Claude Code's two lists the core owns only the entries it generates, not the lists
+  (PA, #342). A repository keeps its own `ask` and `deny` rules beside them: a sync removes
+  the previous core's entries, adds the new ones and leaves the rest in place, and
+  `./dev check` compares only the generated entries. No repository entry can widen a
+  rendered refusal: Claude Code decides `deny` before `ask` before `allow`, whatever the
+  order or specificity, so a repository `ask` beside a rendered `deny` changes nothing, and
+  the check refuses what that order does not cover (a negated pattern, a list that is not
+  made of strings). Codex's rules stay in a file generated whole, because Codex reads
+  several `.rules` files and a repository can use its own.
 - Each client's rule engine expresses a different share of the policy (GA3). Claude Code
   rules take wildcards. Codex takes literal argument prefixes, so its rules miss the
   wildcard and contextual forms. The policy's

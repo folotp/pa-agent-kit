@@ -120,9 +120,45 @@ def claude_permissions(settings):
     return settings.get("permissions", {})
 
 
-def merge_claude(settings, rules):
-    """Own permissions.ask and permissions.deny. Preserve the other settings."""
-    return {**settings, "permissions": {**claude_permissions(settings), **rules}}
+def permission_rules(permissions, key):
+    """The rules of one permissions list. Any other value is refused: Claude Code may reject the
+    whole file for it, and with the file every rendered refusal."""
+    rules = permissions.get(key)
+    if rules is None:
+        return []
+    if not isinstance(rules, list) or not all(isinstance(rule, str) for rule in rules):
+        raise ValueError(f"permissions.{key} must be a list of rule strings")
+    return rules
+
+
+def merge_entries(current, previous, generated):
+    """Own only the generated entries of a list that also holds the repository's (issue #342).
+
+    `previous` is the last rendering. Its entries that are no longer generated leave, missing
+    generated ones are appended, and every other entry keeps its place. An entry equal to a
+    rendered one counts as rendered. `tools/sync/sync.py` merges a kept file the same way, without
+    importing this module; a test compares the two.
+    """
+    retired = [entry for entry in previous if entry not in generated]
+    kept = [entry for entry in current if entry not in retired]
+    return kept + [entry for entry in generated if entry not in kept]
+
+
+def refuse_negated_rules(current, generated):
+    """Refuse the one repository entry that could widen a rendered rule.
+
+    Claude Code decides deny, then ask, then allow, whatever the rules' order or specificity, so a
+    repository `ask` or `allow` beside a rendered `deny` never opens it, and a repository `deny` only
+    narrows. A negated pattern (`Tool(!...)`) is the exception: it carves calls out of the rules
+    listed before it. It is documented for path rules only, so for a tool that the policy renders
+    rules for it is refused rather than trusted to do nothing.
+    """
+    tools = {rule.split("(", 1)[0] for key in CLAUDE_KEYS for rule in generated[key]}
+    for key in CLAUDE_KEYS:
+        for rule in current[key]:
+            tool, _, pattern = rule.partition("(")
+            if tool.strip() in tools and pattern.lstrip().startswith("!"):
+                raise ValueError(f"permissions.{key}: {rule} negates a pattern and could void a rule of {POLICY}")
 
 
 def safe_path(root, relative):
@@ -137,23 +173,49 @@ def safe_path(root, relative):
     return path
 
 
+def read_claude(root, relative):
+    """One Claude settings file: (path, settings, {key: its rules})."""
+    path = safe_path(root, relative)
+    settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    permissions = claude_permissions(settings)
+    return path, settings, {key: permission_rules(permissions, key) for key in CLAUDE_KEYS}
+
+
 def changes_to_bindings(core, claude, codex):
-    """Build every change before writing. Compare only owned keys in Claude JSON."""
+    """Build every change before writing: {path: (new content, what drifted)}, in write order.
+
+    The template under `bindings/` holds exactly the generated Claude lists. The active file may
+    hold repository entries beside them, so only the generated entries are compared there. The
+    template on disk is also the record of the previous rendering, which tells a retired entry from
+    a repository's, so it is written last: a refused write of the active file leaves that record.
+    """
     root = core.parent
-    relative_core = core.relative_to(root)
-    changes = {}
-    for base in (relative_core / "bindings", Path(".")):
-        claude_path = safe_path(root, base / CLAUDE)
+    template_base = core.relative_to(root) / "bindings"
+    files = {}
+    for base in (Path("."), template_base):
         try:
-            settings = json.loads(claude_path.read_text(encoding="utf-8")) if claude_path.exists() else {}
-            permissions = claude_permissions(settings)
+            files[base] = read_claude(root, base / CLAUDE)
         except ValueError as exc:
             raise ValueError(f"{base / CLAUDE}: {exc}") from exc
-        if any(permissions.get(key) != claude[key] for key in CLAUDE_KEYS):
-            changes[claude_path] = json.dumps(merge_claude(settings, claude), ensure_ascii=False, indent=2) + "\n"
+    previous = files[template_base][2]
+    changes = {}
+    for base, (path, settings, current) in files.items():
+        wanted = claude
+        if base != template_base:
+            try:
+                refuse_negated_rules(current, claude)
+            except ValueError as exc:
+                raise ValueError(f"{base / CLAUDE}: {exc}") from exc
+            wanted = {key: merge_entries(current[key], previous[key], claude[key]) for key in CLAUDE_KEYS}
+        if current != wanted:
+            missing = [f"permissions.{key} lacks {rule}" for key in CLAUDE_KEYS
+                       for rule in claude[key] if rule not in current[key]]
+            merged = {**settings, "permissions": {**claude_permissions(settings), **wanted}}
+            changes[path] = (json.dumps(merged, ensure_ascii=False, indent=2) + "\n",
+                             ", ".join(missing) or "its rules are not exactly the generated ones")
         codex_path = safe_path(root, base / CODEX)
         if not codex_path.exists() or codex_path.read_bytes() != codex.encode("utf-8"):
-            changes[codex_path] = codex
+            changes[codex_path] = (codex, "not the generated file")
     return changes
 
 
@@ -170,11 +232,11 @@ def main():
         rows = policy_rows(safe_path(core, Path(POLICY)))
         changes = changes_to_bindings(core, *client_rules(rows))
         fix = ("regenerate with PA's approval: python3 -B harness/lib/github_policy.py --write"
-               if core.name == "harness" else "restore the generated settings from the synced core")
-        for path, content in changes.items():
+               if core.name == "harness" else f"restore the generated rules from {core.name}/bindings/")
+        for path, (content, drift) in changes.items():
             relative = path.relative_to(core.parent)
             if args.check:
-                print(f"{relative}: GitHub policy drift; {fix}", file=sys.stderr)
+                print(f"{relative}: GitHub policy drift ({drift}); {fix}", file=sys.stderr)
             else:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content, encoding="utf-8")

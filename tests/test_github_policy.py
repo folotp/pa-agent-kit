@@ -1,13 +1,18 @@
 """Offline acceptance tests of the GitHub policy and its committed client bindings."""
 
 import ast
+import fnmatch
+import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from repo_fixtures import copy_core
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -165,6 +170,72 @@ class GitHubPolicyTest(unittest.TestCase):
                     path.write_bytes(original)
         self.assertEqual(self.run_generator("--check").returncode, 0)
 
+    def edit_permissions(self, path, **changes):
+        settings = json.loads(path.read_text())
+        settings["permissions"].update(changes)
+        path.write_text(json.dumps(settings))
+
+    def test_repository_entries_stay_beside_the_generated_ones(self):
+        """Issue #342: the active file may hold the repository's own rules; the template may not."""
+        self.generate()
+        active = self.root / CLAUDE
+        permissions = json.loads(active.read_text())["permissions"]
+        self.edit_permissions(active, ask=["Bash(rm *)", *permissions["ask"]],
+                              deny=[*permissions["deny"], "Read(./.env)", "Read(!sample.env)"])
+        before = active.read_bytes()
+        result = self.run_generator("--check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.generate()
+        self.assertEqual(active.read_bytes(), before, "nothing to render, nothing rewritten")
+        self.rows.pop(1)
+        self.write_policy()
+        self.generate()
+        merged = json.loads(active.read_text())["permissions"]
+        self.assertEqual(merged["ask"][0], "Bash(rm *)")
+        self.assertNotIn("Bash(harness/issue-triage take *)", merged["ask"])
+        self.assertEqual(merged["deny"][-2:], ["Read(./.env)", "Read(!sample.env)"])
+
+        template = self.core / "bindings" / CLAUDE
+        self.edit_permissions(template, ask=[*json.loads(template.read_text())["permissions"]["ask"], "Bash(rm *)"])
+        result = self.run_generator("--check")
+        self.assertEqual(result.returncode, 1, "every consumer would receive a rule the policy does not render")
+        self.assertIn(f"harness/bindings/{CLAUDE}", result.stderr)
+
+    def test_an_entry_that_could_void_a_rendered_rule_is_refused(self):
+        """Issue #342: a negated pattern can carve calls out of the rules before it, and a value that
+        is not a list of strings can make Claude Code reject the whole file, refusals included."""
+        self.generate()
+        active = self.root / CLAUDE
+        original = active.read_bytes()
+        for key in ("ask", "deny"):
+            rules = json.loads(original)["permissions"][key]
+            for value in ([*rules, "Bash(!gh variable set FOO)"], [*rules, "Bash( !gh *)"], [*rules, 1],
+                          "Bash(rm *)", {"Bash(rm *)": True}):
+                with self.subTest(key=key, value=value):
+                    self.edit_permissions(active, **{key: value})
+                    changed = active.read_bytes()
+                    for mode in ("--check", "--write"):
+                        result = self.run_generator(mode)
+                        self.assertEqual(result.returncode, 1)
+                        self.assertIn(f"{CLAUDE}: permissions.{key}", result.stderr)
+                        self.assertEqual(active.read_bytes(), changed)
+                    active.write_bytes(original)
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores the read-only mode")
+    def test_a_write_that_cannot_reach_the_active_file_leaves_the_template(self):
+        """The template on disk is the record of the previous rendering: were it written first, a
+        refused write of the active file (the agent sandbox) would leave retired entries there for good."""
+        self.generate()
+        template = self.core / "bindings" / CLAUDE
+        before = template.read_bytes()
+        self.rows.pop(1)
+        self.write_policy()
+        active = self.root / CLAUDE
+        active.chmod(0o444)
+        self.addCleanup(active.chmod, 0o644)
+        self.assertEqual(self.run_generator("--write").returncode, 1)
+        self.assertEqual(template.read_bytes(), before)
+
     def test_removing_a_row_removes_its_rules_on_regeneration(self):
         self.generate()
         self.rows.pop(1)
@@ -194,6 +265,55 @@ class GitHubPolicyTest(unittest.TestCase):
         self.assertIn(CLAUDE, result.stderr)
         self.assertEqual(path.read_bytes(), original)
         self.assertFalse((self.root / CODEX).exists())
+
+
+def claude_decision(permissions, command):
+    """Claude Code's documented order (code.claude.com/docs/en/permissions, read 2026-12-22): deny,
+    then ask, then allow; the first list with a matching rule decides, however specific the others."""
+    for key in ("deny", "ask", "allow"):
+        for rule in permissions.get(key, []):
+            pattern = rule[len("Bash("):-1] if rule.startswith("Bash(") else None
+            if pattern and (fnmatch.fnmatchcase(command, pattern.replace("[", "[[]"))
+                            or (pattern.endswith(" *") and command == pattern[:-2])):
+                return key
+    return None
+
+
+class RenderedRefusalTest(unittest.TestCase):
+    """Issue #342: each refusal the real policy renders holds beside any repository entry."""
+
+    def setUp(self):
+        fixture = tempfile.TemporaryDirectory(prefix="github-policy-core.")
+        self.addCleanup(fixture.cleanup)
+        self.root = Path(fixture.name).resolve()
+        copy_core(self.root)
+        self.core = self.root / "harness"
+        spec = importlib.util.spec_from_file_location("fixture_renderer", self.core / RENDERER)
+        self.renderer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.renderer)
+        self.rendered = self.renderer.client_rules(self.renderer.policy_rows(self.core / POLICY))
+        self.active = self.root / CLAUDE
+
+    def drift(self, permissions):
+        """The bindings `--check` reports when the active file holds `permissions`."""
+        self.active.write_text(json.dumps({"permissions": permissions}))
+        return {path.relative_to(self.root).as_posix(): detail
+                for path, (_, detail) in self.renderer.changes_to_bindings(self.core, *self.rendered).items()}
+
+    def test_each_rendered_rule_holds_beside_repository_entries_and_its_loss_fails_the_check(self):
+        claude = self.rendered[0]
+        self.assertTrue(claude["deny"] and claude["ask"])
+        for key, weaker in (("deny", ("ask", "allow")), ("ask", ("allow",))):
+            for rule in claude[key]:
+                with self.subTest(key=key, rule=rule):
+                    beside = {name: list(claude.get(name, [])) for name in ("ask", "deny", "allow")}
+                    for name in weaker:
+                        beside[name] = [rule, "Bash(*)", *beside[name]]
+                    self.assertEqual(self.drift(beside), {}, "repository entries are not drift")
+                    command = rule[len("Bash("):-1].replace("*", "x")
+                    self.assertIn(claude_decision(beside, command), ("deny", key))
+                    lost = {**beside, key: [entry for entry in beside[key] if entry != rule]}
+                    self.assertIn(rule, self.drift(lost).get(CLAUDE, ""), "the check names the lost rule")
 
 
 class InitialPolicyTest(unittest.TestCase):
