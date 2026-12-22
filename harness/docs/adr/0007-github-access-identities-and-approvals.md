@@ -245,7 +245,14 @@ as `deny`):
   Claude-only and contextual form, what carries it in each client (#332): the guard, a
   hook, GitHub or a probe-proven native rule, or nothing yet and which session or issue
   closes the gap. The guard keeps every current refusal until a carrier in that table
-  replaces it.
+  replaces it. In the Codex shell tool the guard refuses each `claude` pattern of a `pa`
+  or `deny` row, read from the policy file, so the rendered Claude Code `deny` and the
+  Codex refusal come from one copy (#338).
+- Posts in a repository PA does not own (`pa`, decision 5) depend on the target, so the
+  guard carries them: it refuses a gh issue, gh pr or gh api write whose repository is
+  not PA's, and every GraphQL issue, comment, review or discussion mutation, whose
+  node-ID target it cannot resolve offline (fail closed; the REST endpoints name the
+  repository). The refusal names `/dev-file-upstream` (#340).
 - Neither client's rules apply to shell code that an MCP tool runs. In context-mode's
   `ctx_execute` and `ctx_batch` payloads the guard refuses every form the policy renders
   (`ask`, `pa` and a `deny` that GitHub does not enforce), read from the policy file
@@ -383,7 +390,7 @@ repositories, and the guard's refusal of contents writes to another repository
 | Run `issue-triage take` (every form) or `issue-triage migrate` (harness [ADR 0001](0001-issue-triage-and-state-machine.md), D6 and D11) | ask |
 | Merge, mark ready, push to `main`, force push, delete a remote branch | deny, until #268's merge policy |
 | Create a release tag; publish a checked release draft | ask (the tag is pa if the ruleset cannot admit the agent; decision 6) |
-| Post or comment in a repository PA does not own | pa |
+| Post or comment in a repository PA does not own | pa; the guard refuses the agent's posts there, and every GraphQL post mutation, whose target it cannot resolve (#340) |
 | Settings, rulesets, secrets, Actions variables, Apps, collaborators, repository deletion | deny; the collaborator level already refuses most, and PA does them. Actions variables and Actions secrets are the exceptions: GitHub's REST documentation lets a collaborator write both, so both `deny` rows are rendered. For variables, the rendered `deny` is the only warning before an agent lifts triage's pause (ADR 0001, D13). For secrets, a live probe confirmed it: `folotp-agent` set and deleted a repository secret on `test-repo` (row F333, tested on `test-repo` through `gh api` only), so the rendered `deny` stays the barrier, with no `enforced_by` |
 
 ### Autonomy (#268)
