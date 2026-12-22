@@ -20,9 +20,12 @@ def copy_core(destination):
     )
     for name in os.fsdecode(tracked).split("\0")[:-1]:
         path = Path(name)
+        source = ROOT / path
+        if not source.is_file() or source.resolve() != source:
+            raise ValueError(f"{name} is not a regular core file")
         target = destination / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / path, target)
+        shutil.copy2(source, target)
         if path.parts[1] in ("bindings", "reader-bindings"):
             binding = destination.joinpath(*path.parts[2:])
             binding.parent.mkdir(parents=True, exist_ok=True)
@@ -42,6 +45,7 @@ def copy_core(destination):
         [destination / "harness/skill-links", "--install"], cwd=destination,
         check=True, capture_output=True,
     )
+    (destination / ".claude/skills").symlink_to("../.agents/skills", target_is_directory=True)
 
 
 def clone_local(git, cwd, source, destination, *, bare=False):

@@ -2,9 +2,12 @@
 
 import os
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from repo_fixtures import ROOT
+from repo_fixtures import ROOT, copy_core
 from test_dev import FixtureRepo
 from test_gate import GOOD_GATE, MISE_LOCATIONS, ReleaseFixture, ScriptFixture
 
@@ -39,3 +42,21 @@ class CoreFixtureTest(unittest.TestCase):
                         binding = binding.replace(b"/.harness/guard", b"/harness/guard")
                         binding = binding.replace(b"/.harness/github-read", b"/harness/github-read")
                         self.assertEqual((root / relative).read_bytes(), binding, relative)
+                    if name.startswith("skills/") and name.endswith("/SKILL.md"):
+                        for client in (".agents", ".claude"):
+                            skill = root / client / name
+                            self.assertTrue(skill.samefile(core / name), skill)
+
+    def test_core_fixture_rejects_a_tracked_symlink(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            core = root / "harness"
+            core.mkdir()
+            (core / "core.files").write_text("core.files\nlinked\n")
+            (core / "unlisted").write_text("outside the core\n")
+            (core / "linked").symlink_to("unlisted")
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            subprocess.run(["git", "-C", str(root), "add", "--", "harness/core.files", "harness/linked"], check=True)
+            with patch("repo_fixtures.ROOT", root):
+                with self.assertRaisesRegex(ValueError, "harness/linked is not a regular core file"):
+                    copy_core(root / "fixture")
