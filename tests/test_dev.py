@@ -708,6 +708,12 @@ class UpdateLocalRepoTest(unittest.TestCase):
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertIn("./dev setup passed (repository check not repeated: it passed at ", again.stdout)
         self.assertEqual(runs(), 3)
+        # An edit that an index flag hides from `git status` is not a clean checkout.
+        self.git(self.clone, "update-index", "--assume-unchanged", "harness.toml")
+        self.assertNotIn("not repeated", self.update().stdout)
+        self.assertEqual(runs(), 4)
+        self.git(self.clone, "update-index", "--no-assume-unchanged", "harness.toml")
+        log.write_text("ran\n" * 3)
         # An explicit check never skips, and its failure makes the next update check again.
         (self.dir / "broken").touch()
         self.assertNotEqual(run_dev(self.clone, "check", env=self.env).returncode, 0)

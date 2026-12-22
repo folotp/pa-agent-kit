@@ -425,9 +425,11 @@ core_checks() {
 }
 
 # The state a passed repository check vouches for: the commit of a clean checkout. Empty when
-# anything is uncommitted or untracked, or Git cannot tell, so that nothing is recorded or reused.
+# anything is uncommitted or untracked, when an index flag (assume-unchanged, skip-worktree) could
+# hide an edit, or when Git cannot tell, so that nothing is recorded or reused.
 checked_state() {
   local changes
+  check_cleanup_index . 2>/dev/null || return 0
   changes=$(git -c core.fsmonitor=false -c core.untrackedCache=false status --porcelain --untracked-files=all 2>/dev/null) || return 0
   [ -n "$changes" ] || git rev-parse --verify -q HEAD || true
 }

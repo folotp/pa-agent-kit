@@ -274,6 +274,14 @@ exec /usr/bin/git "$@"
         self.assertEqual(self.prune("--all"), 0, self.out)
         self.assertEqual(len(self.calls()), 3)
 
+    def test_the_date_limit_holds_for_prs_already_read(self):
+        """The first page always holds older PRs too: the limit must not depend on what was read."""
+        branch, _ = self.rebased_and_squashed(pr_branch="different-pr-head")
+        self.fixture.write_text(self.fixture.read_text().strip() + " 1000000000\n")
+        self.assertEqual(self.prune("--all"), 0, self.out)
+        self.assertTrue(self.has_branch(branch))
+        self.assertIn("1 without a merged pull request, left alone", self.out)
+
     def test_more_than_one_chunk_of_branches_is_read(self):
         for number in range(22):
             self.git(self.repo, "branch", f"many/{number:02}", "main")

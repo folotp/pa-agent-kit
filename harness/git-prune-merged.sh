@@ -294,11 +294,12 @@ for b in ${branches[@]+"${branches[@]}"}; do
     if ! git merge-base --is-ancestor "$tip" refs/remotes/origin/main 2>/dev/null; then
       # A PR last updated before the tip was authored cannot contain it (one day allows for clock
       # skew). Work committed anew after its PR merged is therefore kept, never deleted.
-      if ! authored=$(git show -s --format=%at "$tip") || ! load_merged_prs "$repo_slug" "$((authored - 86400))"; then
+      if ! authored=$(git show -s --format=%at "$tip") || ! since=$((authored - 86400)) ||
+        ! load_merged_prs "$repo_slug" "$since"; then
         refuse "$b" "could not list merged pull requests from other branches"; status=1; kept+=("$b"); continue
       fi
       # shellcheck disable=SC2154 # Assigned by load_merged_prs.
-      other_heads=$(awk -v branch="$b" 'NF && $3 != branch { print $1, $2, $4 }' < <(printf '%s\n' "$merged_prs"))
+      other_heads=$(awk -v branch="$b" -v since="$since" 'NF && $3 != branch && $5 >= since { print $1, $2, $4 }' < <(printf '%s\n' "$merged_prs"))
       [ -z "$other_heads" ] || other_heads=$(likely_prs "$tip" "$other_heads")
     fi
     if ! match=$(match_pr "$other_heads" "$tip" " from another branch"); then

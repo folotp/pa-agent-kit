@@ -294,8 +294,9 @@ branch_pr_records() {
 }
 
 # load_merged_prs OWNER/NAME SINCE: extend merged_prs, one "<number> <head oid> <head branch>
-# <commits>" line per merged PR, most recently updated first, back to the epoch SINCE. Pages
-# already read in this run are kept, so several branches share them.
+# <commits> <updated epoch>" line per merged PR, most recently updated first, back to the epoch
+# SINCE at least. Pages already read in this run are kept, so several branches share them; a caller
+# with its own limit must therefore apply it to the last field.
 merged_prs="" merged_cursor="" merged_oldest="" merged_more=true
 load_merged_prs() {
   local slug=$1 since=$2 page header
@@ -308,7 +309,7 @@ load_merged_prs() {
       -f query='query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){pullRequests(states:MERGED,first:100,after:$after,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number headRefOid headRefName updatedAt '"$pr_commits_graphql}}}}" \
       --jq "$pr_commits_jq"' .data.repository.pullRequests |
         "\(.pageInfo.hasNextPage) \(.pageInfo.endCursor // "-") \(if .nodes == [] then 0 else .nodes[-1].updatedAt | fromdateiso8601 end)",
-        (.nodes[] | "\(.number) \(.headRefOid) \(.headRefName) \(commits)")') || return 1
+        (.nodes[] | "\(.number) \(.headRefOid) \(.headRefName) \(commits) \(.updatedAt | fromdateiso8601)")') || return 1
     header=${page%%$'\n'*}
     [[ "$header" =~ ^(true|false)\ [^\ ]+\ [0-9]+$ ]] || return 1
     read -r merged_more merged_cursor merged_oldest < <(printf '%s\n' "$header")
