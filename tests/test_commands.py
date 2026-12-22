@@ -475,7 +475,7 @@ exec /usr/bin/git "$@"
         self.git("config", "core.excludesFile", str(self.work / "ignore"))
         (self.work / "ignore").write_text("private-draft\n")
         self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1)
-        self.assertIn("including ignored files", self.out)
+        self.assertIn("including unverified ignored files", self.out)
         self.assertEqual(marker.read_text(), "keep")
         self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
 
@@ -526,6 +526,250 @@ exec "$REAL_GIT" "$@"
                 self.assertEqual(self.run_abandoned("--delete", tip, branch), 1)
                 self.assertIn(f"KEEP {branch}: protected branch name", self.out)
                 self.assertEqual(self.git("rev-parse", f"refs/heads/{branch}"), tip)
+
+    def test_abandoned_bytecode_artifacts_are_previewed_and_deleted(self):
+        wt = self.work / "rehearsal"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        (self.repo / ".git/info/exclude").write_text("__pycache__\n.DS_Store\n**/.claude/.cc-writes/\n")
+        caches = [wt / "harness/lib/__pycache__", wt / "harness/lib/issue_triage/__pycache__"]
+        for cache in caches:
+            cache.mkdir(parents=True)
+            (cache / "module.cpython-312.pyc").write_bytes(b"bytecode")
+        (wt / ".DS_Store").write_bytes(bytes.fromhex("0000000142756431"))
+        (wt / "tests/.claude/.cc-writes").mkdir(parents=True)
+        self.assertEqual(self.run_abandoned("rehearsal"), 0, self.out)
+        self.assertIn("Removable artifacts:", self.out)
+        for relative in ("harness/lib/__pycache__", "harness/lib/issue_triage/__pycache__",
+                         ".DS_Store", "tests/.claude/.cc-writes"):
+            self.assertIn(repr(relative), self.out)
+        self.assertTrue(all(cache.is_dir() for cache in caches))
+        # Approval is for the tip; contents are checked again even after a successful preview.
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 0, self.out)
+        self.assertFalse(wt.exists())
+        self.assertEqual(self.git("branch", "--list", "rehearsal"), "")
+
+    def test_abandoned_mixed_bytecode_and_other_local_files_are_kept_in_both_modes(self):
+        wt = self.work / "rehearsal"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        (self.repo / ".git/info/exclude").write_text("__pycache__\n.claude/settings.local.json\n")
+        cache = wt / "tests/__pycache__"
+        cache.mkdir(parents=True)
+        (cache / "module.pyc").write_bytes(b"bytecode")
+        spoilers = [cache / "notes.txt", cache / "linked.pyc", cache / "nested",
+                    wt / ".claude/settings.local.json", wt / "draft.txt", wt / "harness.toml"]
+        for spoiler in spoilers:
+            with self.subTest(spoiler=spoiler):
+                original = spoiler.read_bytes() if spoiler.exists() else None
+                if spoiler.name == "linked.pyc":
+                    spoiler.symlink_to(wt / "harness.toml")
+                elif spoiler.name == "nested":
+                    spoiler.mkdir()
+                else:
+                    spoiler.parent.mkdir(parents=True, exist_ok=True)
+                    spoiler.write_text("keep this work\n")
+                for args in (("rehearsal",), ("--delete", tip, "rehearsal")):
+                    self.assertEqual(self.run_abandoned(*args), 1, self.out)
+                    self.assertIn("KEEP rehearsal", self.out)
+                    self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+                    self.assertTrue(spoiler.exists())
+                if spoiler.is_dir():
+                    spoiler.rmdir()
+                elif original is not None:
+                    spoiler.write_bytes(original)
+                else:
+                    spoiler.unlink()
+
+    def test_abandoned_partial_removal_restores_tracked_files_and_preserves_tip(self):
+        wt = self.work / "rehearsal"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        expected = (wt / "harness.toml").read_bytes()
+        stub = self.work / "bin/git"
+        original_stub = stub.read_text()
+        stub.write_text('''#!/bin/bash
+if [ "$1 $2" = "worktree remove" ]; then
+  rm -f "$3/harness.toml"
+  echo 'error: failed to delete: simulated partial removal' >&2
+  exit 1
+fi
+''' + original_stub.removeprefix("#!/bin/bash\n"))
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal", HARNESS_BOT="codex"), 1, self.out)
+        self.assertIn("git worktree remove failed", self.out)
+        self.assertIn("PA's per-branch approval is still required", self.out)
+        self.assertIn(f"--delete {tip} rehearsal", self.out)
+        self.assertEqual((wt / "harness.toml").read_bytes(), expected)
+        self.assertEqual(self.git("status", "--porcelain", cwd=wt), "")
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+        stub.write_text(original_stub)
+        self.assertEqual(self.run_abandoned("rehearsal"), 0, self.out)
+
+    def test_abandoned_preview_approval_does_not_cover_later_mixed_cache(self):
+        wt = self.work / "rehearsal"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        (self.repo / ".git/info/exclude").write_text("__pycache__\n")
+        cache = wt / "__pycache__"
+        cache.mkdir()
+        (cache / "module.pyc").write_bytes(b"bytecode")
+        self.assertEqual(self.run_abandoned("rehearsal"), 0, self.out)
+        (cache / "notes.txt").write_text("keep\n")
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1, self.out)
+        self.assertEqual((cache / "notes.txt").read_text(), "keep\n")
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
+    def test_cleanup_refusal_preserves_a_tracked_edit_made_at_removal(self):
+        wt = self.work / "rehearsal"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        stub = self.work / "bin/git"
+        stub.write_text('''#!/bin/bash
+if [ "$1 $2" = "worktree remove" ]; then
+  printf 'concurrent edit' > "$3/harness.toml"
+  exit 1
+fi
+''' + stub.read_text().removeprefix("#!/bin/bash\n"))
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1, self.out)
+        self.assertEqual((wt / "harness.toml").read_text(), "concurrent edit")
+        self.assertIn("inspect incomplete worktree recovery", self.out)
+        self.assertNotIn("next: to delete:", self.out)
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
+    def test_abandoned_failed_restoration_requires_inspection(self):
+        wt = self.work / "rehearsal"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        stub = self.work / "bin/git"
+        stub.write_text('''#!/bin/bash
+if [ "$1 $2" = "worktree remove" ]; then
+  rm -f "$3/harness.toml"
+  echo 'error: failed to delete: simulated partial removal' >&2
+  exit 1
+fi
+case " $* " in *" checkout "*) exit 1 ;; esac
+''' + stub.read_text().removeprefix("#!/bin/bash\n"))
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1, self.out)
+        self.assertIn("inspect incomplete worktree recovery", self.out)
+        self.assertIn(" status --short", self.out)
+        self.assertNotIn("next: to delete:", self.out)
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
+    def test_abandoned_final_artifact_scan_rechecks_arrivals_and_tip(self):
+        wt = self.work / "rehearsal"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        (self.repo / ".git/info/exclude").write_text("__pycache__\nlate-note.txt\n")
+        cache = wt / "__pycache__"
+        cache.mkdir()
+        (cache / "module.pyc").write_bytes(b"bytecode")
+        verifier = self.repo / ".harness/lib/worktree-artifacts.py"
+        # Only the copied core in this disposable fixture is instrumented. Mutation
+        # happens after verification returns its artifact list, on the final scan.
+        original = verifier.read_text()
+        original_harness = (wt / "harness.toml").read_bytes()
+        for action in ("ignored", "mixed", "hidden", "switch", "tip"):
+            with self.subTest(action=action):
+                calls = self.work / "scan-count"
+                calls.write_text("0")
+                verifier.write_text(original + '''
+counter = Path(os.environ["SCAN_COUNTER"])
+count = int(counter.read_text()) + 1
+counter.write_text(str(count))
+if count == 2:
+    root = Path(sys.argv[1])
+    action = os.environ["SCAN_ACTION"]
+    if action == "tip":
+        subprocess.check_call(["git", "-C", str(root), "commit", "-q", "--allow-empty", "-m", "later"])
+    elif action == "switch":
+        subprocess.check_call(["git", "-C", str(root), "switch", "-qc", "other-head"])
+    elif action == "hidden":
+        subprocess.check_call(["git", "-C", str(root), "update-index", "--assume-unchanged", "harness.toml"])
+        (root / "harness.toml").write_text("hidden concurrent edit")
+    else:
+        relative = "late-note.txt" if action == "ignored" else "__pycache__/notes.txt"
+        (root / relative).write_text("keep this work")
+''')
+                self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal",
+                                                   SCAN_COUNTER=str(calls), SCAN_ACTION=action), 1, self.out)
+                self.assertTrue(wt.is_dir())
+                if action == "hidden":
+                    self.assertIn("index hides local changes", self.out)
+                    self.assertEqual((wt / "harness.toml").read_text(), "hidden concurrent edit")
+                    self.git("update-index", "--no-assume-unchanged", "harness.toml", cwd=wt)
+                    (wt / "harness.toml").write_bytes(original_harness)
+                elif action == "switch":
+                    self.assertIn("worktree registration changed", self.out)
+                    self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+                    self.git("switch", "-q", "rehearsal", cwd=wt)
+                elif action == "tip":
+                    self.assertIn("tip changed during verification", self.out)
+                    self.assertNotEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+                else:
+                    marker = wt / ("late-note.txt" if action == "ignored" else "__pycache__/notes.txt")
+                    self.assertEqual(marker.read_text(), "keep this work")
+                    marker.unlink()
+                    self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+        verifier.write_text(original)
+
+    def test_dirty_removal_refusal_preserves_a_deliberate_tracked_deletion(self):
+        # Error-like path text must not turn Git's dirty refusal into recovery.
+        wt = self.work / "error: failed to delete"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        stub = self.work / "bin/git"
+        stub.write_text('''#!/bin/bash
+if [ "$1 $2" = "worktree remove" ]; then
+  rm -f "$3/harness.toml"
+fi
+''' + stub.read_text().removeprefix("#!/bin/bash\n"))
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1, self.out)
+        self.assertIn("contains modified or untracked files", self.out)
+        self.assertFalse((wt / "harness.toml").exists())
+        self.assertIn("inspect incomplete worktree recovery", self.out)
+        self.assertNotIn("next: to delete:", self.out)
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
+    def test_abandoned_missing_directory_after_failure_inspects_registrations(self):
+        wt = self.work / "rehearsal"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        stub = self.work / "bin/git"
+        stub.write_text('''#!/bin/bash
+if [ "$1 $2" = "worktree remove" ]; then
+  mv "$3" "$3.saved"
+  exit 1
+fi
+''' + stub.read_text().removeprefix("#!/bin/bash\n"))
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1, self.out)
+        self.assertIn("inspect incomplete worktree recovery", self.out)
+        self.assertIn("git worktree list --porcelain", self.out)
+        self.assertNotIn("next: to delete:", self.out)
+        self.assertFalse(wt.exists())
+        self.assertTrue(wt.with_name("rehearsal.saved").is_dir())
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
+    def test_recovery_never_follows_a_missing_git_file_into_an_enclosing_checkout(self):
+        wt = self.repo / "nested-worktree"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        # Deliberately missing parent work must never be restored by a git -C
+        # that discovers the enclosing checkout after the linked .git is gone.
+        (self.repo / "harness.toml").unlink()
+        stub = self.work / "bin/git"
+        stub.write_text('''#!/bin/bash
+if [ "$1 $2" = "worktree remove" ]; then
+  rm -f "$3/.git" "$3/harness.toml"
+  echo 'error: failed to delete: simulated partial removal' >&2
+  exit 1
+fi
+''' + stub.read_text().removeprefix("#!/bin/bash\n"))
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1, self.out)
+        self.assertFalse((self.repo / "harness.toml").exists())
+        self.assertFalse((wt / "harness.toml").exists())
+        self.assertIn("inspect incomplete worktree recovery", self.out)
+        self.assertIn("git worktree list --porcelain", self.out)
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
 
     def test_online_commands_ignore_gh_on_the_caller_path(self):
         other = self.work / "caller"

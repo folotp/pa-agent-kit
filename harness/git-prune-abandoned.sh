@@ -10,8 +10,6 @@ set -euo pipefail
 here_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 # shellcheck disable=SC1091 # Installed beside the script in both core layouts.
 source "$here_dir/lib/ending.sh"
-# shellcheck disable=SC1091
-source "$here_dir/lib/branch-cleanup.sh"
 
 stop() {
   printf 'git-prune-abandoned: %s\n' "$2" >&2
@@ -31,7 +29,8 @@ case "$mode" in
   *) [ "$#" = 1 ] && [[ "$1" != -* ]] || usage ;;
 esac
 
-top=$(git rev-parse --show-toplevel) || stop 2 "not inside a Git worktree"
+top=$(git rev-parse --show-toplevel && printf '.') || stop 2 "not inside a Git worktree"
+top=${top%$'\n.'}
 slug=$(github_origin)
 
 if [ "$mode" = --outside-worktrees ]; then
@@ -56,7 +55,6 @@ protected=$(protected_branch_names "$here_dir" "$top") || stop 2 "harness.toml i
 [ -n "$slug" ] || stop 2 "origin is not a GitHub remote"
 [ -n "${GH_TOKEN:-}" ] || stop 2 "run through the read-only bot wrapper to check open pull requests"
 
-is_protected() { case " $protected " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 open_pr() {
   gh pr list --repo "$slug" --state open --head "$1" --limit 1 --json number --jq '.[0].number // empty'
 }
@@ -72,13 +70,13 @@ refresh_origin() {
 
 if [ "$mode" = --list ]; then
   refresh_origin || stop 2 "could not refresh origin's branch-tracking refs"
-  rows=$(LC_ALL=C git for-each-ref --format='%(refname) %(upstream) %(upstream:track)' refs/heads/) ||
+  rows=$(local_branch_records) ||
     stop 2 "cannot read local branches"
   incomplete=0
   while read -r ref upstream tracking; do
     [ -n "$ref" ] || continue
     branch=${ref#refs/heads/}
-    if is_protected "$branch" || has_upstream "$upstream" "$tracking"; then continue; fi
+    if is_protected_branch "$protected" "$branch" || has_upstream "$upstream" "$tracking"; then continue; fi
     if pr=$(open_pr "$branch"); then
       [ -n "$pr" ] || printf '%s\n' "$branch"
     else
@@ -96,13 +94,13 @@ keep() {
   ending "kept $branch" "review the KEEP reason above" "/dev-status" >&2
   exit 1
 }
-is_protected "$branch" && keep "protected branch name"
+is_protected_branch "$protected" "$branch" && keep "protected branch name"
 tip=$(git rev-parse --verify -q "$ref^{commit}") || keep "no such local branch"
 if [ "$mode" = delete ] && [ "$approved_tip" != "$tip" ]; then
   keep "tip differs from the approved tip; run a new preview"
 fi
 refresh_origin || keep "could not refresh origin's branch-tracking refs"
-row=$(LC_ALL=C git for-each-ref --format='%(refname) %(upstream) %(upstream:track)' "$ref") ||
+row=$(local_branch_records "$ref") ||
   keep "cannot read upstream"
 read -r found upstream tracking < <(printf '%s\n' "$row")
 [ "$found" = "$ref" ] || keep "local branch changed"
@@ -110,28 +108,7 @@ has_upstream "$upstream" "$tracking" && keep "upstream is still present"
 pr=$(open_pr "$branch") || keep "could not verify open pull requests"
 [ -z "$pr" ] || keep "open pull request #$pr"
 
-# Read the registration again after git worktree remove before comparing and deleting the ref.
-# A checked-out branch must never be deleted with update-ref.
-registered_worktree() {
-  worktree_records | {
-    local path checked_out match=""
-    while IFS= read -r -d '' path && IFS= read -r -d '' checked_out; do
-      [ "$checked_out" = "$ref" ] || continue
-      [ -z "$match" ] || exit 1
-      match=$path
-    done
-    # The sentinel preserves a trailing newline in a registered path.
-    printf '%s.' "$match"
-  }
-}
-
-# Every local file counts, ignored ones included: git worktree remove discards ignored files.
-worktree_status() {
-  git -C "$wt" -c core.fsmonitor=false -c core.untrackedCache=false status \
-    --porcelain --untracked-files=all --ignored --ignore-submodules=none
-}
-
-wt=$(registered_worktree) || keep "cannot read worktree registrations"
+wt=$(registered_worktree "$ref") || keep "cannot read worktree registrations"
 wt=${wt%.}
 printf 'Branch %s at %s\n' "$branch" "$tip"
 printf 'Worktree: %q\n' "${wt:-none}"
@@ -139,31 +116,15 @@ printf 'Commits absent from remote-tracking refs (as of the last fetch):\n'
 commits=$(git log --format='%h %s' "$tip" --not --remotes) || keep "cannot read commits"
 printf '%s\n' "${commits:-  none}"
 
-if [ -n "$wt" ]; then
-  [ "$top" != "$wt" ] || keep "run from another checkout; this worktree is in use"
-  [ -d "$wt" ] || keep "registered worktree is missing"
-  common=$(git rev-parse --path-format=absolute --git-common-dir) || keep "cannot read common Git directory"
-  wt_common=$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir) ||
-    keep "cannot verify the worktree's repository"
-  [ "$common" = "$wt_common" ] || keep "worktree belongs to another repository"
-  wt_git=$(git -C "$wt" rev-parse --absolute-git-dir) || keep "cannot read worktree Git directory"
-  [ "$wt_git" != "$wt_common" ] || keep "the primary checkout must be preserved"
-  [ ! -e "$wt_git/locked" ] || keep "worktree is locked"
-  [ "$(git -C "$wt" symbolic-ref -q HEAD)" = "$ref" ] || keep "worktree branch changed"
-  flags=$(git -C "$wt" ls-files -v) || keep "cannot read worktree index"
-  if grep -Eq '^([a-z]|S) ' < <(printf '%s\n' "$flags"); then keep "index hides local changes"; fi
-  changes=$(worktree_status) || keep "cannot read worktree status"
-  [ -z "$changes" ] || keep "worktree has changes or local files, including ignored files"
-fi
+# shellcheck disable=SC2154 # Output variables assigned by the shared eligibility function.
+check_cleanup_worktree "$here_dir" "$wt" "$ref" "$top" deny || keep "$cleanup_reason"
+# shellcheck disable=SC2154
+changes=$cleanup_changes artifacts=$cleanup_artifacts
+[ -z "$artifacts" ] || printf 'Removable artifacts: %s\n' "$artifacts"
 
 [ "$(git rev-parse --verify -q "$ref")" = "$tip" ] || keep "tip changed during verification"
+delete_step=$(cleanup_command "$top" "$here_dir" git-prune-abandoned.sh --delete "$tip" "$branch")
 if [ "$mode" = preview ]; then
-  case "${HARNESS_BOT:-}" in
-    claude | codex | antigravity) bot=$HARNESS_BOT ;;
-    *) bot="<bot>" ;;
-  esac
-  core=${here_dir##*/}
-  delete_step=$(terminal_step "$top" "$core/gh-token.sh $bot --read-only -- $core/git-prune-abandoned.sh --delete $tip $(printf '%q' "$branch")")
   # In an attended Claude Code session the guard turns the agent's run of this command into PA's
   # permission prompt; everywhere else it denies the agent, and PA runs the command in a terminal.
   ending "previewed $branch" "decide whether to keep $branch or delete it at the displayed tip; the deletion runs only on PA's approval of the exact command (Claude Code's permission prompt, or PA's own terminal)" \
@@ -171,18 +132,20 @@ if [ "$mode" = preview ]; then
   exit 0
 fi
 if [ -n "$wt" ]; then
-  # Issue #203: in the agent sandbox `git worktree remove` deletes tracked files before it stops at a
-  # protected agent path. Refuse before anything changes; the same command runs with the sandbox off.
-  sandbox=$(agent_sandbox)
-  [ -z "$sandbox" ] || keep "removing worktree $wt must run outside $sandbox: run the same command with the sandbox off for that one call"
-  [ "$(registered_worktree)" = "$wt." ] || keep "worktree registration changed"
-  [ "$(git -C "$wt" symbolic-ref -q HEAD)" = "$ref" ] || keep "worktree branch changed"
-  # Narrow the window between the check above and the removal: a file created since then stays.
-  final_changes=$(worktree_status) || keep "cannot recheck worktree status before removal"
-  [ -z "$final_changes" ] || keep "worktree gained local files during verification, including ignored files"
-  git worktree remove "$wt" || keep "git worktree remove failed"
+  check_cleanup_worktree "$here_dir" "$wt" "$ref" "$top" deny "$changes" || keep "$cleanup_reason"
+  [ "$(git rev-parse --verify -q "$ref")" = "$tip" ] || keep "tip changed during verification; run a new preview"
+  # shellcheck disable=SC2154 # cleanup_recovery is assigned by the removal helper.
+  if ! remove_cleanup_worktree "$wt" "$here_dir" "$ref" "$top"; then
+    printf 'git-prune-abandoned: KEEP %s: %s\n' "$branch" "$cleanup_reason" >&2
+    if [ "$cleanup_recovery" = inspect ]; then
+      ending "kept $branch" "$(cleanup_handoff_note inspect)" "$(cleanup_inspection_step "$top" "$wt")" >&2
+    else
+      ending "kept $branch" "$(cleanup_handoff_note abandoned)" "to delete: $delete_step" >&2
+    fi
+    exit 1
+  fi
 fi
-remaining=$(registered_worktree) || keep "cannot verify remaining worktrees"
+remaining=$(registered_worktree "$ref") || keep "cannot verify remaining worktrees"
 [ "$remaining" = . ] || keep "branch is checked out"
 git update-ref --no-deref -d "$ref" "$tip" || keep "could not delete verified tip"
 ending "deleted $branch at $tip${wt:+ and removed its worktree}" "nothing" "/dev-status"

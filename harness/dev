@@ -179,7 +179,8 @@ restore_after_refused_fast_forward() {
 update_local_repo() {
   local main_wt before after count changed setup_out prune_out prune_done="" left="nothing" agent_paths
   [ "$#" -eq 0 ] || die "usage: ./dev update-local-repo" "/dev-update-local-repo"
-  main_wt="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
+  main_wt=$(primary_worktree) || die "cannot find the main checkout" "/dev-update-local-repo"
+  main_wt=${main_wt%.}
   { [ -n "$main_wt" ] && cd "$main_wt"; } || die "cannot find the main checkout" "/dev-update-local-repo"
   [ "$(git symbolic-ref -q --short HEAD || true)" = main ] ||
     die "the main checkout $main_wt is not on main" "git -C $main_wt switch main, then /dev-update-local-repo"

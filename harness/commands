@@ -45,8 +45,6 @@ TAB=$(printf '\t')
 
 # shellcheck disable=SC1091 # Installed beside the script in both core layouts.
 source "$here_dir/lib/ending.sh"
-# shellcheck disable=SC1091
-source "$here_dir/lib/branch-cleanup.sh"
 usage() {
   printf 'usage: %s/commands list [--online] | list --check | check-docs [paths…] | dependabot | next [--online]\n' "$core_rel" >&2
   ending "refused; nothing changed" "nothing" "/dev-help" >&2

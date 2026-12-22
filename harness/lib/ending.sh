@@ -1,4 +1,8 @@
 # shellcheck shell=bash
+# All endings share the cleanup module's primary-checkout discovery.
+# shellcheck disable=SC1091
+source "$(dirname "${BASH_SOURCE[0]}")/branch-cleanup.sh"
+
 # Source from a core or repository script to print the operator's three-line ending.
 ending() {
   printf 'done: %s\nleft for PA: %s\nnext: %s\n' "$1" "$2" "$3"
@@ -35,19 +39,25 @@ handoff_note() {
 # Print a command for the main checkout, including when the caller is in a named worktree.
 # REPO_ROOT is the checkout containing the core. COMMAND is operator-facing text.
 terminal_step() {
-  local checkout=$1 record attribute prefix=""
+  local checkout=$1 primary prefix=""
   # Git lists the primary checkout first. Read NUL-delimited fields to preserve path bytes.
   # A bare primary has no working directory. Keep the supplied checkout in that case,
   # and when Git metadata is unavailable (for example, while reporting setup failures).
-  if { IFS= read -r -d '' record && IFS= read -r -d '' attribute; } < <(
-    git -C "$1" worktree list --porcelain -z 2>/dev/null
-  ) && [[ "$record" == "worktree /"* && "$attribute" != bare ]]; then
-    checkout=${record#worktree }
-  fi
+  if primary=$(primary_worktree "$1" 2>/dev/null); then checkout=${primary%.}; fi
   if [[ "$checkout" == "$HOME" || "$checkout" == "$HOME/"* ]]; then
     # shellcheck disable=SC2016 # HOME expands when the operator runs the command.
     prefix='$HOME'
     checkout=${checkout#"$HOME"}
+  fi
+  # Endings are parsed one physical line at a time by repository update. Encode
+  # control characters rather than putting a literal newline inside next:.
+  if [[ "$checkout" == *$'\n'* || "$checkout" == *$'\r'* || "$checkout" == *$'\t'* ]]; then
+    if [ -n "$prefix" ]; then
+      printf 'cd "%s"%q && %s' "$prefix" "$checkout" "$2"
+    else
+      printf 'cd %q && %s' "$checkout" "$2"
+    fi
+    return
   fi
   checkout=${checkout//\\/\\\\}
   checkout=${checkout//\"/\\\"}

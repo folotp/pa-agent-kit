@@ -49,8 +49,6 @@ refuse() { printf 'git-prune-merged: KEEP %s: %s\n' "$1" "$2" >&2; }
 # The output rule's three lines, on stdout (or stderr for a usage error).
 # shellcheck disable=SC1091 # Installed beside the script in both core layouts.
 source "$here_dir/lib/ending.sh"
-# shellcheck disable=SC1091
-source "$here_dir/lib/branch-cleanup.sh"
 
 # Empty outside an agent sandbox; otherwise its name, and worktree removal is refused (issue #203).
 sandbox=$(agent_sandbox)
@@ -86,14 +84,8 @@ else
   [ "${#branches[@]}" -gt 0 ] || usage
 fi
 
-worktree_status() {
-  local worktree=$1
-  shift
-  git -C "$worktree" -c core.fsmonitor=false -c core.untrackedCache=false status \
-    --porcelain --untracked-files=all --ignored=matching --ignore-submodules=none "$@"
-}
-
-top=$(git rev-parse --show-toplevel 2>/dev/null) || stop "not inside a git repository"
+top=$(git rev-parse --show-toplevel 2>/dev/null && printf '.') || stop "not inside a git repository"
+top=${top%$'\n.'}
 
 # Protected names: the two defaults plus the repository's own standing branches. A harness.toml
 # that conf.awk refuses stops the run: a typo there must not unprotect a branch.
@@ -102,8 +94,9 @@ protected=$(protected_branch_names "$here_dir" "$top") ||
 
 # owner/name from the origin remote: https://github.com/o/n(.git) or git@github.com:o/n(.git)
 origin_url=$(git remote get-url origin 2>/dev/null) || stop "no origin remote"
-repo_slug=$(printf '%s\n' "$origin_url" | sed -E -n 's#^.*github\.com[:/]([^/]+/[^/]+)$#\1#p' | sed 's/\.git$//')
-[ -n "$repo_slug" ] || stop "origin is not a GitHub remote: $origin_url"
+[ -n "$origin_url" ] || stop "no origin remote"
+repo_slug=$(github_origin)
+[ -n "$repo_slug" ] || stop "origin is not a GitHub remote"
 
 # Prove a rewritten local history against an ordered prefix of the merged PR, comparing
 # every commit so that a local-only change followed by a revert cannot pass.
@@ -182,10 +175,10 @@ patch_replays() {
 }
 
 if [ "$all" = 1 ]; then
-  names=$(git for-each-ref --format='%(refname:short)' refs/heads/) || stop "cannot enumerate branches"
+  names=$(local_branch_records | awk '{ sub(/^refs\/heads\//, "", $1); print $1 }') || stop "cannot enumerate branches"
   while IFS= read -r b; do
     [ -n "$b" ] || continue
-    case " $protected " in *" $b "*) continue ;; esac
+    is_protected_branch "$protected" "$b" && continue
     branches+=("$b")
   done < <(printf '%s\n' "$names")
 fi
@@ -219,7 +212,8 @@ match_pr() {
   return 1
 }
 
-here=$(pwd -P)
+here=$(cd -P . && printf '%s.' "$PWD")
+here=${here%.}
 status=0
 pruned=()
 kept=()
@@ -227,12 +221,14 @@ kept=()
 # (`git worktree remove`, a stale record or the ref delete). The ending gives the exact command to
 # run outside the sandbox: the agent runs it with the sandbox off for one call, or PA in a terminal.
 blocked=()
+inspection=()
+inspection_step=""
 open=0
 
 for b in ${branches[@]+"${branches[@]}"}; do
-  case " $protected " in
-    *" $b "*) refuse "$b" "protected branch name"; status=1; kept+=("$b"); continue ;;
-  esac
+  if is_protected_branch "$protected" "$b"; then
+    refuse "$b" "protected branch name"; status=1; kept+=("$b"); continue
+  fi
 
   tip=$(git rev-parse --verify -q "refs/heads/$b^{commit}") || {
     refuse "$b" "no such local branch"; status=1; kept+=("$b"); continue
@@ -268,35 +264,16 @@ for b in ${branches[@]+"${branches[@]}"}; do
     fi
   fi
 
-  wt=$(git worktree list --porcelain \
-    | awk -v ref="branch refs/heads/$b" '/^worktree /{w=substr($0,10)} $0==ref{print w; exit}')
-  artifacts=""
-  if [ -n "$wt" ]; then
-    wt_real=$(cd "$wt" 2>/dev/null && pwd -P) || wt_real=$wt
-    case "$here/" in
-      "$wt_real"/*) refuse "$b" "run from another checkout: the current directory is inside its worktree $wt"; status=1; kept+=("$b"); continue ;;
-    esac
-    if [ -d "$wt" ]; then
-      flags=$(git -C "$wt" ls-files -v) || {
-        refuse "$b" "cannot read worktree index"; status=1; kept+=("$b"); continue
-      }
-      if grep -Eq '^([a-z]|S) ' < <(printf '%s\n' "$flags"); then
-        refuse "$b" "index hides local changes"; status=1; kept+=("$b"); continue
-      fi
-      changes=$(worktree_status "$wt") || {
-        refuse "$b" "cannot read worktree status"; status=1; kept+=("$b"); continue
-      }
-    else
-      changes=""
-    fi
-    if [ -n "$changes" ]; then
-      if ! artifacts=$(worktree_status "$wt" -z |
-          /usr/bin/python3 -I -S -B "$here_dir/lib/worktree-artifacts.py" "$wt"); then
-        refuse "$b" "worktree $wt has uncommitted or untracked files (including unverified ignored files)"
-        status=1; kept+=("$b"); continue
-      fi
-    fi
+  wt=$(registered_worktree "refs/heads/$b") || {
+    refuse "$b" "cannot read unambiguous worktree registrations"; status=1; kept+=("$b"); continue
+  }
+  wt=${wt%.}
+  # shellcheck disable=SC2154 # Output variables assigned by the shared eligibility function.
+  if ! check_cleanup_worktree "$here_dir" "$wt" "refs/heads/$b" "$here" allow; then
+    refuse "$b" "$cleanup_reason"; status=1; kept+=("$b"); continue
   fi
+  # shellcheck disable=SC2154
+  changes=$cleanup_changes artifacts=$cleanup_artifacts
 
   if [ "$(git rev-parse --verify "refs/heads/$b")" != "$tip" ]; then
     refuse "$b" "tip changed during verification"; status=1; kept+=("$b"); continue
@@ -307,48 +284,40 @@ for b in ${branches[@]+"${branches[@]}"}; do
     continue
   fi
   if [ -n "$wt" ] && [ -d "$wt" ]; then
-    if [ "$(git -C "$wt" symbolic-ref -q HEAD)" != "refs/heads/$b" ]; then
-      refuse "$b" "worktree branch changed"; status=1; kept+=("$b"); continue
+    if ! check_cleanup_worktree "$here_dir" "$wt" "refs/heads/$b" "$here" allow "$changes"; then
+      refuse "$b" "$cleanup_reason"; status=1; kept+=("$b"); continue
     fi
-    # Git's removal can discard ignored files, so check the verified set again before removing.
-    if ! final_changes=$(worktree_status "$wt") || [ "$final_changes" != "$changes" ]; then
-      refuse "$b" "worktree status changed or could not be rechecked before removal"
-      status=1; kept+=("$b"); continue
+    if [ "$(git rev-parse --verify "refs/heads/$b")" != "$tip" ]; then
+      refuse "$b" "tip changed during verification"; status=1; kept+=("$b"); continue
     fi
-    if [ -n "$final_changes" ] && ! worktree_status "$wt" -z |
-        /usr/bin/python3 -I -S -B "$here_dir/lib/worktree-artifacts.py" "$wt" >/dev/null; then
-      refuse "$b" "worktree artifacts are no longer verified"
-      status=1; kept+=("$b"); continue
+    # shellcheck disable=SC2154 # cleanup_recovery is assigned by the removal helper.
+    if ! remove_cleanup_worktree "$wt" "$here_dir" "refs/heads/$b" "$here"; then
+      status=1; kept+=("$b")
+      if [ "$cleanup_recovery" = inspect ]; then
+        refuse "$b" "$cleanup_reason; $(cleanup_handoff_note inspect)"
+        inspection+=("$b")
+        [ -n "$inspection_step" ] || inspection_step=$(cleanup_inspection_step "$top" "$wt")
+      else
+        refuse "$b" "$cleanup_reason"; blocked+=("$b")
+      fi
+      continue
     fi
-    # Issue #203: in the agent sandbox `git worktree remove` deletes tracked files as it walks the
-    # tree, then stops at the first protected agent path (.claude/settings.json, .git/worktrees/…)
-    # and leaves the worktree half-deleted. Refuse there before anything is deleted; the ending
-    # hands the agent the same command to run outside the sandbox.
-    if [ -n "$sandbox" ]; then
-      refuse "$b" "removing worktree $wt must run outside $sandbox, which keeps its agent paths and git metadata read-only"
-      status=1; kept+=("$b"); blocked+=("$b"); continue
-    fi
-    git worktree remove "$wt" || {
-      # A removal that failed part-way outside the sandbox can still have deleted tracked files.
-      # Every local change was verified as a disposable artifact above, so restoring the tracked
-      # files undoes only what the failed removal did.
-      if [ -d "$wt" ]; then git -C "$wt" checkout -q -- . 2>/dev/null || true; fi
-      refuse "$b" "git worktree remove failed for $wt"; status=1; kept+=("$b"); blocked+=("$b"); continue
-    }
   elif [ -n "$wt" ]; then
     # The directory is already gone; drop its stale record. Git reports nothing when it cannot
     # (the agent sandbox keeps .git/worktrees read-only), so the record is checked below.
     git worktree prune || true
   fi
   # Compare and delete in one ref transaction. A concurrent commit must survive.
-  remaining=$(git worktree list --porcelain) || stop "cannot verify remaining worktrees"
-  if [ -n "$wt" ] && [ ! -d "$wt" ] && grep -Fxq "worktree $wt" < <(printf '%s\n' "$remaining"); then
+  remaining=$(registered_worktree "refs/heads/$b") || {
+    refuse "$b" "cannot verify remaining worktrees"; status=1; kept+=("$b"); continue
+  }
+  if [ -n "$wt" ] && [ ! -d "$wt" ] && [ "$remaining" = "$wt." ]; then
     # A half-removed worktree, for example after `git worktree remove` deleted the directory in the
     # sandbox and then failed on the record: PA's terminal can drop the record and the branch.
     refuse "$b" "the record of removed worktree $wt could not be dropped"
     status=1; kept+=("$b"); blocked+=("$b"); continue
   fi
-  if grep -Fxq "branch refs/heads/$b" < <(printf '%s\n' "$remaining"); then
+  if [ "$remaining" != . ]; then
     refuse "$b" "branch is checked out"; status=1; kept+=("$b"); continue
   fi
   git update-ref -d "refs/heads/$b" "$tip" || {
@@ -364,14 +333,15 @@ verb="pruned"; [ "$dry_run" = 0 ] || verb="would prune"
 if [ "${#pruned[@]}" -gt 0 ]; then done_line="$verb ${#pruned[@]}: $(join "${pruned[@]}")"; else done_line="nothing pruned"; fi
 [ "${#kept[@]}" -eq 0 ] || done_line="$done_line; kept ${#kept[@]}: $(join "${kept[@]}")"
 [ "$open" -eq 0 ] || done_line="$done_line; $open without a merged pull request, left alone"
-if [ "${#blocked[@]}" -gt 0 ]; then
+if [ "${#inspection[@]}" -gt 0 ]; then
+  left="$(cleanup_handoff_note inspect): $(join "${inspection[@]}")"
+  next=$inspection_step
+elif [ "${#blocked[@]}" -gt 0 ]; then
   # The exact command to run outside the agent sandbox (the agent runs it with the sandbox off, or
   # PA in a terminal), from the main checkout, as the agent's bot when known.
-  bot="<bot>"
-  case "${HARNESS_BOT:-}" in claude | codex | antigravity) bot=$HARNESS_BOT ;; esac
-  left=$(handoff_note "the cleanup" "the agent sandbox keeps worktree agent paths and .git/worktrees read-only; any other failure is in the KEEP lines above")
+  left=$(cleanup_handoff_note)
   [ "${#kept[@]}" -eq "${#blocked[@]}" ] || left="$left; decide each other KEEP line above"
-  next=$(terminal_step "$top" "$(dirname "$self_name")/gh-token.sh $bot -- $self_name ${blocked[*]}")
+  next=$(cleanup_command "$top" "$here_dir" git-prune-merged.sh "${blocked[@]}")
 elif [ "${#kept[@]}" -gt 0 ]; then
   left="decide each KEEP line above (commit or discard the work, or keep the branch)"
   next="fix what a KEEP line names, then /dev-delete-merged-branches <branch>"

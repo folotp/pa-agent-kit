@@ -695,6 +695,50 @@ exec "$REAL_GIT" "$@"
         self.assertTrue(self.wt("feature").is_dir())
         self.assertTrue(self.has_branch("feature"))
 
+    def test_ambiguous_registration_keeps_one_branch_and_continues_the_batch(self):
+        for number, branch in enumerate(("first", "ambiguous", "last"), 1):
+            self.merged(branch, number, self.new_branch(branch, worktree=True))
+        duplicate = self.work / "duplicate"
+        self.git(self.repo, "worktree", "add", "-q", "--force", str(duplicate), "ambiguous")
+        self.assertEqual(self.prune("first", "ambiguous", "last"), 1, self.out)
+        self.assertFalse(self.has_branch("first"))
+        self.assertFalse(self.has_branch("last"))
+        self.assertTrue(self.has_branch("ambiguous"))
+        self.assertTrue(self.wt("ambiguous").is_dir())
+        self.assertTrue(duplicate.is_dir())
+        self.assertIn("pruned 2: first, last; kept 1: ambiguous", self.out)
+        self.assertNotIn("refused; nothing changed", self.out)
+
+    def test_locked_worktree_is_kept_in_preview_and_execution(self):
+        self.merged("feature", 5, self.new_branch("feature", worktree=True))
+        self.git(self.repo, "worktree", "lock", str(self.wt("feature")))
+        for args in (("--dry-run", "feature"), ("feature",)):
+            self.assertEqual(self.prune(*args), 1, self.out)
+            self.assertIn("worktree is locked", self.out)
+            self.assertTrue(self.wt("feature").is_dir())
+            self.assertTrue(self.has_branch("feature"))
+
+    def test_origin_userinfo_is_supported_and_never_echoed_on_refusal(self):
+        self.merged("feature", 5, self.new_branch("feature"))
+        self.git(self.repo, "remote", "set-url", "origin", "https://fixture-only@github.com/example/demo.git")
+        self.assertEqual(self.prune("--dry-run", "feature"), 0, self.out)
+        self.assertNotIn("fixture-only", self.out)
+        self.git(self.repo, "remote", "set-url", "origin", "https://fixture-only@example.invalid/demo.git")
+        self.assertEqual(self.prune("--dry-run", "feature"), 2, self.out)
+        self.assertNotIn("fixture-only", self.out)
+
+    def test_in_use_worktree_with_trailing_newline_is_kept_from_nested_directory(self):
+        wt = self.work / "worktree\n"
+        self.git(self.repo, "worktree", "add", "-qb", "feature", str(wt))
+        self.merged("feature", 5, self.git(wt, "rev-parse", "HEAD"))
+        nested = wt / "nested"
+        nested.mkdir()
+        for args in (("--dry-run", "feature"), ("feature",)):
+            self.assertEqual(self.prune(*args, cwd=nested), 1, self.out)
+            self.assertIn("run from another checkout", self.out)
+            self.assertTrue(wt.is_dir())
+            self.assertTrue(self.has_branch("feature"))
+
     def test_f_dry_run_deletes_nothing(self):
         self.merged("fix/f", 106, self.new_branch("fix/f", worktree=True))
         self.assertEqual(self.prune("--dry-run", "fix/f"), 0)
