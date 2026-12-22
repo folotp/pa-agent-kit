@@ -126,7 +126,7 @@ Pick the highest tier any changed file falls in.
 | Tier | Changes | Evidence before the PR is called ready |
 |---|---|---|
 | Prose | Every changed file is Markdown and none is excluded by the [Prose test](#the-prose-test) | `./dev check`; the PR review |
-| Normal | Everything else | `./dev ci`; one independent local review of the final diff with each finding fixed or answered; the PR review |
+| Normal | Everything else | `./dev ci`; one independent review of the final diff with each finding fixed or answered; the PR review |
 | Sensitive | Any path the "Harness review guidelines" or "Workshop review guidelines" in `AGENTS.md` protect | Everything for Normal, with a deeper local review, repeated after each later push that changes code, because the PR review does not run on a push |
 
 - A cleanup pass (simplification, duplication) comes before the review, so the review sees the final code. It is optional for Prose and for manifest-only edits.
@@ -157,30 +157,35 @@ The commands that give the evidence above. A missing command never lowers the ti
 | Step | Claude Code | Codex | Antigravity |
 |---|---|---|---|
 | Cleanup before review | `/simplify` | `$dev-clean-up-diff` in the implementation session, then apply the cleanup before running the independent review | `dev-clean-up-diff` skill |
-| Local review, Normal | `/code-review medium` | In an authenticated local Codex session, run `codex review --base origin/main` from a clean feature worktree for the committed final diff, using the actual PR base ref. Run `codex review --uncommitted` when all changes to review are uncommitted and every staged, unstaged, and untracked change belongs to the review. For a mixed diff or a worktree with unrelated edits, use a custom prompt naming the PR base and the exact changes to include. Fix or answer each finding. In Cloud, see [Codex Cloud review](#codex-cloud-review). | to fill |
-| Local review, Sensitive | `/code-review high` | In an authenticated local Codex session, run `codex review -c model_reasoning_effort=high '…'` with custom instructions identifying the full final diff against the PR base. Have the reviewer apply the Normal checks, then trace affected protections and failure paths through their callers, client bindings and regression tests using the review guidelines in `AGENTS.md`. Fix or answer each finding and repeat after every code-changing push. The deepest review levels remain PA’s alone. In Cloud, see [Codex Cloud review](#codex-cloud-review). | to fill |
-| Task-shaped review | `pr-review-toolkit:silent-failure-hunter` or `pr-test-analyzer` when the diff is mostly error handling or tests | `$dev-review-focused failures` or `tests`: it passes the instructions to `codex review` or runs them in the session. Keep the required tier coverage. In Cloud, see [Codex Cloud review](#codex-cloud-review). | `dev-review-focused` skill |
+| Independent review, Normal | `/code-review medium` | Use a [fresh Codex subagent](#codex-normal-tier-review) in local and Cloud sessions. | to fill |
+| Local review, Sensitive | `/code-review high` | In an authenticated local Codex session, run `codex review -c model_reasoning_effort=high '…'` with custom instructions identifying the full final diff against the PR base. Have the reviewer apply the Normal checks, then trace affected protections and failure paths through their callers, client bindings and regression tests using the review guidelines in `AGENTS.md`. Fix or answer each finding and repeat after every code-changing push. The deepest review levels remain PA’s alone. If the required reviewer is unavailable, record the review as unverified. | to fill |
+| Task-shaped review | `pr-review-toolkit:silent-failure-hunter` or `pr-test-analyzer` when the diff is mostly error handling or tests | `$dev-review-focused failures` or `tests`: it passes the instructions to `codex review` or runs them in the session. Keep the required tier coverage. If the required reviewer is unavailable, record the review as unverified. | `dev-review-focused` skill |
 
 Claude Code has built-ins for the cleanup and the task-shaped reviews; Codex and Antigravity have none. [`dev-clean-up-diff`](../.agents/skills/dev-clean-up-diff/SKILL.md) and [`dev-review-focused`](../.agents/skills/dev-review-focused/SKILL.md) (instructions in its `references/`) are a stopgap for those two clients: they hold the instructions once, and the cells above name them without restating them. Claude Code does not use them (they set `disable-model-invocation`), so they never compete with its built-ins. They change neither the tiers' evidence nor the PA-only review levels ([#296](https://github.com/folotp/pa-agent-kit/issues/296)). **Exit condition:** delete both skills, and name the client's own command in its cells, when Codex (or Antigravity) ships a built-in cleanup and a focused review that cover the same concerns. Until then they are workshop-local, like the tiers ([#282](https://github.com/folotp/pa-agent-kit/issues/282)). The [review sample](../tests/fixtures/review-sample/README.md) is one diff with a planted defect per concern; it compares Claude Code's built-ins with these skills.
 
-#### Codex Cloud review
+#### Codex Normal-tier review
 
-The managed Codex Cloud task in [probe F321](../harness/docs/adr/0007-github-access-identities-and-approvals.md#f321-independent-review-in-codex-cloud)
-could not start an independent CLI reviewer. `codex review --base origin/main`
-first hit a read-only filesystem and then returned HTTP 401 with filesystem
-approval. The alternate CLI review command and a fresh reviewer prompt also
-returned HTTP 401. If the reviewer cannot run, report the independent diff review
-as unverified in the PR.
+[ADR 0004](adr/0004-independent-review-with-codex-subagents.md)
+uses the same binding in local and Cloud Codex sessions. After cleanup and
+validation, start a fresh read-only subagent without the implementation
+conversation. Give it the full PR base and final head SHAs, the location of
+a clean worktree pinned to the head, and the applicable `AGENTS.md` review
+guidelines. Ask it to verify the clean checkout and both SHAs, review
+`git diff <pr-base-sha>...<head-sha>` from the merge base to the head, and return
+actionable findings with file and line references or an explicit zero-findings
+verdict.
 
-[Exception candidate #352](https://github.com/folotp/pa-agent-kit/issues/352)
-proposes handing the Normal-tier review to a separate, authenticated local
-session before the PR is marked ready. Give the reviewer the PR base and final
-head SHAs and the applicable `AGENTS.md` guidelines. In a clean worktree for that
-head, run the Normal binding above against the verified PR base, or use Claude
-Code `/code-review medium` for the same diff. Record the reviewed SHAs and the
-verdict, and fix or answer each finding. This keeps the independent diff review
-and the GitHub PR review as two steps. PA's decision is pending. Sensitive and
-specialist reviews still require their stated coverage.
+Record both reviewed SHAs and the verdict in the PR. Fix or answer every
+finding and repeat the independent review against the final diff if it
+changes. Complete the GitHub PR review separately.
+
+If delegation is unavailable, use authenticated standalone
+`codex review --base <pr-base-ref>` in the clean worktree after verifying the
+base ref resolves to the recorded SHA. A separate authenticated reviewer may
+also run that command or Claude Code `/code-review medium` on the same pinned
+diff. If no qualifying reviewer completes the review, keep the PR in draft
+and report the independent review as unverified. Sensitive and specialist
+reviews follow their stated coverage.
 
 ## Plugin and marketplace metadata
 
