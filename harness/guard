@@ -10,8 +10,8 @@
 #   - always: a push to main or master, a push of every branch or of a wildcard refspec, a force
 #     push, a remote branch deletion, a git hook skipped (--no-verify, commit -n, -c
 #     core.hooksPath= on a verb that can run hooks, issue #345), a git alias defined on the command
-#     line, a PR merged, marked ready or set
-#     to auto-merge (PA's actions), a release created or edited other than as a draft, a local
+#     line, a stored `git config` change of core.hooksPath or alias.* and `git config edit` (issue
+#     #363), a PR merged, marked ready or set to auto-merge (PA's actions), a release created or edited other than as a draft, a local
 #     branch deleted by force (`git branch -D`, `-d -f`, `--delete --force`: nothing checked that
 #     it was merged; the core's prune script deletes only what GitHub shows merged), and the
 #     deletion mode of git-prune-abandoned.sh (it removes commits that exist nowhere else, so PA
@@ -37,9 +37,9 @@
 # Anything else passes. Patterns are matched on the command text after shell quoting is removed,
 # so a commit message quoting a denied command is denied too: reword it. One exception (issue
 # #212): the single-quoted value of a gh prose flag (`gh issue comment N --body '…'`) is prose that
-# gh sends to GitHub, and is left out before matching; see `prose` below. The core.hooksPath and
-# repository-owner rules also leave out gh api field values, commit messages and double-quoted
-# prose (issues #345 and #340, `prose` with ext). Variables, aliases and
+# gh sends to GitHub, and is left out before matching; see `prose` below. The core.hooksPath,
+# git config and repository-owner rules also leave out gh api field values, commit messages and double-quoted
+# prose (issues #345, #363 and #340, `prose` with ext). Variables, aliases and
 # functions defined elsewhere, and interpreters (python -c, …), are not seen.
 #
 # Early warning, not the boundary: an agent with a shell can edit this file or its bindings. The
@@ -280,11 +280,11 @@ view_text="${view_defs}quoted_view"
 # every other flag (`gh release create v1 --notes '…'` without --draft is still denied).
 #
 # With `--argjson ext true` the pass also masks prose that no rule of the main loop may skip but
-# two rules must (issues #345 and #340): the value of a gh api field (`-f body='…'`, `-f 'k=…'`,
+# the rules of judge_prose_free_part must (issues #345, #363 and #340): the value of a gh api field (`-f body='…'`, `-f 'k=…'`,
 # `--raw-field`), a `git commit` message (`-m '…'`, `-am '…'`, `--message='…'`, through the git
 # options before the verb), and a double-quoted prose value (`--body "…"`). A double-quoted value
-# with a backtick, `$(` or `${` leaves the whole command unmasked. Only the core.hooksPath rule and
-# the repository-owner rule read this text: the field values hold the GraphQL documents and the
+# with a backtick, `$(` or `${` leaves the whole command unmasked. Only the core.hooksPath, git
+# config and repository-owner rules read this text: the field values hold the GraphQL documents and the
 # `state=closed`, `draft=false` and `force=true` fields that other rules judge.
 #
 # It leaves the whole command unmasked wherever its own reading of the shell's quoting could
@@ -293,7 +293,8 @@ view_text="${view_defs}quoted_view"
 # exemption for the rest of its simple command. Only plain shell tools and ctx_execute's `shell`
 # language get this pass: ctx_batch commands run one by one (a quote could span two), and other
 # languages do not quote as a shell does. A gh alias or function defined in the same command is
-# not followed either: a command that mentions `alias`, `function` or `gh (` is left unmasked.
+# not followed either: a command that mentions `alias`, `function` or `gh (` outside the masked
+# literals is left unmasked (`redefined_re`).
 # Each character is handled once, as in the views, and a word is kept up to 40 characters.
 # shellcheck disable=SC2016 # jq program, not shell
 prose='
@@ -432,6 +433,13 @@ alias_re="[[:space:]](-c[[:space:]]*|--config-env[[:space:]=]+)alias\."
 # Issue #345: git, its options before the verb (each with at most one value), and a -c or
 # --config-env that sets core.hooksPath. `refuse_hooks_skip` then reads the words exactly.
 hooks_setting_re="${sep}git${flags}[[:space:]]+(-c[[:space:]]*|--config-env[[:space:]=]+)core\.hookspath"
+# Issue #363: a git call that reaches the word `config`: as its first word, or anywhere after an
+# option (`git -C <dir> config`; in the flat view a quoted directory may be several words).
+# `refuse_config_write` then reads the words exactly.
+config_git_re="${sep}git([[:space:]]+-[^[:space:]]*([[:space:]]+[^[:space:]]+)*)?[[:space:]]+config${end}"
+# What follows core.hooksPath, in the command as written, when its value is empty or starts like a
+# redirection inside quotes: the views drop the quotes, so the call reads like a key alone.
+hooks_hidden_value_re=$'[pP][\'"\\\\]*[aA][\'"\\\\]*[tT][\'"\\\\]*[hH][\'"\\\\]*[[:space:]\\\\]+([0-9]*[<>]+[[:space:]]*[^[:space:]]+[[:space:]]+)*[$\\\\\'"]+([0-9]*[<>]|[[:space:];&|)`]|$)'
 # The git verbs that run no hook. With core.hooksPath set, any other verb, an unknown one included,
 # counts as one that runs hooks: the pre-commit, commit-msg and pre-push hooks the harness relies
 # on run on verbs that commit or push (commit, merge, rebase, am, cherry-pick, revert, pull, push),
@@ -1110,6 +1118,122 @@ refuse_hooks_skip() {
   done
 }
 
+# Issue #363: denies when PART, one simple command with prose masked (see `prose`, ext), makes a
+# `git config` call that writes, unsets, renames or removes core.hooksPath or an alias in any file,
+# or opens the configuration in an editor, which can write any key. A stored setting outlives the
+# command: a hooks path turns every later hook off, an alias hides a later verb.
+#
+# The words after `config` are read as git reads them (measured on git 2.54). Options come first and
+# end at the first other word or at `--`: an action (`--get…`, `--list`, `--add`, `--unset…`, in any
+# unique abbreviation), or an option whose value is the next word (`--file`, `--type`, `--comment`,
+# …), so `--comment --get` is no read. The first other word may be a verb of Git 2.46 and later
+# (`get`, `set`, `unset`, …) with options of its own. Without an action, a key alone is a read and a
+# key with a value a write. A redirection is no value, and a `)` or backtick that the call did
+# not open ends it. Keys and sections match without case.
+#
+# The guard reads 4,096 characters of each call and at most 32 calls in one simple command, and
+# denies past either, unless the call is a read.
+deny_config() {
+  case $1 in
+    hooks) deny "a stored git config change of core.hooksPath turns the git hooks off for every later command: \`./dev setup\` installs the core's hooks and is the only way to set it (\`git config --get core.hooksPath\` reads it); fix what a hook reports with /dev-run-ci-locally" ;;
+    alias) deny "a stored git alias is refused: an alias hides the verb of every later command; run the plain git command, and tell PA if PA's own aliases need a change (\`git config --get-regexp '^alias'\` reads them)" ;;
+    edit) deny "git config edit opens the whole configuration in an editor, which can set core.hooksPath or an alias: read it with \`git config --list\`, and set one key with \`git config <key> <value>\`" ;;
+    long) deny "cannot read this git config call in time ($2): run each \`git config <key> <value>\` on its own, or \`git config --list\` to read" ;;
+  esac
+}
+refuse_config_write() {
+  [[ "$1" == *config* ]] || return 0
+  local rest=$1 call="" count=0 i=0
+  local -a words
+  while [[ "$rest" =~ $config_git_re ]]; do
+    count=$((count + 1))
+    [ "$count" -le 32 ] || deny_config long "too many git config calls in one command"
+    call="${BASH_REMATCH[0]}${rest#*"${BASH_REMATCH[0]}"}"
+    call=${call#*git}
+    rest=$call
+    set -f
+    # shellcheck disable=SC2206 # word splitting on blanks is the point; globbing is off
+    words=(${call:0:4096})
+    set +f
+    [ "${words[0]}" != config ] || { judge_config_call "${words[@]:1}"; continue; }
+    for ((i = 1; i < ${#words[@]} && i < 64; i++)); do
+      [ "${words[i]}" != config ] || judge_config_call "${words[@]:i+1}"
+    done
+  done
+}
+
+# Judges the words after one `config` (refuse_config_write). Reads its caller's `call`.
+judge_config_call() {
+  local word="" bundle="" action="" verb="" key="" key_seen="" value_seen="" section="" skip="" options=1 open=0 last=""
+  for word in "$@"; do
+    [ -z "$last" ] || break
+    # Parentheses and backticks that the call itself opens (`--file $(…)/config`) stay part of it.
+    case $word in *\(* | \`?*) [[ "$word" == *[\)\`] ]] || open=$((open + 1)) ;; esac
+    if [[ "$word" == *[\)\`]* && "$word" != *\(* && "$word" != \`?* ]]; then
+      if [ "$open" -gt 0 ]; then open=$((open - 1)); else word=${word%%[\)\`]*} last=1; fi
+    fi
+    if [ -n "$skip" ]; then skip=""; continue; fi
+    # A redirection: its file is the next word when it is not attached.
+    if [[ "$word" =~ ^[0-9]*[\<\>]+(.*)$ ]]; then [ -n "${BASH_REMATCH[1]}" ] || skip=1; continue; fi
+    [ -n "$word" ] || continue
+    if [ -n "$options" ]; then
+      case $word in
+        --) options=""; continue ;;
+        --*=*) continue ;;
+        --ge*) action=${action:-read}; continue ;;
+        --l*) [[ "$word" == --lo* ]] || action=${action:-read}; continue ;;
+        --ad* | --ap* | --rep*) action=write; continue ;;
+        --uns*) action=write; continue ;;
+        --rem* | --ren*) action=section; continue ;;
+        --ed*) deny_config edit ;;
+        --fil* | --b* | --t* | --def* | --com* | --v* | --ur*) skip=1; continue ;;
+        --*) continue ;;
+        -?*)
+          bundle=${word#-}
+          while [ -n "$bundle" ]; do
+            case $bundle in
+              l*) action=${action:-read} ;;
+              e*) deny_config edit ;;
+              f | t) skip=1 ;;
+              f* | t*) break ;;
+            esac
+            bundle=${bundle#?}
+          done
+          continue
+          ;;
+      esac
+      # A verb takes options too; it is read after others as well (`--local set`), which git refuses.
+      if [ -z "$verb$action" ]; then
+        verb=$word
+        case $word in
+          get | list) action=read; continue ;;
+          set | unset) action=write; continue ;;
+          rename-section | remove-section) action=section; continue ;;
+          edit) deny_config edit ;;
+        esac
+      fi
+      options=""
+    fi
+    if [ -n "$key_seen" ]; then value_seen=1; fi
+    case $word in
+      [cC][oO][rR][eE].[hH][oO][oO][kK][sS][pP][aA][tT][hH]) key=${key:-hooks} key_seen=1 ;;
+      [aA][lL][iI][aA][sS].*) key=${key:-alias} key_seen=1 section=${section:-alias} ;;
+      [cC][oO][rR][eE]) section=${section:-hooks} ;;
+      [aA][lL][iI][aA][sS]) section=${section:-alias} ;;
+    esac
+  done
+  case $action in
+    read) return 0 ;;
+    write) [ -z "$key" ] || deny_config "$key" ;;
+    section) [ -z "$section" ] || deny_config "$section" ;;
+    *)
+      [ -z "$key" ] || [ -z "$value_seen" ] || deny_config "$key"
+      [ "$key" != hooks ] || [[ ! "$ext_judged" =~ $hooks_hidden_value_re ]] || deny_config hooks
+      ;;
+  esac
+  [ "${#call}" -le 4096 ] || [ -n "$last" ] || deny_config long "it is longer than 4,096 characters"
+}
+
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # repos_matching REGEX GROUP TEXT: every OWNER/NAME that REGEX captures (in GROUP) in TEXT, one per line.
@@ -1309,14 +1433,16 @@ case "$tool" in
   mcp__*__ctx_batch) shell_text="" ;;
   *) shell_text=shell ;;
 esac
-if [ "$shell_text" = shell ] && [[ "$cmd" == *gh*\'* ]] && [[ ! "$cmd" =~ alias|function|gh[[:space:]]*\( ]]; then
+redefined_re='alias|function|gh[[:space:]]*\('
+if [ "$shell_text" = shell ] && [[ "$cmd" == *gh*\'* ]]; then
   judged="$(printf '%s' "$cmd" | jq -Rrsj --argjson ext false "$prose" 2>/dev/null)"
   [[ "$judged" == *$'\002' ]] || deny "cannot read the gh prose in the command: run \`./dev setup\` (it checks jq), then retry, or put the text in a file (\`--body-file <file>\`)"
   judged="${judged%$'\002'}"
+  [[ ! "$judged" =~ $redefined_re ]] || judged="$cmd"
 fi
 
-# The repository-owner rule (#340) and the core.hooksPath rule (#345) read the command with all
-# prose masked (`prose` with ext), in both views, so that a body, a field value or a commit message
+# The repository-owner rule (#340), the core.hooksPath rule (#345) and the git config rule (#363)
+# read the command with all prose masked (`prose` with ext), in both views, so that a body, a field value or a commit message
 # that quotes a command is not judged as one; every other rule reads `judged`. They run on their
 # own pass after the main loop, on every command: a gate on the raw text would miss `g"h"` or
 # `core.hooks''Path`, which the shell joins. The pass first reads all simple commands, so that a
@@ -1336,7 +1462,8 @@ judge_prose_free_part() {
   if [[ "$part" == *HARNESS_APPROVED* && ! "$part" =~ $text_search_re ]]; then
     need_approval "HARNESS_APPROVED_WORKFLOW_PUSH lets a push change .github/workflows/ at the commit it names"
   fi
-  refuse_hooks_skip "$1"
+  refuse_hooks_skip "$part"
+  refuse_config_write "$part"
 }
 
 # Read through a process substitution, not a here-document: bash writes a here-document to a
@@ -1465,21 +1592,24 @@ while IFS= read -r part; do
 done < <(printf '%s' "$judged" | jq -Rrs "$views" 2>/dev/null)
 [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 
-# The views drop quotes, so the main loop's simple commands show whether any calls gh or sets
-# core.hooksPath, also as `g"h"` or `core.hooks''Path`, or name the approval of a workflow push; a
-# request with none of them skips the pass,
+# The views drop quotes, so the main loop's simple commands show whether any calls gh or git
+# config or sets core.hooksPath, also as `g"h"` or `core.hooks''Path`, or name the approval of a
+# workflow push; a request with none of them skips the pass,
 # and its two jq runs over the whole text (a third of a 180 KB commit message's time).
 prose_free_needed="" api_seen=""
 for part in ${main_parts[@]+"${main_parts[@]}"}; do
-  if [[ "$part" =~ ${gh} ]] || [[ "$part" == *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* || "$part" == *HARNESS_APPROVED* ]]; then prose_free_needed=1; fi
+  if [[ "$part" =~ ${gh} ]] || [[ "$part" == *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* || "$part" == *HARNESS_APPROVED* || "$part" == *git*config* ]]; then prose_free_needed=1; fi
   [[ ! "$part" =~ ${gh}api ]] || api_seen=1
   [ -z "$prose_free_needed" ] || [ -z "$api_seen" ] || break
 done
 if [ -z "$literal_writes" ] && [ -n "$prose_free_needed" ]; then
-  if [ "$shell_text" = shell ] && [[ "$cmd" == *[\'\"]* ]] && [[ ! "$cmd" =~ alias|function|g(h|it)[[:space:]]*\( ]]; then
+  if [ "$shell_text" = shell ] && [[ "$cmd" == *[\'\"]* ]]; then
     ext_judged="$(printf '%s' "$cmd" | jq -Rrsj --argjson ext true "$prose" 2>/dev/null)"
     [[ "$ext_judged" == *$'\002' ]] || deny "cannot read the prose in the command: run \`./dev setup\` (it checks jq), then retry, or put the text in a file (\`--body-file <file>\`, \`git commit -F <file>\`)"
     ext_judged="${ext_judged%$'\002'}"
+    # A gh or git that the command itself redefines may run its arguments. The definition stands
+    # outside the masked literals, so prose that says `alias` or `function` keeps its mask.
+    [[ ! "$ext_judged" =~ $redefined_re|git[[:space:]]*\( ]] || ext_judged="$cmd"
   fi
   # When the wider mask changes nothing (most commands), the main loop's simple commands serve.
   if [ "$ext_judged" = "$judged" ]; then

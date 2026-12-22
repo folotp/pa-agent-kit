@@ -1041,6 +1041,221 @@ class HooksPathTest(GuardAssertions):
                     self.assertAllowed(result)
 
 
+class StoredConfigTest(GuardAssertions):
+    """Issue #363: a stored `git config` write of core.hooksPath or alias.* outlives the command.
+
+    Refused: every way git writes, removes or renames one of these keys, in any scope and file, and
+    `git config edit`, which can write any key. Reads pass, and so does every quotation of such a
+    write in a commit message, a gh body or a gh api field value.
+    """
+
+    HOOKS = [
+        "git config core.hooksPath /dev/null",
+        "git config --local core.hooksPath /dev/null",
+        "git config --global core.hooksPath /dev/null",
+        "git config --system core.hooksPath /dev/null",
+        "git config --worktree core.hooksPath /dev/null",
+        "git config --file .git/config core.hooksPath /dev/null",
+        "git config --file=.git/config core.hooksPath /dev/null",
+        "git config -f .git/config core.hooksPath /dev/null",
+        "git config -zf .git/config core.hooksPath /dev/null",
+        "git config --type path core.hooksPath /dev/null",
+        "git config -- core.hooksPath /dev/null",
+        "git config set core.hooksPath /dev/null",
+        "git config set --global --append core.hooksPath /dev/null",
+        "git config --local set core.hooksPath /dev/null",
+        "git config --add core.hooksPath /dev/null",
+        "git config --replace-all core.hooksPath /dev/null",
+        "git config --rep core.hooksPath /dev/null",
+        "git -C /tmp/x config core.hooksPath /dev/null",
+        "git -C '/tmp/a b' config core.hooksPath /dev/null",
+        "git --git-dir=/tmp/x/.git config set core.hooksPath /dev/null",
+        "git --no-pager -c core.pager=cat config core.hooksPath /dev/null",
+        "/usr/bin/git config core.hooksPath /dev/null",
+        "git config CORE.HOOKSPATH /dev/null",
+        "git config core.hookspath $DIR",
+        "git config core.hooksPath config",
+        "git -C /tmp/x config core.hooksPath config",
+        "git config --file $(git rev-parse --git-dir)/config core.hooksPath /dev/null",
+        "git config --file $(echo f) core.hooksPath /dev/null",
+        # The shell removes the quotes and escapes that split a word.
+        "git config core.hooks''Path /dev/null",
+        'g"i"t con"fig" "core.hooksPath" /dev/null',
+        # An empty value turns the hooks off too, and the views drop the quotes that show it.
+        "git config core.hooksPath ''",
+        'git config core.hooksPath ""',
+        "bash -c 'git config core.hooksPath \"\"'",
+        # A value that looks like a redirection or an option (git stops reading options at the key).
+        "git config core.hooksPath '>/dev/null'",
+        "git config core.hooksPath --get",
+        "git config set core.hooksPath --get",
+        # `--get` as the value of another option makes no read.
+        "git config --comment --get core.hooksPath /dev/null",
+        "git config --file --get core.hooksPath /dev/null",
+        # Removing the setting turns the tracked hooks off too.
+        "git config --unset core.hooksPath",
+        "git config --unset-all core.hooksPath",
+        "git config --unset-a core.hooksPath",
+        "git config unset core.hooksPath",
+        "git config unset --all core.hooksPath",
+        "git config --remove-section core",
+        "git config --rem Core",
+        "git config remove-section core",
+        "git config --rename-section core other",
+        "git config rename-section other core",
+        # Code that runs the command, and commands after or around prose.
+        "bash -c 'git config core.hooksPath /dev/null'",
+        "bash -c 'git -C \"/tmp/a b\" config core.hooksPath /dev/null'",
+        "eval 'git config core.hooksPath /dev/null'",
+        "x=$(git config core.hooksPath /dev/null)",
+        "echo `git config core.hooksPath /dev/null`",
+        "git submodule foreach git config core.hooksPath /dev/null",
+        "git submodule foreach 'git config core.hooksPath /dev/null'",
+        "cd /tmp/x && git config core.hooksPath /dev/null",
+        "git config --get core.hooksPath; git config core.hooksPath /dev/null",
+        "python3 -c \"import os; os.system('git config core.hooksPath /dev/null')\"",
+        "git commit -m 'x' && git config core.hooksPath /dev/null",
+        "git commit -m \"$(git config core.hooksPath /dev/null)\"",
+        "git commit -m \"`git config core.hooksPath /dev/null`\"",
+        "gh issue comment 1 --body \"${x:-$(git config core.hooksPath /dev/null)}\"",
+        "eval git commit -m 'x; git config core.hooksPath /dev/null'",
+    ]
+
+    ALIASES = [
+        "git config alias.p push",
+        "git config --global alias.p push",
+        "git config --global alias.p '!git push origin HEAD:refs/heads/x'",
+        "git config set alias.p push",
+        "git config --add alias.p push",
+        "git config --replace-all alias.p push",
+        "git -C /tmp/x config Alias.P push",
+        "git config alias.p.command push",
+        "git config alias.p push; git p origin HEAD:refs/heads/x",
+        "git config --unset alias.p",
+        "git config unset alias.p",
+        "git config --remove-section alias",
+        "git config --rename-section foo alias",
+        "git config rename-section foo Alias",
+        "bash -c 'git config alias.p push'",
+        "alias g='sh -c'; git commit -m 'x; git config alias.p push'",
+    ]
+
+    EDITS = [
+        "git config --edit",
+        "git config -e",
+        "git config --global -e",
+        "git config -ze",
+        "git config --edi",
+        "git config edit",
+        "git config edit --global",
+        "GIT_EDITOR='sed -i s/a/b/' git config edit --local",
+        "git -C /tmp/x config --local --edit",
+    ]
+
+    READS = [
+        "git config --get core.hooksPath",
+        "git config --get-all core.hooksPath",
+        "git config --get-regexp core.hooksPath",
+        "git config --get-regexp '^alias[.]'",
+        "git config --get-regexp alias.* checkout",
+        "git config --global --get alias.p",
+        "git config --get core.hooksPath /dev/null",
+        "git config get core.hooksPath",
+        "git config get --all --show-origin core.hooksPath",
+        "git config get --all --show-names --regexp 'alias.*'",
+        "git config --list",
+        "git config -l",
+        "git config -lz",
+        "git config --list --show-origin",
+        "git config list",
+        "git config list --global",
+        "git config core.hooksPath",
+        "git config --file .git/config core.hooksPath",
+        "git config --default none core.hooksPath",
+        "git config alias.p",
+        "git -C /tmp/x config core.hooksPath",
+        "git config core.hooksPath 2>/dev/null || true",
+        "git config core.hooksPath > /tmp/out",
+        '[ "$(git config core.hooksPath)" = harness/githooks ] && echo ok',
+        "x=$(git config core.hooksPath) y=1",
+        "echo `git config core.hooksPath` is set",
+        "git config --get core.hooksPath; echo ''",
+        "./dev setup",
+        "bash -c './dev setup'",
+        "harness/dev setup",
+        # Other keys, and near misses.
+        "git config user.name folotp",
+        "git config set core.pager cat",
+        "git config --unset core.pager",
+        "git config --remove-section branch.feat",
+        "git config --rename-section branch.a branch.b",
+        "git config core.hooksPathX y",
+        "git config branch.alias.remote origin",
+        "git add config alias.py README.md",
+        "git log --oneline -- config core.hooksPath x",
+    ]
+
+    PROSE = [
+        "git commit -m 'fix(harness): refuse git config core.hooksPath /dev/null'",
+        "git commit -m \"fix(harness): refuse git config alias.p push\"",
+        "git commit -am 'docs: git config edit is refused'",
+        "harness/gh-token.sh claude -- git commit -m 'docs: git config --unset core.hooksPath'",
+        "gh issue comment 363 --body 'Refused:\ngit config core.hooksPath /dev/null\ngit config alias.p push\n'",
+        "gh issue comment 363 --body \"Refused:\ngit config set core.hooksPath /dev/null\"",
+        "gh pr create --draft --title 'refuse git config alias.p push' --body-file body.md",
+        "gh api -X POST repos/folotp/pa-agent-kit/issues/363/comments -f 'body=See git config core.hooksPath /dev/null'",
+        "gh api -X POST repos/folotp/pa-agent-kit/issues/363/comments -f body=\"See git config alias.co checkout\"",
+    ]
+
+    def assertAllDenied(self, commands, message, way):
+        for command in commands:
+            for agent, payload in shell_payloads(command):
+                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                    result = run_guard(agent, payload)
+                    self.assertDenied(result, message, agent)
+                    self.assertDenied(result, way, agent)
+
+    def test_a_stored_hooks_path_write_is_refused(self):
+        self.assertAllDenied(self.HOOKS, "core.hooksPath", "`./dev setup`")
+
+    def test_a_stored_alias_write_is_refused(self):
+        self.assertAllDenied(self.ALIASES, "alias hides the verb", "run the plain git command")
+
+    def test_opening_the_config_in_an_editor_is_refused(self):
+        self.assertAllDenied(self.EDITS, "git config edit", "`git config --list`")
+
+    def test_reads_other_keys_and_setup_pass(self):
+        for command in self.READS:
+            for agent, payload in shell_payloads(command):
+                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                    self.assertAllowed(run_guard(agent, payload))
+
+    def test_a_config_write_quoted_in_prose_passes(self):
+        # ctx_batch runs its commands one by one and is judged as written (as for #212).
+        for command in self.PROSE:
+            for agent, payload in shell_payloads(command, batch=False):
+                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                    self.assertAllowed(run_guard(agent, payload))
+
+    def test_config_writes_are_judged_within_the_hook_timeout(self):
+        # More git config calls in one simple command than the guard reads, or a call past the 4,096
+        # characters it reads, deny (fail closed).
+        for command, message in (
+            ("echo " + "git config user.name x " * 150, "too many git config calls"),
+            ("echo " + "git config user.name x " * 8000, "longer than 4,096 characters"),
+            ("git config --file " + "x" * 5000 + " core.hooksPath /dev/null", "cannot read this git config call"),
+            ("git config --get user.name " + "x" * 5000, None),
+            ("git log --grep " + "config " * 20000, None),
+            ("gh issue comment 1 --body \"" + "git config core.hooksPath /dev/null " * 4000 + "\"", None),
+        ):
+            with self.subTest(length=len(command), message=message):
+                result = self.judged_in_time(lambda: run_guard("claude", claude(command)))
+                if message:
+                    self.assertDenied(result, message)
+                else:
+                    self.assertAllowed(result)
+
+
 class UpstreamPostTest(GuardAssertions):
     """Issue #340: only PA posts or comments in a repository PA does not own (ADR 0007, decision 5).
 
@@ -1594,6 +1809,9 @@ class NewRefusalBindingTest(GuardAssertions):
     # machine with it, so the full lists run only above.
     HOOKS = [c for c in HooksPathTest.REFUSED if c.startswith(("git -c core.hooksPath=/dev/null push", "git --config-env",
                                                                "git -c core.fsmonitor=/tmp", "bash -c", "x=$("))]
+    CONFIG = [c for c in StoredConfigTest.HOOKS if c.startswith((
+        "git config core.hooksPath /dev", "git config set core", "git config --unset core",
+        "git -C /tmp/x config core.hooksPath /dev", "bash -c 'git config core.hooksPath /dev"))]
     POSTS = [c for c in UpstreamPostTest.POSTS if c.startswith(("gh issue create -R", "gh issue comment https:",
                                                                 "gh api -X POST repos/", "gh api -X POST /repos/",
                                                                 "GH_REPO=", "gh pr comment 5 -R"))]
@@ -1605,8 +1823,11 @@ class NewRefusalBindingTest(GuardAssertions):
                  if c.startswith(("gh api -XPATCH", "gh api --method=DELETE", "gh api repos/"))]
 
     def test_each_new_refusal_holds_in_each_client_binding(self):
-        self.assertEqual((len(self.HOOKS), len(self.POSTS), len(self.GRAPHQL), len(self.SPELLINGS)), (6, 11, 6, 5))
-        cases = [(command, "core.hooksPath", ("claude", "codex", "antigravity")) for command in self.HOOKS]
+        self.assertEqual((len(self.HOOKS), len(self.CONFIG), len(self.POSTS), len(self.GRAPHQL), len(self.SPELLINGS)),
+                         (6, 6, 11, 6, 5))
+        cases = [(command, "core.hooksPath", ("claude", "codex", "antigravity")) for command in self.HOOKS + self.CONFIG]
+        cases += [(StoredConfigTest.ALIASES[0], "alias hides the verb", ("claude", "codex", "antigravity")),
+                  (StoredConfigTest.EDITS[0], "git config edit", ("claude", "codex", "antigravity"))]
         cases += [(command, "/dev-file-upstream", ("claude", "codex", "antigravity")) for command in self.POSTS + self.GRAPHQL]
         cases += [(command, "PA does it", ("codex",)) for command in self.CODEX]
         cases += [(command, "folotp/pa-agent-kit#364", ("claude", "codex", "antigravity")) for command in self.SPELLINGS]
@@ -1621,7 +1842,8 @@ class NewRefusalBindingTest(GuardAssertions):
                     self.assertDenied(result, message, agent)
 
     def test_narrowed_forms_pass_in_each_client_binding(self):
-        for command in HooksPathTest.READ_ONLY[:2] + HooksPathTest.PROSE[:2] + HooksPathTest.PROSE[5:6]:
+        for command in (HooksPathTest.READ_ONLY[:2] + HooksPathTest.PROSE[:2] + HooksPathTest.PROSE[5:6]
+                        + StoredConfigTest.PROSE[:2] + ["git config --get core.hooksPath", "git config core.hooksPath", "./dev setup"]):
             with self.subTest(command=command):
                 self.assertAllowed(self.run_binding(".claude/settings.json", {**claude(command), "cwd": str(ROOT)}))
                 self.assertAllowed(self.run_binding(".codex/hooks.json", {**claude(command), "cwd": str(ROOT)}))
