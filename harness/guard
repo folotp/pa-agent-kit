@@ -1003,7 +1003,9 @@ mentions_hookspath=""
 [[ "$cmd" != *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* ]] || mentions_hookspath=1
 literal_writes=""
 owner_recipe_write=""
-if [[ "$cmd" == *"<<"* ]]; then
+# ctx_batch runs each entry on its own, so entries that read as one heredoc once joined are no
+# literal write: the calls between them run (Greptile on PR #366). No exemption applies to it.
+if [[ "$cmd" == *"<<"* ]] && [[ "$tool" != mcp__*__ctx_batch ]]; then
   release_write=""
   [[ "$cmd" != *releases* && "$cmd" != *"$owner_skill"* ]] || release_write=1
   if [ -n "$release_write" ] || [[ "$cmd" == *gh* || "$cmd" == *git* ]] || [ -n "$mentions_hookspath" ]; then

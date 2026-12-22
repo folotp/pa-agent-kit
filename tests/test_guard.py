@@ -1258,6 +1258,16 @@ class UpstreamPostTest(GuardAssertions):
                 with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
                     self.assertAllowed(run_guard(agent, payload))
 
+    def test_a_batch_entry_is_no_literal_write(self):
+        # On 4b4333d (Greptile): ctx_batch runs each entry on its own, so entries that read as one
+        # literal heredoc once joined still run the call between them; no literal-write exemption
+        # applies to a batch.
+        commands = ["cat > notes.md <<'END'", "gh api graphql --input request.json", "END"]
+        for agent in ("claude", "codex"):
+            with self.subTest(agent=agent):
+                result = run_guard(agent, context_mode(agent, "ctx_batch", {"commands": commands, "queries": ["q"]}))
+                self.assertDenied(result, "GraphQL document from a file", agent)
+
     def test_the_endpoint_after_many_options_is_still_read(self):
         # Round 3 (f359596): 33 header pairs before the endpoint once exhausted a 64-word scan,
         # which left the endpoint unread and the default target unchecked.
