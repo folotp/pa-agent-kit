@@ -28,12 +28,13 @@ class DevCommandsTest(unittest.TestCase):
                 self.assertIn(f"name: {skill.name}", metadata.splitlines())
                 self.assertRegex(metadata, r"(?m)^description: \S")
                 self.assertEqual(len(re.findall(r"(?m)^\s+/" + re.escape(skill.name) + r"\s", listing)), 1)
-                references = set(re.findall(r"(?:<core>|\.harness)/([\w.-]+)", body))
+                references = set(re.findall(r"(?:<core>|\.harness)/([\w./-]+)", body))
                 if "./dev " in body:
                     references.add("dev")
                 self.assertTrue(references)
                 for path in references:
-                    self.assertIn(path, manifest)
+                    self.assertTrue(any(path == entry or entry.endswith("/") and path.startswith(entry)
+                                        for entry in manifest), f"{path} is not shipped by core.files")
                     self.assertTrue((CORE / path).is_file())
 
     def test_user_facing_scripts_end_with_the_next_step(self):

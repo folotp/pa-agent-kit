@@ -8,6 +8,8 @@ disable-model-invocation: true
 
 Wraps the core verb `./dev update-local-repo`, run as the bot so that the fetch and the prune of merged branches use the bot's token. It is idempotent: a second run says "already up to date".
 
+Primary-checkout discovery and cleanup safety use `<core>/lib/branch-cleanup.sh`; merged proof stays in the same prune engine used by standalone cleanup and status. See [Shared branch cleanup](../../README.md#shared-branch-cleanup).
+
 `<core>` is `.harness` in a repository that syncs the core and `harness` in the workshop (`pa-agent-kit`); run from the repository root. `<bot>` is your own GitHub App: `claude` in Claude Code, `codex` in Codex, `antigravity` in Antigravity.
 
 ## Run
@@ -18,7 +20,7 @@ Wraps the core verb `./dev update-local-repo`, run as the bot so that the fetch 
 
 It works on the main checkout (the first entry of `git worktree list`) wherever it is run from, provided this process can write it. A Claude Code session inside a linked worktree cannot: leave it first with `ExitWorktree` and `keep`, or the verb refuses before fetching, changing nothing. `./dev setup` inside it installs only what is missing: with every tool and hook in place it writes nothing outside the checkout and passes in the agent sandbox.
 
-Some steps need writes the agent sandbox refuses: installing a tool (mise's install and shim directories), setting the git hooks (`.git/config`), a fast-forward whose incoming commits change a protected agent path (`unable to unlink old '…': Operation not permitted`), and removing a merged branch's worktree. The verb then stops cleanly (it puts a refused fast-forward back, and the prune refuses a removal before deleting anything) and ends with `left for PA: approve the agent running … outside its sandbox` and one exact command in `next:`: the whole verb, or the prune of the branches it kept. Run that `next:` command yourself, unchanged, as one call with the sandbox off (Claude Code: `dangerouslyDisableSandbox: true`; Codex: `sandbox_permissions="require_escalated"` with a justification naming the update). First ask PA in the chat (in Claude Code, with `AskUserQuestion`), naming the exact command and what it changes, and run it only on a yes: a permission prompt alone is not that approval, since in auto mode a classifier may answer it, and Claude Code tells the agent not to redo a write the sandbox refused to agent files without asking PA. Do not substitute `./dev setup` or `/dev-delete-merged-branches`, and do not hand PA the command for a terminal unless that call is refused. Then relay that run's output and ending.
+For sandbox-blocked setup, fast-forward or cleanup, follow [Worktrees in the agent sandbox](../../README.md#worktrees-in-the-agent-sandbox): ask PA in chat before running the exact `next:` command outside the sandbox. A permission prompt alone is not approval. The verb restores a refused fast-forward and refuses sandbox removal before deleting anything. Its next step is the whole verb or the prune of the branches it kept; do not substitute `./dev setup` or `/dev-delete-merged-branches`. Relay the next run's output and ending; PA's terminal is the fallback if that call is refused.
 
 ## Relay
 

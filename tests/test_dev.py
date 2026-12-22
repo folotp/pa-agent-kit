@@ -639,6 +639,29 @@ class UpdateLocalRepoTest(unittest.TestCase):
         self.assertTrue(lines[-1].startswith('next: cd "'), lines[-1])
         self.assertTrue(lines[-1].endswith(" && harness/gh-token.sh claude -- harness/git-prune-merged.sh feature"), lines[-1])
 
+    def test_incomplete_recovery_relays_inspection_instead_of_another_prune(self):
+        renamed = self.clone.with_name("primary\ncheckout")
+        self.clone.rename(renamed)
+        self.clone = renamed
+        wt, params = self.update_prune_fixture()
+        shim = Path(params["PATH"].split(":")[0]) / "git"
+        shim.write_text(shim.read_text().replace(
+            "exec /usr/bin/git",
+            'if [ "$1 $2" = "worktree remove" ]; then mv "$3" "$3.saved"; exit 1; fi\nexec /usr/bin/git'))
+        result = self.update(**params)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertIn("inspect incomplete worktree recovery", lines[-2])
+        self.assertTrue(lines[-1].endswith(" && git worktree list --porcelain"), lines[-1])
+        self.assertNotIn("\n", lines[-1])
+        command = lines[-1].removeprefix("next: ")
+        inspection = subprocess.run(["bash", "-c", command], env=self.env, capture_output=True, text=True)
+        self.assertEqual(inspection.returncode, 0, inspection.stderr)
+        self.assertIn("refs/heads/feature", inspection.stdout)
+        self.assertNotIn("git-prune-merged.sh", lines[-1])
+        self.assertFalse(wt.exists())
+        self.assertEqual(self.git(self.clone, "rev-parse", "feature").returncode, 0)
+
     def test_fast_forward_setup_and_idempotence(self):
         self.upstream_commit()
         stale = "refs/remotes/origin/deleted-on-github"
