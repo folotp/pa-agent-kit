@@ -392,7 +392,9 @@ After GA4 the guard still needs its Claude Code shell matcher: its content-depen
 refusals, the forms no rendered rule matches and its two approvals all read the shell
 command. So the second exit condition of the exception ("block P leaves the guard no Claude
 Code shell matcher") is not met, and only a `/steward` that accepts such a hook would end it.
-PA re-runs G6 on GA4's PR.
+PA re-ran G6 on GA4's PR (#370, 2026-12-22): inconclusive, because `/steward` stopped first on
+the PR's author, `folotp-claude[bot]`, which is not `gh`'s account. A conclusive run needs a PR
+that plain `gh` opens as the agent account, so after GA9 (#308).
 
 ### Initial policy content
 
