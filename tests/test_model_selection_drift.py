@@ -12,18 +12,19 @@ PLANS = (
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MODEL = re.compile(
     r"(?<![\w.-])(?:"
-    r"(?P<id>(?:claude-(?:opus|sonnet|haiku|fable)|gpt|gemini|antigravity)-\d[\w.-]*"
-    r"|claude-[\w-]+-\d[\w.-]*|gemini-[a-z][\w.-]*)"
-    r"|(?P<display>(?:claude\s+)?(?:opus|sonnet|haiku|fable)\s+\d+(?:\.\d+)+"
-    r"|gpt-?\d+(?:\.\d+)+[ \t]+(?:sol|terra|astra|luna)"
-    r"|gemini\s+\d+(?:\.\d+)+(?:\s+(?:pro|flash(?:-lite)?))?)"
-    r"|(?:--model\b|(?<!\w)-m\b)(?:=|\s+)\x60?(?P<flag>[\w.-]+)"
+    r"(?P<display>(?:claude\s+)?(?:opus|sonnet|haiku|fable)\s+\d+(?:\.\d+)+"
+    r"|gpt-?\d+(?:\.\d+)*[ \t]+(?:sol|terra|astra|luna)"
+    r"|gemini[ \t]+(?:\d+(?:\.\d+)*[ \t]+)?(?:neon|carbon|helium|hydrogen)"
+    r"|gemini\s+\d+(?:\.\d+)*(?:\s+(?:pro|flash(?:-lite)?))?)"
+    r"|(?P<id>(?:claude-[\w-]+-\d|gpt-\d|gemini-[\da-z]|antigravity-\d)[\w.-]*)"
+    r"|(?:--model\b|\bcodex(?:\s+exec)?\s+-m\b|(?<!\w)/model\b)"
+    r"(?:=|\s+)[`'\"]?(?P<flag>[\w.-]+)"
     r")(?![\w-])",
     re.IGNORECASE,
 )
 EFFORT = re.compile(
-    r"(?:\s|\x60|[,/()]|--effort(?:=|\s+)|model_reasoning_effort=)+"
-    r"(extra high|xhigh|max|high|medium|low|light)\b",
+    r"[\s`'\",/()]+(?:(?:with|at)\s+|--effort(?:=|\s+)|model_reasoning_effort=)?"
+    r"[`'\"]?(extra high|xhigh|max|high|medium|low|light)\b",
     re.IGNORECASE,
 )
 
@@ -46,6 +47,8 @@ def model_id(match):
     name = re.sub(r"\s+", "-", name)
     if name.startswith(("opus-", "sonnet-", "haiku-", "fable-")):
         return "claude-" + name.replace(".", "-")
+    if name in {"gemini-neon", "gemini-carbon", "gemini-hydrogen"}:
+        return name.replace("gemini-", "gemini-4-", 1)
     return re.sub(r"^gpt(?=\d)", "gpt-", name)
 
 
@@ -90,6 +93,21 @@ class ModelSelectionDriftTests(unittest.TestCase):
             list(drift_errors(self.guide, prompt)),
             ["line 2: claude-opus-5-5: no mapping for high"],
         )
+
+    def test_client_selectors_and_display_names(self):
+        prompt = (
+            'Run claude --model "claude-opus-5-6" --effort high.\n'
+            'Use /model sonnet.\n'
+            'Select GPT-6 Luna at max.\n'
+            'Run codex -m "my-unlisted-model".\n'
+            '`python3 -m unittest` runs tests.'
+        )
+        self.assertEqual(list(drift_errors(self.guide, prompt)), [
+            "line 1: claude-opus-5-6: no mapping for high",
+            "line 2: sonnet: model missing from the catalogue",
+            "line 3: gpt-6-luna: use a profile from the model-selection guide",
+            "line 4: my-unlisted-model: model missing from the catalogue",
+        ])
 
     def test_refuses_model_missing_from_catalogue(self):
         prompt = (FIXTURES / "unknown-model.md").read_text(encoding="utf-8")

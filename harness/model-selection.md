@@ -22,6 +22,8 @@ cell is the Codex model ID / reasoning effort):
 | `claude-opus-5-5` | `gpt-6.2-sol` / `medium` | `gpt-6.1-sol` / `max` | no mapping | no mapping | no mapping |
 | `claude-sonnet-5-5` | `gpt-6.2-sol` / `low` | `gpt-6.2-sol` / `medium` | `gpt-6.2-sol` / `high` | `gpt-6.2-sol` / `max` | no mapping |
 | `claude-haiku-5-5` | `gpt-6.1-terra` / `low` | `gpt-6.1-terra` / `low` | `gpt-6.1-terra` / `medium` | `gpt-6.1-terra` / `high` | `gpt-6.1-terra` / `max` |
+| `claude-opus-5-6` | no mapping | no mapping | no mapping | no mapping | no mapping |
+| `claude-sonnet-5-6` | no mapping | no mapping | no mapping | no mapping | no mapping |
 
 - An omitted Claude effort means Medium. Extra High is written `xhigh`. Codex
   desktop may show `low` as "Light".
