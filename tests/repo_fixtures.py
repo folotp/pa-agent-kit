@@ -3,9 +3,58 @@
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# A stub of `gh api graphql` for the batched pull request reads of harness/lib/branch-cleanup.sh. It
+# answers in GitHub's JSON and applies the caller's own --jq program with the real jq. Fixture files
+# named by the environment: GH_MERGED_PRS ("<branch> <number> <head> [<updated epoch>]" lines, newest
+# first), GH_PR_COMMITS ("<number> <oid>" lines), GH_OPEN_PRS_BY_HEAD ("<branch> <number>" lines).
+GH_GRAPHQL_STUB = r"""
+import json, os, subprocess, sys, time
+args, fields, program = sys.argv[1:], {}, ""
+for flag, value in zip(args, args[1:]):
+    if flag == "-f":
+        key, _, text = value.partition("=")
+        fields[key] = text
+    elif flag == "--jq":
+        program = value
+def rows(name):
+    path = os.environ.get(name)
+    return [line.split() for line in open(path)] if path and os.path.exists(path) else []
+commits = {}
+for number, oid in rows("GH_PR_COMMITS"):
+    commits.setdefault(number, []).append(oid)
+def node(state, branch, number, head, updated=None):
+    oids = commits.get(number, [])
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(updated or time.time())))
+    return {"state": state, "headRefName": branch, "number": int(number), "headRefOid": head, "updatedAt": stamp,
+            "commits": {"totalCount": max(1, len(oids)), "nodes": [{"commit": {"oid": o}} for o in oids[:100]]}}
+merged = [node("MERGED", *row) for row in rows("GH_MERGED_PRS")]
+opened = [node("OPEN", branch, number, "0" * 40) for branch, number in rows("GH_OPEN_PRS_BY_HEAD")]
+if "b0" in fields:
+    repository = {}
+    for key, branch in fields.items():
+        if key[0] == "b" and key[1:].isdigit():
+            for alias, prs, limit in (("m", merged, 50), ("o", opened, 1)):
+                repository[alias + key[1:]] = {"nodes": [p for p in prs if p["headRefName"] == branch][:limit]}
+else:
+    start = int(fields.get("after", 0))
+    repository = {"pullRequests": {"nodes": merged[start:start + 100],
+                  "pageInfo": {"hasNextPage": len(merged) > start + 100, "endCursor": str(start + 100)}}}
+answer = json.dumps({"data": {"repository": repository}})
+sys.exit(subprocess.run([os.environ["REAL_JQ"], "-r", program], input=answer, text=True).returncode)
+"""
+
+
+def install_gh_graphql_stub(bin_dir):
+    """Write the stub beside a test's `gh`, which hands it `api graphql`; return its environment."""
+    script = bin_dir / "gh-graphql"
+    script.write_text(f"#!{sys.executable}\n{GH_GRAPHQL_STUB}")
+    script.chmod(0o755)
+    return {"REAL_JQ": shutil.which("jq") or "jq"}
 
 
 def copy_core(destination):

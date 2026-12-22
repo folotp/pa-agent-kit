@@ -255,3 +255,61 @@ cleanup_inspection_step() {
     terminal_step "$1" "git worktree list --porcelain"
   fi
 }
+
+# --- Batched pull request reads (#355)
+#
+# One request per branch and one per merged PR made cleanup cost branches x merged PRs.
+# These readers return the same facts in a few GraphQL requests. They decide nothing:
+# the caller owns the proof. Any failed request is a failure of the whole read.
+
+# jq: a PR's commits, oldest first, comma-joined; "-" when one page does not hold them all.
+pr_commits_jq='def commits: .commits | if .totalCount > 0 and .totalCount == (.nodes | length)
+  then [.nodes[].commit.oid] | join(",") else "-" end;'
+
+# branch_pr_records OWNER/NAME BRANCH...: every branch's PRs, one line each:
+# "MERGED|OPEN <branch> <number> <head oid> <commits>" (up to 50 merged, 1 open per branch).
+# Branch names travel as GraphQL variables, never spliced into the document.
+branch_pr_records() {
+  local slug=$1 index declarations selections fields
+  local -a values
+  shift
+  fields='nodes{state headRefName number headRefOid commits(first:100){totalCount nodes{commit{oid}}}}'
+  while [ "$#" -gt 0 ]; do
+    index=0 declarations="" selections=""
+    values=()
+    while [ "$#" -gt 0 ] && [ "$index" -lt 20 ]; do
+      declarations="$declarations,\$b$index:String!"
+      selections="$selections m$index:pullRequests(headRefName:\$b$index,states:MERGED,first:50,orderBy:{field:CREATED_AT,direction:DESC}){$fields}"
+      selections="$selections o$index:pullRequests(headRefName:\$b$index,states:OPEN,first:1){$fields}"
+      values+=(-f "b$index=$1")
+      index=$((index + 1))
+      shift
+    done
+    gh api graphql -f owner="${slug%%/*}" -f name="${slug#*/}" "${values[@]}" \
+      -f query="query(\$owner:String!,\$name:String!$declarations){repository(owner:\$owner,name:\$name){$selections}}" \
+      --jq "$pr_commits_jq"' .data.repository[].nodes[] | "\(.state) \(.headRefName) \(.number) \(.headRefOid) \(commits)"' || return 1
+  done
+}
+
+# load_merged_prs OWNER/NAME SINCE: extend merged_prs, one "<number> <head oid> <head branch>
+# <commits>" line per merged PR, most recently updated first, back to the epoch SINCE. Pages
+# already read in this run are kept, so several branches share them.
+merged_prs="" merged_cursor="" merged_oldest="" merged_more=true
+load_merged_prs() {
+  local slug=$1 since=$2 page header
+  local -a after
+  while [ "$merged_more" = true ] && { [ -z "$merged_oldest" ] || [ "$merged_oldest" -ge "$since" ]; }; do
+    after=()
+    [ -z "$merged_cursor" ] || after=(-f "after=$merged_cursor")
+    # shellcheck disable=SC2016 # GraphQL variables, not shell ones.
+    page=$(gh api graphql -f owner="${slug%%/*}" -f name="${slug#*/}" ${after[@]+"${after[@]}"} \
+      -f query='query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){pullRequests(states:MERGED,first:100,after:$after,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number headRefOid headRefName updatedAt commits(first:100){totalCount nodes{commit{oid}}}}}}}' \
+      --jq "$pr_commits_jq"' .data.repository.pullRequests |
+        "\(.pageInfo.hasNextPage) \(.pageInfo.endCursor // "-") \(if .nodes == [] then 0 else .nodes[-1].updatedAt | fromdateiso8601 end)",
+        (.nodes[] | "\(.number) \(.headRefOid) \(.headRefName) \(commits)")') || return 1
+    header=${page%%$'\n'*}
+    [[ "$header" =~ ^(true|false)\ [^\ ]+\ [0-9]+$ ]] || return 1
+    read -r merged_more merged_cursor merged_oldest < <(printf '%s\n' "$header")
+    [ "$page" = "$header" ] || merged_prs="$merged_prs${page#*$'\n'}"$'\n'
+  done
+}

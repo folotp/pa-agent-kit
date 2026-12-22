@@ -170,7 +170,8 @@ restore_after_refused_fast_forward() {
 # main has commits origin/main lacks after the fetch; fetch; fast-forward main
 # (`merge --ff-only`, from the fetched ref; when the agent sandbox refuses a path of it, put the
 # written paths back and end with the whole verb for PA's terminal, issue #184); `./dev setup`
-# (tools, hooks, then check); prune merged
+# (tools, hooks, then check, whose repository part is not repeated on a commit where this verb
+# already saw it pass, issue #355); prune merged
 # branches with the prune script's --all when a bot token is in GH_TOKEN (the skill runs this verb
 # under `gh-token.sh <bot> --`); without one it says so and names /dev-delete-merged-branches.
 # A restart is asked for only when the pull changed agent files or plugins. Idempotent: a second
@@ -178,6 +179,7 @@ restore_after_refused_fast_forward() {
 # pull that changes mise.lock is installed by setup rather than refused by `mise exec --locked`.
 update_local_repo() {
   local main_wt before after count changed setup_out prune_out prune_done="" left="nothing" agent_paths
+  local started=$SECONDS timing reused
   [ "$#" -eq 0 ] || die "usage: ./dev update-local-repo" "/dev-update-local-repo"
   main_wt=$(primary_worktree) || die "cannot find the main checkout" "/dev-update-local-repo"
   main_wt=${main_wt%.}
@@ -241,7 +243,9 @@ update_local_repo() {
     [ -z "$agent_paths" ] || left="restart the agent session (in Claude Code, /reload-plugins is enough for plugins): agent files or plugins changed"
   fi
   echo "update-local-repo: $changed"
-  setup_out="$("$main_wt/$(basename "$(dirname "$self")")/dev" setup 2>&1)" || {
+  timing="fetch and fast-forward $((SECONDS - started))s"
+  started=$SECONDS
+  setup_out="$(DEV_REUSE_CHECK=1 "$main_wt/$(basename "$(dirname "$self")")/dev" setup 2>&1)" || {
     # Setup's own ending would name `./dev setup`, but this verb runs setup again on its next run:
     # keep setup's output and what it did, and end with the whole verb in PA's terminal, where the
     # writes the agent sandbox refuses (mise's directories, .git/config) are allowed.
@@ -255,7 +259,10 @@ update_local_repo() {
       "$verb_step" >&2
     exit 1
   }
-  echo "update-local-repo: ./dev setup passed"
+  reused=$(printf '%s\n' "$setup_out" | sed -n '/^repository check not repeated: /p')
+  echo "update-local-repo: ./dev setup passed${reused:+ ($reused)}"
+  timing="$timing, setup $((SECONDS - started))s"
+  started=$SECONDS
   if [ -n "${GH_TOKEN:-}" ]; then
     local prune_rc=0
     prune_out="$("$(dirname "$self")/git-prune-merged.sh" --all 2>&1)" || prune_rc=$?
@@ -272,12 +279,14 @@ update_local_repo() {
     case "$prune_out" in
       *"KEEP "*) if [ "$left" = nothing ]; then left="$keep_note"; else left="$left; $keep_note"; fi ;;
     esac
+    echo "update-local-repo: timing: $timing, cleanup $((SECONDS - started))s"
     if [ "$prune_rc" -ne 0 ]; then
       ending "$changed; setup passed; cleanup incomplete: ${prune_done:-see output above}" "$left" "$prune_step"
       exit "$prune_rc"
     fi
     ending "$changed; setup passed; branches: ${prune_done:-not checked}" "$left" "/dev-status"
   else
+    echo "update-local-repo: timing: $timing"
     ending "$changed; setup passed; merged branches not checked (no bot token in GH_TOKEN)" "$left" "/dev-delete-merged-branches --all (it runs as your bot)"
   fi
   exit 0
@@ -415,6 +424,37 @@ core_checks() {
   printf '%-12s %s\n' core-checks ok
 }
 
+# The state a passed repository check vouches for: the commit of a clean checkout. Empty when
+# anything is uncommitted or untracked, or Git cannot tell, so that nothing is recorded or reused.
+checked_state() {
+  local changes
+  changes=$(git status --porcelain 2>/dev/null) || return 0
+  [ -n "$changes" ] || git rev-parse --verify -q HEAD || true
+}
+
+# The repository's own offline check (harness.toml `check`): it must contact nothing.
+# DEV_REUSE_CHECK, set by update-local-repo alone, skips it when it already passed on this exact
+# commit in this checkout (#355): the check reads tracked files, so it would pass again. Only that
+# verb writes the record, inside this checkout's Git directory; where it cannot, the next run checks
+# again. The tool, hook and core checks before it always run, and a plain `./dev check` never skips.
+repository_check() {
+  local record="" state=""
+  [ -n "$check_command" ] || return 0
+  if [ -n "${DEV_REUSE_CHECK:-}" ]; then
+    unset DEV_REUSE_CHECK # Not for a ./dev that the check itself runs.
+    record=$(git rev-parse --git-path dev-check-passed) || record=""
+    state=$(checked_state)
+    if [ -n "$record" ] && [ -n "$state" ] && [ "$(cat "$record" 2>/dev/null || true)" = "$state" ]; then
+      echo "repository check not repeated: it passed at ${state:0:7}"
+      return 0
+    fi
+  fi
+  run_check "$check_command" || die "check failed: $check_command" "fix what it reports, then /dev-run-ci-locally"
+  if [ -n "$record" ] && [ -n "$state" ] && [ "$(checked_state)" = "$state" ]; then
+    { printf '%s\n' "$state" >"$record"; } 2>/dev/null || true
+  fi
+}
+
 cmd="${1:-}"
 case "$cmd" in
   check)
@@ -425,10 +465,7 @@ case "$cmd" in
     print_tools
     printf '%-12s %s\n' hooks "$hooks_path"
     core_checks
-    # The repository's own offline check (harness.toml `check`): it must contact nothing.
-    if [ -n "$check_command" ]; then
-      run_check "$check_command" || die "check failed: $check_command" "fix what it reports, then /dev-run-ci-locally"
-    fi
+    repository_check
     ending "./dev check passed" "nothing" "commit; ./dev ci before pushing (/dev-run-ci-locally)"
     ;;
   ci)

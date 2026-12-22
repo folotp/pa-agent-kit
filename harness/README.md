@@ -16,7 +16,7 @@ A repository can name its kept root files in a top-level `harness.toml` array su
 | `setup` | Installs the pinned tools of `mise.toml` and the core's git hooks, each only when missing or different. Once per clone, in PA's own terminal (the agent sandbox can write neither mise's directories nor `.git/config`); with nothing to install it also passes in the sandbox. |
 | `check` | Tools under mise, `.harness/` against its checksums, the git hooks, the core checks below, then the repository's own offline `check`. Before every commit. |
 | `ci` | The same, then the core command index, operator documentation and every check of `harness.toml`'s `[checks]`, in order. Before every push; CI runs it too. |
-| `update-local-repo` | Brings the main checkout's `main` up to GitHub's (fetch, fast-forward only), runs `setup`, prunes merged branches (with a bot token), and says when the agent must restart. Refuses, changing nothing, on uncommitted files or local commits GitHub lacks. When the agent sandbox refuses a path of the fast-forward, it restores the checkout and ends with the whole verb for PA's terminal (see below). `/dev-update-local-repo` runs it as your bot. |
+| `update-local-repo` | Brings the main checkout's `main` up to GitHub's (fetch, fast-forward only), runs `setup`, prunes merged branches (with a bot token), prints how long each step took, and says when the agent must restart. On a commit where it already saw the repository's own check pass, it does not repeat that part (see 'How long an update takes'). Refuses, changing nothing, on uncommitted files or local commits GitHub lacks. When the agent sandbox refuses a path of the fast-forward, it restores the checkout and ends with the whole verb for PA's terminal (see below). `/dev-update-local-repo` runs it as your bot. |
 | `gate`, `apply` / `deploy` | The release gate, in a repository with a `[gate]` table (`/dev-check-release-readiness`). |
 | `commands dependabot` | Read-only queue of Dependabot PRs into `main`. Use `/dev-merge-dependabot-prs` with the bot wrapper. |
 | `commands [args…]` | Opens the local command index. Use `commands list --check` to validate its commands or `commands check-docs [paths…]` to validate operator handoffs. |
@@ -86,6 +86,13 @@ The guard (`.harness/guard`) refuses PA's actions (merge, ready, push to `main`,
 Set the top-level `secret_paths` array in `harness.toml` to protect paths named by the three clients. The helper uses system Python and works alongside each client's filesystem permissions. For a Codex permission profile, start Codex without `-s` and omit `sandbox_mode` from loaded configuration.
 
 `/dev-status` reports merged branches, branches whose upstream is absent or gone and that have no open PR, and linked worktrees outside `~/Developer/Worktrees/<repo>/`. Use `/dev-delete-merged-branches` when a merged PR contains the local commits, including equivalent changes after a rebase. Use `/dev-delete-abandoned-branches <branch>` for the separate approval workflow below.
+
+## How long an update takes
+
+`./dev update-local-repo` prints one line before its ending, for example `update-local-repo: timing: fetch and fast-forward 1s, setup 1s, cleanup 5s`. An up-to-date run takes seconds; a pull adds one run of the repository's own check. A step that grows over time is a regression to report (#355).
+
+- **Setup.** Setup always verifies the tools, hooks and core checks. The verb skips only the `check` command of `harness.toml`, and only when it last passed on the same commit of a clean main checkout. It keeps that commit ID in `dev-check-passed` in the checkout's Git directory. A failed check records nothing, so the next run repeats it. `./dev check`, `./dev setup` and `./dev ci` never skip it.
+- **Cleanup.** The merged prune reads pull requests in batches: one request for up to 20 local branches, then one per 100 merged pull requests, shared by all branches. `lib/branch-cleanup.sh` owns these reads. They do not change what counts as merged.
 
 ## Shared branch cleanup
 

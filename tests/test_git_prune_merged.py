@@ -15,32 +15,21 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from repo_fixtures import clone_local
+from repo_fixtures import clone_local, install_gh_graphql_stub
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "harness" / "git-prune-merged.sh"
 CONF_AWK = ROOT / "harness" / "conf.awk"
 
-# The stub prints "<number> <headRefOid>" for each fixture row whose branch is the --head value.
+# Batched reads go to the GraphQL stub; the REST commit list is the fallback for a long PR.
 GH_STUB = """#!/usr/bin/env bash
 [ -n "${GH_FAIL:-}" ] && { echo "HTTP 401: Bad credentials" >&2; exit 1; }
-if [ "$1" = api ]; then
-  case "$3" in
-    */pulls[?]*) awk '{print $2, $3, $1}' "$GH_FIXTURE" ;;
-    *) awk -v endpoint="$3" 'index(endpoint, "/pulls/" $1 "/commits?") {print $2}' "$GH_COMMITS" ;;
-  esac
-  exit
-fi
-head=""; state=""
-while [ $# -gt 0 ]; do
-  case "$1" in --head) head="$2" ;; --state) state="$2" ;; esac
-  shift
-done
-if [ "$state" = open ]; then
-  [ "$head" != "${GH_OPEN_HEAD:-}" ] || printf '139\n'
-  exit 0
-fi
-awk -v h="$head" '$1==h{print $2" "$3}' "$GH_FIXTURE"
+printf '%s\n' "$1 $2 $3" >>"$GH_CALLS"
+case "$1 $2" in
+  "api graphql") exec "$(dirname "$0")/gh-graphql" "$@" ;;
+  "api --paginate") awk -v endpoint="$3" 'index(endpoint, "/pulls/" $1 "/commits?") {print $2}' "$GH_PR_COMMITS" ;;
+  *) echo "stub gh: unexpected $*" >&2; exit 1 ;;
+esac
 """
 
 
@@ -61,7 +50,9 @@ class PruneTest(unittest.TestCase):
             "HOME": str(self.work),
             # The script's scratch index goes under TMPDIR; the agent sandbox refuses /tmp itself.
             "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
-            "GH_FIXTURE": str(self.fixture), "GH_COMMITS": str(self.commits),
+            "GH_MERGED_PRS": str(self.fixture), "GH_PR_COMMITS": str(self.commits),
+            "GH_OPEN_PRS_BY_HEAD": str(self.work / "open"), "GH_CALLS": str(self.work / "calls"),
+            **install_gh_graphql_stub(bin_dir),
             "GIT_CONFIG_GLOBAL": "/dev/null",
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
@@ -194,7 +185,8 @@ exec /usr/bin/git "$@"
 
     def test_cross_branch_equivalence_keeps_a_branch_with_an_open_pr(self):
         branch, _ = self.rebased_and_squashed(pr_branch="different-pr-head")
-        self.assertEqual(self.prune(branch, GH_OPEN_HEAD=branch), 1, self.out)
+        (self.work / "open").write_text(f"{branch} 139\n")
+        self.assertEqual(self.prune(branch), 1, self.out)
         self.assertIn("open pull request #139", self.out)
         self.assertTrue(self.has_branch(branch))
         self.assertTrue(self.wt(branch).is_dir())
@@ -226,6 +218,93 @@ exec /usr/bin/git "$@"
         self.assertEqual(self.prune(branch), 1, self.out)
         self.assertTrue(self.has_branch(branch))
         self.assertTrue(self.wt(branch).is_dir())
+
+    # --- the cost of a run (#355): a few requests, whatever the number of branches and merged PRs
+
+    def calls(self):
+        log = self.work / "calls"
+        lines = log.read_text().splitlines() if log.exists() else []
+        log.unlink(missing_ok=True)
+        return lines
+
+    def unrelated_prs(self, count, updated=""):
+        """Merged PRs of other branches whose objects are local and whose paths match no local commit."""
+        base = self.git(self.repo, "rev-parse", "main")
+        for number in range(1000, 1000 + count):
+            blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.repo, env=self.env, check=True,
+                                  input=str(number), capture_output=True, text=True).stdout.strip()
+            tree = subprocess.run(["git", "mktree"], cwd=self.repo, env=self.env, check=True, capture_output=True,
+                                  text=True, input=f"100644 blob {blob}\tother-{number}\n").stdout.strip()
+            oid = self.git(self.repo, "commit-tree", tree, "-p", base, "-m", str(number))
+            with self.fixture.open("a") as f:
+                f.write(f"other-{number} {number} {oid} {updated}\n")
+            with self.commits.open("a") as f:
+                f.write(f"{number} {oid}\n")
+
+    def test_unmatched_branches_share_batched_reads(self):
+        branch, tip = self.rebased_and_squashed(pr_branch="different-pr-head")
+        self.unrelated_prs(12)
+        for name in ("wip/a", "wip/b", "wip/c"):
+            self.new_branch(name, worktree=True)
+        self.assertEqual(self.prune("--all", "--dry-run"), 0, self.out)
+        self.assertIn(f"would prune {branch} (PR #138 merged from another branch", self.out)
+        self.assertIn("3 without a merged pull request, left alone", self.out)
+        calls = self.calls()
+        self.assertEqual(len(calls), 2, calls)
+        self.assertTrue(all(call.startswith("api graphql") for call in calls), calls)
+
+    def test_branch_already_in_main_needs_no_repository_wide_read(self):
+        self.unrelated_prs(3)
+        self.git(self.repo, "branch", "fix/fresh", "main")
+        self.git(self.repo, "update-ref", "refs/remotes/origin/main", "main")
+        self.assertEqual(self.prune("--all"), 0, self.out)
+        self.assertTrue(self.has_branch("fix/fresh"))
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_repository_wide_read_stops_at_prs_older_than_the_tip(self):
+        self.new_branch("wip/new", worktree=True)
+        self.unrelated_prs(101, updated="1000000000")
+        self.assertEqual(self.prune("--all"), 0, self.out)
+        self.assertEqual(len(self.calls()), 2)
+        # A tip as old as those PRs could be in any of them: every page is read.
+        self.env["GIT_AUTHOR_DATE"] = "1000000000 +0000"
+        self.new_branch("wip/old", worktree=True)
+        self.assertEqual(self.prune("--all"), 0, self.out)
+        self.assertEqual(len(self.calls()), 3)
+
+    def test_more_than_one_chunk_of_branches_is_read(self):
+        for number in range(22):
+            self.git(self.repo, "branch", f"many/{number:02}", "main")
+        self.merged("many/21", 7, self.git(self.repo, "rev-parse", "main"))
+        self.git(self.repo, "update-ref", "refs/remotes/origin/main", "main")
+        self.assertEqual(self.prune("--all"), 0, self.out)
+        self.assertFalse(self.has_branch("many/21"))
+        self.assertTrue(self.has_branch("many/00"))
+        self.assertEqual(len(self.calls()), 2)
+
+    def test_commit_list_longer_than_a_page_is_read_in_full(self):
+        """GraphQL returns 100 commits of a PR; a longer one falls back to the paginated list."""
+        branch, tip = self.rebased_and_squashed(pr_branch="different-pr-head")
+        bare = self.work / "origin.git"
+        head = self.commits.read_text().split()[-1]
+        rows = self.commits.read_text()
+        for number in range(100):
+            head = self.git(bare, "commit-tree", f"{head}^{{tree}}", "-p", head, "-m", str(number))
+            rows += f"138 {head}\n"
+        self.git(bare, "update-ref", "refs/pull/138/head", head)
+        self.fixture.write_text(f"different-pr-head 138 {head}\n")
+        self.commits.write_text(rows)
+        self.assertEqual(self.prune(branch, "--dry-run"), 0, self.out)
+        self.assertIn(f"equivalent commit changes through local tip {tip[:7]}", self.out)
+        self.assertEqual(sum("/pulls/138/commits" in call for call in self.calls()), 1)
+
+    def test_failed_repository_wide_read_keeps_the_branch(self):
+        self.new_branch("wip/a", worktree=True)
+        stub = self.work / "bin/gh-graphql"
+        stub.write_text(stub.read_text().replace("else:\n    start =", "else:\n    sys.exit(1)\n    start ="))
+        self.assertEqual(self.prune("--all"), 1, self.out)
+        self.assertIn("KEEP wip/a: could not list merged pull requests from other branches", self.out)
+        self.assertTrue(self.has_branch("wip/a"))
 
     # --- the eleven cases of the script's first home
 
@@ -686,11 +765,19 @@ exec "$REAL_GIT" "$@"
         self.assertEqual(self.git(self.wt("fix/o"), "status", "--porcelain"), "")
         self.assertTrue(self.has_branch("fix/o"))
 
-    def test_tip_change_during_pr_lookup_preserves_worktree(self):
+    def test_tip_change_during_verification_preserves_worktree(self):
         self.merged("feature", 5, self.new_branch("feature", worktree=True))
-        stub = self.work / "bin/gh"
-        stub.write_text(stub.read_text() + '\ngit -C "$WT" commit --allow-empty -qm later\n')
-        self.assertEqual(self.prune("feature", WT=str(self.wt("feature"))), 1)
+        # The first index read comes after the tip was matched to its PR and before any removal.
+        stub = self.work / "bin/git"
+        stub.write_text("""#!/bin/bash
+if [ "$3 $4" = "ls-files -v" ] && [ ! -e "$MOVED" ]; then
+  touch "$MOVED"
+  /usr/bin/git -C "$2" commit --allow-empty -qm later
+fi
+exec /usr/bin/git "$@"
+""")
+        stub.chmod(0o755)
+        self.assertEqual(self.prune("feature", MOVED=str(self.work / "moved")), 1)
         self.assertIn("tip changed", self.out)
         self.assertTrue(self.wt("feature").is_dir())
         self.assertTrue(self.has_branch("feature"))

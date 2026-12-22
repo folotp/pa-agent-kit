@@ -13,6 +13,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from repo_fixtures import install_gh_graphql_stub
+
 ROOT = Path(__file__).resolve().parent.parent
 HARNESS = ROOT / "harness"
 
@@ -31,16 +33,12 @@ case "$1 $2" in
       case "$1" in --head) head="$2" ;; --state) state="$2" ;; esac
       shift
     done
-    if [ "$state" = merged ]; then
-      awk -v h="$head" '$1==h{print $2" "$3}' "$GH_MERGED"; exit
-    fi
     if [ -n "$head" ]; then
       [ "$head" != "${GH_FAIL_HEAD:-}" ] || exit 1
       awk -v h="$head" '$1==h{print $2; exit}' "$GH_OPEN_HEADS"; exit
     fi
     cat "$GH_OPEN_PRS" ;;
-  "api --paginate")
-    case "$3" in */pulls[?]*) awk '{print $2, $3, $1}' "$GH_MERGED" ;; esac ;;
+  "api graphql") exec "$(dirname "$0")/gh-graphql" "$@" ;;
   "release list") cat "$GH_RELEASES" ;;
   *) echo "stub gh: unexpected $*" >&2; exit 1 ;;
 esac
@@ -68,7 +66,8 @@ class CommandsTest(unittest.TestCase):
             "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
-            "GH_MERGED": str(self.work / "merged"), "GH_OPEN_PRS": str(self.work / "open_prs"),
+            **install_gh_graphql_stub(bin_dir), "GH_OPEN_PRS_BY_HEAD": str(self.work / "open_heads"),
+            "GH_MERGED_PRS": str(self.work / "merged"), "GH_OPEN_PRS": str(self.work / "open_prs"),
             "GH_OPEN_HEADS": str(self.work / "open_heads"),
             "GH_RELEASES": str(self.work / "releases"),
             "GH_DEPENDABOT": str(self.work / "dependabot"),

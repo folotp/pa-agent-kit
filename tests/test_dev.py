@@ -587,7 +587,7 @@ class UpdateLocalRepoTest(unittest.TestCase):
         shim.write_text(f'#!/bin/sh\nif [ "$*" = "remote get-url origin" ]; then echo {url}; exit; fi\nexec /usr/bin/git "$@"\n')
         shim.chmod(0o755)
         gh = bin_dir / "gh"
-        gh.write_text('#!/bin/sh\nprintf "7 %s\\n" "$MERGED_TIP"\n')
+        gh.write_text('#!/bin/sh\nprintf "MERGED feature 7 %s %s\\n" "$MERGED_TIP" "$MERGED_TIP"\n')
         gh.chmod(0o755)
         script = self.clone / "harness/git-prune-merged.sh"
         shutil.copy2(ROOT / "harness/git-prune-merged.sh", script)
@@ -679,6 +679,45 @@ class UpdateLocalRepoTest(unittest.TestCase):
         again = self.update()
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertIn("update-local-repo: already up to date", again.stdout)
+
+    def test_repository_check_is_reused_only_for_the_commit_it_passed_on(self):
+        """Issue #355: a run that changes nothing must not repeat the repository's own check."""
+        log = self.dir / "check.log"
+        config = self.other / "harness.toml"
+        config.write_text(config.read_text().replace(
+            "tools =", f"check = \"echo ran >> '{log}'; test ! -e '{self.dir}/broken'\"\ntools ="))
+        self.upstream_commit()
+        log.unlink()  # the upstream clone's own pre-commit hook ran the check too
+
+        def runs():
+            return len(log.read_text().splitlines()) if log.exists() else 0
+
+        (self.dir / "broken").touch()
+        self.assertNotEqual(self.update().returncode, 0)
+        self.assertEqual(runs(), 1)
+        # Already up to date, but the check never passed here: a failure is not forgotten.
+        self.assertNotEqual(self.update().returncode, 0)
+        self.assertEqual(runs(), 2)
+        (self.dir / "broken").unlink()
+        result = self.update()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("not repeated", result.stdout)
+        self.assertRegex(result.stdout, r"update-local-repo: timing: fetch and fast-forward \d+s, setup \d+s\n")
+        self.assertEqual(runs(), 3)
+        again = self.update()
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn("./dev setup passed (repository check not repeated: it passed at ", again.stdout)
+        self.assertEqual(runs(), 3)
+        # An explicit check never skips, and a new commit is checked.
+        self.assertEqual(run_dev(self.clone, "check", env=self.env).returncode, 0)
+        self.assertEqual(runs(), 4)
+        self.upstream_commit()
+        log.unlink()
+        self.assertEqual(self.update().returncode, 0)
+        self.assertEqual(runs(), 1)
+        # The core checks still run on an unchanged commit.
+        self.git(self.clone, "config", "core.hooksPath", "elsewhere")
+        self.assertEqual(run_dev(self.clone, "check", env={**self.env, "DEV_REUSE_CHECK": "1"}).returncode, 1)
 
     def test_prunes_with_a_bot_token_and_asks_for_a_restart_after_agent_files_change(self):
         self.upstream_commit("AGENTS.md")

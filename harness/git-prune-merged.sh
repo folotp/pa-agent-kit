@@ -102,18 +102,20 @@ repo_slug=$(github_origin merged)
 # every commit so that a local-only change followed by a revert cannot pass.
 rebased_pr_matches() (
   export GIT_NO_REPLACE_OBJECTS=1
-  local number=$1 head=$2 local_tip=$3 commits first pr_parent pr_commit
+  local number=$1 head=$2 local_tip=$3 commits=$4 first pr_parent pr_commit
   local local_parent local_commits local_commit local_change pr_change
   [[ "$number" =~ ^[0-9]+$ && "$head" =~ ^[0-9a-f]{40}$ ]] || return 1
-  commits=$(gh api --paginate "repos/$repo_slug/pulls/$number/commits?per_page=100" \
-    --jq '.[].sha') || return 1
+  if [ "$commits" = - ]; then # More commits than the batched read returns.
+    commits=$(gh api --paginate "repos/$repo_slug/pulls/$number/commits?per_page=100" \
+      --jq '.[].sha') || return 1
+  else
+    commits=${commits//,/$'\n'}
+  fi
   first=${commits%%$'\n'*}
   [[ "$first" =~ ^[0-9a-f]{40}$ ]] || return 1
-  # GitHub's hidden PR ref survives branch deletion. Fetch objects without updating refs,
-  # tags or FETCH_HEAD, then require the exact head reported for the merged PR.
+  # Require the exact head reported for the merged PR.
   if ! git cat-file -e "$head^{commit}" 2>/dev/null; then
-    git fetch --quiet --no-tags --no-prune --no-prune-tags --no-recurse-submodules --no-auto-maintenance \
-      --no-write-fetch-head --refmap= origin "refs/pull/$number/head" || return 1
+    fetch_pr_objects "refs/pull/$number/head" || return 1
   fi
   pr_parent=$(git rev-parse --verify "$first^") || return 1
   local_parent=$(git merge-base "$local_tip" "$pr_parent") || return 1
@@ -145,6 +147,49 @@ rebased_pr_matches() (
   done < <(printf '%s\n' "$commits") 3< <(printf '%s\n' "$local_commits")
   [ "$local_parent" = "$local_tip" ] && [ "$pr_parent" = "$head" ]
 )
+
+# GitHub's hidden PR refs survive branch deletion. Fetch their objects without updating
+# refs, tags or FETCH_HEAD.
+fetch_pr_objects() {
+  git fetch --quiet --no-tags --no-prune --no-prune-tags --no-recurse-submodules --no-auto-maintenance \
+    --no-write-fetch-head --refmap= origin "$@"
+}
+
+# likely_prs TIP CANDIDATES: the candidates worth the full proof. The proof pairs the local
+# tip with one commit of the PR: the same commit, or one that changes exactly the same paths.
+# So a PR without such a commit cannot match, and one Git process tells for all of them.
+# This only ever drops candidates, never proves one; when it cannot tell, it keeps them all.
+likely_prs() {
+  local tip=$1 candidates=$2 missing number paths
+  local -a refs=()
+  missing=$(cut -d ' ' -f 2 < <(printf '%s\n' "$candidates") | git cat-file --batch-check) || {
+    printf '%s\n' "$candidates"; return
+  }
+  while read -r number; do
+    [ -z "$number" ] || refs+=("refs/pull/$number/head")
+  done < <(awk 'NR == FNR { if ($2 == "missing") missing[$1]; next } $2 in missing { print $1 }' \
+    <(printf '%s\n' "$missing") <(printf '%s\n' "$candidates"))
+  if [ "${#refs[@]}" -gt 0 ] && ! fetch_pr_objects "${refs[@]}" 2>/dev/null; then
+    printf '%s\n' "$candidates"; return
+  fi
+  paths=$({ printf '%s\n' "$tip"; awk '$3 != "-" { gsub(",", "\n", $3); print $3 }' < <(printf '%s\n' "$candidates"); } |
+    git diff-tree --stdin -r --name-only --no-renames --no-relative --ignore-submodules=none 2>/dev/null) || {
+    printf '%s\n' "$candidates"; return
+  }
+  # diff-tree prints each commit's ID, then its paths. A commit listed twice counts once.
+  awk -v tip="$tip" '
+    NR == FNR {
+      if (length($0) == 40 && $0 ~ /^[0-9a-f]+$/) { commit = ($0 in paths) ? "" : $0; if (commit) paths[commit] = "" }
+      else if (commit) paths[commit] = paths[commit] "\n" $0
+      next
+    }
+    $3 == "-" { print; next }
+    {
+      count = split($3, commits, ",")
+      for (i = 1; i <= count; i++)
+        if (commits[i] == tip || (paths[tip] != "" && paths[commits[i]] == paths[tip])) { print; next }
+    }' <(printf '%s\n' "$paths") <(printf '%s\n' "$candidates")
+}
 
 commit_change() {
   git diff-tree --no-commit-id --raw --no-abbrev --no-renames --no-relative \
@@ -183,28 +228,17 @@ if [ "$all" = 1 ]; then
   done < <(printf '%s\n' "$names")
 fi
 
-# Reuse the repository-wide list for all branches in this run. The REST endpoint
-# includes closed, unmerged PRs, so require a merge timestamp before trusting a head.
-all_heads=""
-all_heads_loaded=0
-load_merged_heads() {
-  if [ "$all_heads_loaded" = 0 ]; then
-    all_heads=$(gh api --paginate "repos/$repo_slug/pulls?state=closed&sort=updated&per_page=100" \
-      --jq '.[] | select(.merged_at != null) | "\(.number) \(.head.sha) \(.head.ref)"' 2>&1) || return 1
-    all_heads_loaded=1
-  fi
-}
-
+# match_pr CANDIDATES TIP [LABEL]: CANDIDATES has "<number> <head oid> <commits>" lines.
 match_pr() {
-  local candidates=$1 candidate_tip=$2 label=${3:-} number oid
-  while read -r number oid; do
+  local candidates=$1 candidate_tip=$2 label=${3:-} number oid commits
+  while read -r number oid commits; do
     if [ "$oid" = "$candidate_tip" ]; then
       printf 'PR #%s merged at %s%s\n' "$number" "${candidate_tip:0:7}" "$label"
       return 0
     fi
   done < <(printf '%s\n' "$candidates")
-  while read -r number oid; do
-    if rebased_pr_matches "$number" "$oid" "$candidate_tip" 2>/dev/null; then
+  while read -r number oid commits; do
+    if rebased_pr_matches "$number" "$oid" "$candidate_tip" "$commits" 2>/dev/null; then
       printf 'PR #%s merged%s; equivalent commit changes through local tip %s\n' "$number" "$label" "${candidate_tip:0:7}"
       return 0
     fi
@@ -225,6 +259,13 @@ inspection=()
 inspection_step=""
 open=0
 
+# Every branch's own PRs, read once for the whole run (#355).
+pr_records="" pr_error=""
+if [ "${#branches[@]}" -gt 0 ]; then
+  pr_records=$(branch_pr_records "$repo_slug" "${branches[@]}" 2>&1) ||
+    pr_error=$(printf '%s' "$pr_records" | tr '\n' ' ' | cut -c 1-300)
+fi
+
 for b in ${branches[@]+"${branches[@]}"}; do
   if is_protected_branch "$protected" "$b"; then
     refuse "$b" "protected branch name"; status=1; kept+=("$b"); continue
@@ -235,25 +276,30 @@ for b in ${branches[@]+"${branches[@]}"}; do
   }
 
   # Every merged PR whose head branch is this one; a reused name can have several.
-  if ! heads=$(gh pr list --repo "$repo_slug" --state merged --head "$b" --limit 50 \
-      --json number,headRefOid --jq '.[] | "\(.number) \(.headRefOid)"' 2>&1); then
-    refuse "$b" "could not ask GitHub ($(printf '%s' "$heads" | tr '\n' ' '))"; status=1; kept+=("$b"); continue
+  if [ -n "$pr_error" ]; then
+    refuse "$b" "could not ask GitHub ($pr_error)"; status=1; kept+=("$b"); continue
   fi
+  heads=$(awk -v branch="$b" '$1 == "MERGED" && $2 == branch { print $3, $4, $5 }' < <(printf '%s\n' "$pr_records"))
   if ! match=$(match_pr "$heads" "$tip"); then
     # Preserve a local branch still in use by an open PR before looking under other names.
-    if ! active=$(gh pr list --repo "$repo_slug" --state open --head "$b" --limit 1 \
-        --json number --jq '.[0].number // empty' 2>&1); then
-      refuse "$b" "could not check for an open pull request"; status=1; kept+=("$b"); continue
-    fi
+    active=$(awk -v branch="$b" '$1 == "OPEN" && $2 == branch { print $3; exit }' < <(printf '%s\n' "$pr_records"))
     if [ -n "$active" ]; then
       if [ "$all" = 1 ]; then open=$((open + 1)); continue; fi
       refuse "$b" "open pull request #$active"; status=1; kept+=("$b"); continue
     fi
-    if ! load_merged_heads; then
-      refuse "$b" "could not list merged pull requests from other branches"; status=1; kept+=("$b"); continue
+    # A tip already in origin/main has no commit of its own for another branch's PR to account for.
+    other_heads=""
+    if ! git merge-base --is-ancestor "$tip" refs/remotes/origin/main 2>/dev/null; then
+      # A PR last updated before the tip was authored cannot contain it (one day allows for clock
+      # skew). Work committed anew after its PR merged is therefore kept, never deleted.
+      if ! authored=$(git show -s --format=%at "$tip") || ! load_merged_prs "$repo_slug" "$((authored - 86400))"; then
+        refuse "$b" "could not list merged pull requests from other branches"; status=1; kept+=("$b"); continue
+      fi
+      # shellcheck disable=SC2154 # Assigned by load_merged_prs.
+      other_heads=$(awk -v branch="$b" 'NF && $3 != branch { print $1, $2, $4 }' < <(printf '%s\n' "$merged_prs"))
+      [ -z "$other_heads" ] || other_heads=$(likely_prs "$tip" "$other_heads")
     fi
-    other_heads=$(awk -v branch="$b" '$3 != branch { print $1, $2 }' < <(printf '%s\n' "$all_heads"))
-    if ! match=$(match_pr "$other_heads" "$tip" " from another branch"); then
+    if [ -z "$other_heads" ] || ! match=$(match_pr "$other_heads" "$tip" " from another branch"); then
       if [ -z "$heads" ]; then
         if [ "$all" = 1 ]; then open=$((open + 1)); continue; fi
         refuse "$b" "no merged pull request matches this branch"
