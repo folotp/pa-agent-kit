@@ -931,6 +931,9 @@ class HooksPathTest(GuardAssertions):
         # Codex round 2 (d7bb4f9): config's -e in a short-option bundle.
         "git -c core.hooksPath=/dev/null config -ze",
         "git -c core.hooksPath=/dev/null config -ez",
+        # Round 3 (f359596): Git 2.46 and later's `config edit` subcommand opens an editor too.
+        "git -c core.hooksPath=/dev/null config edit",
+        "git -c core.hooksPath=/dev/null config --local edit",
         # Code that runs the command, and the limits of the prose exemption.
         "bash -c 'git -c core.hooksPath=/dev/null commit -m wip'",
         "x=$(git -c core.hooksPath=/dev/null commit -m wip)",
@@ -1076,6 +1079,12 @@ class UpstreamPostTest(GuardAssertions):
         "gh api -iFbody=hello repos/vercel/next.js/issues/5/comments",
         "gh api -iXDELETE repos/vercel/next.js/issues/comments/9",
         "gh api -iX POST repos/vercel/next.js/issues -f title=x",
+        # Round 3 (f359596): -t takes the next word as its template, so -XGET there is no method
+        # and the field still makes a POST; a literal owner names the target beside {repo}.
+        "gh api repos/vercel/next.js/issues/5/comments -t -iXGET -f body=hello",
+        "gh api repos/vercel/next.js/issues/5/comments -f body=hello -t -XGET",
+        "gh api -X POST 'repos/vercel/{repo}/issues/5/comments' -f body=hello",
+        "gh api -X POST repos/vercel/:repo/issues/5/comments -f body=hello",
     ]
 
     GRAPHQL = [
@@ -1088,6 +1097,7 @@ class UpstreamPostTest(GuardAssertions):
         "gh api -X POST graphql -f query='mutation { addPullRequestReview(input: {}) { pullRequestReview { id } } }'",
         "gh api graphql -F query=@mutation.graphql",
         "gh api graphql -iFquery=@mutation.graphql",
+        "gh api graphql -f query='{ viewer { login } }' -t -x -iFquery=@m.graphql",
         "gh api graphql --field 'query=@mutation.graphql'",
         "gh api graphql --input request.json",
         "gh api /graphql -F query=@m.graphql",
@@ -1222,6 +1232,15 @@ class UpstreamPostTest(GuardAssertions):
         self.assertAllowed(run_guard("codex", {**claude("gh issue comment 5 --body y"), "cwd": pa},
                                      env={"GH_REPO": "folotp/ha-config"}))
 
+    def test_the_endpoint_after_many_options_is_still_read(self):
+        # Round 3 (f359596): 33 header pairs before the endpoint once exhausted a 64-word scan,
+        # which left the endpoint unread and the default target unchecked.
+        foreign = checkout(self, "https://github.com/vercel/next.js.git")
+        command = "gh api " + "-H X-Test:a " * 33 + "'repos/{owner}/{repo}/issues/5/comments' -f body=hello"
+        for agent, payload in shell_payloads(command, cwd=foreign):
+            with self.subTest(agent=agent, tool=payload.get("tool_name")):
+                self.assertDenied(run_guard(agent, payload), "/dev-file-upstream", agent)
+
     def test_many_default_target_writes_are_judged_in_time(self):
         # Codex round 2 (d7bb4f9): the checkout's default target is read once per request, so 100
         # default-target writes before an upstream one stay within the hook timeout.
@@ -1318,6 +1337,8 @@ SPELLING_DENIES = [
     # Greptile on d7bb4f9: a later call in the same quoted code does not lend its method.
     "bash -c 'gh api -X delete repos/folotp/pa-agent-kit/actions/variables/X; gh api -X GET repos/folotp/pa-agent-kit/actions/variables/X'",
     "eval 'gh api -X delete repos/folotp/pa-agent-kit/git/refs/heads/feat && gh api repos/folotp/pa-agent-kit/git/refs/heads/feat'",
+    # Greptile, round 3: inner quotes keep their separators.
+    """bash -c 'gh api -X patch -H "X-Test: a;b" repos/folotp/pa-agent-kit/git/refs/heads/feat -F force=true'""",
 ]
 
 SPELLING_PASSES = [
@@ -1526,7 +1547,7 @@ class NewRefusalBindingTest(GuardAssertions):
                  if c.startswith(("gh api -XPATCH", "gh api --method=DELETE", "gh api repos/"))]
 
     def test_each_new_refusal_holds_in_each_client_binding(self):
-        self.assertEqual((len(self.HOOKS), len(self.POSTS), len(self.GRAPHQL), len(self.SPELLINGS)), (6, 10, 5, 5))
+        self.assertEqual((len(self.HOOKS), len(self.POSTS), len(self.GRAPHQL), len(self.SPELLINGS)), (6, 11, 6, 5))
         cases = [(command, "core.hooksPath", ("claude", "codex", "antigravity")) for command in self.HOOKS]
         cases += [(command, "/dev-file-upstream", ("claude", "codex", "antigravity")) for command in self.POSTS + self.GRAPHQL]
         cases += [(command, "PA does it", ("codex",)) for command in self.CODEX]

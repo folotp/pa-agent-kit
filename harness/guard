@@ -410,13 +410,11 @@ gh_item_re="${gh}(issue|pr)${flags}[[:space:]]+([^-[:space:]][^[:space:]]*)"
 gh_item_reads=" view list status diff checks checkout "
 api_cmd_re="${gh}api[[:space:]]"
 graphql_re="${gh}api[[:space:]](.*[[:space:]/])?graphql${end}"
-api_method_re="[[:space:]](-X|--method)([[:space:]=]|[A-Za-z])"
-api_write_method_re="[[:space:]](-X|--method)[[:space:]=]*([pP][oO][sS][tT]|[pP][aA][tT][cC][hH]|[pP][uU][tT]|[dD][eE][lL][eE][tT][eE])${end}"
-api_field_re="[[:space:]](-f|-F|--field|--raw-field|--input)([[:space:]=]|$)|[[:space:]]-[fF][^[:space:]]"
 # The endpoint's repository (`repos/OWNER/NAME`, also inside https://api.github.com/…), and gh's
 # placeholders for the current repository.
 api_repo_re="repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)([/?#[:space:]]|$)"
 api_placeholder_re="repos/(\{owner\}|:owner)/"
+api_repo_placeholder_re="(^|/)repos/([A-Za-z0-9-]+)/(\{repo\}|:repo)([/?#]|$)"
 gh_repo_env_re="GH_REPO=([A-Za-z0-9.-]+[.][A-Za-z]+/)?([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
 # A GH_REPO assignment that prefixes the simple command (after other assignments or `env`).
 gh_repo_prefix_re="^[[:space:]]*(env[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*GH_REPO=([A-Za-z0-9.-]+[.][A-Za-z]+/)?[A-Za-z0-9-]+/[A-Za-z0-9._-]+[[:space:]]"
@@ -536,40 +534,6 @@ deny_upstream() {
   deny "only PA posts, comments or writes in a repository PA does not own ($1; ADR 0007, decision 5): prepare the issue, comment or post with /dev-file-upstream, which hands PA the text and the target; for one of PA's repositories, name it (-R $pa_owner/<name>, repos/$pa_owner/<name>/…)"
 }
 
-# Sets endpoint to the endpoint argument of the gh api command in PART (its first word that is
-# neither an option nor an option's value), or to nothing.
-api_endpoint() {
-  local after="" i=0 n=0
-  local -a words
-  endpoint=""
-  [[ "$1" =~ $api_cmd_re ]] || return 0
-  after=${1#*"${BASH_REMATCH[0]}"}
-  set -f
-  # shellcheck disable=SC2206 # word splitting on blanks is the point; globbing is off
-  words=(${after:0:4096})
-  set +f
-  n=${#words[@]}
-  while [ "$i" -lt "$n" ] && [ "$i" -lt 64 ]; do
-    case ${words[i]} in
-      -X | --method | -H | --header | -f | -F | --field | --raw-field | --input | -q | --jq | -t | --template | --hostname | --cache | -p | --preview) i=$((i + 2)) ;;
-      -*) i=$((i + 1)) ;;
-      *) endpoint=${words[i]}; return 0 ;;
-    esac
-  done
-}
-
-# Sets unbundled to TEXT with gh api's one boolean short flag, -i, taken out of each short-option
-# cluster it leads (`-iXDELETE` → `-XDELETE`, `-iFbody=x` → `-Fbody=x`), so that the rules that
-# read -X, -f and -F see the option gh reads. Codex round 2 on PR #366.
-unbundle_i() {
-  local rest=$1 out=""
-  while [[ "$rest" =~ ([[:space:]])-i+([XfF]) ]]; do
-    out="$out${rest%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}-${BASH_REMATCH[2]}"
-    rest=${rest#*"${BASH_REMATCH[0]}"}
-  done
-  unbundled="$out$rest"
-}
-
 # Issue #364: sets api_canonical to the gh api call in PART written in the policy's own spelling,
 # or to nothing when PART calls no gh api. gh reads a method in any case and in every pflag form
 # (`-X PATCH`, `-XPATCH`, `-X=PATCH`, `--method=patch`, after the endpoint too, after gh api's
@@ -587,6 +551,7 @@ unbundle_i() {
 # guard denies rather than run past the hook timeout.
 canonical_api_call() {
   local inner="" global="" after="" word="" value="" method="" force="" field="" i=0 n=0 IFS=$' \t'
+  api_method="" api_endpoint="" api_file_input=""
   local -a words options positional fields
   api_canonical=""
   [[ "$1" =~ $api_cmd_re ]] || return 0
@@ -618,8 +583,8 @@ canonical_api_call() {
       -[fF]?*) value=${word:2} i=$((i + 1)) ;;
       --field=* | --raw-field=*) value=${word#*=} i=$((i + 1)) ;;
       # A body read from a file or stdin can set force; the guard cannot read it.
-      --input) options+=("$word" "$value") field=1 force=1 i=$((i + 2)); continue ;;
-      --input=*) options+=("$word") field=1 force=1 i=$((i + 1)); continue ;;
+      --input) options+=("$word" "$value") field=1 force=1 api_file_input=1 i=$((i + 2)); continue ;;
+      --input=*) options+=("$word") field=1 force=1 api_file_input=1 i=$((i + 1)); continue ;;
       # Every other option that takes a value takes the next word, even one starting with -.
       -H | --header | -q | --jq | -t | --template | --hostname | --cache | -p | --preview)
         options+=("$word" "$value") i=$((i + 2)); continue ;;
@@ -627,6 +592,8 @@ canonical_api_call() {
       *) positional+=("$word") i=$((i + 1)); continue ;;
     esac
     field=1
+    # A typed field (-F, --field) reads a value starting with @ from a file.
+    case $word in -F | --field | -F?* | --field=*) [[ "$value" != *=@* ]] || api_file_input=1 ;; esac
     if [[ "$value" == force=* ]]; then
       case ${value#force=} in [fF][aA][lL][sS][eE] | 0) ;; *) force=1 ;; esac
       continue
@@ -651,56 +618,47 @@ canonical_api_call() {
   esac
   shopt -u nocasematch
   IFS=' '
+  api_method=$method api_endpoint=${positional[0]:-}
   # The refusal message names this summary only: a header or field value can hold a token.
   api_summary="gh api -X $method ${positional[0]:-}"
   api_summary=${api_summary%%\?*}
   api_canonical="${1%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}gh api -X $method${options[*]+ ${options[*]}}${positional[*]+ ${positional[*]}}${fields[*]+ ${fields[*]}}${force:+ -F force=true}"
 }
 
-# Issue #364: judges TEXT, simple commands of the quote-aware view, by the policy's spelling of
+# Issue #364: judges TEXT, one simple command of the quote-aware view, by the policy's spelling of
 # each gh api call in it. A quoted argument that is shell code (after -c or eval, or holding `$(`
-# or a backtick) is judged as commands too: `bash -c 'gh api …'`, `x="$(gh api …)"`.
+# or a backtick) is split into simple commands by the same views, which keep its own quotes, and
+# judged too, to DEPTH 2 (`bash -c '…'`, `x="$(gh api …)"`).
 judge_api_spelling() {
-  local part="" word="" previous="" code="" IFS=$' \t'
+  local part=$1 depth=${2:-0} word="" previous="" code="" inner="" done_marker="" IFS=$' \t'
   local -a words
-  while IFS= read -r part; do
-    [[ "$part" =~ $api_cmd_re ]] && { canonical_api_call "$part"; refuse_policy_form "$api_canonical" "${context_mode:+context-}spelling"; }
-    [[ "$part" == *$'\001'* ]] || continue
-    set -f
-    # shellcheck disable=SC2206 # word splitting on blanks is the point; globbing is off
-    words=($part)
-    set +f
-    previous=""
-    for word in "${words[@]}"; do
-      # shellcheck disable=SC2016 # the literal text $( and a backtick, not expansions
-      if [[ "$word" == *$'\001'* ]] && { [ "$previous" = -c ] || [ "$previous" = eval ] || [[ "$word" == *'$('* || "$word" == *'`'* ]]; }; then
-        code=$word
-        # shellcheck disable=SC2016 # the literal text $( and a backtick, not expansions
-        [[ "$code" != *'$('* ]] || code=${code#*'$('}
-        [[ "$code" != *'`'* ]] || code=${code#*'`'}
-        code=$(printf '%s' "$code" | tr '\001' ' ' | tr ';&|`' '[\n*]' | tr -d '()$')
-        judge_api_spelling_code "$code"
-      fi
-      previous=${word##*/}
-    done
-  done < <(printf '%s\n' "$1")
-}
-
-# One level of quoted shell code: TEXT with one simple command per line. Each `gh api` in a line
-# starts a call that ends at the next one, so a later call never lends its method to an earlier
-# one (Greptile on PR #366).
-judge_api_spelling_code() {
-  local line="" rest="" call=""
-  while IFS= read -r line; do
-    rest=$line
-    while [[ "$rest" =~ $api_cmd_re ]]; do
-      rest=${rest#*"${BASH_REMATCH[0]}"}
-      call=$rest
-      if [[ "$call" =~ $api_cmd_re ]]; then call=${call%%"${BASH_REMATCH[0]}"*}; fi
-      canonical_api_call "gh api $call"
-      refuse_policy_form "$api_canonical" "${context_mode:+context-}spelling"
-    done
-  done < <(printf '%s\n' "$1")
+  if [[ "$part" =~ $api_cmd_re ]]; then
+    canonical_api_call "$part"
+    refuse_policy_form "$api_canonical" "${context_mode:+context-}spelling"
+  fi
+  [[ "$part" == *$'\001'* && "$part" == *gh* ]] || return 0
+  [ "$depth" -lt 2 ] || deny "cannot read shell code quoted three levels deep: run the inner command directly"
+  set -f
+  # shellcheck disable=SC2206 # word splitting on blanks is the point; globbing is off
+  words=($part)
+  set +f
+  for word in "${words[@]}"; do
+    # shellcheck disable=SC2016 # the literal text $( and a backtick, not expansions
+    if [[ "$word" == *$'\001'* && "$word" == *gh* ]] && { [ "$previous" = -c ] || [ "$previous" = eval ] || [[ "$word" == *'$('* || "$word" == *'`'* ]]; }; then
+      code=$word
+      # shellcheck disable=SC2016 # the literal text $(, not an expansion
+      if [[ "$code" == *'$('* ]]; then code=${code#*'$('}; code=${code%')'*}; fi
+      if [[ "$code" == *'`'* ]]; then code=${code#*'`'}; code=${code%'`'*}; fi
+      code=$(printf '%s' "$code" | tr '\001' ' ')
+      done_marker=""
+      while IFS= read -r inner; do
+        if [ "$inner" = $'\002' ]; then done_marker=1; continue; fi
+        judge_api_spelling "$inner" $((depth + 1))
+      done < <(printf '%s' "$code" | jq -Rrs "$views_quoted" 2>/dev/null)
+      [ -n "$done_marker" ] || deny "cannot split quoted shell code into simple commands: run \`./dev setup\` (it checks jq), then retry, or run the inner command directly"
+    fi
+    previous=${word##*/}
+  done
 }
 
 # Sets post_target and succeeds when PART, one simple command with prose masked (see `prose`,
@@ -729,12 +687,11 @@ foreign_post_target() {
     if [[ "$gh_item_reads" != *" ${verb%%[\)\`]*} "* ]]; then write=item; break; fi
   done
   if [ -z "$write" ] && [[ "$part" =~ $api_cmd_re ]]; then
-    # The endpoint, not any word of the command, says whether this is GraphQL (judged elsewhere).
-    api_endpoint "$part"
-    if [[ ! "$endpoint" =~ (^|/)graphql$ ]] &&
-       { [[ "$part" =~ $api_write_method_re ]] || { [[ ! "$part" =~ $api_method_re ]] && [[ "$part" =~ $api_field_re ]]; }; }; then
-      write=api
-    fi
+    # gh's own reading of the options (canonical_api_call): the method gh sends, POST for a field
+    # without one, and the endpoint, which alone says whether this is GraphQL (judged elsewhere).
+    canonical_api_call "$part"
+    endpoint=$api_endpoint
+    case $api_method in POST | PATCH | PUT | DELETE) [[ "$endpoint" =~ (^|/)graphql$ ]] || write=api ;; esac
   fi
   [ -n "$write" ] || return 1
   while IFS= read -r named; do
@@ -747,6 +704,12 @@ foreign_post_target() {
   else
     if [[ "$endpoint" =~ $api_numeric_repo_re ]]; then
       post_target="a repository named by its numeric ID, $endpoint"
+      return 0
+    fi
+    # A literal owner beside a {repo} placeholder names the owner of the target (round 3).
+    if [[ "$endpoint" =~ $api_repo_placeholder_re ]]; then
+      pa_repo "${BASH_REMATCH[2]}/x" && return 1
+      post_target="${BASH_REMATCH[2]}/{repo}"
       return 0
     fi
     [[ ! "$endpoint" =~ $api_repo_re ]] || return 1
@@ -851,6 +814,8 @@ refuse_hooks_skip() {
     # The whole rest of the command, not only the words read above.
     if [[ "$invocation" =~ $hooks_launch_re ]]; then other=${BASH_REMATCH[1]}; fi
     if [ "$verb" = config ] && [[ "$invocation" =~ $hooks_edit_re ]]; then other=${BASH_REMATCH[1]}; fi
+    # Git 2.46 and later: `git config edit` opens an editor too (round 3 on PR #366).
+    if [ "$verb" = config ] && [[ "$invocation" =~ [[:space:]]edit([[:space:]]|$) ]]; then other="config edit"; fi
     if [ -n "$hooks_env_seen" ] || [[ "$cmd" =~ $hooks_env_re ]]; then other="an environment setting that names a program"; fi
     [ -z "$other" ] || deny_hooks "git -c core.hooksPath beside $other: it can start a program that inherits hooksPath and skips the hooks; on a read-only verb only core.fsmonitor= may sit beside it."
     if [ -n "$verb" ] && [[ "$readonly_git_verbs" != *" $verb "* ]]; then
@@ -1067,11 +1032,10 @@ fi
 ext_judged="$cmd"
 ext_parts=() main_parts=()
 gh_repo_assigned="" gh_repo_values="" hooks_env_seen="" default_target_read="" default_target=""
-api_summary="" unbundled=""
+api_summary="" api_method="" api_endpoint="" api_file_input="" graphql_file=""
 
 judge_prose_free_part() {
   local part=$1
-  [[ "$part" != *[[:space:]]-i?* ]] || { unbundle_i "$part"; part=$unbundled; }
   ! foreign_post_target "$part" || deny_upstream "$post_target"
   refuse_hooks_skip "$1"
 }
@@ -1121,9 +1085,18 @@ while IFS= read -r part; do
   [[ ! "$part" =~ $mutation_re ]] || deny "PA merges PRs and marks them ready: tell PA the PR number; /dev-status lists it"
   # Issue #340: a GraphQL post names its target by node ID, so the guard cannot tell PA's
   # repositories from others (read here, before any prose mask, where the document is visible).
-  unbundled=$part
-  [[ "$part" != *[[:space:]]-i?* ]] || unbundle_i "$part"
-  if [[ "$unbundled" =~ $graphql_re ]] && [[ "$unbundled" =~ $graphql_file_re ]]; then
+  # A GraphQL document read from a file, by the text or, for a short-option cluster that the
+  # text does not show (`-iFquery=@…`), by gh's reading of the options.
+  graphql_file=""
+  if [[ "$part" =~ $graphql_re ]]; then
+    if [[ "$part" =~ $graphql_file_re ]]; then
+      graphql_file=1
+    elif [[ "$part" =~ [[:space:]]-i+[fF] ]]; then
+      canonical_api_call "$part"
+      [[ -z "$api_file_input" || ! "$api_endpoint" =~ (^|/)graphql$ ]] || graphql_file=1
+    fi
+  fi
+  if [ -n "$graphql_file" ]; then
     deny "the guard cannot read a GraphQL document from a file or --input, so it cannot tell a read from an issue, comment or discussion write: pass the document inline (-f query='…'). For a repository PA does not own, /dev-file-upstream prepares the post for PA"
   fi
   if [[ "$part" == *graphql* && "$part" == *mutation* ]] && [[ "$part" =~ $post_mutation_re ]]; then
@@ -1233,7 +1206,7 @@ if [ -z "$literal_writes" ] && [ -n "$api_seen" ]; then
       complete=1
       continue
     fi
-    judge_api_spelling "$part"
+    judge_api_spelling "$part" 0
   done < <(printf '%s' "$judged" | jq -Rrs "$views_quoted" 2>/dev/null)
   [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 fi
