@@ -788,6 +788,50 @@ fi
         self.assertNotIn("fixture-only", self.out)
         self.assertNotIn("next: to delete:", self.out)
 
+    def test_recovery_preserves_a_file_blocking_a_tracked_parent_directory(self):
+        self.write("payload/kept.txt", "tracked content")
+        self.git("add", "payload/kept.txt")
+        self.git("commit", "-qm", "tracked directory")
+        wt = self.work / "rehearsal"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        stub = self.work / "bin/git"
+        stub.write_text('''#!/bin/bash
+if [ "$1 $2" = "worktree remove" ]; then
+  rm -f "$3/payload/kept.txt"
+  rmdir "$3/payload"
+  printf 'concurrent local work' > "$3/payload"
+  echo 'error: failed to delete: simulated partial removal' >&2
+  exit 1
+fi
+''' + stub.read_text().removeprefix("#!/bin/bash\n"))
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1, self.out)
+        self.assertEqual((wt / "payload").read_text(), "concurrent local work")
+        self.assertIn("non-directory or symlink ancestor payload", self.out)
+        self.assertIn("inspect incomplete worktree recovery", self.out)
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
+    def test_recovery_reports_an_ignored_blocker_and_inspection_shows_it(self):
+        wt = self.work / "rehearsal"
+        self.git("worktree", "add", "-qb", "rehearsal", str(wt))
+        tip = self.git("rev-parse", "refs/heads/rehearsal")
+        (self.repo / ".git/info/exclude").write_text("late-note.txt\n")
+        stub = self.work / "bin/git"
+        stub.write_text('''#!/bin/bash
+if [ "$1 $2" = "worktree remove" ]; then
+  rm -f "$3/harness.toml"
+  printf 'keep' > "$3/late-note.txt"
+  echo 'error: failed to delete: simulated partial removal' >&2
+  exit 1
+fi
+''' + stub.read_text().removeprefix("#!/bin/bash\n"))
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1, self.out)
+        self.assertTrue((wt / "harness.toml").is_file())
+        self.assertEqual((wt / "late-note.txt").read_text(), "keep")
+        self.assertIn("including unverified ignored files", self.out)
+        self.assertIn("status --short --ignored=matching", self.out)
+        self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
+
     def test_online_commands_ignore_gh_on_the_caller_path(self):
         other = self.work / "caller"
         other.mkdir()

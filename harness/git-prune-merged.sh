@@ -175,7 +175,7 @@ patch_replays() {
 }
 
 if [ "$all" = 1 ]; then
-  names=$(local_branch_records | awk '{ sub(/^refs\/heads\//, "", $1); print $1 }') || stop "cannot enumerate branches"
+  names=$(local_branch_records --names | awk '{ sub(/^refs\/heads\//, "", $1); print $1 }') || stop "cannot enumerate branches"
   while IFS= read -r b; do
     [ -n "$b" ] || continue
     is_protected_branch "$protected" "$b" && continue

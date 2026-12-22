@@ -43,7 +43,9 @@ worktree_records() {
 
 # Branch names cannot contain whitespace. Upstream/tracking fields can be empty.
 local_branch_records() {
-  LC_ALL=C git for-each-ref --format='%(refname) %(upstream) %(upstream:track)' "${1:-refs/heads/}"
+  local format='%(refname) %(upstream) %(upstream:track)'
+  if [ "${1:-}" = --names ]; then format='%(refname)'; shift; fi
+  LC_ALL=C git for-each-ref --format="$format" "${1:-refs/heads/}"
 }
 
 is_protected_branch() {
@@ -93,7 +95,10 @@ check_cleanup_index() {
 # A missing .git file must not let Git discover an enclosing checkout during
 # recovery. Require the exact verified Git directory, branch and registration.
 check_cleanup_identity() {
-  local wt=$1 ref=$2 expected=$3 actual registered
+  local wt=$1 ref=$2 expected=$3 actual registered physical
+  [ -d "$wt" ] && [ ! -L "$wt" ] || { cleanup_reason="worktree directory changed"; return 1; }
+  physical=$(cd -P "$wt" && printf '%s.' "$PWD") || { cleanup_reason="cannot resolve worktree directory"; return 1; }
+  [ "$physical" = "$wt." ] || { cleanup_reason="worktree path is redirected"; return 1; }
   [ -f "$wt/.git" ] && [ ! -L "$wt/.git" ] || { cleanup_reason="cannot verify worktree Git file"; return 1; }
   actual=$(git -C "$wt" rev-parse --absolute-git-dir) || { cleanup_reason="cannot verify worktree Git directory"; return 1; }
   [ "$actual" = "$expected" ] || { cleanup_reason="worktree Git directory changed"; return 1; }
@@ -164,7 +169,7 @@ check_cleanup_worktree() {
 # without removing anything because an editor made the worktree dirty; checking
 # out the whole tree would overwrite the very edits Git protected.
 restore_removed_tracked_files() {
-  local wt=$1 ref=$2 expected=$3 deleted path failed=0
+  local wt=$1 ref=$2 expected=$3 deleted path parent failed=0
   check_cleanup_identity "$wt" "$ref" "$expected" || return 1
   deleted=$(git --git-dir="$expected" --work-tree="$wt" ls-files --deleted) || return 1
   [ -n "$deleted" ] || return 0
@@ -172,12 +177,19 @@ restore_removed_tracked_files() {
   # failure inside process substitution alone would not fail the caller.
   while IFS= read -r -d '' path; do
     [ ! -e "$wt/$path" ] && [ ! -L "$wt/$path" ] || continue
+    parent=$path
+    while [[ "$parent" == */* ]]; do
+      parent=${parent%/*}
+      if [ -L "$wt/$parent" ] || { [ -e "$wt/$parent" ] && [ ! -d "$wt/$parent" ]; }; then
+        cleanup_reason="recovery blocked by non-directory or symlink ancestor $parent"; return 1
+      fi
+    done
     check_cleanup_identity "$wt" "$ref" "$expected" || return 1
     git --git-dir="$expected" --work-tree="$wt" --literal-pathspecs checkout -q -- "$path" || failed=1
   done < <(git --git-dir="$expected" --work-tree="$wt" ls-files --deleted -z)
-  [ "$failed" = 0 ] || return 1
+  [ "$failed" = 0 ] || { cleanup_reason="could not restore missing tracked paths"; return 1; }
   deleted=$(git --git-dir="$expected" --work-tree="$wt" ls-files --deleted) || return 1
-  [ -z "$deleted" ]
+  [ -z "$deleted" ] || { cleanup_reason="tracked paths remain missing after recovery"; return 1; }
 }
 
 # Arguments: worktree, core, ref and caller checkout. Call only after eligibility
@@ -194,6 +206,7 @@ remove_cleanup_worktree() {
   if ! removal_output=$(LC_ALL=C git worktree remove "$wt" 2>&1); then
     [ -z "$removal_output" ] || printf '%s\n' "$removal_output" >&2
     cleanup_recovery=inspect
+    cleanup_reason="worktree directory is missing"
     if [ -d "$wt" ] && check_cleanup_identity "$wt" "$3" "$expected_git"; then
       if check_cleanup_worktree "$2" "$wt" "$3" "$4" deny; then
         cleanup_recovery=restored
@@ -208,7 +221,10 @@ remove_cleanup_worktree() {
         cleanup_recovery=restored
       fi
     fi
-    cleanup_reason="git worktree remove failed for $wt"; return 1
+    local recovery_reason=$cleanup_reason
+    cleanup_reason="git worktree remove failed for $wt"
+    [ "$cleanup_recovery" != inspect ] || cleanup_reason="$cleanup_reason; recovery blocked: $recovery_reason"
+    return 1
   fi
 }
 
@@ -234,7 +250,7 @@ cleanup_handoff_note() {
 
 cleanup_inspection_step() {
   if [ -d "$2" ] && [ -f "$2/.git" ] && [ ! -L "$2/.git" ]; then
-    terminal_step "$1" "git -C $(printf '%q' "$2") status --short"
+    terminal_step "$1" "git -C $(printf '%q' "$2") status --short --ignored=matching"
   else
     terminal_step "$1" "git worktree list --porcelain"
   fi
