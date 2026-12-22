@@ -236,7 +236,11 @@ as `deny`):
   a ruleset already refuses is not rendered.
 - The guard keeps only what neither a client rule nor GitHub can express: the
   content-dependent rules, such as ADR 0006's cross-repository contents writes and
-  writes to repositories PA does not own.
+  writes to repositories PA does not own, and the forms of a refusal that no rendered rule
+  matches. GA4 (#303) measured the guard's suite against the rendered rules: no family of
+  refusals could leave, because Claude Code's and Codex's rules both miss options before
+  the verb, short-flag clusters and abbreviations, and Antigravity has no rendered rule
+  before GA5. A test compares them, so that a family leaves once every client carries it.
 - `./dev check` fails when a rendered file drifts from the policy.
 - Each client's rule engine expresses a different share of the policy (GA3). Claude Code
   rules take wildcards. Codex takes literal argument prefixes, so its rules miss the
@@ -258,6 +262,12 @@ as `deny`):
   (`ask`, `pa` and a `deny` that GitHub does not enforce), read from the policy file
   itself, and an `ask` names the shell tool, where the rendered rule asks PA (#335; the
   guard's own refusals already applied there, #135).
+- Two approvals depend on content, so the guard asks for them itself: in an attended Claude
+  Code Bash call it answers `ask`, and everywhere else it refuses and names the queue below.
+  They are a workflow-file change (decision 4) and the closure of an item the agent did not
+  open (#331). The policy's `guard` key lists the forms that the guard decides in place of a
+  rendered rule. The guard's own `ask` in a Claude Code cloud session is **unverified**, so
+  it refuses there; GA12 can check it.
 - Where an `ask` cannot reach PA, use the core's [approval queue instruction](../../github-policy.md#when-an-ask-cannot-reach-pa)
   (#264). The instruction carries GA1's result for Claude Code cloud and the
   session kinds that use the queue.
@@ -290,11 +300,15 @@ Why, beyond the [scores](#scoring):
    `workflow` scope. No client rule can see what a push contains, so for the common
    path, a feature-branch push whose new commits change `.github/workflows/`, a
    content check refuses the push unless PA approved that push in the session (PA,
-   2026-12-20, option 1 of #330). It is a content-dependent rule, so it lives in the
-   guard or the core's `pre-push` hook ([block P](#building-block-p-one-approval-policy-rendered-into-each-client),
-   guard bullet); GA4 (#303) builds it, with the same check for the Git data API and
-   GraphQL commit forms. Direct REST writes to `contents/.github/workflows/` stay
-   rendered `ask` rules.
+   2026-12-20, option 1 of #330). The core's `pre-push` hook makes the check (GA4, #303),
+   because git gives it the exact commits in every client, while the guard sees only the
+   command's text. A hook cannot ask, so the approval is a variable that names the pushed
+   commit (`HARNESS_APPROVED_WORKFLOW_PUSH=<sha>`), and the guard makes setting it a prompt
+   for PA in an attended Claude Code session and refuses it elsewhere
+   ([block P](#building-block-p-one-approval-policy-rendered-into-each-client)). The
+   guard also asks for the forms that meet no hook: a Git data API tree, a GraphQL commit
+   and, in every client, a direct REST write to `contents/.github/workflows/`, which stays a
+   rendered `ask` in Claude Code.
 5. **Upstream posts are PA's own.** The agent prepares the draft and its target
    (`/dev-file-upstream`'s preview and digest); PA posts it from a pre-filled
    new-issue link, or pastes the prepared text into GitHub's form for a comment or
@@ -374,6 +388,14 @@ The harness guard is that hook in every repository that uses the core. PA chose
 In cloud sessions, the platform's own PR subscription does that job (G1). The
 alternatives, and why they were set aside, are on #254.
 
+After GA4 the guard still needs its Claude Code shell matcher: its content-dependent
+refusals, the forms no rendered rule matches and its two approvals all read the shell
+command. So the second exit condition of the exception ("block P leaves the guard no Claude
+Code shell matcher") is not met, and only a `/steward` that accepts such a hook would end it.
+PA re-ran G6 on GA4's PR (#370, 2026-12-22): inconclusive, because `/steward` stopped first on
+the PR's author, `folotp-claude[bot]`, which is not `gh`'s account. A conclusive run needs a PR
+that plain `gh` opens as the agent account, so after GA9 (#308).
+
 ### Initial policy content
 
 PA's choice of 2026-12-14, with release tags and releases moved to `ask`; once
@@ -386,7 +408,7 @@ repositories, and the guard's refusal of contents writes to another repository
 |---|---|
 | Push a feature branch, open a draft PR, comment or request review in the current repository | allow |
 | Change a file under `.github/workflows/` | ask; a push that carries the change meets the content check of decision 4 |
-| Close or delete an issue or PR the agent did not open | ask. Native rules cannot see who opened the target, so the rendered `ask` covers every closure, the agent's own items included, until a guard check looks up the author before the command runs; once that check is proven, the rendered `ask` narrows to this row (PA, 2026-12-20, option 2 of #331; GA4, #303, builds the check) |
+| Close or delete an issue or PR the agent did not open | ask. Native rules cannot see who opened the target, so the guard looks up the author before the command runs: the agent's own item passes, any other item, or one whose target or author is uncertain, needs PA's approval (PA, 2026-12-20, option 2 of #331; built in GA4, #303). The rendered `ask` narrowed to the GraphQL closures, whose node ID the guard does not resolve. In Codex, whose rules cannot ask for some targets only, the closure of another's item is refused and goes to the queue |
 | Run `issue-triage take` (every form) or `issue-triage migrate` (harness [ADR 0001](0001-issue-triage-and-state-machine.md), D6 and D11) | ask |
 | Merge, mark ready, push to `main`, force push, delete a remote branch | deny, until #268's merge policy |
 | Create a release tag; publish a checked release draft | ask (the tag is pa if the ruleset cannot admit the agent; decision 6) |

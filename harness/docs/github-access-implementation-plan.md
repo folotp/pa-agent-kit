@@ -312,6 +312,8 @@ App). Profile C, in Antigravity's closest model. Tier Sensitive.
   probe G9.
 - Find where Antigravity reads a project's permission rules and whether a committed
   file can carry them; whether its `PreToolUse` hooks still fail open.
+- Add Antigravity's rules to `CarrierTest` (`tests/test_guard_approvals.py`): GA4 found that no
+  refusal could leave the guard, in part because Antigravity had no rendered rule.
 - Add the Antigravity adapter to GA3's generator, its drift check and tests; render
   and commit its rules; verify one `ask` and one `deny` in a live Antigravity
   session.

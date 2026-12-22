@@ -333,22 +333,22 @@ class GuardTest(GuardAssertions):
                     self.assertDenied(run_guard("claude", context_mode(
                         "claude", "ctx_execute", {"language": "shell", "code": code})), message)
 
-    def test_an_issue_closure_asks_through_bash_and_is_refused_through_context_mode(self):
-        # The regression of issue #335. Through Bash the guard lets the command pass and the
-        # rendered `ask` rule prompts PA (ADR 0007, probe G11); through ctx_execute nothing could
-        # prompt, so the guard refuses and names the shell tool.
-        for agent in CONTEXT_MODE_AGENTS:
-            with self.subTest(agent=agent):
-                self.assertDenied(run_guard(agent, context_mode(
-                    agent, "ctx_execute", {"language": "shell", "code": "gh issue close 7"})),
-                    "through the shell tool, where the client's rule asks PA")
-        self.assertAllowed(run_guard("claude", claude("gh issue close --help")))
-        self.assertAllowed(run_guard("codex", claude("gh issue close --help")))
-        for settings in (ROOT / ".claude" / "settings.json", ROOT / "harness" / "bindings" / ".claude" / "settings.json"):
-            with self.subTest(settings=settings):
-                ask = json.loads(settings.read_text())["permissions"]["ask"]
-                self.assertTrue(any(fnmatch.fnmatchcase("gh issue close --help", rule[len("Bash("):-1])
-                                    for rule in ask if rule.startswith("Bash(")), ask)
+    def test_context_mode_refuses_the_forms_the_guard_decides_elsewhere(self):
+        # Issues #331 and #335: the policy's `guard` forms (closures) have no rendered rule. The shell
+        # tools' decision by author is in test_guard_approvals.py; context-mode refuses every closure
+        # and names the shell tool, where the guard asks PA or lets the agent's own item pass.
+        policy = json.loads((ROOT / "harness" / "github-policy.json").read_text())
+        forms = [rule[len("Bash("):-1] for row in policy["operations"] for rule in row.get("guard", [])]
+        self.assertTrue(forms)
+        for form in forms:
+            command = form.replace("*repos/*/", "repos/{owner}/{repo}/").replace("*", "7")
+            for agent in CONTEXT_MODE_AGENTS:
+                with self.subTest(agent=agent, command=command):
+                    self.assertDenied(run_guard(agent, context_mode(
+                        agent, "ctx_execute", {"language": "shell", "code": command})), "through the shell tool")
+            for path in (".claude/settings.json", "harness/bindings/.claude/settings.json"):
+                with self.subTest(path=path, form=form):
+                    self.assertNotIn(f"Bash({form})", json.loads((ROOT / path).read_text())["permissions"]["ask"])
 
     def test_context_mode_policy_forms_match_however_the_words_are_spaced(self):
         # Code review: the shell splits words on any run of blanks, so a doubled space, a tab or
@@ -849,6 +849,17 @@ class GuardTest(GuardAssertions):
         self.assertDenied(result, "`.harness/gh-token.sh <bot> --")
 
 
+def claude_rule_matches(command, rules):
+    """Whether a rendered `Bash(…)` rule matches COMMAND: `*` is any text, a trailing ` *` also the bare prefix."""
+    for rule in rules:
+        if not rule.startswith("Bash("):
+            continue
+        pattern = rule[len("Bash("):-1].replace("[", "[[]")
+        if fnmatch.fnmatchcase(command, pattern) or (pattern.endswith(" *") and fnmatch.fnmatchcase(command, pattern[:-2])):
+            return True
+    return False
+
+
 def shell_payloads(command, cwd="/x", batch=True):
     """(agent, payload) for every shell tool the guard judges: the Bash, exec_command and run_command
     tools of Claude Code, Codex and Antigravity, context-mode's ctx_execute (shell code) in both
@@ -1277,6 +1288,13 @@ class UpstreamPostTest(GuardAssertions):
             with self.subTest(agent=agent, tool=payload.get("tool_name")):
                 self.assertDenied(run_guard(agent, payload), "/dev-file-upstream", agent)
 
+    def test_a_default_repository_chosen_by_name_is_a_target(self):
+        root = checkout(self)
+        subprocess.run(["git", "-C", root, "config", "remote.origin.gh-resolved", "third/repository"], check=True,
+                       env={"PATH": SYSTEM_PATH})
+        for agent, payload in shell_payloads("gh issue comment 5 --body x", cwd=root):
+            self.assertDenied(run_guard(agent, payload), "third/repository", agent)
+
     def test_many_default_target_writes_are_judged_in_time(self):
         # Codex round 2 (d7bb4f9): the checkout's default target is read once per request, so 100
         # default-target writes before an upstream one stay within the hook timeout.
@@ -1341,6 +1359,9 @@ SPELLING_DENIES = [
     "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat -Fforce=true",
     "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat --raw-field=force=yes",
     "gh api --method=DELETE repos/folotp/pa-agent-kit/git/refs/heads/feat",
+    "gh api -X DELETE repos/folotp/pa-agent-kit/git%2Frefs%2fheads/feat",
+    "gh api -X DELETE repos/folotp/pa-agent-kit/git/r%65fs/heads/feat",
+    "gh api -X DELETE $'repos/folotp/pa-agent-kit/git/r\\145fs/heads/feat'",
     "gh api -X Delete repos/folotp/pa-agent-kit/git/refs/heads/feat",
     "gh api --method=patch repos/folotp/pa-agent-kit/git/refs/heads/main -f sha=abc",
     "gh api -X delete repos/folotp/pa-agent-kit/actions/secrets/TOKEN",
@@ -1502,11 +1523,10 @@ class CodexRestTest(GuardAssertions):
 
     def test_claude_codes_rendered_rule_refuses_each_rest_form_of_issue_338(self):
         for settings in (ROOT / ".claude" / "settings.json", ROOT / "harness" / "bindings" / ".claude" / "settings.json"):
-            deny = [rule[len("Bash("):-1] for rule in json.loads(settings.read_text())["permissions"]["deny"]
-                    if rule.startswith("Bash(")]
+            deny = json.loads(settings.read_text())["permissions"]["deny"]
             for command in CODEX_REST_DENIES:
                 with self.subTest(settings=settings, command=command):
-                    self.assertTrue(any(fnmatch.fnmatchcase(command, rule) for rule in deny), command)
+                    self.assertTrue(claude_rule_matches(command, deny), command)
 
     def test_codex_refuses_every_rendered_claude_pattern_of_a_deny_or_pa_row(self):
         # The guard reads the forms from github-policy.json, the single copy. Each `claude` pattern

@@ -26,6 +26,9 @@
 #   - in ctx_execute and ctx_batch only, every command form that github-policy.json renders into
 #     the clients' shell rules (ask, pa, and a deny GitHub does not enforce), because those rules
 #     do not apply to an MCP tool (issue #335; see `policy_forms` below);
+#   - without PA's approval, a change of a workflow file that no other carrier stops, and the closure
+#     or deletion of an issue or PR that the agent did not open (`need_approval`, below): an
+#     attended Claude Code Bash call asks PA, every other call is denied (issues #330 and #331);
 #   - in the Codex shell tool, each `claude` pattern of a pa or deny row of github-policy.json, which
 #     Codex's literal prefix rules cannot express (issue #338);
 # The agent-guard helper checks protected paths and forwards repository hooks after these rules.
@@ -84,22 +87,29 @@ judge_agent_call() {
   fi
   if [ -n "$paths" ] || [ -e "$root/.agents/hooks/agent-guard.json" ] || [ -L "$root/.agents/hooks/agent-guard.json" ]; then
     # Keep the helper's protocol and diagnostics. An unexpected invocation failure still denies.
-    local status=0
-    printf '%s' "$payload" | "$guard_dir/agent-guard" "$agent" "$paths" || status=$?
+    # The helper prints on stdout only Antigravity's denial, with status 0: it is the one decision
+    # Antigravity expects, so nothing may follow it.
+    local status=0 decision=""
+    decision="$(printf '%s' "$payload" | "$guard_dir/agent-guard" "$agent" "$paths")" || status=$?
     case "$status" in
-      0) allow_or_ask ;;
+      0) [ -z "$decision" ] || { printf '%s\n' "$decision"; exit 0; } ;;
       2) exit 2 ;;
       *) deny "agent-guard did not run ($status): tell PA, who runs \`./dev check\`" ;;
     esac
   fi
+  [ -z "$approvals_pending" ] || settle_approvals
   allow_or_ask
 }
+# Set at the end of this file, for a command that every denial rule let through.
+approvals_pending=""
 
-# A rule that needs PA's answer rather than a denial (only the abandoned-branch deletion, in an
-# attended Claude Code session) sets ask_reason. Every other rule and the agent-guard helper still
-# run first: a denial wins. Claude Code then shows PA a permission prompt for this one call and
-# runs the command only on PA's approval.
+# A rule that needs PA's answer rather than a denial (the abandoned-branch deletion, and what
+# `settle_approvals` decides) sets ask_reason where `can_ask` holds. Every other rule and the
+# agent-guard helper still run first: a denial wins. Claude Code then shows PA a permission prompt
+# for this one call and runs the command only on PA's approval.
 ask_reason=""
+# Whether the guard's `ask` reaches PA: only in an attended Claude Code Bash call.
+can_ask() { [ "$agent" = claude ] && [ "$tool" = Bash ] && [ -z "$unattended" ]; }
 allow_or_ask() {
   if [ -n "$ask_reason" ]; then
     jq -cn --arg reason "harness guard: $ask_reason" \
@@ -164,13 +174,30 @@ cmd="$(printf '%s' "$payload" | jq -r "$cmd_path"' | if . == null then "" elif t
 # quotes are dropped, and the blanks inside a quoted or escaped argument become \001, so the
 # argument stays one word. A quoted separator then does not cut a command in two
 # (`git -C '/tmp/a;b' push origin HEAD:main`), and text inside an argument is not an option
-# (`--notes 'use --draft'` is no draft flag). Escapes are not decoded: `$'\x6d'` stays as written.
+# (`--notes 'use --draft'` is no draft flag). The escapes of `$'…'` are decoded as bash and zsh do
+# (`$'ma\x69n'` is main): octal, \x, \u and \U, and the blanks such as \n. A decoded blank or
+# control character becomes \001 too, so it never starts a command or an option.
 #
 # Only the simple commands that could match a rule are passed on (they name git, gh, dev, gate or
 # a PullRequest mutation); a final \002 line proves that jq ran to the end. Characters are code
 # points: 9-13 and 32 blanks, 10 newline, 34 ", 36 $, 39 single quote, 59 ;, 38 &, 92 \, 124 |.
+#
+# View 2 handles one character at a time. For a command with `$'`, that step becomes a function
+# (view_step_open, view_step_close) behind the reader of a numeric escape's digits. Any other
+# command runs the step alone, because each test per character costs a long command time that a slow
+# CI runner does not have (the timing tests of tests/test_guard.py).
+view_step_open="" view_step_close="" view_state=""
+if [[ "$cmd" == *"$"\'* ]]; then
+  view_state="num: null, " view_step_open="def step:"
+  # shellcheck disable=SC2016 # jq program, not shell
+  view_step_close=';
+     if .num == null then step
+     elif $c != null and .num.left > 0 and ($c | digit) < .num.base then
+       .num |= (.v = .v * .base + ($c | digit) | .n += 1 | .left -= 1) | .emit = []
+     else (.num | decoded) as $char | .num = null | step | .emit = $char + .emit end'
+fi
 # shellcheck disable=SC2016 # jq program, not shell
-views='
+view_defs='
 def blank: . == 32 or . == 9 or . == 10 or . == 11 or . == 12 or . == 13;
 def flat:
   [foreach (explode[], null) as $c ({bs: false, dol: false, emit: []};
@@ -185,10 +212,26 @@ def flat:
                          else [$c] end)
      end;
      .emit[])] | implode;
+def digit: if . >= 48 and . <= 57 then . - 48 elif . >= 97 and . <= 102 then . - 87 elif . >= 65 and . <= 70 then . - 55 else 99 end;
+# The character of a numeric escape: base, digits still allowed, value, digits read, letter.
+def decoded:
+  if .n == 0 then [.letter]
+  else (if .base == 8 then .v % 256 else .v end)
+    | if . <= 32 then [1] elif . > 1114111 or (. >= 55296 and . <= 57343) then [63] else [.] end
+  end;
 def quoted:
-  [foreach (explode[], null) as $c ({q: "", esc: false, dol: false, emit: []};
+  [foreach (explode[], null) as $c ({q: "", esc: false, dol: false, '"$view_state"'emit: []};
+     '"$view_step_open"'
      if $c == null then .emit = (if .dol then [36] else [] end)
-     elif .esc then .esc = false | .emit = (if $c == 10 then [] elif ($c | blank) then [1] else [$c] end)
+     elif .esc then
+       .esc = false
+       | if .q == "a" and $c >= 48 and $c <= 55 then
+           .emit = [] | .num = {base: 8, left: 2, v: ($c - 48), n: 1, letter: $c}
+         elif .q == "a" and ($c == 120 or $c == 117 or $c == 85) then
+           .emit = []
+           | .num = {base: 16, left: (if $c == 120 then 2 elif $c == 117 then 4 else 8 end), v: 0, n: 0, letter: $c}
+         elif .q == "a" and ($c == 110 or $c == 116 or $c == 114 or $c == 102 or $c == 118) then .emit = [1]
+         else .emit = (if $c == 10 then [] elif ($c | blank) then [1] else [$c] end) end
      elif .dol and $c == 39 then .dol = false | .q = "a" | .emit = []
      elif .dol and $c == 34 then .dol = false | .q = "d" | .emit = []
      else
@@ -208,11 +251,15 @@ def quoted:
            elif ($c == 39 and .q == "a") or ($c == 34 and .q == "d") then .q = "" | .emit = []
            elif ($c | blank) then .emit = [1] else .emit = [$c] end
          end
-     end;
+     end'"$view_step_close"';
      .emit[])] | implode;
-((flat, quoted) | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|upstream|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd"))), ([2] | implode)'
+'
+view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|upstream|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED"))), ([2] | implode)'
+views="$view_defs((flat, quoted)$view_lines"
 # The quote-aware view alone, for the #364 rewrite.
-views_quoted=${views/"((flat, quoted)"/"((quoted)"}
+views_quoted="$view_defs((quoted)$view_lines"
+# The whole text in that view, one line per simple command, for `read_closure_target`.
+view_text="${view_defs}quoted"
 
 # Prose that gh sends to GitHub (issue #212). The flat view splits a multi-line argument into
 # lines and reads each as code, which `bash -c '…'` needs; but the text of `gh issue comment N
@@ -440,6 +487,18 @@ hooks_env_re="(^|[^A-Za-z0-9_])(GIT_[A-Z0-9_]+|PAGER|LESSOPEN|LESSCLOSE|EDITOR|V
 hooks_launch_re="[[:space:]](-[A-Za-z0-9]*O|--op[a-z-]*|--ext[-a-z]*)([^[:space:]]*)"
 hooks_edit_re="[[:space:]](-[A-Za-z]*e[A-Za-z]*|--ed[a-z]*)([[:space:]=]|$)"
 graphql_file_re="[[:space:]](--input([[:space:]=]|$)|(-F|--field)[[:space:]=]*[^[:space:]=]+=@)"
+# Issue #330: the approval that the core's pre-push hook requires for a push whose commits change
+# .github/workflows/. Setting it states PA's yes, and a shell has many ways to set a variable
+# (`NAME=`, `export`, `read`, `printf -v`, an interpreter), so a command that names it outside
+# prose needs PA's approval, unless it only searches or shows text.
+text_search_re="^[[:space:]]*([ef]?grep|rg|git[[:space:]]+(grep|log|show|diff|blame))[[:space:]]"
+# A character that starts an expansion, whose result the guard cannot read.
+expansion_re='[$`]'
+# Issue #331: a gh verb that closes or deletes an issue or a PR, and the GraphQL mutations.
+closure_re="${gh}(issue|pr)${flags}[[:space:]]+(close|delete)${end}"
+closure_mutation_re="(closeIssue|closePullRequest|deleteIssue)([^A-Za-z]|$)"
+# The identities agents work under: the agent account, and the Apps of the transition (ADR 0007).
+agent_logins=" folotp-agent folotp-claude[bot] folotp-codex[bot] folotp-antigravity[bot] "
 release_create_re="${gh}release${flags}[[:space:]]+(create|new)${end}"
 release_edit_re="${gh}release${flags}[[:space:]]+edit${end}"
 api_release_re="${gh}api[[:space:]].*releases"
@@ -531,6 +590,26 @@ pa_repo() {
   return "$status"
 }
 
+# Fills default_repos with each repository that gh may take as its default in the call's directory:
+# the one `gh repo set-default` chose by name, then each GitHub remote's, or `?REMOTE` for a remote
+# that may be an SSH alias. Read once per request (Codex round 2 on PR #366: a request of many
+# default-target writes otherwise ran past the hook timeout).
+default_repos_read="" default_repos=()
+read_default_repos() {
+  local cwd="" remote=""
+  [ -z "$default_repos_read" ] || return 0
+  default_repos_read=1
+  cwd="$(hook_cwd)" || return 0
+  while IFS=' ' read -r _ remote; do
+    [ "$remote" = base ] || default_repos+=("$remote")
+  done < <(git -C "$cwd" config --get-regexp '^remote[.].*[.]gh-resolved$' 2>/dev/null)
+  while IFS= read -r remote; do
+    remote_repo_of "$(git -C "$cwd" remote get-url "$remote" 2>/dev/null)"
+    [ "$remote_repo" != "?" ] || remote_repo="?$remote"
+    [ -z "$remote_repo" ] || default_repos+=("$remote_repo")
+  done < <(git -C "$cwd" remote 2>/dev/null)
+}
+
 deny_upstream() {
   deny "only PA posts, comments or writes in a repository PA does not own ($1; ADR 0007, decision 5): prepare the issue, comment or post with /dev-file-upstream, which hands PA the text and the target; for one of PA's repositories, name it (-R $pa_owner/<name>, repos/$pa_owner/<name>/…)"
 }
@@ -550,12 +629,25 @@ deny_upstream() {
 # read. PART comes from the quote-aware view, where a quoted argument with blanks is one word
 # holding \001: it becomes `_`, so prose in a body is not read as the call. Past 512 words the
 # guard denies rather than run past the hook timeout.
+# Prints URL path $1 with its percent-encoded letters, digits and `-._~/` decoded, which a server
+# may read as the plain characters. The others stay: they end a path or cannot stand in one.
+decoded_path() {
+  local path=$1 code="" char=""
+  while [[ "$path" =~ %(2[d-fD-F]|3[0-9]|[46][1-9a-fA-F]|[57][0-9aA]|5[fF]|7[eE]) ]]; do
+    code=${BASH_REMATCH[1]}
+    # shellcheck disable=SC2059 # the format is one hexadecimal escape
+    printf -v char "\\x$code"
+    path=${path//"%$code"/$char}
+  done
+  printf '%s' "$path"
+}
 canonical_api_call() {
-  local inner="" global="" after="" word="" value="" method="" force="" field="" i=0 n=0 IFS=$' \t'
+  local lead="" inner="" global="" after="" word="" value="" method="" force="" field="" i=0 n=0 IFS=$' \t'
   api_method="" api_endpoint="" api_file_input=""
   local -a words options positional fields
   api_canonical=""
   [[ "$1" =~ $api_cmd_re ]] || return 0
+  lead="${1%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}"
   inner=${BASH_REMATCH[0]#"${BASH_REMATCH[1]}"}
   global=${inner#gh}
   global=${global%api*}
@@ -594,7 +686,9 @@ canonical_api_call() {
       -H | --header | -q | --jq | -t | --template | --hostname | --cache | -p | --preview)
         options+=("$word" "$value") i=$((i + 2)); continue ;;
       -*) options+=("$word") i=$((i + 1)); continue ;;
-      *) positional+=("$word") i=$((i + 1)); continue ;;
+      *)
+        [[ "$word" != *%* ]] || word="$(decoded_path "$word")"
+        positional+=("$word") i=$((i + 1)); continue ;;
     esac
     field=1
     # A typed field (-F, --field) reads a value starting with @ from a file.
@@ -628,11 +722,11 @@ canonical_api_call() {
   # The refusal message names this summary only: a header or field value can hold a token.
   api_summary="gh api -X $method ${positional[0]:-}"
   api_summary=${api_summary%%\?*}
-  api_canonical="${1%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}gh api -X $method${options[*]+ ${options[*]}}${positional[*]+ ${positional[*]}}${fields[*]+ ${fields[*]}}${force:+ -F force=true}"
+  api_canonical="${lead}gh api -X $method${options[*]+ ${options[*]}}${positional[*]+ ${positional[*]}}${fields[*]+ ${fields[*]}}${force:+ -F force=true}"
 }
 
 # Issue #364: judges TEXT, one simple command of the quote-aware view, by the policy's spelling of
-# each gh api call in it. A quoted argument that is shell code (after -c or eval, or holding `$(`
+# each gh api call in it. A quoted argument that is shell code (after -c, `-lc` or eval, or holding `$(`
 # or a backtick) is split into simple commands by the same views, which keep its own quotes, and
 # judged too, to DEPTH 2 (`bash -c '…'`, `x="$(gh api …)"`).
 judge_api_spelling() {
@@ -641,6 +735,7 @@ judge_api_spelling() {
   if [[ "$part" =~ $api_cmd_re ]]; then
     canonical_api_call "$part"
     refuse_policy_form "$api_canonical" "${context_mode:+context-}spelling"
+    judge_api_content "$part"
   fi
   [[ "$part" == *$'\001'* && "$part" == *gh* ]] || return 0
   [ "$depth" -lt 2 ] || deny "cannot read shell code quoted three levels deep: run the inner command directly"
@@ -650,7 +745,7 @@ judge_api_spelling() {
   set +f
   for word in "${words[@]}"; do
     # shellcheck disable=SC2016 # the literal text $( and a backtick, not expansions
-    if [[ "$word" == *$'\001'* && "$word" == *gh* ]] && { [ "$previous" = -c ] || [ "$previous" = eval ] || [[ "$word" == *'$('* || "$word" == *'`'* ]]; }; then
+    if [[ "$word" == *$'\001'* && "$word" == *gh* ]] && { [[ "$previous" == -c || "$previous" == -[A-Za-z]*c || "$previous" == eval ]] || [[ "$word" == *'$('* || "$word" == *'`'* ]]; }; then
       code=$word
       # shellcheck disable=SC2016 # the literal text $(, not an expansion
       if [[ "$code" == *'$('* ]]; then code=${code#*'$('}; code=${code%')'*}; fi
@@ -664,6 +759,188 @@ judge_api_spelling() {
       [ -n "$done_marker" ] || deny "cannot split quoted shell code into simple commands: run \`./dev setup\` (it checks jq), then retry, or run the inner command directly"
     fi
     previous=${word##*/}
+  done
+}
+
+# Records an operation that needs PA's approval; `settle_approvals` decides after every denial rule
+# has run. $1 says what the operation is, $2 how to avoid the approval, when there is a way.
+approvals=()
+need_approval() { approvals+=("$1"$'\t'"${2:-}"); }
+
+# Whether PART is a form that a rendered `ask` rule stops in a Claude Code cloud session, where the
+# rule's prompt reaches PA in these two modes (probe GA1) and the guard's own ask is unproven.
+cloud_rule_asks() {
+  [ "$agent" = claude ] && [ "$tool" = Bash ] && [ "${CLAUDE_CODE_REMOTE:-}" = true ] || return 1
+  case $mode in default | acceptEdits) ;; *) return 1 ;; esac
+  [[ "$cmd" != *[\'\"\\]* && "$1" =~ ^[[:space:]]*([^[:space:]]*gh-token[.]sh[[:space:]]+(claude|codex|antigravity)[[:space:]](.*[[:space:]])?--[[:space:]]+)?($policy_claude_ask) ]]
+}
+
+# Issues #330 and #331: judges by content the gh api call that canonical_api_call has just read
+# from PART: a write that can put a file under .github/workflows/ on GitHub without a push, or that
+# closes an issue or a PR. A path, a state or a tree entry that holds an expansion may be any of
+# these, so it counts. canonical_api_call reads a quoted endpoint with blanks (`"…/$(cat n)"`) as
+# `_`: the whole call then stands for it.
+judge_api_content() {
+  local path=$api_endpoint end="/?$" writes="" states=""
+  case $api_method in GET | HEAD) return 0 ;; esac
+  if [ "$path" = _ ]; then path=${1//$'\001'/ } end=""; fi
+  # Every spelling of the fields, and the query string; the last value of a field wins, so only
+  # a call whose every state is `open` closes nothing.
+  states=" $api_canonical $1 "
+  states=${states//state=open[[:space:]]/ }
+  shopt -s nocasematch
+  if [[ "$path" =~ /contents/(.*/)?[.]github/+([.]/+)*workflows(/|$)|/contents/(.*/)?[.][.]/ || "$path" =~ /contents/[^[:space:]]*$expansion_re ]]; then
+    writes=contents
+  elif [[ "$path" =~ /git/trees$end ]] &&
+    { [ -n "$api_file_input" ] || [[ "$1" =~ [.]github/+workflows|path[]]?=[.]github/*([[:space:]]|$) || "$1" =~ path[]]?=[^[:space:]]*$expansion_re ]]; }; then
+    writes=tree
+  elif [[ "$states" =~ ([[:space:]=?\&]|-f)state= ]]; then
+    if [[ "$path" =~ /(issues|pulls)/[^/]+$end || "$path" =~ /(issues|pulls)/[^[:space:]]*$expansion_re ]]; then
+      closure_seen=1
+    elif [[ "$path" =~ $expansion_re && ! "$path" =~ /(statuses|deployments|milestones)/ ]]; then
+      closure_seen=1
+    fi
+  fi
+  shopt -u nocasematch
+  case $writes in
+    contents) cloud_rule_asks "$1" || need_approval "this gh api call changes a file under .github/workflows/, or may" ;;
+    tree)
+      need_approval "this Git tree changes .github/workflows/, or may: its content is in a file or an expansion the guard cannot read" \
+        "commit the change with git and push it"
+      ;;
+  esac
+}
+
+# Issue #331: prints OWNER/NAME (lower case) of gh's default repository in the call's directory, or
+# nothing when it is not certain: GH_REPO is set, or read_default_repos found none, several or one
+# it cannot read.
+certain_default_repo() {
+  local repo="" found=""
+  [ -z "${GH_REPO:-}" ] || return 0
+  read_default_repos
+  for repo in ${default_repos[@]+"${default_repos[@]}"}; do
+    repo="$(lower "$repo")"
+    [[ "$repo" != "?"* && "${found:-$repo}" == "$repo" ]] || return 0
+    found=$repo
+  done
+  printf '%s' "$found"
+}
+
+# Issue #331: sets closure_target to `OWNER/NAME NUMBER` when the whole request is one plain
+# closure whose target is certain, or to nothing; `--help` closes nothing, so it clears
+# closure_seen. Plain means one simple
+# command (after the bot wrapper), with no expansion, glob or redirection and only the options
+# listed here. Anything else could close another item than the one read here, so PA decides.
+# `gh pr close --delete-branch` also deletes the remote branch, which is PA's: never plain.
+read_closure_target() {
+  local text="" word="" repo="" item="" named="" kind="" verb="" i=0 n=0 IFS=$' \t'
+  local -a words repos
+  closure_target="" repos=()
+  text="$(printf '%s' "$cmd" | jq -Rrs "$view_text" 2>/dev/null)" || return 0
+  # Shells differ on the escapes of `$'…'` (bash 3.2 has no \u), so no number is read from one.
+  [[ "$cmd" != *\$[\'\"]* ]] || return 0
+  # shellcheck disable=SC2016 # the literal characters $ and `, not expansions
+  [[ -n "$text" && "$text" != *$'\n'* && "$text" != *['$`']* && "$text" != *[\<\>]\(* ]] || return 0
+  set -f
+  # shellcheck disable=SC2206 # word splitting on blanks is the point; globbing is off
+  words=($text)
+  set +f
+  n=${#words[@]}
+  # A word holding \001 has quoted blanks: it is a comment's text or a field, never a target.
+  for word in ${words[@]+"${words[@]}"}; do
+    word=${word//\{owner\}\/\{repo\}/}
+    [[ "$word" == *$'\001'* || "$word" != *[]*?{}~\<\>\(\)[]* ]] || return 0
+  done
+  if [[ "${words[0]:-}" =~ ^([.]/)?[.]?harness/gh-token[.]sh$ ]]; then
+    i=2
+    case ${words[2]:-} in
+      --repo) repos+=("${words[3]:-}") i=4 ;;
+      --repo=*) repos+=("${words[2]#--repo=}") i=3 ;;
+    esac
+    [ "${words[i]:-}" = -- ] || return 0
+    i=$((i + 1))
+  fi
+  [ "${words[i]:-}" = gh ] || return 0
+  if [ "${words[i + 1]:-}" = api ]; then
+    canonical_api_call "$text"
+    [[ -z "$api_file_input" && "$api_canonical" != *--hostname* ]] || return 0
+    [[ "$api_endpoint" =~ ^/?repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+|\{owner\}/\{repo\})/(issues|pulls)/([0-9]+)$ ]] || return 0
+    repo=${BASH_REMATCH[1]} item=${BASH_REMATCH[3]}
+    [ "$repo" != "{owner}/{repo}" ] || repo=""
+  else
+    for ((i = i + 1; i < n; i++)); do
+      word=${words[i]}
+      case $word in
+        -R | --repo) repos+=("${words[i + 1]:-}") i=$((i + 1)) repo=${words[i]:-?} ;;
+        --repo=*) repo=${word#--repo=} repos+=("$repo") ;;
+        -c | --comment | -r | --reason) i=$((i + 1)) ;;
+        --comment=* | --reason=* | --yes) ;;
+        --help) closure_seen=""; return 0 ;;
+        -*) return 0 ;;
+        *)
+          if [ -z "$kind" ]; then kind=$word
+          elif [ -z "$verb" ]; then verb=$word
+          elif [ -z "$item" ]; then item=$word
+          else return 0; fi
+          ;;
+      esac
+    done
+    case "$kind $verb" in "issue close" | "issue delete" | "pr close") ;; *) return 0 ;; esac
+    if [[ "$item" =~ ^https://github[.]com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/(issues|pull)/([0-9]+)$ ]]; then
+      repo=${BASH_REMATCH[1]} item=${BASH_REMATCH[3]}
+    fi
+  fi
+  [[ "$item" =~ ^[0-9]+$ ]] || return 0
+  [ -n "$repo" ] || repo="$(certain_default_repo)"
+  [[ "$repo" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || return 0
+  pa_repo "$repo" || return 0
+  for named in ${repos[@]+"${repos[@]}"}; do
+    [ "$(lower "$named")" = "$(lower "$repo")" ] || return 0
+  done
+  closure_target="$repo $item"
+}
+
+# Prints the login that opened issue or PR $2 of repository $1 (one number series, so one read
+# serves both), or nothing when GitHub does not say in time: 6 seconds, or what is left of the
+# hook's first 8. The bindings give the hook 10, past which a client lets the call through, and
+# the helper that ran before may have used 8 (SECONDS counts from the guard's start). The core's read-only reader comes first; where it
+# has no credential (a cloud session), plain gh reads with the session's own.
+opened_by() {
+  local login="" limit=$((8 - SECONDS))
+  [ "$limit" -le 6 ] || limit=6
+  [ "$limit" -gt 0 ] || return 0
+  IFS= read -r -t "$limit" login < <(
+    exec 2>/dev/null </dev/null
+    { "$guard_dir/github-read" "$agent" "{\"operation\":\"issue\",\"repo\":\"$1\",\"number\":$2}" || gh api "repos/$1/issues/$2"; } |
+      jq -r --argjson number "$2" '(.items // .) | select(.number == $number) | .user.login | strings'
+  )
+  printf '%s' "$login"
+}
+
+# Decides the closures and what `need_approval` recorded. Runs last, after the agent-guard helper,
+# so that a denial wins and the lookup spends only the time the helper left. In an
+# attended Claude Code Bash call PA answers a permission prompt; elsewhere the guard cannot ask.
+settle_approvals() {
+  local line="" what="" way="" login=""
+  [ -z "$closure_seen" ] || read_closure_target
+  if [ -n "$closure_seen" ] && [ -z "$closure_target" ]; then
+    need_approval "this closes or deletes an issue or PR, and the guard cannot tell which one or who opened it" \
+      "close one item per command, by its number and with nothing else in the command (gh issue close <n>): the guard then looks up who opened it, and an agent's own item passes"
+  elif [ -n "$closure_seen" ]; then
+    login="$(opened_by "${closure_target% *}" "${closure_target#* }")"
+    if [ -z "$login" ]; then
+      need_approval "this closes or deletes ${closure_target/ /#}, and GitHub did not say who opened it"
+    elif [[ "$agent_logins" != *" $login "* ]]; then
+      need_approval "this closes or deletes ${closure_target/ /#}, which $login opened"
+    fi
+  fi
+  for line in ${approvals[@]+"${approvals[@]}"}; do
+    what=${line%%$'\t'*} way=${line#*$'\t'}
+    if can_ask; then
+      [[ "$ask_reason" == *"$what"* ]] || ask_reason="${ask_reason:+$ask_reason; }$what: PA decides"
+    else
+      deny "$what. That needs PA's approval, which the guard cannot ask for here. ${way:+To avoid it, $way. }Otherwise follow 'When an ask cannot reach PA' (\`$core/github-policy.md\`)"
+    fi
   done
 }
 
@@ -741,20 +1018,15 @@ foreign_post_target() {
     post_target="gh's default after the command changes directory: name the repository"
     return 0
   fi
-  # The working directory's remotes are read once per request (Codex round 2 on PR #366: a
-  # request of many default-target writes otherwise ran past the hook timeout).
   if [ -z "$default_target_read" ]; then
     default_target_read=1
-    if cwd="$(hook_cwd)"; then
-      while IFS= read -r remote; do
-        remote_repo_of "$(git -C "$cwd" remote get-url "$remote" 2>/dev/null)"
-        case $remote_repo in
-          "") ;;
-          "?") default_target="remote $remote, which may be an SSH alias of github.com"; break ;;
-          *) pa_repo "$remote_repo" || { default_target=$remote_repo; break; } ;;
-        esac
-      done < <(git -C "$cwd" remote 2>/dev/null)
-    fi
+    read_default_repos
+    for named in ${default_repos[@]+"${default_repos[@]}"}; do
+      case $named in
+        "?"*) default_target="remote ${named#"?"}, which may be an SSH alias of github.com"; break ;;
+        *) pa_repo "$named" || { default_target=$named; break; } ;;
+      esac
+    done
   fi
   [ -n "$default_target" ] || return 1
   post_target=$default_target
@@ -867,7 +1139,8 @@ other_repo_written() {
 # Shell code run by context-mode's ctx_execute or ctx_batch meets no rule, so an `ask` raises no
 # prompt there and a rendered `deny` refuses nothing. In those payloads the guard refuses every
 # form the policy renders: each prefix (as `prefix *`, or the bare prefix) and each Claude Bash
-# pattern, of every ask, pa and deny row that GitHub does not enforce (`enforced_by`). The forms
+# pattern, of every ask, pa and deny row that GitHub does not enforce (`enforced_by`), and each
+# `guard` pattern: a form this guard decides instead of a rendered rule (issue #331). The forms
 # are read from the core's github-policy.json, the single copy, as github_policy.py projects them
 # (tests/test_guard.py checks each rule that the renderer writes against this projection). A form matches a simple command where it starts the command or follows a blank,
 # a separator or a path (`/usr/bin/gh`, `<core>/gh-token.sh <bot> -- gh`). jq turns each Bash
@@ -885,8 +1158,9 @@ def ere:
   | gsub("(?<c>[.+?(){}\\[\\]|$])"; "[\(.c)]")
   | if endswith(" *") then .[:-2] + "\u0001" else . end
   | gsub("[*]"; ".*") | gsub(" +"; "[[:space:]]+") | gsub("\u0001"; "([[:space:];&|)`]|$)");
+def bash: ltrimstr("Bash(") | rtrimstr(")");
 (.operations[] | select(.decision != "allow" and (has("enforced_by") | not)) | . as $row
- | (((.prefixes // [])[] | ["prefix", join(" ") + " *"]), ((.claude // [])[] | ["claude", (ltrimstr("Bash(") | rtrimstr(")"))]))
+ | (((.prefixes // [])[] | ["prefix", join(" ") + " *"]), ((.claude // [])[] | ["claude", bash]), ((.guard // [])[] | ["guard", bash]))
  | [$row.decision, .[0], $row.operation, (.[1] | ere)] | join("\t")), ([2] | implode)'
 policy_lead='(^|[[:space:];&|(`/])'
 form_lines=()
@@ -897,6 +1171,8 @@ policy_any=""
 # or deny row (an ask row's patterns need a prompt the guard cannot give: GA4, #303). The
 # prefixes are Codex's own rendered rules.
 policy_codex_any=""
+# The `claude` patterns of the ask rows, which Claude Code's rendered rules ask PA about.
+policy_claude_ask=""
 
 load_policy_forms() {
   local text="" decision="" kind="" operation="" re=""
@@ -906,7 +1182,9 @@ load_policy_forms() {
   while IFS=$'\t' read -r decision kind operation re; do
     form_lines+=("$decision"$'\t'"$operation"$'\t'"$re")
     policy_any="${policy_any:+$policy_any|}$re"
-    if [ "$kind" = claude ] && [ "$decision" != ask ]; then
+    if [ "$kind" = claude ] && [ "$decision" = ask ]; then
+      policy_claude_ask="${policy_claude_ask:+$policy_claude_ask|}$re"
+    elif [ "$kind" = claude ]; then
       codex_lines+=("$decision"$'\t'"$operation"$'\t'"$re")
       policy_codex_any="${policy_codex_any:+$policy_codex_any|}$re"
     fi
@@ -1043,11 +1321,16 @@ fi
 ext_judged="$cmd"
 ext_parts=() main_parts=()
 gh_repo_assigned="" gh_repo_values="" hooks_env_seen="" default_target_read="" default_target=""
+closure_seen="" closure_target=""
 api_summary="" api_method="" api_endpoint="" api_file_input="" graphql_file="" cd_seen=""
 
 judge_prose_free_part() {
   local part=$1
   ! foreign_post_target "$part" || deny_upstream "$post_target"
+  [[ ! "$part" =~ $closure_re ]] || closure_seen=1
+  if [[ "$part" == *HARNESS_APPROVED* && ! "$part" =~ $text_search_re ]]; then
+    need_approval "HARNESS_APPROVED_WORKFLOW_PUSH lets a push change .github/workflows/ at the commit it names"
+  fi
   refuse_hooks_skip "$1"
 }
 
@@ -1113,6 +1396,16 @@ while IFS= read -r part; do
   if [ -z "$literal_writes" ] && [[ "$part" == *graphql* && "$part" == *mutation* ]] && [[ "$part" =~ $post_mutation_re ]]; then
     deny "a GraphQL issue, comment, review or discussion write names its target by node ID, which the guard cannot resolve to a repository: in PA's repositories use the REST endpoint that names it (gh api -X POST repos/$pa_owner/<name>/issues/<n>/comments, …/pulls/<n>/comments/<id>/replies); for a repository PA does not own, /dev-file-upstream prepares the post for PA"
   fi
+  if [ -z "$literal_writes" ]; then
+    if [[ "$part" == *graphql* && "$part" == *mutation* && "$part" =~ $closure_mutation_re ]]; then
+      need_approval "a GraphQL closure names its target by node ID, so the guard cannot tell who opened it" \
+        "use gh issue close <n> or gh pr close <n>"
+    fi
+    # A commit made through GraphQL meets no pre-push hook; a \u escape can spell the path.
+    if [[ "$part" == *graphql* && "$part" == *createCommitOnBranch* ]] && [[ "$part" == *.github/workflows* || "$cmd" == *\\u* ]]; then
+      need_approval "this GraphQL commit changes .github/workflows/, or may" "commit the change with git and push it"
+    fi
+  fi
   if [[ "$part" =~ $git_re ]]; then
     [[ "$part" != *--no-veri* ]] || deny "--no-verify skips the git hooks: fix what the hook reports; /dev-run-ci-locally runs the same checks"
     shopt -s nocasematch
@@ -1138,7 +1431,7 @@ while IFS= read -r part; do
     # The deletion stays PA's decision, but an attended Claude Code session asks PA in a permission
     # prompt instead of sending PA to a terminal. Codex, Antigravity, the context-mode tools, cloud
     # sessions and modes that do not prompt keep the denial.
-    if [ "$agent" = claude ] && [ "$tool" = Bash ] && [ -z "$unattended" ]; then
+    if can_ask; then
       ask_reason="deleting an abandoned branch is PA's decision: approve only the exact command from the /dev-delete-abandoned-branches preview, at the tip PA chose"
     else
       deny "deleting an abandoned branch is PA's: show PA the preview of /dev-delete-abandoned-branches <branch>; PA runs the deletion command it prints in a terminal"
@@ -1168,11 +1461,12 @@ done < <(printf '%s' "$judged" | jq -Rrs "$views" 2>/dev/null)
 [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 
 # The views drop quotes, so the main loop's simple commands show whether any calls gh or sets
-# core.hooksPath, also as `g"h"` or `core.hooks''Path`; a request with neither skips the pass,
+# core.hooksPath, also as `g"h"` or `core.hooks''Path`, or name the approval of a workflow push; a
+# request with none of them skips the pass,
 # and its two jq runs over the whole text (a third of a 180 KB commit message's time).
 prose_free_needed="" api_seen=""
 for part in ${main_parts[@]+"${main_parts[@]}"}; do
-  if [[ "$part" =~ ${gh} ]] || [[ "$part" == *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* ]]; then prose_free_needed=1; fi
+  if [[ "$part" =~ ${gh} ]] || [[ "$part" == *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* || "$part" == *HARNESS_APPROVED* ]]; then prose_free_needed=1; fi
   [[ ! "$part" =~ ${gh}api ]] || api_seen=1
   [ -z "$prose_free_needed" ] || [ -z "$api_seen" ] || break
 done
@@ -1228,4 +1522,5 @@ if [ -z "$literal_writes" ] && [ -n "$api_seen" ]; then
   [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 fi
 
+approvals_pending=1
 judge_agent_call

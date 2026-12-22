@@ -107,6 +107,20 @@ class GitHubPolicyTest(unittest.TestCase):
                     ([WRAPPERS, BOTS, "--", "gh", "variable", "set"], "forbidden"),
                 ])
 
+    def test_forms_the_guard_decides_are_not_rendered(self):
+        self.generate()
+        before = [path.read_text() for path in (self.root / CLAUDE, self.root / CODEX)]
+        self.rows.append({"id": "closure", "operation": "Close an item of someone else", "decision": "ask",
+                          "guard": ["Bash(gh issue close *)"]})
+        self.write_policy()
+        self.generate()
+        self.assertEqual([path.read_text() for path in (self.root / CLAUDE, self.root / CODEX)], before)
+        for decision, forms in (("allow", ["Bash(gh issue close *)"]), ("ask", ["gh issue close *"])):
+            with self.subTest(decision=decision, forms=forms):
+                self.rows[-1].update(decision=decision, guard=forms)
+                self.write_policy()
+                self.assertEqual(self.run_generator("--write").returncode, 1)
+
     def test_owner_mode_of_the_wrapper_is_not_rendered(self):
         self.generate()
         for path in [self.root / CLAUDE, self.root / CODEX]:
