@@ -210,7 +210,7 @@ def quoted:
          end
      end;
      .emit[])] | implode;
-((flat, quoted) | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|upstream|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL"))), ([2] | implode)'
+((flat, quoted) | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|upstream|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd"))), ([2] | implode)'
 # The quote-aware view alone, for the #364 rewrite.
 views_quoted=${views/"((flat, quoted)"/"((quoted)"}
 
@@ -409,7 +409,8 @@ pa_owner=folotp
 gh_item_re="${gh}(issue|pr)${flags}[[:space:]]+([^-[:space:]][^[:space:]]*)"
 gh_item_reads=" view list status diff checks checkout "
 api_cmd_re="${gh}api[[:space:]]"
-graphql_re="${gh}api[[:space:]](.*[[:space:]/])?graphql${end}"
+# The endpoint may carry a query string (`…/graphql?operationName=…`).
+graphql_re="${gh}api[[:space:]](.*[[:space:]/])?graphql([?]|${end})"
 # The endpoint's repository (`repos/OWNER/NAME`, also inside https://api.github.com/…), and gh's
 # placeholders for the current repository.
 api_repo_re="repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)([/?#[:space:]]|$)"
@@ -565,8 +566,12 @@ canonical_api_call() {
   set +f
   n=${#words[@]}
   [ "$n" -le 512 ] || deny "cannot read this gh api call in time (more than 512 words): put its fields in a file (\`--input <file>\`)"
-  # A quoted argument with blanks (\001 in this view) is prose, never a form's word.
-  for ((i = 0; i < n; i++)); do [[ "${words[i]}" != *$'\001'* ]] || words[i]=_; done
+  # A quoted argument with blanks (\001 in this view) is prose, never a form's word. A `)` or
+  # backtick that ends a word closes a command substitution: it is the shell's, not gh's.
+  for ((i = 0; i < n; i++)); do
+    [[ "${words[i]}" != *$'\001'* ]] || words[i]=_
+    while [[ "${words[i]}" == ?*[\)\`] ]]; do words[i]=${words[i]%?}; done
+  done
   options=() positional=() fields=()
   i=0
   while [ "$i" -lt "$n" ]; do
@@ -619,6 +624,7 @@ canonical_api_call() {
   shopt -u nocasematch
   IFS=' '
   api_method=$method api_endpoint=${positional[0]:-}
+  api_endpoint=${api_endpoint%%\?*}
   # The refusal message names this summary only: a header or field value can hold a token.
   api_summary="gh api -X $method ${positional[0]:-}"
   api_summary=${api_summary%%\?*}
@@ -724,11 +730,14 @@ foreign_post_target() {
     return 0
   fi
   if [ -n "${GH_REPO:-}" ]; then
-    pa_repo "$GH_REPO" && return 1
-    post_target=$GH_REPO
+    # gh reads it as [HOST/]OWNER/REPO.
+    named=$GH_REPO
+    [[ "$named" != */*/* ]] || named=${named#*/}
+    pa_repo "$named" && return 1
+    post_target=$named
     return 0
   fi
-  if [[ "$cmd" =~ $cd_re ]]; then
+  if [ -n "$cd_seen" ]; then
     post_target="gh's default after the command changes directory: name the repository"
     return 0
   fi
@@ -816,7 +825,7 @@ refuse_hooks_skip() {
     if [ "$verb" = config ] && [[ "$invocation" =~ $hooks_edit_re ]]; then other=${BASH_REMATCH[1]}; fi
     # Git 2.46 and later: `git config edit` opens an editor too (round 3 on PR #366).
     if [ "$verb" = config ] && [[ "$invocation" =~ [[:space:]]edit([[:space:]]|$) ]]; then other="config edit"; fi
-    if [ -n "$hooks_env_seen" ] || [[ "$cmd" =~ $hooks_env_re ]]; then other="an environment setting that names a program"; fi
+    if [ -n "$hooks_env_seen" ]; then other="an environment setting that names a program"; fi
     [ -z "$other" ] || deny_hooks "git -c core.hooksPath beside $other: it can start a program that inherits hooksPath and skips the hooks; on a read-only verb only core.fsmonitor= may sit beside it."
     if [ -n "$verb" ] && [[ "$readonly_git_verbs" != *" $verb "* ]]; then
       deny_hooks "git -c core.hooksPath skips the hooks of git $verb: it is allowed only on a verb that runs no hook (log, blame, show, diff, status, config, …)."
@@ -1032,7 +1041,7 @@ fi
 ext_judged="$cmd"
 ext_parts=() main_parts=()
 gh_repo_assigned="" gh_repo_values="" hooks_env_seen="" default_target_read="" default_target=""
-api_summary="" api_method="" api_endpoint="" api_file_input="" graphql_file=""
+api_summary="" api_method="" api_endpoint="" api_file_input="" graphql_file="" cd_seen=""
 
 judge_prose_free_part() {
   local part=$1
@@ -1088,10 +1097,10 @@ while IFS= read -r part; do
   # A GraphQL document read from a file, by the text or, for a short-option cluster that the
   # text does not show (`-iFquery=@…`), by gh's reading of the options.
   graphql_file=""
-  if [[ "$part" =~ $graphql_re ]]; then
+  if [ -z "$literal_writes" ] && [[ "$part" =~ $graphql_re ]]; then
     if [[ "$part" =~ $graphql_file_re ]]; then
       graphql_file=1
-    elif [[ "$part" =~ [[:space:]]-i+[fF] ]]; then
+    elif [[ "$part" =~ [[:space:]]-i+[fF] || "$part" == *graphql\?* ]]; then
       canonical_api_call "$part"
       [[ -z "$api_file_input" || ! "$api_endpoint" =~ (^|/)graphql$ ]] || graphql_file=1
     fi
@@ -1099,7 +1108,7 @@ while IFS= read -r part; do
   if [ -n "$graphql_file" ]; then
     deny "the guard cannot read a GraphQL document from a file or --input, so it cannot tell a read from an issue, comment or discussion write: pass the document inline (-f query='…'). For a repository PA does not own, /dev-file-upstream prepares the post for PA"
   fi
-  if [[ "$part" == *graphql* && "$part" == *mutation* ]] && [[ "$part" =~ $post_mutation_re ]]; then
+  if [ -z "$literal_writes" ] && [[ "$part" == *graphql* && "$part" == *mutation* ]] && [[ "$part" =~ $post_mutation_re ]]; then
     deny "a GraphQL issue, comment, review or discussion write names its target by node ID, which the guard cannot resolve to a repository: in PA's repositories use the REST endpoint that names it (gh api -X POST repos/$pa_owner/<name>/issues/<n>/comments, …/pulls/<n>/comments/<id>/replies); for a repository PA does not own, /dev-file-upstream prepares the post for PA"
   fi
   if [[ "$part" =~ $git_re ]]; then
@@ -1184,6 +1193,7 @@ if [ -z "$literal_writes" ]; then
       [ -z "$named" ] || gh_repo_values="${gh_repo_values:+$gh_repo_values$'\n'}$named"
     fi
     [[ ! "$part" =~ $hooks_env_re ]] || hooks_env_seen=1
+    [[ ! "$part" =~ $cd_re ]] || cd_seen=1
   done
   for part in ${ext_parts[@]+"${ext_parts[@]}"}; do judge_prose_free_part "$part"; done
 fi

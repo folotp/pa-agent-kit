@@ -1085,6 +1085,8 @@ class UpstreamPostTest(GuardAssertions):
         "gh api repos/vercel/next.js/issues/5/comments -f body=hello -t -XGET",
         "gh api -X POST 'repos/vercel/{repo}/issues/5/comments' -f body=hello",
         "gh api -X POST repos/vercel/:repo/issues/5/comments -f body=hello",
+        # On 944780b (Greptile): the `)` that closes a command substitution is not the method's.
+        "result=$(gh api repos/vercel/next.js/issues/5/comments -f body=hello -X POST)",
     ]
 
     GRAPHQL = [
@@ -1097,6 +1099,7 @@ class UpstreamPostTest(GuardAssertions):
         "gh api -X POST graphql -f query='mutation { addPullRequestReview(input: {}) { pullRequestReview { id } } }'",
         "gh api graphql -F query=@mutation.graphql",
         "gh api graphql -iFquery=@mutation.graphql",
+        'gh api "https://api.github.com/graphql?operationName=Post" --input request.json',
         "gh api graphql -f query='{ viewer { login } }' -t -x -iFquery=@m.graphql",
         "gh api graphql --field 'query=@mutation.graphql'",
         "gh api graphql --input request.json",
@@ -1232,6 +1235,29 @@ class UpstreamPostTest(GuardAssertions):
         self.assertAllowed(run_guard("codex", {**claude("gh issue comment 5 --body y"), "cwd": pa},
                                      env={"GH_REPO": "folotp/ha-config"}))
 
+    def test_an_inherited_gh_repo_may_name_its_host(self):
+        # On 944780b (Codex): gh reads GH_REPO as [HOST/]OWNER/REPO.
+        foreign = checkout(self, "https://github.com/vercel/next.js.git")
+        payload = {**claude("gh issue comment 5 --body hi", tool="exec_command"), "cwd": foreign}
+        self.assertAllowed(run_guard("codex", payload, env={"GH_REPO": "github.com/folotp/pa-agent-kit"}))
+        self.assertDenied(run_guard("codex", payload, env={"GH_REPO": "github.com/vercel/next.js"}), "/dev-file-upstream")
+
+    def test_prose_and_literal_writes_do_not_trip_the_new_rules(self):
+        # On 944780b (Greptile): `cd` or `EDITOR=` inside a comment body is prose, and a request of
+        # literal file writes that quotes the GraphQL forms runs no command.
+        pa = checkout(self)
+        literal = "cat > notes.md <<'END'\ngh api graphql -F query=@m.graphql\ngh api graphql -f query='mutation { addComment(input: {}) { clientMutationId } }'\nEND"
+        for command in ("gh issue comment 5 --body 'Steps:\ncd /tmp\nRun the check.'",
+                        "gh issue comment 5 --body 'set EDITOR=vim first'; git -c core.hooksPath=/dev/null log",
+                        literal):
+            for agent, payload in shell_payloads(command, cwd=pa):
+                # ctx_batch joins its commands and is read as written, with no prose mask (#212
+                # masks shell text only), so prose there is judged as commands by every rule.
+                if payload.get("tool_name", "").endswith("ctx_batch"):
+                    continue
+                with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                    self.assertAllowed(run_guard(agent, payload))
+
     def test_the_endpoint_after_many_options_is_still_read(self):
         # Round 3 (f359596): 33 header pairs before the endpoint once exhausted a 64-word scan,
         # which left the endpoint unread and the default target unchecked.
@@ -1339,6 +1365,8 @@ SPELLING_DENIES = [
     "eval 'gh api -X delete repos/folotp/pa-agent-kit/git/refs/heads/feat && gh api repos/folotp/pa-agent-kit/git/refs/heads/feat'",
     # Greptile, round 3: inner quotes keep their separators.
     """bash -c 'gh api -X patch -H "X-Test: a;b" repos/folotp/pa-agent-kit/git/refs/heads/feat -F force=true'""",
+    # On 944780b (Greptile).
+    "result=$(gh api repos/folotp/pa-agent-kit/actions/variables/X -X DELETE)",
 ]
 
 SPELLING_PASSES = [
