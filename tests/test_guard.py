@@ -520,7 +520,6 @@ class GuardTest(GuardAssertions):
             f"gh issue comment 1 --body 'x' && bash -c '{push}'",
             f"gh issue comment 1 --body 'x'\n{push}",
             # The value is not one single-quoted literal.
-            f'gh issue comment 1 --body "x\n{push}"',
             f"gh issue comment 1 --body $'x\n{push}'",
             f"gh issue comment 1 --body \"$({push})\"",
             f"gh issue comment 1 --body 'x'$({push})",
@@ -1256,6 +1255,222 @@ class StoredConfigTest(GuardAssertions):
                     self.assertAllowed(result)
 
 
+# Every refusal rule of the guard with the text it reads (issue #365): the name in the table 'Which
+# text each rule reads' of docs/harness-core.md, its kind there, and one command that only this
+# rule refuses. The kinds:
+#   wide     prose left out (`prose` with ext): a commit message, a gh body or title, release notes, a
+#            gh api field value;
+#   fields   as wide, but gh api field values are read too when the request calls gh api;
+#   call     each gh api call as gh reads it, where a quoted value with blanks is one word;
+#   written  quoted text counts, except single-quoted gh prose.
+PROSE_RULES = [
+    ("personal Keychain items", "wide", "security find-generic-password -s github-owner-token"),
+    ("upstream publisher", "wide", "harness/github-upstream publish x"),
+    ("baseline recovery", "wide", "harness/gate --baseline deploy"),
+    ("release verbs", "wide", "./dev deploy --domain light"),
+    ("contents of another repository", "wide", "git push https://github.com/folotp/other.git HEAD:refs/heads/feat"),
+    ("`--no-verify`", "wide", "git merge --no-verify feat"),
+    ("`git commit -n`", "wide", "git commit -n"),
+    ("push to `main`", "wide", "git push origin main"),
+    ("force push, every branch, remote deletion", "wide", "git push --delete origin feat"),
+    ("forced local branch deletion", "wide", "git branch -D feat"),
+    ("abandoned branch deletion", "wide", "harness/git-prune-abandoned.sh --delete feat abc123"),
+    ("`gh pr merge`, `gh pr ready` and the REST merge", "wide", "gh pr merge 5"),
+    ("`gh release create` and `edit`", "wide", "gh release create v1"),
+    ("`-c core.hooksPath`", "wide", "git -c core.hooksPath=/dev/null rebase feat"),
+    ("stored git settings", "wide", "git config core.hooksPath /dev/null"),
+    ("posts in a repository PA does not own", "wide", "gh issue comment 5 -R vercel/next.js -F x"),
+    ("closures", "wide", "gh issue close 5 6"),
+    ("approval of a workflow push", "wide", "export HARNESS_APPROVED_WORKFLOW_PUSH=abc123"),
+    ("policy forms in context-mode and Codex", "wide", "gh secret set TOKEN"),
+    ("GraphQL merge, ready and auto-merge", "fields", "gh api graphql -f query=mutation{mergePullRequest}"),
+    ("GraphQL document from a file", "fields", "gh api graphql -F query=@m.graphql"),
+    ("GraphQL posts", "fields", "gh api graphql -f query=mutation{addComment}"),
+    ("GraphQL closures and commits", "fields", "gh api graphql -f query=mutation{closeIssue}"),
+    ("releases through `gh api`", "fields", "gh api -X PATCH repos/folotp/x/releases/5 -F draft=false"),
+    ("`gh api` forms of the policy, in every spelling", "call", "gh api -XPATCH repos/{owner}/{repo}/git/refs/heads/x -F force=true"),
+    ("workflow files and closures through `gh api`", "call", "gh api -X PATCH repos/{owner}/{repo}/issues/5 -f state=closed -f a=b$x"),
+    ("`-c alias.*`", "written", "git -c alias.p=push p"),
+]
+# The rule that only context-mode applies to this command (Codex's own rendered prefix refuses it).
+CONTEXT_ONLY = "policy forms in context-mode and Codex"
+API_COMMENT = "gh api -X POST repos/folotp/pa-agent-kit/issues/5/comments -f"
+
+
+class ProseRulesTest(GuardAssertions):
+    """Issue #365: which rules read quoted prose, and that a command outside prose stays refused.
+
+    Release verbs and baseline recovery are refused only where nobody answers a prompt, so every
+    run here is a cloud session's; the other rules do not read that, except that a refusal which
+    an attended session would ask about is then a denial.
+    """
+
+    CLOUD = {"CLAUDE_CODE_REMOTE": "true"}
+
+    # The issue's three examples, then the forms the wider mask leaves out.
+    EXAMPLES = [
+        "git commit -m 'docs: gh release create v1 is refused'",
+        "gh api -X POST repos/folotp/x/issues/5/comments -f 'body=See git … push origin feat'",
+        "gh issue comment 5 --body \"The guard refuses git push origin main here\"",
+        "gh issue comment 5 --body \"Refused:\ngit push origin main\ngit push --force origin feat\n\"",
+        "gh pr create --draft --title \"docs: gh pr merge 5\" --body \"see https://github.com/vercel/next.js/pull/5\"",
+        "gh release create v1 --draft --notes \"then gh release edit v1 --draft=false\"",
+        "git commit -q --amend -m \"docs: git commit -n; git branch -D feat\"",
+        "git commit -s -m 'one' -m 'git push origin main'",
+        "gh api -XPOST repos/folotp/x/issues/5/comments -f body='git push origin main'",
+        "git commit -m 'docs: the function and the alias rule; git push origin main'",
+        "gh issue comment 5 --body 'the function of git push origin main'",
+        "gh issue comment 5 --body \"- a list\n- git push origin main\" 2>&1 | tail -1",
+        "git commit -m 'docs: mergePullRequest and gh api graphql -F query=@m.graphql are refused'",
+    ]
+
+    # Where the text after a prose flag is no value of it, or the guard's reading of the quoting
+    # could differ from the shell's.
+    NOT_PROSE = [
+        # The flag is the value of the option before it, so the literal is an option or a target.
+        "git commit --trailer -m '--no-verify' -m x",
+        "git commit -m -m '--no-verify'",
+        "git commit --trailer -am \"--no-verify\" -m x",
+        "gh release create v1 --draft --notes --notes '--draft=false'",
+        "gh release create v1 --draft --target -n \"--draft=false\"",
+        "gh release create v1 --draft --target -n '--draft=false'",
+        "gh api -X PUT -H -f 'repos/folotp/x/pulls/5/merge'",
+        "gh issue comment --body-file --body 'https://github.com/vercel/next.js/issues/5'",
+        "git commit -m x >-m '--no-verify'",
+        "git commit -- -m '--no-verify'",
+        "gh issue comment -- --web --body 'https://github.com/vercel/next.js/issues/5'",
+        # A definition outside the prose.
+        "git() { eval \"$*\"; }; git commit -m '; git push origin main'",
+        "alias git='sh -c'; git commit -m 'git push origin main'",
+        "function gh { eval \"$*\"; }; gh issue comment 5 --body \"; git push origin main\"",
+        # Another program runs the text.
+        "ssh host git commit -m 'x; git push origin main'",
+        "xargs git commit -m 'x; git push origin main'",
+        # An unterminated quote, a comment and a heredoc.
+        "git commit -m \"x\ngit push origin main",
+        "git commit # -m 'x\ngit push origin main\n'",
+        "sh <<EOF\ngit commit -m '\ngit push origin main\n'\nEOF",
+        # After the prose.
+        "git commit -m \"x\"; git push origin main",
+        "gh issue comment 5 --body \"x\" && git push origin main",
+        "gh api -X POST repos/folotp/x/issues/5/comments -f 'body=x'\ngit push origin main",
+    ]
+
+    # The forms of the field rules, in every quoting of the field.
+    FIELDS = [
+        "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"X\"}) { clientMutationId } }'",
+        "gh api graphql -f 'query=mutation { markPullRequestReadyForReview(input: {}) { clientMutationId } }'",
+        "gh api $ENDPOINT -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'",
+        "gh api graphql --raw-field \"query=mutation { addComment(input: {}) { clientMutationId } }\"",
+        "gh api graphql -f query='mutation {\n closeIssue(input: {}) { clientMutationId } }'",
+        "gh api graphql -f query='mutation { createCommitOnBranch(input: {path: \".github/workflows/x.yml\"}) { clientMutationId } }'",
+        "gh api graphql -F 'query=@m.graphql'",
+        "gh api -X PATCH repos/folotp/x/releases/5 -F 'draft=false'",
+        "gh api -X PATCH repos/folotp/x/releases/5 -F draft=\"false\"",
+        "gh api -X POST repos/folotp/x/releases -f 'tag_name=v1'",
+        "gh api -X PATCH 'repos/{owner}/{repo}/issues/5' -f 'state=closed' -f a=b$x",
+        "gh api -X PATCH 'repos/{owner}/{repo}/pulls/5' -f state=\"closed\" -f a=b$x",
+        "gh api -X PATCH 'repos/{owner}/{repo}/git/refs/heads/x' -F 'force=true'",
+        "gh api -X PATCH 'repos/{owner}/{repo}/git/refs/heads/x' -F force='true'",
+        "gh api -X PATCH 'repos/{owner}/{repo}/git/refs/heads/x' -F \"force=true \"",
+        "gh api -X POST 'repos/{owner}/{repo}/git/trees' -f 'tree[][path]=.github/workflows/x.yml'",
+    ]
+
+    def judge(self, agent, payload):
+        return run_guard(agent, payload, env=self.CLOUD)
+
+    def rules(self, *kinds):
+        return [(name, command) for name, kind, command in PROSE_RULES if kind in kinds]
+
+    def assertRefusedEverywhere(self, command, context_only=False):
+        for agent, payload in shell_payloads(command):
+            tool = payload.get("tool_name", "")
+            if context_only and "ctx_" not in tool:
+                continue
+            with self.subTest(command=command, agent=agent, tool=tool):
+                self.assertDenied(self.judge(agent, payload), "", agent)
+
+    def assertPassesAsShellText(self, command):
+        for agent, payload in shell_payloads(command, batch=False):
+            with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                self.assertAllowed(self.judge(agent, payload))
+
+    def test_the_documentation_lists_every_rule_with_the_text_it_reads(self):
+        text = (ROOT / "docs" / "harness-core.md").read_text()
+        table = text.split("**Which text each rule reads**", 1)[1].split("\n\n| Rule |", 1)[1].split("\n\n", 1)[0]
+        rows = [[cell.strip() for cell in row.strip("|").split(" | ")] for row in table.splitlines()[2:]]
+        self.assertEqual([(row[0], row[1]) for row in rows], [(name, kind) for name, kind, _ in PROSE_RULES])
+
+    def test_each_rule_refuses_its_command_in_every_client(self):
+        for name, _, command in PROSE_RULES:
+            with self.subTest(rule=name):
+                self.assertRefusedEverywhere(command, name == CONTEXT_ONLY)
+
+    def test_each_rule_refuses_its_command_where_a_shell_runs_the_text(self):
+        for name, kind, command in PROSE_RULES:
+            for code in (f"bash -c '{command}'", f"eval '{command}'", f"git commit -m \"`{command}`\"",
+                         f"gh issue comment 5 --body \"$({command})\"", f"{API_COMMENT} body=\"${{x}} {command}\"",
+                         f"git commit -m 'x'; {command}"):
+                if kind == "call" and "${x}" in code:
+                    continue  # the expansion runs nothing, and the value stays one word of the call
+                with self.subTest(rule=name, code=code):
+                    payload = context_mode("claude", "ctx_execute", {"language": "shell", "code": code})
+                    self.assertDenied(self.judge("claude", payload if name == CONTEXT_ONLY else claude(code)))
+
+    def test_each_rule_refuses_its_command_in_a_batch_entry(self):
+        # ctx_batch runs its entries one by one: a quote could span two, so nothing there is prose.
+        for name, kind, command in PROSE_RULES:
+            entries = [f"git commit -m '{command}'"] if kind != "call" else [command, "ls"]
+            with self.subTest(rule=name):
+                self.assertDenied(self.judge("codex", context_mode("codex", "ctx_batch", {"commands": entries, "queries": ["q"]})))
+
+    def test_prose_that_quotes_a_command_passes_for_every_rule_but_the_alias(self):
+        for name, command in self.rules("wide", "fields", "call"):
+            with self.subTest(rule=name):
+                self.assertPassesAsShellText(f"git commit -m 'docs: {command} is refused'")
+                for quoting in (f"git commit -am \"docs: {command} is refused\"", f"gh issue comment 5 --body \"Refused:\n{command}\n\""):
+                    with self.subTest(quoting=quoting):
+                        # A `$` before a letter is an expansion in double quotes, but runs nothing.
+                        self.assertAllowed(self.judge("claude", claude(quoting)))
+
+    def test_a_gh_api_field_that_quotes_a_command_passes_unless_the_rule_reads_fields(self):
+        for name, command in self.rules("wide", "call"):
+            with self.subTest(rule=name):
+                self.assertPassesAsShellText(f"{API_COMMENT} 'body=See {command} here'")
+                self.assertAllowed(self.judge("claude", claude(f"{API_COMMENT} body=\"See:\n{command}\"")))
+        for name, command in self.rules("fields"):
+            with self.subTest(rule=name):
+                self.assertDenied(self.judge("claude", claude(f"{API_COMMENT} 'body=See {command} here'")))
+
+    def test_the_alias_rule_reads_quoted_text(self):
+        for _, command in self.rules("written"):
+            self.assertRefusedEverywhere(f"git commit -m 'docs: {command}'")
+            self.assertRefusedEverywhere(f"{API_COMMENT} 'body=See {command}'")
+
+    def test_the_examples_of_issue_365_pass(self):
+        for command in self.EXAMPLES:
+            self.assertPassesAsShellText(command)
+
+    def test_text_that_is_no_prose_is_still_judged(self):
+        for command in self.NOT_PROSE:
+            self.assertRefusedEverywhere(command)
+
+    def test_a_form_in_a_field_value_is_refused_however_it_is_quoted(self):
+        for command in self.FIELDS:
+            self.assertRefusedEverywhere(command)
+
+    def test_a_long_double_quoted_body_is_judged_in_time(self):
+        # Issue #365: 50 KB in 2,200 lines took 4.5 s when each line was judged as a command. The
+        # backtick leaves the second body unmasked, so each of its lines still is.
+        line = "- one git line of a body, 2x\n"
+        for body, budget in ((line * 2200, 1.5), ((line * 2200).replace("body", "`x`"), HOOK_TIMEOUT / 2)):
+            with self.subTest(length=len(body), budget=budget):
+                command = f"gh issue comment 5 --body \"{body}\""
+                self.assertAllowed(self.judged_in_time(lambda: run_guard("claude", claude(command)), budget))
+                result = self.judged_in_time(lambda: run_guard("claude", claude(command + "; git push origin main")), budget)
+                self.assertDenied(result, "pushes to main")
+
+
 class UpstreamPostTest(GuardAssertions):
     """Issue #340: only PA posts or comments in a repository PA does not own (ADR 0007, decision 5).
 
@@ -1624,9 +1839,8 @@ SPELLING_PASSES = [
     "gh api -X POST repos/folotp/pa-agent-kit/issues -f title=x --input body.json",
 ]
 
-# Prose in a quoted body is one word for the #364 rewrite, not the call (/code-review high). The
-# Codex projection (#338) and context-mode's forms (#335) read field values, where the GraphQL
-# forms sit, so they still refuse such prose: folotp/pa-agent-kit#365 records that.
+# Prose in a quoted body is one word for the #364 rewrite, not the call (/code-review high), and the
+# Codex projection (#338) and context-mode's forms (#335) read the text without it (#365).
 SPELLING_PROSE_PASSES = [
     "gh api -X POST repos/folotp/pa-agent-kit/issues/5/comments -f body='never run gh api -X DELETE repos/o/r/git/refs/heads/x'",
     "gh api repos/folotp/pa-agent-kit/issues/5/comments -f body='see repos/o/r/actions/variables here'",
@@ -1842,7 +2056,7 @@ class NewRefusalBindingTest(GuardAssertions):
                     self.assertDenied(result, message, agent)
 
     def test_narrowed_forms_pass_in_each_client_binding(self):
-        for command in (HooksPathTest.READ_ONLY[:2] + HooksPathTest.PROSE[:2] + HooksPathTest.PROSE[5:6]
+        for command in (ProseRulesTest.EXAMPLES[:4] + HooksPathTest.READ_ONLY[:2] + HooksPathTest.PROSE[:2] + HooksPathTest.PROSE[5:6]
                         + StoredConfigTest.PROSE[:2] + ["git config --get core.hooksPath", "git config core.hooksPath", "./dev setup"]):
             with self.subTest(command=command):
                 self.assertAllowed(self.run_binding(".claude/settings.json", {**claude(command), "cwd": str(ROOT)}))

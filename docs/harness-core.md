@@ -416,7 +416,7 @@ To know who opened an item, the guard must be sure which item gh would close. It
 
 The guard denies an unreadable payload, a missing, empty or non-string shell command, a command longer than 200,000 bytes, an incomplete command split or an unknown agent. The shell rules use Bash 3.2 and `jq`. The guard reads the repository config with `awk` and writes no temporary file.
 
-**Time.** Codex can allow a call after a client-enforced timeout, so the guard bounds its work. Bash 3.2's `${var//…}` and jq regex functions can take quadratic time on long input. The guard builds both views in jq one character at a time (`explode` and `foreach`) and passes only candidate commands to Bash. When the input has no quotes, backslashes, dollar signs, `;`, `&` or `|`, both views emit the input directly, including its existing newlines. Measured on a Mac, the shell rules took 0.07 s for 6 KB, 0.4 s for 50 KB and 1.5 s for 190 KB. The second, prose-masked text of the core.hooksPath and repository-owner rules added at most 0.5 s to a 180 KB gh command (2026-12-21); a 50 KB double-quoted body of 2,200 lines already took 4.7 s before it, because each line is judged as a command. The path and forwarding helper has its own 8 s deadline.
+**Time.** Codex can allow a call after a client-enforced timeout, so the guard bounds its work. Bash 3.2's `${var//…}` and jq regex functions can take quadratic time on long input. The guard builds both views in jq one character at a time (`explode` and `foreach`) and passes only candidate commands to Bash. When the input has no quotes, backslashes, dollar signs, `;`, `&` or `|`, both views emit the input directly, including its existing newlines. Measured on a Mac, the shell rules took 0.07 s for 6 KB, 0.4 s for 50 KB and 1.5 s for 190 KB. A 50 KB double-quoted body of 2,200 lines took 3.2 s of CPU while each line was judged as a command (4.5 to 4.7 s in the first reports). Since #365 the body is masked first and takes 0.2 s; with a backtick in it, which leaves it unmasked, it takes 1.5 s, because the repository rule no longer forks a process for each line. A 180 KB commit message went from 1.5 s to 0.5 s (2026-12-22, one Mac, both guards in turn). The path and forwarding helper has its own 8 s deadline.
 
 `tests/test_guard.py` checks CPU time for the guard and the children it waits for against half the configured hook timeout (5 s). It checks elapsed time against the full timeout (10 s). Parallel test processes on Codex Cloud reproduced four failures of the earlier 5 s elapsed-time check while measured CPU time stayed below 5 s. See [#353](https://github.com/folotp/pa-agent-kit/issues/353) and [PR #366](https://github.com/folotp/pa-agent-kit/pull/366).
 
@@ -429,7 +429,7 @@ Release API checks also inspect the structure of a source write. A request can p
 
 The workshop's owner-token skill also accepts literal examples of PA's wrapped remote-branch deletion and PR merge commands. This applies to one standalone, single-quoted heredoc that replaces `harness/skills/dev-run-with-owner-token/SKILL.md` from the checkout root. The hook uses the tool's reported working directory and checks that the skill is a regular, non-executable file with no symlink in the path under that root. Other paths, mixed commands and other guard policies use the usual checks.
 
-So a commit message that quotes a denied command is denied too (flat view): reword it, or put a test payload in a file. Each view's simple commands are judged on their own, so a release creation is denied when either view finds it without a draft flag. One gap remains: inside a nested shell the quote-aware view sees one quoted word and the flat view sees the notes' text as words, so `bash -c 'gh release create v1 --notes "x --draft"'` passes.
+So quoted text is judged as code (flat view), except the prose described below: put a test payload in a file. Each view's simple commands are judged on their own, so a release creation is denied when either view finds it without a draft flag. One gap remains: inside a nested shell the quote-aware view sees one quoted word and the flat view sees the notes' text as words, so `bash -c 'gh release create v1 --notes "x --draft"'` passes.
 
 **gh prose** (issue #212). The text of a `gh` comment, body, title or release notes goes to GitHub and is never run, so a refused command it quotes, on any of its lines, is not refused. Before the two views, the guard replaces with `''` each single-quoted literal that is the whole value of a prose flag of a gh command that sends text:
 
@@ -438,19 +438,60 @@ So a commit message that quotes a denied command is denied too (flat view): rewo
 | `gh issue` or `gh pr`, then `create`, `new`, `comment`, `edit` or `review` | `--body`, `--title`, `-b`, `-t` |
 | `gh release`, then `create`, `new` or `edit` | `--notes`, `--title`, `-n`, `-t` |
 
-The literal follows the flag as the next word (`--body '…'`) or after `=` (`--body='…'`). The command starts with `gh`, or with the token wrapper up to its `--` (`harness/gh-token.sh claude -- gh …`), which runs its arguments directly. gh takes a value for each of these flags, so the literal can never be read as another flag. The rules still read the rest of the command: `gh release create v1 --notes '…'` without `--draft` is still denied.
+The literal follows the flag as the next word (`--body '…'`) or after `=` (`--body='…'`), and the flag must be an option itself, not the value of the option before it ('Wider prose', below). The command starts with `gh`, or with the token wrapper up to its `--` (`harness/gh-token.sh claude -- gh …`), which runs its arguments directly. The rules still read the rest of the command: `gh release create v1 --notes '…'` without `--draft` is still denied.
 
 The exemption is narrow on purpose, because quoted text is code where a shell runs it (`bash -c '…'`, `sh -c`, `eval`, `ssh host '…'`, `watch`). It does not apply to:
 
-- a double-quoted or `$'…'` value, a value followed by more text in the same word, or the second literal after a flag;
-- another program before `gh` (`eval gh …`, `ssh host gh …`), a gh flag before the group (`gh -R o/r issue …`) or another group or verb (`gh api`, `gh pr merge`);
-- a command where the guard's reading of the quoting could differ from the shell's: an unterminated quote, a heredoc (`<<`), a comment, a backtick, or `$(` or `${` outside single quotes. The whole command is then judged as written. A `(` or `)` ends the exemption for the rest of its simple command;
+- a double-quoted value ('Wider prose', below, adds it where nothing in it expands) or a `$'…'` one, a value followed by more text in the same word, or the second literal after a flag;
+- another program before `gh` (`eval gh …`, `ssh host gh …`), a gh flag before the group (`gh -R o/r issue …`) or another group or verb (`gh pr merge`; for `gh api`, see 'Wider prose');
+- a command where the guard's reading of the quoting could differ from the shell's: an unterminated quote, a heredoc (`<<`), a comment, a backtick, or `$(` or `${` outside single quotes. The whole command is then judged as written. A `(`, `)`, `<` or `>` ends the exemption for the rest of its simple command;
 - a command that mentions `alias`, `function` or `gh (` outside such literals, which could redefine `gh`;
 - `ctx_batch`, whose commands run one by one, so a quote cannot span two of them, and `ctx_execute` code in a language other than `shell`.
 
 Where it does not apply, the way out is unchanged: `--body-file <file>` or `--notes-file <file>`.
 
-**Wider prose for three rules** (issues #345, #363 and #340). The core.hooksPath rule, the `git config` rule and the repository-owner rule read a second text, with more prose left out: also the value of a `gh api` field (`-f body='…'`, `-f 'body=…'`, `--field`, `--raw-field`), a `git commit` message (`-m '…'`, `-am '…'`, `--message='…'`, after git's own options such as `-C <dir>`), and a double-quoted prose value (`--body "…"`) unless it holds a backtick, `$(` or `${`. The other rules keep the narrower text, because a field value carries what they judge: a GraphQL document, or the closure, draft and force fields of the policy's REST forms. A masked value keeps its place as one word (`'_'`), so the endpoint after `-f 'body=…'` is still read as the endpoint. A command that mentions `git (` is left as written for these rules too. They run on every command, after the main loop: a filter on the raw text would miss `g"h"` or `core.hooks''Path`, which the shell joins. A request of literal `cat > file <<'X'` writes only runs no command, so the rules of #338, #340, #345 and #363 skip it, as the release API checks do; a `ctx_batch` request is never one, because it runs each entry on its own; past the 4,096-line budget it is judged by every rule.
+**Wider prose** (issues #345, #340, #363 and #365). Every rule that judges a command reads a text with more prose left out: also the value of a `gh api` field (`-f body='…'`, `-f 'body=…'`, `--field`, `--raw-field`), a `git commit` message (`-m '…'`, `-am '…'`, `--message='…'`, after git's own options such as `-C <dir>`), and a double-quoted prose value (`--body "…"`) unless it holds a backtick, `$(` or `${`. A masked value keeps its place as one word (`'_'`), so the endpoint after `-f 'body=…'` is still read as the endpoint. The limits above hold for this mask too, and a command that mentions `git (` outside the prose is left as written.
+
+A literal counts as prose only when the flag before it is an option itself. In `git commit --trailer -m '--no-verify'` the `-m` is the trailer's value and the literal a live option, and in `gh release create v1 --draft --notes --notes '--draft=false'` the second `--notes` is the first one's value. So a flag right after another option counts only when that option holds its value (`--repo=o/r`, `-XPOST`) or is one the guard knows to take none (`--draft`, `--amend`, `-a`, …); after any other option, a redirection or a `--`, the text is judged. The way out of a refusal there is to put the prose flag first, or `--body-file`, `--notes-file` or `git commit -F`.
+
+**Which text each rule reads** (issue #365). `ProseRulesTest` in `tests/test_guard.py` runs one command per row in every client and in context-mode, quoted as prose and as code, and fails when this table and its own list differ.
+
+- `wide`: the text without any of this prose.
+- `fields`: the same, but when the request has a `gh api` call outside prose, the narrower text of 'gh prose', where field values, commit messages and double-quoted text stay. No other command has field values, so a commit message that quotes a GraphQL form passes on its own.
+- `call`: the narrower text, each `gh api` call read as gh reads it, where a quoted value with blanks is one word. So `-f 'state=closed'` is seen, and a body that mentions it is not.
+- `written`: the narrower text, always.
+
+| Rule | Text | Why |
+|---|---|---|
+| personal Keychain items | wide | a command |
+| upstream publisher | wide | a command |
+| baseline recovery | wide | a command |
+| release verbs | wide | a command |
+| contents of another repository | wide | the target is a flag, a URL or the endpoint; a link in a PR body names no target |
+| `--no-verify` | wide | an option; quoted in a message it skips nothing |
+| `git commit -n` | wide | an option |
+| push to `main` | wide | a command |
+| force push, every branch, remote deletion | wide | a command; gh api's own `-f` is no force flag of a push that its body quotes |
+| forced local branch deletion | wide | a command |
+| abandoned branch deletion | wide | a command |
+| `gh pr merge`, `gh pr ready` and the REST merge | wide | a command and an endpoint |
+| `gh release create` and `edit` | wide | a command and its options; `--draft` in the notes is no option |
+| `-c core.hooksPath` | wide | an option (#345) |
+| stored git settings | wide | a command (#363) |
+| posts in a repository PA does not own | wide | a command and its target (#340) |
+| closures | wide | a command (#331) |
+| approval of a workflow push | wide | a variable that a command sets (#330) |
+| policy forms in context-mode and Codex | wide | commands; the next rows judge the forms that sit in a field value |
+| GraphQL merge, ready and auto-merge | fields | the mutation is in the `query` field |
+| GraphQL document from a file | fields | `query=@file` is a field value; the policy's GraphQL forms are judged with it |
+| GraphQL posts | fields | the mutation is in the `query` field |
+| GraphQL closures and commits | fields | the mutation and the path are in the `query` field |
+| releases through `gh api` | fields | `draft=true` and `draft=false` are field values |
+| `gh api` forms of the policy, in every spelling | call | `force=true`, `ref=…` and `draft=false` are field values |
+| workflow files and closures through `gh api` | call | `state=closed` and a tree's `path` are field values |
+| `-c alias.*` | written | the suite keeps this refusal in quoted text (K3, #345) until PA decides otherwise |
+
+A request of literal `cat > file <<'X'` writes only runs no command, so the rules of #338, #340, #345 and #363 skip it, as the release API checks do; a `ctx_batch` request is never one, because it runs each entry on its own; past the 4,096-line budget it is judged by every rule.
 
 **core.hooksPath** (issue #345). `-c core.hooksPath=…` or `--config-env core.hooksPath=…` skips the hooks only on a verb that runs them. The guard reads each git command word by word from `git` to its verb (`-C`, `--git-dir`, `--work-tree`, `--namespace`, `--super-prefix` and `--attr-source` take the next word, every other word starting with `-` is an option) and refuses the setting unless the verb is one that runs no hook: `annotate`, `blame`, `cat-file`, `config`, `describe`, `diff`, `for-each-ref`, `grep`, `help`, `log`, `ls-files`, `ls-tree`, `name-rev`, `rev-list`, `rev-parse`, `shortlog`, `show`, `show-ref`, `status`, `var`, `version`, `whatchanged`, or no verb (`--version`). Any other verb counts as one that runs hooks, an unknown one included. On a read-only verb, another `-c` beside it is refused as well, because a pager, an fsmonitor or a diff driver it names inherits the setting and could commit without hooks; only `core.fsmonitor=` with an empty or false value may sit beside it, as in `git -c core.fsmonitor= -c core.hooksPath=/dev/null log`. For the same reason it is refused beside a verb option that starts a program, in any spelling git accepts (`-O` alone or in a short bundle such as `-iO…`, a unique prefix of `--open-files-in-pager` or `--ext-diff` such as `--open-f` or `--ext`, `config -e`, alone or in a short bundle such as `-ze`, a prefix of `--edit`, or the `config edit` subcommand of Git 2.46 and later), anywhere in the command, and in a request whose commands, with prose masked, set `GIT_*`, `PAGER`, `LESSOPEN`, `LESSCLOSE`, `EDITOR` or `VISUAL`. A `-c` after the verb is the verb's own option (`git commit -c <commit>`). The guard reads 4,096 characters of each command and at most 32 such settings in one simple command, and denies past either. `-c alias.…` stays refused on every verb, in quoted text too.
 
