@@ -816,6 +816,7 @@ fi
         self.git("worktree", "add", "-qb", "rehearsal", str(wt))
         tip = self.git("rev-parse", "refs/heads/rehearsal")
         (self.repo / ".git/info/exclude").write_text("late-note.txt\n")
+        self.git("config", "status.showUntrackedFiles", "no")
         stub = self.work / "bin/git"
         stub.write_text('''#!/bin/bash
 if [ "$1 $2" = "worktree remove" ]; then
@@ -830,6 +831,11 @@ fi
         self.assertEqual((wt / "late-note.txt").read_text(), "keep")
         self.assertIn("including unverified ignored files", self.out)
         self.assertIn("status --short --ignored=matching", self.out)
+        command = next(line.removeprefix("next: ") for line in self.out.splitlines() if line.startswith("next: "))
+        inspection = subprocess.run(["bash", "-c", command], cwd=self.repo, env=self.env,
+                                    capture_output=True, text=True)
+        self.assertEqual(inspection.returncode, 0, inspection.stderr)
+        self.assertIn("!! late-note.txt", inspection.stdout)
         self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
 
     def test_online_commands_ignore_gh_on_the_caller_path(self):

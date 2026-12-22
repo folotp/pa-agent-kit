@@ -250,7 +250,7 @@ cleanup_handoff_note() {
 
 cleanup_inspection_step() {
   if [ -d "$2" ] && [ -f "$2/.git" ] && [ ! -L "$2/.git" ]; then
-    terminal_step "$1" "git -C $(printf '%q' "$2") status --short --ignored=matching"
+    terminal_step "$1" "git -C $(printf '%q' "$2") status --short --ignored=matching --untracked-files=all"
   else
     terminal_step "$1" "git worktree list --porcelain"
   fi
