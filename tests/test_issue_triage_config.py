@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import unittest
 
+from repo_fixtures import clone_local
+
 import triage_support as support
 from triage_ids import covers
 
@@ -58,7 +60,7 @@ def make_clone(root, files=None, branch="trunk"):
             handle.write(text)
     git(origin, "add", "-A")
     git(origin, "commit", "-q", "-m", "init")
-    git(root, "clone", "-q", origin, clone)
+    clone_local(git, root, origin, clone)
     git(clone, "remote", "set-head", "origin", "-a")
     return clone
 
@@ -288,7 +290,7 @@ class LoadFromTheDefaultBranchTest(unittest.TestCase):
             os.symlink("elsewhere.json", os.path.join(origin, config.CONFIG_PATH))
             git(origin, "add", "-A")
             git(origin, "commit", "-q", "-m", "link")
-            git(root, "clone", "-q", origin, os.path.join(root, "c"))
+            clone_local(git, root, origin, os.path.join(root, "c"))
             git(os.path.join(root, "c"), "remote", "set-head", "origin", "-a")
             with self.assertRaises(config.ConfigError) as caught:
                 config.load(os.path.join(root, "c"))
