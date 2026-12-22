@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Delete an abandoned branch
 
-Use `/dev-status` to find candidates when PA has given no branch name. An out-of-place worktree is a location finding. Inspect its named branch before proposing any deletion. Leave a detached worktree for PA to review separately.
+Use `/dev-status` to find candidates when PA has given no branch name. An out-of-place worktree is a location finding. Inspect its named branch before proposing any deletion. A detached worktree has no branch to abandon: use `/dev-delete-merged-branches --worktree <path>`, which removes it when its commit is merged and otherwise gives PA the exact commands.
 
 `<core>` is `harness` in the workshop and `.harness` in a consumer. Use your own bot in the tracked token wrapper and run from the primary checkout.
 

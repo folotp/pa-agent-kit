@@ -26,7 +26,7 @@
 # behind origin/main as of the last fetch, `gh` logged in with PA's own account, linked worktrees
 # outside the repository's Worktrees directory. With --online
 # (needs a bot token in GH_TOKEN, as `gh-token.sh <bot> --read-only --` gives): open pull requests,
-# local branches merged on GitHub, local branches with no upstream and no open PR, draft releases, and, in a
+# local branches and detached worktrees whose work is merged, local branches with no upstream and no open PR, draft releases, and, in a
 # consumer, a core tag newer than .harness/VERSION (read from the public workshop, whose URL
 # HARNESS_WORKSHOP_URL overrides for tests).
 #
@@ -205,7 +205,7 @@ wait_item() { waiting="$waiting$1$TAB$2
 "; }
 
 collect_waiting() { # collect_waiting ONLINE(0|1)
-  local hooks count slug latest have merged="" item rows worktree command
+  local hooks count slug latest have merged="" pruned item rows worktree command
   hooks=$(git config --get core.hooksPath 2>/dev/null || true)
   [ "$hooks" = "$core_rel/githooks" ] || wait_item "the core's git hooks are not installed in this clone" "$(terminal_step "$top" "./dev setup")"
   if git rev-parse -q --verify refs/remotes/origin/main >/dev/null && git rev-parse -q --verify refs/heads/main >/dev/null; then
@@ -220,6 +220,9 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
     [ -n "$item" ] || continue
     case "$item" in
       refs/heads/*) command="/dev-delete-abandoned-branches ${item#refs/heads/}" ;;
+      # The merged prune judges a detached worktree against merged PRs and main (#357). Its
+      # preview also says when a session may still be using it.
+      detached) command="/dev-delete-merged-branches --dry-run --worktree $worktree" ;;
       *) command=$(terminal_step "$top" "git -C $worktree status --short") ;;
     esac
     wait_item "worktree outside the repository's Worktrees directory: ${item#refs/heads/} at $worktree" "$command"
@@ -249,8 +252,18 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
   done < <(printf '%s\n' "$rows")
 
   if [ -x "$here_dir/git-prune-merged.sh" ]; then
-    merged=$("$here_dir/git-prune-merged.sh" --all --dry-run 2>/dev/null | sed -n 's/^git-prune-merged: would prune \([^ ]*\) .*/\1/p' | tr '\n' ' ' | sed 's/ $//') || unread merged-branches
-    [ -z "$merged" ] || wait_item "local branches merged on GitHub: $merged" "/dev-delete-merged-branches $merged"
+    # Each line is `would prune NAME (PROOF)…`; NAME is a branch or `--worktree <quoted path>`.
+    pruned=$("$here_dir/git-prune-merged.sh" --all --dry-run 2>&1) || unread merged-branches
+    merged=$(printf '%s\n' "$pruned" | sed -n 's/^git-prune-merged: would prune //p' | sed 's/ (.*//' | tr '\n' ' ' | sed 's/ $//')
+    [ -z "$merged" ] || wait_item "local branches and detached worktrees whose work is merged: $merged" "/dev-delete-merged-branches $merged"
+    # A detached worktree it keeps has no branch to list below. One outside the Worktrees directory
+    # is listed above with the same command.
+    while IFS= read -r item; do
+      [ -n "$item" ] || continue
+      command="/dev-delete-merged-branches --dry-run --worktree $item"
+      case "$waiting" in *"$TAB$command"$'\n'*) continue ;; esac
+      wait_item "detached worktree kept, for your decision: $item" "$command"
+    done < <(printf '%s\n' "$pruned" | sed -n 's/^git-prune-merged: KEEP --worktree //p' | sed 's/: .*//')
   else
     unread merged-branches
   fi

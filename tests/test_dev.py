@@ -623,6 +623,17 @@ class UpdateLocalRepoTest(unittest.TestCase):
         self.assertFalse(wt.exists())
         self.assertNotEqual(self.git(self.clone, "rev-parse", "--verify", "feature", check=False).returncode, 0)
 
+    def test_update_prunes_an_ancestor_of_main_that_never_had_a_pull_request(self):
+        wt, params = self.update_prune_fixture()
+        for path in (self.clone / ".git/refs/heads/feature", self.clone / ".git/worktrees/feature/HEAD"):
+            os.utime(path, (0, 0))  # past the window in which --all leaves a new checkout alone
+        gh = Path(params["PATH"].split(":")[0]) / "gh"
+        gh.write_text("#!/bin/sh\n")  # GitHub knows no pull request
+        result = self.update(**params)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("pruned feature (no commits beyond origin/main)", result.stdout)
+        self.assertFalse(wt.exists())
+
     def test_a_blocked_worktree_removal_ends_with_the_terminal_command(self):
         """The agent sandbox refuses `git worktree remove`: the verb relays the prune script's
         command for PA's terminal instead of /dev-delete-merged-branches, which would fail the same way."""
