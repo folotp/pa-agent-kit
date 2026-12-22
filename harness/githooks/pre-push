@@ -25,7 +25,10 @@ done || exit 1
 
 # Workflow files are PA's to approve, push by push (ADR 0007, decision 4). Only this hook sees the
 # exact commits, in every client and however the push is written (`git -C`, a script). New commits
-# are those that neither the remote's tracking branches nor the pushed branch's old tip hold. Each
+# are those that neither the destination's tracking branches nor the pushed branch's old tip hold.
+# A remote's tracking branches describe the destination only when it fetches from the pushed URL: a
+# `pushurl`, or a push to a plain URL, can name another repository, where a commit that origin
+# holds is new. With no such remote only the old tip counts, so a new branch shows its history. Each
 # is judged on its own, so a change that a later commit undid counts: it stays in the pushed
 # history, and a run can be started from it. A merge counts only for what differs from all its
 # parents (-c), so merging an updated main needs no approval.
@@ -33,12 +36,23 @@ done || exit 1
 # The approval names the exact commit, so it covers one tip and expires with it. The guard asks PA
 # before an agent's command may set the variable (attended Claude Code), or refuses it (elsewhere).
 remote="${1:-origin}"
-git config --get "remote.$remote.url" >/dev/null 2>&1 || remote=origin # a push to a plain URL
+# One form for each spelling of a GitHub repository's URL (https, ssh, with a user); any other URL
+# is compared as written, but for a final slash or .git.
+repo_of() {
+  printf '%s\n' "$1" | sed -E -e 's#/+$##' -e 's#[.]git$##' \
+    -e 's#^(https://([^/@]*@)?|ssh://([^/@]*@)?|[^/@:]+@)github[.]com(:|/)/*#github.com/#'
+}
+pushed_repo="$(repo_of "${2:-}")"
+known="" # one --remotes option per word: git allows no blank and no glob in a remote's name
+for name in $(git remote); do
+  [ "$(repo_of "$(git remote get-url "$name" 2>/dev/null)")" != "$pushed_repo" ] || known="$known --remotes=$name"
+done
 printf '%s\n' "$refs" | while read -r _ local_sha remote_ref remote_sha; do
   case "$local_sha" in *[!0]*) ;; *) continue ;; esac # a deletion, or no ref at all
   [ "${HARNESS_APPROVED_WORKFLOW_PUSH:-}" != "$local_sha" ] || continue
   git cat-file -e "$remote_sha^{commit}" 2>/dev/null || remote_sha=""
-  commits="$(git rev-list "$local_sha" --not --remotes="$remote" ${remote_sha:+"$remote_sha"})" &&
+  # shellcheck disable=SC2086 # known is a list of words
+  commits="$(git rev-list "$local_sha" --not $known ${remote_sha:+"$remote_sha"})" &&
     files="$(printf '%s\n' "$commits" | git diff-tree --stdin --root -r -c --name-only --format='commit %h %s' -- ':(top).github/workflows')" || {
     echo "pre-push: refused: cannot read the commits pushed to $remote_ref, so cannot tell whether they change .github/workflows/; run 'git fetch $remote', then push again." >&2
     exit 1

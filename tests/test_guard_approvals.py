@@ -504,6 +504,37 @@ class WorkflowPushTest(unittest.TestCase):
         self.assertPushed(self.push())
         self.assertPushed(self.push("origin", ":refs/heads/feat"))
 
+    def test_what_origin_holds_is_new_to_another_destination(self):
+        # Greptile on 3b30e67: origin's tracking branches hid main's workflow commit from a push that
+        # goes to another repository, through `pushurl` or a plain URL.
+        other = self.dir / "other.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(other)], check=True, env={"PATH": SYSTEM_PATH})
+        tip = self.commit("docs/a.md")
+        self.assertRefused(self.push(str(other), "HEAD:refs/heads/feat"), "ci.yml")
+        self.git("config", "remote.origin.pushurl", str(other))
+        self.assertRefused(self.push(), "ci.yml")
+        self.assertPushed(self.push(HARNESS_APPROVED_WORKFLOW_PUSH=tip))
+        self.commit("docs/b.md")
+        self.assertPushed(self.push())  # The destination's old tip holds the workflow file.
+
+    def test_every_spelling_of_the_fetch_url_is_the_same_destination(self):
+        self.commit("docs/a.md")
+        self.assertPushed(self.push(f"{self.dir}/origin.git/", "HEAD:refs/heads/plain"))
+        tip = self.git("rev-parse", "HEAD").stdout.strip()
+        hook = ROOT / "harness" / "githooks" / "pre-push"
+        self.git("remote", "set-url", "origin", "https://github.com/o/r.git")
+        for url, passes in (("https://github.com/o/r", True), ("git@github.com:o/r.git", True), ("ssh://git@github.com/o/r", True),
+                            ("https://user@github.com/o/r.git", True), ("https://github.com/o/other.git", False),
+                            ("https://example.com/github.com/o/r.git", False), ("https://github.com.example.com/o/r", False)):
+            with self.subTest(url=url):
+                result = subprocess.run([str(hook), "origin", url], cwd=self.clone, capture_output=True, text=True,
+                                        input=f"refs/heads/x {tip} refs/heads/x {'0' * 40}\n",
+                                        env={"PATH": SYSTEM_PATH, "HOME": str(self.dir)})
+                if passes:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                else:
+                    self.assertRefused(result, "ci.yml")
+
     def test_unreadable_commits_are_refused(self):
         self.commit("docs/a.md")
         hook = ROOT / "harness" / "githooks" / "pre-push"
