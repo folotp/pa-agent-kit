@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Prepare a workshop plugin or advance its release.
 
-The two steps that need PA's yes, the tag and the publication, are printed as one exact command each:
-the agent runs it, and the client's `ask` rule stops it for PA. A session that does not act as the
-agent account (a local one, until harness session GA9) cannot create release tags, so there the
+The steps that need PA's yes (the tag, the publication and a move of `stable`) are printed as one exact
+command each: the agent runs it, and the client's `ask` rule stops it for PA. A session that does not
+act as the agent account (a local one, until harness session GA9) cannot write release tags, so there the
 same command is printed behind the owner wrapper, for PA's terminal."""
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ def load_script(name):
 
 
 publish_release = load_script("publish-release.py")
+pin_release = load_script("pin-release.py")
 tag_release = publish_release.tag_release
 release_plugins = tag_release.release_plugins
 plugin_zip = release_plugins.plugin_zip
@@ -307,24 +308,18 @@ def ask_next(command, owner, done, next_command):
                "Keychain dialog for github-owner-token", next_command)
 
 
-def plan_stable(repo, plugin, tag, rev):
-    """Pin the marketplace to the published commit. The lease binds approval to the observed tag."""
-    release_ref = f"refs/tags/{tag}"
-    run("git", "fetch", "--no-tags", "origin", f"{release_ref}:{release_ref}", repo=repo)
-    target = run("git", "rev-parse", release_ref + "^{commit}", repo=repo)
-    run("git", "merge-base", "--is-ancestor", target, rev, repo=repo)
-    stable = "refs/tags/stable"
-    remote = run("git", "ls-remote", "--refs", "origin", stable, repo=repo)
-    previous = remote.split()[0] if remote else ""
-    if previous == target:
-        ending(f"remote stable points at {tag} ({target})", "refresh pinned installs", f"/dev-plugin-release {plugin}")
+def plan_stable(args, repo, tag, tags):
+    """Print the command that pins the marketplace to the published release `tag`. It names the commit
+    and the `stable` observed here, so PA's yes covers this one move."""
+    target, current = tags[tag], tags.get(pin_release.STABLE)
+    if current == target:
+        ending(f"remote stable points at {tag} ({target})", "refresh pinned installs", f"/dev-plugin-release {args.plugin}")
         return
-    push = ["harness/gh-token.sh", "owner", "--", "git", "push",
-            f"--force-with-lease={stable}:{previous}", "origin", f"{target}:{stable}"]
-    print('cd "$HOME/Developer/pa-agent-kit" && ' + shlex.join(push))
-    ending(f"verified published {tag} at {target}; remote stable is {previous or 'absent'}",
-           "approve this marketplace-wide pin change and run the printed owner command",
-           f"/dev-plugin-release {plugin} --move-stable")
+    print("This changes every plugin of an install pinned to stable.")
+    ask_next(["python3", "-B", "scripts/pin-release.py", tag, "--expect-commit", target,
+              "--expect-stable", current or pin_release.ABSENT],
+             bool(args.bot), f"verified published {tag}; the command {pin_release.describe_move(repo, current, target)}",
+             f"/dev-plugin-release {args.plugin} --move-stable")
 
 
 def release_plugin(args, repo=ROOT):
@@ -346,7 +341,7 @@ def release_plugin(args, repo=ROOT):
     command = f"/dev-plugin-release {args.plugin}"
 
     if args.move_stable and tag not in tags:
-        raise ValueError(f"stable requires a published immutable release of {tag}")
+        pin_release.require_published(None, tag)
     if tag not in tags:
         if pending_pr(args, repo, source):
             return
@@ -365,9 +360,8 @@ def release_plugin(args, repo=ROOT):
 
     release = release_plugins.find_release(as_bot(args.bot, *release_plugins.RELEASE_LIST, repo=repo), tag)
     if args.move_stable:
-        if not release or release["draft"] or not release.get("immutable"):
-            raise ValueError(f"stable requires a published immutable release of {tag}")
-        plan_stable(repo, args.plugin, tag, rev)
+        pin_release.require_published(release, tag)
+        plan_stable(args, repo, tag, tags)
         return
     if release is None:
         ending(f"{tag} is pushed", "wait for the Release workflow to draft and attach its assets", command)
