@@ -5,6 +5,8 @@
 # Bindings: harness/bindings/ (templates) and the repository's .claude/settings.json,
 # .codex/hooks.json and .agents/hooks.json. Contract: docs/harness-core.md, 'Guard'.
 #
+# The hook's process only keeps the deadline; `guard <agent> judge`, which it starts, applies the rules.
+#
 # It reads one shell command an agent is about to run (also the code of context-mode's ctx_execute
 # and the commands of its ctx_batch, docs 'context-mode tools') and denies:
 #   - always: a push to main or master, a push of every branch or of a wildcard refspec, a force
@@ -46,8 +48,8 @@
 #
 # Early warning, not the boundary: an agent with a shell can edit this file or its bindings. The
 # boundary is the credentials PA releases (report 2.3). It fails closed: no jq, a payload it
-# cannot read (a command that is not a string included), a command too long to judge in time or
-# an unknown agent denies the call. Uses bash 3.2 (macOS /bin/bash), awk and jq, and writes no
+# cannot read (a command that is not a string included), a command too long to judge in time, no
+# verdict within 9 seconds or an unknown agent denies the call. Uses bash 3.2 (macOS /bin/bash), awk and jq, and writes no
 # temporary file. Repositories with path rules or a forwarding config also use system Python.
 set -uo pipefail
 LC_ALL=C
@@ -60,13 +62,20 @@ guard_dir="$(dirname "$0")"
 core="$(basename "$guard_dir")"
 case "$core" in harness | .harness) ;; *) core=.harness ;; esac
 
+# Antigravity's denial without jq, for a fixed REASON that holds no double quote or backslash.
+deny_antigravity_plainly() {
+  decided=1
+  printf '{"decision":"deny","reason":"harness guard: %s"}\n' "$1"
+  exit 0
+}
+
 # Claude Code and Codex deny on exit 2 with the reason on stderr; Antigravity reads a decision on
 # stdout. Reasons hold no double quote or backslash, so they need no JSON escaping.
 deny() {
   decided=1
   if [ "$agent" = antigravity ]; then
     jq -cn --arg reason "harness guard: $1" '{decision:"deny",reason:$reason}' 2>/dev/null ||
-      printf '{"decision":"deny","reason":"harness guard: jq is missing or failed"}\n'
+      deny_antigravity_plainly "jq is missing or failed"
     exit 0
   fi
   printf 'blocked by the harness guard: %s\n' "$1" >&2
@@ -77,6 +86,51 @@ deny() {
 # so an exit that no decision made denies.
 decided=""
 trap '[ -n "$decided" ] || deny "the guard stopped on an error, so it judged nothing: split the command, or put its payload in a file; tell PA, who files it with the command"' EXIT
+
+# Issue #382: a client lets the call through once its hook runs past the timeout (10 s in the
+# bindings), and no rule below can bound its own time for every input. So the guard judges the call in
+# a second process, `guard <agent> judge`, and this one denies when no verdict came within 9 seconds,
+# whatever holds the judge up: a regex, jq, git, the agent-guard helper or a payload that never ends.
+# A verdict is passed on only when it is complete, so a judge that dies denies too.
+#
+# The pipe carries the judge's process number on one line, then its stdout, its exit status and its
+# stderr, with NULs between them. Both outputs go through it: a program that outlives the judge would
+# otherwise hold the client's own pipes open, and the client would wait for it.
+if [ "${2:-}" != judge ]; then
+  deadline=9 judge_pid="" printed="" status="" reason=""
+  exec 4<&0
+  # Reads the variable $2 up to the character $1 in the seconds that the deadline leaves, or fails.
+  read_in_time() {
+    local left=$((deadline - SECONDS))
+    [ "$left" -gt 0 ] && IFS= read -r -d "$1" -t "$left" "$2"
+  }
+  {
+    read_in_time $'\n' judge_pid && read_in_time '' printed && read_in_time '' status && read_in_time '' reason
+  } < <(
+    exec 3>&1 2>/dev/null
+    reason="$("$BASH" "$0" "$agent" judge 2>&1 >&3 3>&- <&4)"
+    printf '\0%s\0%s' "$?" "$reason"
+  )
+  case $status in
+    0 | 2)
+      decided=1
+      # Bash 5 leaves the reader above running otherwise, and its processor time uncounted.
+      wait
+      printf '%s' "$printed"
+      [ -z "$reason" ] || printf '%s\n' "$reason" >&2
+      exit "$status"
+      ;;
+    "")
+      [[ ! "$judge_pid" =~ ^[0-9]+$ ]] || kill -9 "$judge_pid" 2>/dev/null
+      late="the command takes too long to judge: split it, or put its payload in a file"
+      # Not through `deny`, whose jq may be what hangs.
+      [ "$agent" != antigravity ] || deny_antigravity_plainly "$late"
+      deny "$late"
+      ;;
+    *) exit 1 ;; # the EXIT trap denies
+  esac
+fi
+printf '%s\n' "$$"
 
 IFS= read -r -d '' payload || true
 command -v jq >/dev/null 2>&1 || deny "jq is missing, so the guard cannot read the call: install jq (\`./dev setup\` checks the tools), then retry"
@@ -220,11 +274,12 @@ def blank: . == 32 or . == 9 or . == 10 or . == 11 or . == 12 or . == 13;
 # Without quotes, escapes, dollar markers or shell separators, both views copy
 # the input, including its newlines. Keep both outputs for the same rule checks.
 def has_view_syntax: test("[\"\u0027\\\\$;&|]");
-# In each pass a lowercase letter that no escape or dollar sign precedes is copied at once: the
-# branches after it cost most of the time of a long text.
+# In each pass a lowercase letter or a space that no escape or dollar sign precedes takes a short
+# branch with the result of the long ones, which cost most of the time of a long text. A view that
+# drops or decodes other characters than today needs a change of `may_hide_definition` too.
 def flat:
   [foreach (explode[], null) as $c ({bs: false, dol: false, emit: []};
-     if $c > 96 and $c < 123 and (.bs or .dol | not) then .emit = [$c]
+     if ($c > 96 and $c < 123 or $c == 32) and (.bs or .dol | not) then .emit = [$c]
      elif $c == null then .emit = (if .dol then [36] else [] end)
      elif .bs and $c == 10 then .bs = false | .dol = false | .emit = []
      else
@@ -245,7 +300,7 @@ def decoded:
   end;
 def quoted:
   [foreach (explode[], null) as $c ({q: "", esc: false, dol: false, '"$view_state"'emit: []};
-     if $c > 96 and $c < 123 and (.esc or .dol or .num | not) then .emit = [$c] else
+     if ($c > 96 and $c < 123 or $c == 32) and (.esc or .dol or .num | not) then .emit = (if $c == 32 and .q != "" then [1] else [$c] end) else
      '"$view_step_open"'
      if $c == null then .emit = (if .dol then [36] else [] end)
      elif .esc then
@@ -290,7 +345,8 @@ def quoted:
 # the $-quote form), and up the quotes around each open substitution (1000 more for a backtick).
 def marked:
   [foreach (explode[], null) as $c ({n: 0, p: 0, amp: false, q: 0, esc: false, up: [], emit: []};
-     if $c > 96 and $c < 123 and (.amp or .esc | not) then .emit = [$c] | .n = -1 | .p = $c else
+     if $c > 96 and $c < 123 and (.amp or .esc | not) then .emit = [$c] | .n = -1 | .p = $c
+     elif $c == 32 and .n < 2 and (.amp or .esc | not) then .emit = [$c] | .n = 0 | .p = $c else
      (if .amp then (if $c == 62 then [4] else [38] end) else [] end) as $held
      | .amp = false
      | .esc as $escaped
@@ -461,7 +517,7 @@ def mask:
          elif $c == 34 then .q = "" | .dol = false
          elif $c == 96 or (.dol and ($c == 40 or $c == 123)) then .emit = [-1]
          else .dol = ($c == 36) end
-     elif .q == "s" and $c > 96 and $c < 123 and (.w | length) > 39 then .emit = [$c]
+     elif ($c > 96 and $c < 123 or $c == 32) and (.q == "s" or (.q == "d" and (.esc | not))) and (.w | length) > 39 then .emit = [$c] | .dol = false
      elif .q == "s" then .emit = [$c] | (if $c == 39 then .q = "" else addc($c) end)
      elif .esc then
        .esc = false | .dol = false | .lt = false | .rd = false | .emit = [$c]
@@ -848,11 +904,12 @@ canonical_api_call() {
   api_canonical=""
   [[ "$1" =~ $api_cmd_re ]] || return 0
   bound_match
-  lead="${1%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}"
+  cut_at "$1" "${BASH_REMATCH[0]}"
+  lead="$before_match${BASH_REMATCH[1]}"
   inner=${BASH_REMATCH[0]#"${BASH_REMATCH[1]}"}
   global=${inner#gh}
   global=${global%api*}
-  after=${1#*"${BASH_REMATCH[0]}"}
+  after=$after_match
   set -f
   # shellcheck disable=SC2206 # word splitting on blanks and tabs is the point; globbing is off
   words=($global $after)
@@ -961,8 +1018,8 @@ judge_api_spelling() {
     if [[ "$word" == *$'\001'* && "$word" == *gh* ]] && { [[ "$previous" == -c || "$previous" == -[A-Za-z]*c || "$previous" == eval ]] || [[ "$word" == *'$('* || "$word" == *'`'* ]]; }; then
       code=$word
       # shellcheck disable=SC2016 # the literal text $(, not an expansion
-      if [[ "$code" == *'$('* ]]; then code=${code#*'$('}; code=${code%')'*}; fi
-      if [[ "$code" == *'`'* ]]; then code=${code#*'`'}; code=${code%'`'*}; fi
+      if [[ "$code" == *'$('* ]]; then cut_at "$code" '$('; code=${after_match%')'*}; fi
+      if [[ "$code" == *'`'* ]]; then cut_at "$code" '`'; code=${after_match%'`'*}; fi
       code=$(printf '%s' "$code" | tr '\001' ' ')
       split_commands "$code" "$views_quoted"
       for inner in ${parts[@]+"${parts[@]}"}; do judge_api_spelling "$inner" $((depth + 1)); done
@@ -1241,7 +1298,7 @@ read_closure_target() {
 # Prints the login that opened issue or PR $2 of repository $1 (one number series, so one read
 # serves both), or nothing when GitHub does not say in time: 6 seconds, or what is left of the
 # hook's first 8. The bindings give the hook 10, past which a client lets the call through, and
-# the helper that ran before may have used 8 (SECONDS counts from the guard's start). The core's read-only reader comes first; where it
+# the helper that ran before may have used 8 (SECONDS counts from the judge's start). The core's read-only reader comes first; where it
 # has no credential (a cloud session), plain gh reads with the session's own.
 opened_by() {
   local login="" limit=$((8 - SECONDS))
@@ -1305,7 +1362,8 @@ foreign_post_target() {
   while [[ "$rest" =~ $gh_item_re ]]; do
     bound_match
     verb=${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}
-    rest=${rest#*"${BASH_REMATCH[0]}"}
+    cut_at "$rest" "${BASH_REMATCH[0]}"
+    rest=$after_match
     if [[ "$gh_item_reads" != *" ${verb%%[\)\`]*} "* ]]; then write=item; break; fi
   done
   if [ -z "$write" ] && [[ "$part" =~ $api_cmd_re ]]; then
@@ -1398,7 +1456,8 @@ refuse_hooks_skip() {
     count=$((count + 1))
     [ "$count" -le 32 ] || deny_hooks "too many git commands set core.hooksPath for the guard to judge in time: split the command."
     bound_match
-    tail=${rest#*"${BASH_REMATCH[0]}"}
+    cut_at "$rest" "${BASH_REMATCH[0]}"
+    tail=$after_match
     invocation="${BASH_REMATCH[0]#*git}$tail"
     rest=$tail
     set -f
@@ -1494,7 +1553,8 @@ refuse_config_write() {
     head=${BASH_REMATCH[0]}
     # Cutting a long head off takes seconds, and the text read below would hold no word.
     [ "${#head}" -lt 1024 ] || deny_config long "too many blanks after git"
-    call="${head#*git}${call#*"$head"}"
+    cut_at "$call" "${BASH_REMATCH[0]}"
+    call="${head#*git}$after_match"
     [[ "$call" == *config* ]] || return 0
     [[ ${#call} -gt 4096 || "$call" =~ $config_risk_re ]] || continue
     nested=""
@@ -1550,8 +1610,8 @@ in_nested_code() {
     else
       for line in "${wide_parts[@]}"; do
         while [[ "$line" == *git$'\001'* ]]; do
-          before=${line%%git$'\001'*}
-          line=${line#*git$'\001'}
+          cut_at "$line" git$'\001'
+          before=$before_match line=$after_match
           case $before in *"\$(") closing=")" ;; *\`) closing="\`" ;; *) closing="" ;; esac
           if [[ -z "$closing" || "${line%%[[:space:]]*}" != *"$closing"* ]]; then nested_code=yes; break 2; fi
         done
@@ -1698,11 +1758,19 @@ judge_config_call() {
   [ "${#call}" -le 4096 ] || [ -n "$last" ] || deny_config long "it is longer than 4,096 characters"
 }
 
-# Denies when the last regex matched a long text. The rules then cut it off with \${rest#*match},
-# which takes seconds in bash 3.2 when the match holds thousands of blanks.
+# Denies when the last regex matched a long text: `cut_at` takes seconds on thousands of blanks.
 bound_match() {
   [ "${#BASH_REMATCH[0]}" -le 4096 ] ||
     deny "cannot read this command in time: it holds thousands of blanks or characters between a program and its verb; write it with single blanks"
+}
+
+# Splits TEXT at the first place that holds MATCH, a literal text, into before_match and after_match.
+# `${text#*"$match"}` tries every end of the text before the match, each from the start: 30 s for
+# 150 KB of words. `%%` finds the match from the left, and the offsets do the rest: 0.1 s.
+before_match="" after_match=""
+cut_at() {
+  before_match=${1%%"$2"*}
+  after_match=${1:${#before_match}+${#2}}
 }
 
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
@@ -1718,7 +1786,8 @@ repos_matching() {
       printf 'a repository named after thousands of blanks (write it with single blanks)\n'
       return
     fi
-    rest=${rest#*"${BASH_REMATCH[0]}"}
+    cut_at "$rest" "${BASH_REMATCH[0]}"
+    rest=$after_match
     printf '%s\n' "${found%.git}"
   done
 }
@@ -1992,6 +2061,16 @@ definition_re='\([[:space:]]*\)'
 # `redefined` is found on the first text, which the wider mask makes the shorter one: `yes` for a git,
 # gh or wrapper that is redefined, `maybe` for another definition, else `no`.
 redefined=""
+
+# Whether the views of TEXT may show a definition that TEXT itself does not. They drop quotes,
+# backslashes, dollar signs and joined newlines, and decode the escapes of `$'…'`, so without these
+# characters TEXT must hold a parenthesis or one of the two words. Building the views of a long text
+# takes a second.
+may_hide_definition() {
+  [[ "$1" != *"("* && "$1" != *"\$'"* ]] || return 0
+  [[ "$(printf '%s' "$1" | LC_ALL=C tr -d '\n\\$"'"'")" =~ alias|function ]]
+}
+
 mask_prose() {
   local view=""
   masked_text="$cmd"
@@ -2006,7 +2085,7 @@ mask_prose() {
     redefined=no
     [[ ! "$masked_text" =~ $definition_re ]] || redefined=maybe
     if [[ "$masked_text" =~ $redefined_re ]]; then redefined=yes
-    elif [[ "$masked_text" == *[\'\"\\]* ]]; then
+    elif [[ "$masked_text" == *[\'\"\\]* ]] && may_hide_definition "$masked_text"; then
       if view=$(printf '%s' "$masked_text" | jq -Rrs "$view_defs"'flat, quoted_view' 2>/dev/null | LC_ALL=C tr '\001' ' '); then
         [[ ! "$view" =~ $definition_re ]] || redefined=maybe
         [[ ! "$view" =~ $redefined_re ]] || redefined=yes
@@ -2017,6 +2096,19 @@ mask_prose() {
   fi
   if [ "$redefined" = maybe ] && [ "$1" = true ]; then mask_prose false; return; fi
   [[ "$redefined" != yes && ! "$masked_text" =~ $redefined_re ]] || masked_text="$cmd"
+}
+
+# Sets narrow_text, once per request, after wide_text: a mask of a long text takes a second. The
+# wider mask leaves out all that the narrower one does and gives up on the same texts, so where it
+# left the command as written the narrower one does too. Beside another definition (`maybe`) wide_text
+# is the narrower text already.
+narrow_text=""
+read_narrow_text() {
+  [ -z "$narrow_text" ] || return 0
+  narrow_text=$wide_text
+  [[ "$wide_text" != "$cmd" && "$redefined" != maybe ]] || return 0
+  mask_prose false
+  narrow_text=$masked_text
 }
 
 # Sets parts to the simple commands of TEXT, in the views that the jq program VIEWS prints, and
@@ -2053,8 +2145,6 @@ read_nested_code() {
   local part="" complete=""
   nested_parts=()
   [[ "$1" == *[\'\"\\\`\(\<\>]* || "$1" == *"\${"* ]] || return 0
-  # Past the hook's timeout a client lets the call through, and other checks still follow this one.
-  [ "$SECONDS" -lt 9 ] || deny "the command takes too long to judge: split it, or put its payload in a file"
   while IFS= read -r part; do
     case $part in
       $'\002') complete=1 ;;
@@ -2258,7 +2348,8 @@ judge_field_values() {
 creates_draft() {
   local text="" blank="[[:space:]]+" value_re=""
   [[ "$1" =~ $release_create_re ]] || return 1
-  text=" ${1#*"${BASH_REMATCH[0]}"}"
+  cut_at "$1" "${BASH_REMATCH[0]}"
+  text=" $after_match"
   text=${text%%[[:space:]]--[[:space:]]*}
   # The views drop quotes, so an empty value (`--notes ""`) leaves two blanks before the next option.
   [[ ! "$cmd" =~ $empty_value_re ]] || blank="[[:space:]]"
@@ -2307,8 +2398,7 @@ done
 # however its quotes and escapes split the word.
 narrow_parts=(${wide_parts[@]+"${wide_parts[@]}"})
 if [ -n "$api_seen" ] || [[ "$cmd" == *[aA][lL][iI][aA][sS].* ]]; then
-  mask_prose false
-  narrow_text=$masked_text
+  read_narrow_text
   if [ "$narrow_text" != "$wide_text" ]; then
     split_commands "$narrow_text" "$views"
     narrow_parts=(${parts[@]+"${parts[@]}"})
@@ -2362,8 +2452,8 @@ if [ -n "$nested_text" ]; then
   # text again takes over a second when it holds a long body, so only a call found above asks for it.
   if [ -n "$nested_api" ]; then
     if [[ "$tool" != mcp__*__ctx_batch ]]; then
-      mask_prose false
-      [ "$masked_text" = "$wide_text" ] || read_nested_code "$masked_text"
+      read_narrow_text
+      [ "$narrow_text" = "$wide_text" ] || read_nested_code "$narrow_text"
     fi
     for part in ${nested_parts[@]+"${nested_parts[@]}"}; do
       [[ "$part" =~ $api_cmd_re ]] || continue
