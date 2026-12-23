@@ -178,7 +178,7 @@ fi
 [ "${#cmd}" -le 200000 ] || deny "the command is too long for the guard to judge in time: split it, or put its payload in a file (\`git commit -F <file>\`, \`gh pr create --body-file <file>\`)"
 
 # The command is judged in two views; a denial in either denies. `read_nested_code` adds the commands
-# that quotes inside quotes hide from both. jq builds both, one character at
+# that quotes inside quotes or redirections hide from both. jq builds both, one character at
 # a time with foreach, which is linear. Measured in session 24b: bash 3.2's ${var//…} is
 # quadratic (8 s for 6 KB in a UTF-8 locale) and so are jq's regex functions on a long string
 # (gsub, scan, splits: 31 s for 190 KB), either of which runs past the hook timeout.
@@ -536,7 +536,8 @@ if [[ "$cmd" == *'`'* && ! "$cmd" =~ $nested_shell_re ]]; then
     tick=""
   fi
 fi
-end="([[:space:];&|)$tick]|$)"
+# A redirection ends the word it is attached to (issue #378).
+end="([[:space:];&|)<>$tick]|$)"
 
 # The release verbs, through a path, a wrapper or `mise exec`, and the gate's own release entry
 # points.
@@ -691,6 +692,7 @@ cleanup_tag_re="${gh}release${flags}[[:space:]]+delete[[:space:]].*--cleanup-tag
 # Draft flags as gh parses booleans (true: 1 t T true TRUE True; false: 0 f F false FALSE False).
 # A backtick after the flag does not count: a release created inside backticks stays refused.
 draft_re="[[:space:]](--draft(=([tT]([rR][uU][eE])?|1))?|-d)([[:space:];&|)]|$)"
+draft_attached_re="[[:space:]](--draft(=([tT]([rR][uU][eE])?|1))?|-d)[<>]"
 # An option of `gh release create` that takes a value, alone or after the bundled flags -d and -p.
 draft_value_re="[[:space:]](--(notes|title|notes-file|notes-start-tag|target|discussion-category|repo)|-[dp]*[ntFR])"
 empty_value_re="[[:space:]](--notes|--title|-n|-t)[[:space:]]+(\"\"|'')[[:space:]]"
@@ -973,7 +975,7 @@ need_approval() { approvals+=("$1"$'\t'"${2:-}"); }
 #   - Codex's shell tool, whose rules prompt for the prefixes only (probe G11). Codex reads the
 #     argument vector of one plain command, so the whole request must be that command.
 rule_asks() {
-  local forms="" wrapper=""
+  local forms="" wrapper="" form_re="" written=""
   [[ -z "$context_mode" && "$cmd" != *[\'\"\\]* ]] || return 1
   if [ "$agent" = claude ] && [ "$tool" = Bash ] && [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then
     case $mode in default | acceptEdits) ;; *) return 1 ;; esac
@@ -991,7 +993,15 @@ rule_asks() {
   else
     return 1
   fi
-  [[ "$1" =~ ^[[:space:]]*(${wrapper}[[:space:]]+)?($forms) ]]
+  form_re="^[[:space:]]*(${wrapper}[[:space:]]+)?($forms)"
+  [[ "$1" =~ $form_re ]] || return 1
+  # The rule reads the commands as written, where a redirection inside the form hides it, so one of them
+  # must have the form too. A comment and a heredoc's lines are no commands.
+  [[ "$cmd" != *"#"* && "$cmd" != *"<<"* ]] || return 1
+  while IFS= read -r written; do
+    if [[ "$written" =~ $form_re ]]; then return 0; fi
+  done < <(printf '%s\n' "$cmd" | tr ';&|' '[\n*]')
+  return 1
 }
 
 # need_approval for the operation $2 of PART $1, unless a rendered rule already asks for it.
@@ -1313,7 +1323,11 @@ refuse_hooks_skip() {
         -c?*) setting=${words[i]#-c} i=$((i + 1)) ;;
         -C | --git-dir | --work-tree | --namespace | --super-prefix | --attr-source) i=$((i + 2)); continue ;;
         -*) i=$((i + 1)); continue ;;
-        *) verb=${words[i]%%[\)\`]*}; break ;;
+        # A redirection attached to the verb is cut off where the reader decides. Elsewhere, and in the
+        # verb's place, it counts as a verb that runs hooks (fail closed).
+        *) verb=${words[i]%%[\)\`]*}
+          if [ -n "${verb%%[\<\>]*}" ] && reader_decides; then verb=${verb%%[\<\>]*}; fi
+          break ;;
       esac
       key=${setting%%=*}
       case $key in
@@ -1932,24 +1946,31 @@ split_commands() {
   [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 }
 
-# Sets nested_parts to the simple commands of TEXT that quotes hide from both views (issues #384 to #386): the
-# code a nested shell runs, and the commands in and around a substitution, each read with its own
-# quotes by shell-code.awk, which says what it reads. They are judged beside the views' parts by the
-# rules that judge a command, never instead of them.
+# Whether shell-code.awk follows every command of this request, so that a word a redirection is attached to
+# may be read as harmless: the line without redirections is judged too and has the last word. It does not
+# follow what quotes, backslashes and heredocs can hand to another program (`echo '…' | bash`), nor
+# context-mode's code, which can be in another language.
+reader_decides() { [[ -z "$context_mode" && "$cmd" != *[\'\"\\]* && "$cmd" != *"<<"* ]]; }
+
+# Sets nested_parts to the simple commands of TEXT that both views misread: the code a nested shell runs
+# and the commands in and around a substitution (issues #384 to #386), and each command that holds a
+# redirection, without it (issues #378, #381 and #394). shell-code.awk reads each with its own quotes, and
+# says what it reads. They are judged beside the views' parts by the rules that judge a command, never
+# instead of them.
 read_nested_code() {
   local part="" complete=""
   nested_parts=()
-  [[ "$1" == *[\'\"\\\`\(]* || "$1" == *"\${"* ]] || return 0
+  [[ "$1" == *[\'\"\\\`\(\<\>]* || "$1" == *"\${"* ]] || return 0
   # Past the hook's timeout a client lets the call through, and other checks still follow this one.
   [ "$SECONDS" -lt 9 ] || deny "the command takes too long to judge: split it, or put its payload in a file"
   while IFS= read -r part; do
     case $part in
       $'\002') complete=1 ;;
-      $'\002long') deny "cannot read the shell code inside quotes in time (too long, or nested too deep): run the inner command directly, or put it in a script file" ;;
+      $'\002long') deny "cannot read the redirections or the shell code inside quotes in time (too long, or nested too deep): split the command, or put it in a script file" ;;
       *) nested_parts+=("$part") ;;
     esac
   done < <(printf '%s\n' "$1" | LC_ALL=C awk -f "$guard_dir/shell-code.awk" 2>/dev/null)
-  [ -n "$complete" ] || deny "cannot read the shell code inside quotes ($core/shell-code.awk): run \`./dev setup\`, then retry, or run the inner command directly"
+  [ -n "$complete" ] || deny "cannot read the redirections and the shell code inside quotes ($core/shell-code.awk): run \`./dev setup\`, then retry, or run the inner command directly"
 }
 
 gh_repo_assigned="" gh_repo_values="" hooks_env_seen="" default_target_read="" default_target=""
@@ -2148,7 +2169,10 @@ creates_draft() {
   [[ ! "$cmd" =~ $empty_value_re ]] || blank="[[:space:]]"
   value_re="${draft_value_re}${blank}(--draft[^[:space:]]*|-d)${end}"
   while [[ "$text" =~ $value_re ]]; do text=${text/"${BASH_REMATCH[0]}"/ }; done
-  [[ "$text" =~ $draft_re ]]
+  [[ ! "$text" =~ $draft_re ]] || return 0
+  # A flag with a redirection attached (`--draft>/dev/null`) could be the file of another redirection
+  # (`> --draft>x`) or prose, so it counts only where the reader decides.
+  reader_decides && [[ "$text" =~ $draft_attached_re ]]
 }
 
 # Denies a git alias set on the command line of PART, one simple command of narrow_text.
