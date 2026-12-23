@@ -46,6 +46,9 @@ class ReleaseFixture(unittest.TestCase):
         """What the Release write job does: the same script, in its own full checkout of main."""
         checkout = Path(tempfile.mkdtemp(dir=self.repo.parent))
         clone_local(git, self.repo.parent, self.remote, checkout)
+        # release-write.yml names the tagger in the job's environment.
+        git(checkout, "config", "user.email", "test@example.invalid")
+        git(checkout, "config", "user.name", "Test")
         script, *argv = workflow_arguments(self.repo.parent, inputs)
         self.assertEqual(script, "scripts/tag-release.py")
         return tr.main(argv, repo=checkout)
