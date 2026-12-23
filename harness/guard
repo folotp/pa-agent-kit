@@ -669,6 +669,13 @@ graphql_file_re="[[:space:]](--input([[:space:]=]|$)|(-F|--field)[[:space:]=]*[^
 text_search_re="^[[:space:]]*([ef]?grep|rg|git[[:space:]]+(grep|log|show|diff|blame))[[:space:]]"
 # A character that starts an expansion, whose result the guard cannot read.
 expansion_re='[$`]'
+# One expansion that holds no other of its kind.
+# shellcheck disable=SC2016 # the pattern matches the literal characters
+whole_expansion_re='\$\{[^{}]*\}|\$\([^()]*\)|`[^`]*`|\$[A-Za-z0-9_@*#?!-]+'
+# A word that is, or whose name is, an expansion (`$F`, `$K=x`).
+expansion_name_re='[[:space:]][^=[:space:]]*[$`]'
+# A literal segment that no workflow dispatch endpoint has.
+other_endpoint_re='/(issues|pulls|labels|milestones|comments|statuses|git|contents|releases|deployments|check-runs|runs)(/|$)'
 # Issue #331: a gh verb that closes or deletes an issue or a PR, and the GraphQL mutations.
 closure_re="${gh}(issue|pr)${flags}[[:space:]]+(close|delete)${end}"
 closure_mutation_re="(closeIssue|closePullRequest|deleteIssue)([^A-Za-z]|$)"
@@ -1012,19 +1019,33 @@ release_write_named() {
   shopt -u nocasematch
   return "$found"
 }
-# Whether a call to PATH, which holds an expansion, may dispatch a workflow. An expansion can stand
-# for several segments, so only the literal text before the first and after the last one can rule it out.
+# Whether the call to ENDPOINT, which holds an expansion, may dispatch a workflow. An expansion can hold
+# any text, slashes included, so each one counts as `*`; only literal text rules a dispatch out: a
+# last segment other than `dispatches`, or a segment that no dispatch endpoint has.
 hidden_dispatch() {
-  local head="" last=${1##*/}
-  [[ "$1" =~ $expansion_re ]] || return 1
-  [[ "$last" =~ $expansion_re || "$last" == dispatches ]] || return 1
-  head=${1%%[\$\`]*}
-  [[ "$head" =~ ^/?repos/[^/]+/[^/]+/(.*)$ ]] || return 0
-  head=${BASH_REMATCH[1]}
-  [[ "actions/workflows/" == "$head"* || "$head" == actions/workflows/* ]]
+  local text=$1 last=""
+  [[ "$text" =~ $expansion_re ]] || return 1
+  [ "${#text}" -le 4096 ] || return 0
+  text=${text//\{owner\}/owner}
+  text=${text//\{repo\}/repo}
+  while [[ "$text" =~ $whole_expansion_re ]]; do text=${text/"${BASH_REMATCH[0]}"/*}; done
+  # What is left of a nested or unfinished expansion may stand for anything, and so may `..`.
+  [[ "$text" != *[\$\`\(\)\{\}]* && "$text" != *..* ]] || return 0
+  text=${text%%[?#]*}
+  text=${text//[\"\'[:space:]]/}
+  last=${text%/}
+  last=${last##*/}
+  [[ "$last" == *\** || "$last" == dispatches ]] || return 1
+  [[ ! "$text" =~ $other_endpoint_re ]]
+}
+# Whether the `gh api` call may send the `ref` field that a dispatch needs. A field or argument whose
+# name is an expansion may be one. A tag there starts no job of the workflow.
+dispatch_fields() {
+  local rest=${api_canonical/"$api_endpoint"/}
+  [[ -n "$api_file_input" || "${rest//-f ref=refs\/tags\//}" == *"-f ref="* || "$rest" == *inputs* || "$rest" =~ $expansion_name_re ]]
 }
 deny_release_write() {
-  deny "this starts the Release write workflow, or may. Only the release scripts start it, after PA's approval: run the exact command that /dev-plugin-release or /dev-harness-release prints. For another workflow or endpoint, write its name out"
+  deny "this starts the Release write workflow, or may. Only the release scripts start it, after PA's approval: run the exact command that /dev-plugin-release or /dev-harness-release prints. For another workflow, name its file; for another endpoint, write it out"
 }
 # Issue #398: `gh workflow run` on the Release write workflow, or on one whose name does not show.
 judge_workflow_run() {
@@ -1042,7 +1063,13 @@ judge_workflow_run() {
     case $word in
       -f | -F | -r | -R | --field | --raw-field | --ref | --repo) skip=1 ;;
       -*) ;;
-      *) ! release_write_named "$word" || deny_release_write; return 0 ;;
+      *)
+        # Punctuation of the shell may touch the name: `$(gh workflow run x.yml)`, `x.yml>log`.
+        word=${word%%[<>]*}
+        while [[ "$word" == *[\)\`] ]]; do word=${word%?}; done
+        ! release_write_named "$word" || deny_release_write
+        return 0
+        ;;
     esac
   done
   # No name: xargs or standard input may add it.
@@ -1055,7 +1082,7 @@ judge_workflow_run() {
 # that holds an expansion may be any of these, so it counts. canonical_api_call reads a quoted
 # endpoint with blanks (`"…/$(cat n)"`) as `_`: the whole call then stands for it.
 judge_api_content() {
-  local path=$api_endpoint end="/?$" writes="" states="" refs=""
+  local path=$api_endpoint end="/?$" writes="" states="" refs="" endpoint_text=""
   case $api_method in GET | HEAD) return 0 ;; esac
   if [ "$path" = _ ]; then path=$(printf '%s' "$1" | tr '\001' ' ') end=""; fi
   # Every spelling of the fields, and the query string; the last value of a field wins, so only
@@ -1080,9 +1107,15 @@ judge_api_content() {
   # names it too, and only GitHub knows which one that is. A dispatch always sends `ref`;
   # with a tag there, the workflow's jobs do not run, and the call is judged as the creation of a tag.
   case $api_method in PATCH | PUT | DELETE) ;; *)
+    # A quoted endpoint with blanks reads as `_`: judge the part up to its first field instead.
+    endpoint_text=$api_endpoint
+    [ "$endpoint_text" != _ ] || endpoint_text=${1%%[[:space:]]-[fF]*}
+    endpoint_text=${endpoint_text%%[[:space:]]--input*}
+    endpoint_text=${endpoint_text%%[[:space:]]--field*}
+    endpoint_text=${endpoint_text%%[[:space:]]--raw-field*}
     if [[ "$path" =~ /actions/+workflows/+([^/[:space:]]+)/+dispatches$end ]]; then
       ! release_write_named "${BASH_REMATCH[1]}" || deny_release_write
-    elif [[ -n "$api_file_input" || "${api_canonical//-f ref=refs\/tags\//}" == *"-f ref="* || "$api_canonical" == *inputs* ]] && hidden_dispatch "$path"; then
+    elif dispatch_fields && hidden_dispatch "$endpoint_text"; then
       deny_release_write
     fi
     ;;
