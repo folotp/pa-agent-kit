@@ -797,6 +797,12 @@ class GuardTest(GuardAssertions):
         "git push https://github.com/folotp/ha-config.git HEAD:refs/heads/x",
         "git push git@github.com:folotp/ha-config.git HEAD:refs/heads/x",
         "harness/gh-token.sh claude --repo folotp/pa-agent-kit -- git push https://github.com/folotp/ha-config HEAD:refs/heads/x",
+        # A substitution in an issue command runs, whatever starts it.
+        "gh issue comment 5 --body \"$(gh pr create -R folotp/ha-config --body-file f)\"",
+        "gh issue comment 5 --body \"$(command gh pr create -R folotp/ha-config --body-file f)\"",
+        "gh issue comment 5 --body \"`env GH_X=1 gh pr create -R folotp/ha-config --body-file f`\"",
+        "gh issue comment 5 --body-file <(gh pr create -R folotp/ha-config --body-file f)",
+        "gh issue view $(command git push https://github.com/folotp/ha-config.git HEAD:refs/heads/x)",
     ]
 
     def test_contents_are_not_written_in_another_repository(self):
@@ -934,6 +940,7 @@ class HooksPathTest(GuardAssertions):
         "git -c core.fsmonitor= -c core.hooksPath=/dev/null commit -m wip",
         "git -c core.hooksPath=/dev/null --version commit -m wip",
         "git -c core.hooksPath=/dev/null LOG",
+        "git -C '' -c core.hooksPath=/dev/null commit -m wip",
         "/usr/bin/git -c core.hooksPath=/dev/null commit -m wip",
         "harness/gh-token.sh claude -- git -c core.hooksPath=/dev/null push origin HEAD:refs/heads/feat",
         # On a read-only verb, another -c can start a program that inherits the setting.
@@ -1104,8 +1111,20 @@ class StoredConfigTest(GuardAssertions):
         "git config core.hooksPath ''",
         'git config core.hooksPath ""',
         "bash -c 'git config core.hooksPath \"\"'",
+        "git config $'core.hooksP\\x61th' ''",
+        "git config core.hooksPath $''",
+        "git config core.hooksPath '' 2>/dev/null",
+        "git config core.hooksPath 2>/dev/null ''",
+        # An empty word is the value of the option before it, so the key is not.
+        "git config --comment '' core.hooksPath /dev/null",
+        "bash -c 'git config --comment \"\" core.hooksPath /dev/null'",
+        "git -C '' config core.hooksPath /dev/null",
+        'bash -c "git config --comment \\"\\" core.hooksPath /dev/null"',
+        r"bash -c 'git config core.hooksPath '\'''\'''",
+        r"bash -c 'git config core.hooksPath $'\'''\'''",
         # A value that looks like a redirection or an option (git stops reading options at the key).
         "git config core.hooksPath '>/dev/null'",
+        "git config core.hooksPath '2>x'",
         "git config core.hooksPath --get",
         "git config set core.hooksPath --get",
         # `--get` as the value of another option makes no read.
@@ -1149,6 +1168,8 @@ class StoredConfigTest(GuardAssertions):
         "git config --replace-all alias.p push",
         "git -C /tmp/x config Alias.P push",
         "git config alias.p.command push",
+        "git config alias.p ''",
+        "git config --comment \"\" alias.p push",
         "git config alias.p push; git p origin HEAD:refs/heads/x",
         "git config --unset alias.p",
         "git config unset alias.p",
@@ -1199,6 +1220,11 @@ class StoredConfigTest(GuardAssertions):
         "x=$(git config core.hooksPath) y=1",
         "echo `git config core.hooksPath` is set",
         "git config --get core.hooksPath; echo ''",
+        # An empty word elsewhere in the request, or before a read, is no value of the key.
+        "git config core.hooksPath; ls path ''",
+        "git config core.hooksPath && grep -r path \"\"",
+        "git config --default '' core.hooksPath",
+        "git config --comment '' user.name folotp",
         "./dev setup",
         "bash -c './dev setup'",
         "harness/dev setup",
@@ -1254,6 +1280,10 @@ class StoredConfigTest(GuardAssertions):
             ("echo " + "git config user.name x " * 8000, "longer than 4,096 characters"),
             ("git config --file " + "x" * 5000 + " core.hooksPath /dev/null", "cannot read this git config call"),
             ("git config --get user.name " + "x" * 5000, None),
+            # Many lines of many calls: other keys cost no word-by-word reading, and past 1,024 calls
+            # that name one of the two keys the guard denies.
+            ("\n".join(["echo " + "git config user.name x " * 31] * 270), None),
+            ("\n".join(["echo " + "git config --get core.hooksPath " * 31] * 200), "too many git config calls"),
             ("git log --grep " + "config " * 20000, None),
             ("gh issue comment 1 --body \"" + "git config core.hooksPath /dev/null " * 4000 + "\"", None),
         ):
@@ -1384,6 +1414,10 @@ class ProseRulesTest(GuardAssertions):
         "gh api -X PATCH 'repos/{owner}/{repo}/git/refs/heads/x' -F force='true'",
         "gh api -X PATCH 'repos/{owner}/{repo}/git/refs/heads/x' -F \"force=true \"",
         "gh api -X POST 'repos/{owner}/{repo}/git/trees' -f 'tree[][path]=.github/workflows/x.yml'",
+        # An empty word is the value of the option before it, so the method and the state are live.
+        "gh api -q '' -X PATCH repos/{owner}/{repo}/issues/5 -f state=closed -f a=b$x",
+        "gh api -t '' -XDELETE repos/{owner}/{repo}/git/refs/heads/x",
+        "gh api -H \"\" -X PATCH repos/{owner}/{repo}/git/refs/heads/x -F force=true",
     ]
 
     def judge(self, agent, payload):
@@ -1466,6 +1500,21 @@ class ProseRulesTest(GuardAssertions):
                 self.assertAllowed(self.judged_in_time(lambda: run_guard("claude", claude(command)), budget))
                 result = self.judged_in_time(lambda: run_guard("claude", claude(command + "; git push origin main")), budget)
                 self.assertDenied(result, "pushes to main")
+
+
+    def test_a_long_gh_api_body_is_judged_in_time(self):
+        # The spelling rule runs last: a body that took it past the hook timeout lost its refusals.
+        body = "\n".join(f"- line {i} about git, gh and api {i}" for i in range(4800))
+        for command, message in (
+            (f"gh api -X POST repos/folotp/x/issues/5/comments -f body='{body}'", None),
+            (f"gh api -XPATCH repos/{{owner}}/{{repo}}/git/refs/heads/x -f body='{body}' -F force=true", "PA does it"),
+        ):
+            with self.subTest(length=len(command), message=message):
+                result = self.judged_in_time(lambda: run_guard("claude", claude(command)))
+                if message:
+                    self.assertDenied(result, message)
+                else:
+                    self.assertAllowed(result)
 
 
 class UpstreamPostTest(GuardAssertions):
