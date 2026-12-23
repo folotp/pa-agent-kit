@@ -167,8 +167,8 @@ From vendor and GitHub documentation read on 2026-12-14 ([Links](#links)).
 - **Rulesets** on private repositories need GitHub Pro or above [S11]; root
   [ADR 0001](../../../docs/adr/0001-protect-main-with-a-ruleset.md) records that
   ha-config and network-config enforce none. `pa-agent-kit`'s `release-tags`
-  ruleset let only PA create `*/v*` tags; since GA6 (#305) it admits the agent
-  account too ([`docs/protected-main.md`](../../../docs/protected-main.md)).
+  ruleset lets only PA and the repository's deploy key create `*/v*` tags (decision
+  6, #398) ([`docs/protected-main.md`](../../../docs/protected-main.md)).
 - **Pre-filled forms.** A new-release link takes `tag`, `target`, `title` and
   `body` as query parameters [S10]; a new-issue link takes a title, a body and
   other fields [S12]. Pre-filling a new discussion or a comment is not documented.
@@ -328,22 +328,28 @@ Why, beyond the [scores](#scoring):
 6. **Release tags and releases are `ask`.** The release flow of
    [`docs/releases.md`](../../../docs/releases.md) stays: tag, the release workflow
    drafts the release and uploads the archives, the skill checks the assets, then
-   publication. After PA's yes, the agent creates the tag through the REST refs API in
-   every client (Claude Code cloud's proxy refuses tag pushes), and after a second
-   yes it publishes the checked draft. The guard's refusal of a non-draft release
-   gives way to the `ask` rule. Creating the tag needs `pa-agent-kit`'s
-   `release-tags` ruleset to admit the agent account. PA checked it on 2026-12-22
-   (#305): a personal repository's ruleset accepts the collaborator `folotp-agent` as
-   bypass actor. That bypass also covers moving and deleting a tag, so the policy
-   denies both, with one exception. PA chose on 2026-12-23 (#392) that the agent
-   moves `stable` with a script, `scripts/pin-release.py`, behind its own `ask` each
-   time: only to the commit of a published immutable plugin release, and only if
-   `stable` has not changed since the plan PA saw. The REST API cannot compare and
-   write in one step, so the script reads `stable` just before the write and a change
-   in that moment is an accepted risk. The guard asks for the spellings
-   of these commands that the rendered rules miss. Never the new-release form:
-   publishing from it skips the draft and its archives, and the release job then
-   refuses the tag as already published.
+   publication. After PA's yes to `scripts/tag-release.py`, and after a second yes to
+   `scripts/publish-release.py`, the script starts the `release-write.yml` workflow on
+   `main`, which creates the tag or publishes the checked draft. The core's draft goes the same
+   way, without approval (`scripts/draft-release.py`). This is the same in
+   every client. PA chose it on 2026-12-23 (#398): the rehearsal of #305 showed that
+   Claude Code cloud's proxy refuses every tag write, by `git push` and by REST, and
+   every release write, but lets a session start a workflow. The workflow does not
+   check the approval; PA declined a required reviewer on GitHub. The yes is the
+   client's prompt, so the policy and the guard refuse a direct start. The guard's refusal of a non-draft release
+   gives way to the `ask` rule. The tag is pushed with a deploy
+   key of `pa-agent-kit`, held in the `release-tags` environment, which admits only
+   `main`; the `release-tags` ruleset admits deploy keys. A deploy key reaches one
+   repository, where a token of `folotp-agent` would reach them all. The agent account
+   needs no bypass, so GitHub itself refuses its tag writes. The policy still denies
+   moving and deleting a tag, with one exception. PA chose on 2026-12-23 (#392) that the
+   agent moves `stable` with `scripts/pin-release.py`, behind its own `ask` each time:
+   only to the commit of a published immutable plugin release, and only if `stable` has
+   not changed since the plan PA saw. It uses the same workflow, whose push compares and
+   writes in one step. The guard still asks for the spellings of a tag's
+   creation that the rendered rules miss. Never the new-release form: publishing from it skips the
+   draft and its archives, and the release job then refuses the tag as already
+   published.
 7. **#268's merge path** (approved, recorded on #268): an agent PR's approval
    becomes a required check from a trusted App, not a review; see
    [Autonomy](#autonomy-268).
@@ -434,7 +440,8 @@ repositories, and the guard's refusal of contents writes to another repository
 | Merge, mark ready, push to `main`, force push, delete a remote branch | deny, until #268's merge policy |
 | Create a release tag; publish a checked release draft | ask (decision 6; built in GA6, #305) |
 | Move `stable` to a published immutable release, through the workshop's script | ask, each time (decision 6; #392) |
-| Any other move of a release tag, or its deletion | deny: the ruleset's bypass admits these too, so the policy refuses them (GA6, #305) |
+| Any other move of a release tag, or its deletion | deny (GA6, #305) |
+| Start the Release write workflow directly | deny: it cannot tell whether PA approved (#398) |
 | Post or comment in a repository PA does not own | pa; the guard refuses the agent's posts there, and every GraphQL post mutation, whose target it cannot resolve (#340) |
 | Settings, rulesets, secrets, Actions variables, Apps, collaborators, repository deletion | deny; the collaborator level already refuses most, and PA does them. Actions variables and Actions secrets are the exceptions: GitHub's REST documentation lets a collaborator write both, so both `deny` rows are rendered. For variables, the rendered `deny` is the only warning before an agent lifts triage's pause (ADR 0001, D13). For secrets, a live probe confirmed it: `folotp-agent` set and deleted a repository secret on `test-repo` (row F333, tested on `test-repo` through `gh api` only), so the rendered `deny` stays the barrier, with no `enforced_by` |
 
@@ -698,8 +705,8 @@ The standalone authentication failure remains part of the F321 evidence.
 
 ### Remaining probes
 
-None. The `release-tags` ruleset accepts the agent account as bypass actor (PA,
-2026-12-22, #305). The committed `ask`
+The first run of `release-write.yml` (#305's rehearsal) must show that a tag pushed with
+the deploy key starts the Release workflow. The committed `ask`
 rule in a Claude Code cloud session and on PA's phone (block P) is done (GA1).
 G9 runs with GA5. **G11** asks whether a rendered `ask` rule prompts PA in a local
 Claude Code session in every mode, auto included, and in local Codex with and without

@@ -60,9 +60,8 @@ def inspect(tag, pr, runs, pages, latest, choice, notes_dir, expected_latest=Non
     notes = notes_dir / f"folotp-harness-core-release-notes-{tag}.md"
     body = f"Harness core {tag} from merged PR #{int(pr['number'])} ({sha})."
     if not records:
-        text = ["-F", f"body=@{notes}"] if notes.is_file() else ["-f", f"body={body}"]
-        create = ["gh", "api", "-X", "POST", f"repos/{REPO}/releases", "-F", "draft=true",
-                  "-f", f"tag_name={tag}", "-f", f"name={tag}", *text, "--jq", "{id,tag_name,draft}"]
+        text = ["--notes", str(notes)] if notes.is_file() else ["--body", body]
+        create = ["python3", "-B", "scripts/draft-release.py", tag, "--expect-commit", sha, *text]
         print("draft: " + shlex.join((["harness/gh-token.sh", "owner", "--"] if owner else []) + create))
         print(f"Recovery: {PAGE}/new?tag={tag}. Existing tag and title: {tag}. "
               f"Body: {notes if notes.is_file() else body}. Save as draft.")

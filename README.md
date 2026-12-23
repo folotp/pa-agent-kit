@@ -21,6 +21,7 @@ Codex: `codex plugin marketplace add folotp/pa-agent-kit`, then `codex plugin ad
 | [`session-telemetry`](plugins/session-telemetry/) | 0.2.2 | in-repo | Captures a structured snapshot of the current Claude session and appends one NDJSON line to the Organon vault telemetry log via Organon MCP. |
 | [`organon`](plugins/organon/) | 1.5.13 | in-repo | Organon vault conventions for Claude — 8 description-triggered skills covering read and write discipline, frontmatter, markdown style, session discipline, Bases, JSON Canvas, and diagramming. |
 | [`pa-toolkit`](plugins/pa-toolkit/) | 0.3.4 | in-repo | PA's personal toolkit — decision-gatekeeper agent (triages a proposed change against a domain's decision records, driven by governance profiles in the Organon vault) and six PocketSmith and Rogers skills. |
+| [`harness-guard`](plugins/harness-guard/) | 0.1.0 | in-repo | Runs each checkout's own harness guard in Claude Code sessions that do not load the repository's hooks, such as project threads and cloud sessions with several repositories. It holds no rule of its own. |
 
 ## Plugin sources
 
@@ -38,6 +39,7 @@ A plugin version bump ships to installs following main when it merges. See the [
 | --- | --- | --- | --- |
 | Marketplace | [Open issues](https://github.com/folotp/pa-agent-kit/issues?q=is%3Aissue+is%3Aopen+label%3A%22area%3A+marketplace%22) | [Open PRs](https://github.com/folotp/pa-agent-kit/pulls?q=is%3Apr+is%3Aopen+label%3A%22area%3A+marketplace%22) | [Marketplace changelog](docs/marketplace-changelog.md) |
 | Harness core | [Open issues](https://github.com/folotp/pa-agent-kit/issues?q=is%3Aissue+is%3Aopen+label%3A%22area%3A+harness%22) | [Open PRs](https://github.com/folotp/pa-agent-kit/pulls?q=is%3Apr+is%3Aopen+label%3A%22area%3A+harness%22) | [Releases](docs/component-releases.md#harness-core) |
+| Harness Guard | [Open issues](https://github.com/folotp/pa-agent-kit/issues?q=is%3Aissue+is%3Aopen+label%3A%22area%3A+plugin%2Fharness-guard%22) | [Open PRs](https://github.com/folotp/pa-agent-kit/pulls?q=is%3Apr+is%3Aopen+label%3A%22area%3A+plugin%2Fharness-guard%22) | [Changelog](plugins/harness-guard/CHANGELOG.md) |
 | Organon | [Open issues](https://github.com/folotp/pa-agent-kit/issues?q=is%3Aissue+is%3Aopen+label%3A%22area%3A+plugin%2Forganon%22) | [Open PRs](https://github.com/folotp/pa-agent-kit/pulls?q=is%3Apr+is%3Aopen+label%3A%22area%3A+plugin%2Forganon%22) | [Releases](docs/component-releases.md#organon) |
 | PA Toolkit | [Open issues](https://github.com/folotp/pa-agent-kit/issues?q=is%3Aissue+is%3Aopen+label%3A%22area%3A+plugin%2Fpa-toolkit%22) | [Open PRs](https://github.com/folotp/pa-agent-kit/pulls?q=is%3Apr+is%3Aopen+label%3A%22area%3A+plugin%2Fpa-toolkit%22) | [Releases](docs/component-releases.md#pa-toolkit) |
 | ProjectionLab | [Open issues](https://github.com/folotp/pa-agent-kit/issues?q=is%3Aissue+is%3Aopen+label%3A%22area%3A+plugin%2Fprojectionlab%22) | [Open PRs](https://github.com/folotp/pa-agent-kit/pulls?q=is%3Apr+is%3Aopen+label%3A%22area%3A+plugin%2Fprojectionlab%22) | [Releases](docs/component-releases.md#projectionlab) |

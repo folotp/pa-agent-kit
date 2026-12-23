@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from release_fixtures import FakeGitHub, disposable_checkout, git
+from release_fixtures import FakeGitHub, disposable_checkout, git, workflow_arguments
 
 SPEC = importlib.util.spec_from_file_location(
     "pin_release", Path(__file__).resolve().parents[1] / "scripts" / "pin-release.py")
@@ -22,12 +22,19 @@ class PinReleaseTests(unittest.TestCase):
 
     def setUp(self):
         self.remote, self.repo = disposable_checkout(self)
-        self.github = FakeGitHub(self.remote)
+        self.github = FakeGitHub(self.remote, self.workflow)
         api = mock.patch.object(pin.tag_release, "api", self.github.api)
         api.start()
         self.addCleanup(api.stop)
         self.old = self.release("1.0.0")
         self.new = self.release("1.1.0")
+
+    def workflow(self, inputs):
+        """The job's step on GitHub: the arguments come from release-write.yml itself."""
+        script, *argv = workflow_arguments(self.repo.parent, inputs)
+        self.assertEqual(script, "scripts/pin-release.py")
+        with contextlib.redirect_stdout(io.StringIO()):
+            return pin.main(argv, repo=self.repo)
 
     def release(self, version, ref="main"):
         for name, value in ((".claude-plugin/marketplace.json", {"plugins": [{"name": "alpha", "source": "./plugins/alpha"}]}),
@@ -59,33 +66,31 @@ class PinReleaseTests(unittest.TestCase):
                               repo=self.repo)
         return status, out.getvalue()
 
-    def writes(self):
-        return [call for call in self.github.calls if call[0] != "GET"]
-
-    def assert_refused(self, reason, **kwargs):
+    def assert_refused(self, reason, extra=(), **kwargs):
         before = self.stable()
-        status, out = self.run_main(**kwargs)
-        self.assertEqual((status, self.writes(), self.stable()), (1, [], before), out)
+        status, out = self.run_main(*extra, **kwargs)
+        self.assertEqual((status, self.github.writes(), self.stable()), (1, [], before), out)
         self.assertIn(reason, out)
 
     def test_creates_stable_when_it_is_absent(self):
         status, out = self.run_main()
         self.assertEqual((status, self.stable()), (0, self.new), out)
-        self.assertEqual(self.writes(), [("POST", "git/refs", {"ref": "refs/tags/stable", "sha": self.new})])
+        (_, path, body), = self.github.writes()
+        self.assertEqual(path, "actions/workflows/release-write.yml/dispatches")
+        inputs = {key: value for key, value in body["inputs"].items() if key != "request"}
+        self.assertEqual(inputs, {"operation": "pin", "target": "alpha/v1.1.0", "commit": self.new, "stable": "none"})
 
-    def test_moves_forward_without_force(self):
+    def test_moves_forward(self):
         self.set_stable(self.old)
         status, out = self.run_main(stable=self.old)
         self.assertEqual((status, self.stable()), (0, self.new), out)
         self.assertIn("forward", out)
-        self.assertEqual(self.writes(), [("PATCH", "git/refs/tags/stable", {"sha": self.new, "force": False})])
 
-    def test_a_return_to_an_older_release_says_so_and_forces(self):
+    def test_a_return_to_an_older_release_says_so(self):
         self.set_stable(self.new)
         status, out = self.run_main(tag="alpha/v1.0.0", commit=self.old, stable=self.new)
         self.assertEqual((status, self.stable()), (0, self.old), out)
         self.assertIn("BACK", out)
-        self.assertEqual(self.writes(), [("PATCH", "git/refs/tags/stable", {"sha": self.old, "force": True})])
 
     def test_replaces_an_annotated_stable(self):
         git(self.repo, "tag", "-a", "-m", "stable", "stable", self.old)
@@ -96,10 +101,10 @@ class PinReleaseTests(unittest.TestCase):
     def test_dry_run_and_a_pin_already_in_place_write_nothing(self):
         self.set_stable(self.old)
         status, out = self.run_main("--dry-run", stable=self.old)
-        self.assertEqual((status, self.writes(), self.stable()), (0, [], self.old), out)
+        self.assertEqual((status, self.github.writes(), self.stable()), (0, [], self.old), out)
         self.set_stable(self.new)
         status, out = self.run_main(stable=self.old)
-        self.assertEqual((status, self.writes()), (0, []), out)
+        self.assertEqual((status, self.github.writes()), (0, []), out)
         self.assertIn("already", out)
 
     def test_refuses_when_stable_changed_since_the_plan(self):
@@ -117,7 +122,7 @@ class PinReleaseTests(unittest.TestCase):
 
         with mock.patch.object(pin.tag_release, "api", moved_meanwhile):
             status, out = self.run_main(stable=self.old)
-        self.assertEqual((status, self.writes(), self.stable()), (1, [], ""), out)
+        self.assertEqual((status, self.github.writes(), self.stable()), (1, [], ""), out)
         self.assertIn("changed since the plan", out)
 
     def test_refuses_a_release_that_is_not_published_and_immutable(self):
@@ -131,8 +136,8 @@ class PinReleaseTests(unittest.TestCase):
             self.assert_refused("HTTP 404")
 
     def test_refuses_another_commit_than_the_tag_stands_for(self):
-        self.assert_refused("not for the approved commit", commit=self.old)
-        self.assert_refused("stands for nothing", tag="alpha/v9.0.0")
+        self.assert_refused("not at", commit=self.old)
+        self.assert_refused("is not on origin", tag="alpha/v9.0.0")
 
     def test_refuses_a_commit_off_main(self):
         commit = self.release("1.2.0", ref="other")
@@ -151,31 +156,35 @@ class PinReleaseTests(unittest.TestCase):
 
     def test_the_remote_decides_after_an_unclear_answer(self):
         self.set_stable(self.old)
-        self.github.failure, self.github.applied = "HTTP 500", True
+        self.github.conclusion = "failure"
         self.assertEqual(self.run_main(stable=self.old)[0], 0)
         self.set_stable(self.old)
-        self.github.failure, self.github.applied = "Repository rule violations found (HTTP 422)", False
-        status, out = self.run_main(stable=self.old)
-        self.assertEqual((status, self.stable()), (1, self.old), out)
-        self.assertIn("bypass list", out)
-
-    def test_a_move_by_someone_else_during_the_write_is_not_overwritten_going_forward(self):
-        """The unforced update is what GitHub checks for us; REST offers no comparison with the old value."""
-        self.set_stable(self.old)
-        git(self.repo, "switch", "-q", "-c", "side", self.old)
-        side = self.release("1.0.1", ref="side")
-        real = pin.tag_release.is_ancestor
-
-        def moved_meanwhile(*args):
-            answer = real(*args)
-            if args[1:] == (self.old, self.new):
-                self.set_stable(side)
-            return answer
-
-        with mock.patch.object(pin.tag_release, "is_ancestor", moved_meanwhile):
+        with mock.patch.object(pin, "push_stable", side_effect=RuntimeError("refused by a ruleset")):
             status, out = self.run_main(stable=self.old)
-        self.assertEqual((status, self.stable()), (1, side), out)
-        self.assertIn("fast forward", out)
+        self.assertEqual((status, self.stable()), (1, self.old), out)
+        self.assertIn("https://example.invalid/run", out)
+
+    def test_a_move_by_someone_else_just_before_the_push_is_never_overwritten(self):
+        """Creation, a move forward after a rollback to an ancestor, and a move back."""
+        push, ancestor = pin.push_stable, self.old
+        newest = self.release("1.2.0")
+        for planned, other, tag, commit in (("none", ancestor, "alpha/v1.1.0", self.new),
+                                            (self.new, ancestor, "alpha/v1.2.0", newest),
+                                            (newest, self.new, "alpha/v1.0.0", self.old)):
+            if planned != "none":
+                self.set_stable(planned)
+
+            def moved_meanwhile(*args, other=other):
+                self.set_stable(other)
+                push(*args)
+
+            with self.subTest(planned=planned), mock.patch.object(pin, "push_stable", moved_meanwhile):
+                status, out = self.run_main(tag=tag, commit=commit, stable=planned)
+                self.assertEqual((status, self.stable()), (1, other), out)
+
+    def test_the_direct_write_works_only_inside_github_actions(self):
+        with mock.patch.dict(pin.tag_release.os.environ, {"GITHUB_ACTIONS": ""}):
+            self.assert_refused("workflow only", extra=("--in-workflow",))
 
 
 if __name__ == "__main__":

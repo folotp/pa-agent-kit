@@ -42,6 +42,14 @@
       "description": "PA's personal toolkit — decision-gatekeeper agent (triages a proposed change against a domain's decision records, driven by governance profiles in the Organon vault) and six PocketSmith and Rogers skills.",
       "category": "productivity",
       "tags": ["decision-records", "governance", "organon", "finance", "pocketsmith"]
+    },
+    {
+      "name": "harness-guard",
+      "source": "./plugins/harness-guard",
+      "description": "Runs each checkout's own harness guard in Claude Code sessions that do not load the repository's hooks, such as project threads and cloud sessions with several repositories. It holds no rule of its own.",
+      "displayName": "Harness Guard",
+      "category": "productivity",
+      "tags": ["harness", "guard", "hooks", "cloud-sessions"]
     }
   ]
 }

@@ -194,6 +194,8 @@ class MainOnlyEnvironmentTest(unittest.TestCase):
             ("mise-bump.yml", "prepare", "main-only"),
             ("mise-bump.yml", "publish", "main-only"),
             ("release.yml", "preview", "main-only"),
+            ("release-write.yml", "release", "main-only"),
+            ("release-write.yml", "tag", "release-tags"),
             ("specs-bump.yml", "bump", "main-only"),
         })
 

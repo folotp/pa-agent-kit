@@ -14,15 +14,13 @@ prints it:
     version of a plugin the marketplace lists;
   - GitHub shows its release as published and immutable, so the commit behind the pin is permanent;
   - `stable` still stands for the commit PA saw (`none`: it does not exist yet).
-Then it creates or moves `stable` through the REST refs API and reads it back. It forces the move
-only when the approved commit is not ahead of the current one (a return to an older release).
-REST has no compare-and-swap, and a cloud session has neither GraphQL nor tag pushes, which do. So
-`stable` is read last: only a move by someone else in the moment between that read and the write
-can be overwritten.
+Then it starts the release-write.yml workflow on `main`, waits for it, and reads `stable` back, which
+decides. The workflow runs this script again with `--in-workflow`: every check happens twice, and the
+push names the `stable` that was checked, so git refuses it if someone moves the tag in between.
+A session cannot push it itself: a Claude Code cloud session's proxy refuses every tag write (#398).
 
-`--dry-run` stops before the write. It uses the session's own `gh` credential, and the
-`release-tags` ruleset must admit that account. Exit status: 0 moved, already there, or dry run
-ok; 1 refused or failed. Stdlib only.
+`--dry-run` stops before the write. Exit status: 0 moved, already there, or dry run ok; 1 refused or
+failed. Stdlib only.
 """
 
 from __future__ import annotations
@@ -38,6 +36,7 @@ _SPEC = importlib.util.spec_from_file_location("tag_release", Path(__file__).res
 tag_release = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = tag_release
 _SPEC.loader.exec_module(tag_release)
+git = tag_release.git
 
 STABLE = "stable"
 ABSENT = "none"  # `--expect-stable` when the tag does not exist yet
@@ -58,31 +57,26 @@ def require_published(release: dict | None, tag: str) -> None:
         raise ValueError(f"stable requires a published immutable release of {tag}")
 
 
-def check_release(repo: Path, tag: str, commit: str, tags: dict[str, str]) -> None:
-    """Raise ValueError unless `tag` is a published immutable plugin release of `commit`, on origin/main."""
-    tag_release.check_approved_commit(repo, tag, commit, tags)
+def check_release(repo: Path, tag: str, commit: str) -> None:
+    """Raise unless `tag` is a published immutable plugin release of `commit`, on origin/main."""
+    tag_release.check_approved_commit(repo, tag, commit)
     # Refuses a harness core tag too: `stable` pins plugins.
     tag_release.release_plugins.release_for_tag(repo, tag, commit)
     # This endpoint does not return drafts.
     require_published(tag_release.api(repo, "GET", f"releases/tags/{tag}"), tag)
 
 
-def move(repo: Path, current: str | None, commit: str) -> None:
-    """Write `stable` and read it back: after an unclear answer the remote's state decides."""
-    failure = None
-    try:
-        if current:
-            body = {"sha": commit, "force": not tag_release.is_ancestor(repo, current, commit)}
-            tag_release.api(repo, "PATCH", f"git/refs/tags/{STABLE}", body)
-        else:
-            tag_release.api(repo, "POST", "git/refs", {"ref": f"refs/tags/{STABLE}", "sha": commit})
-    except (RuntimeError, ValueError) as exc:
-        failure = exc
-    found = tag_release.remote_tags(repo).get(STABLE)
-    if found != commit:
-        raise RuntimeError(f"stable stands for {found or 'nothing'} on origin, not for {commit}: "
-                           f"{failure or 'origin may not show the move yet, run the inspection again'}"
-                           f"{tag_release.ruleset_hint(failure)}")
+def read_stable(repo: Path) -> tuple[str, str | None]:
+    """Return what `stable` is on `origin`, read in one call: the object the ref names (empty: no tag), which a
+    push compares, and the commit it stands for. They differ for an annotated tag."""
+    lines = git("ls-remote", "origin", f"refs/tags/{STABLE}", f"refs/tags/{STABLE}^{{}}", repo=repo).splitlines()
+    objects = [line.split("\t")[0] for line in lines]
+    return (objects[0], objects[-1]) if objects else ("", None)
+
+
+def push_stable(repo: Path, observed: str, commit: str) -> None:
+    """Move `stable` with the workflow's deploy key, only if it still is the `observed` object."""
+    git("push", f"--force-with-lease=refs/tags/{STABLE}:{observed}", "origin", f"{commit}:refs/tags/{STABLE}", repo=repo)
 
 
 def main(argv: list[str] | None = None, repo: Path = REPO_ROOT) -> int:
@@ -91,6 +85,7 @@ def main(argv: list[str] | None = None, repo: Path = REPO_ROOT) -> int:
     parser.add_argument("--expect-commit", required=True, help="full SHA the release tag must stand for")
     parser.add_argument("--expect-stable", required=True, help=f"full SHA stable must stand for now, or {ABSENT}")
     parser.add_argument("--dry-run", action="store_true", help="check and describe the move; change nothing")
+    parser.add_argument("--in-workflow", action="store_true", help="move stable from here; only the release-write workflow passes it")
     args = parser.parse_args(argv)
     try:
         if not tag_release.FULL_SHA.fullmatch(args.expect_commit):
@@ -98,9 +93,8 @@ def main(argv: list[str] | None = None, repo: Path = REPO_ROOT) -> int:
         if args.expect_stable != ABSENT and not tag_release.FULL_SHA.fullmatch(args.expect_stable):
             raise ValueError(f"--expect-stable needs the full SHA stable stands for now, or {ABSENT}")
         tag_release.fetch_branches(repo)
-        tags = tag_release.remote_tags(repo)
-        check_release(repo, args.tag, args.expect_commit, tags)
-        current = tag_release.remote_tags(repo).get(STABLE)  # read last, just before the write
+        check_release(repo, args.tag, args.expect_commit)
+        observed, current = read_stable(repo)
         if current == args.expect_commit:  # also a repeat of a move that took effect
             print(f"pin-release: stable already stands for {args.tag} ({current})")
             return 0
@@ -110,7 +104,12 @@ def main(argv: list[str] | None = None, repo: Path = REPO_ROOT) -> int:
         print(f"pin-release: {args.tag} {'(dry run) ' if args.dry_run else ''}"
               f"{describe_move(repo, current, args.expect_commit)}")
         if not args.dry_run:
-            move(repo, current, args.expect_commit)
+            problem = tag_release.write(repo, args.in_workflow, lambda: push_stable(repo, observed, args.expect_commit),
+                                        operation="pin", target=args.tag, commit=args.expect_commit, stable=args.expect_stable)
+            found = read_stable(repo)[1]
+            if found != args.expect_commit:
+                raise RuntimeError(f"stable stands for {found or 'nothing'} on origin, not for {args.expect_commit}: "
+                                   f"{problem or 'tell PA'}")
             print(f"pin-release: stable now stands for {args.tag}")
     except (ValueError, RuntimeError) as exc:
         print(f"pin-release: FAIL: {exc}")

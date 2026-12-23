@@ -9,12 +9,14 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from release_fixtures import FakeGitHub, disposable_checkout, git
+from repo_fixtures import clone_local
+from release_fixtures import FakeGitHub, disposable_checkout, git, workflow_arguments
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -27,7 +29,7 @@ SPEC.loader.exec_module(tr)
 class ReleaseFixture(unittest.TestCase):
     def setUp(self):
         self.remote, self.repo = disposable_checkout(self)
-        self.github = FakeGitHub(self.remote)
+        self.github = FakeGitHub(self.remote, self.workflow)
         api = mock.patch.object(tr, "api", self.github.api)
         api.start()
         self.addCleanup(api.stop)
@@ -39,6 +41,17 @@ class ReleaseFixture(unittest.TestCase):
         self.write("beta", "2.0.0")
         self.commit("base")
         git(self.repo, "push", "-q", "origin", "HEAD:main")
+
+    def workflow(self, inputs):
+        """What the Release write job does: the same script, in its own full checkout of main."""
+        checkout = Path(tempfile.mkdtemp(dir=self.repo.parent))
+        clone_local(git, self.repo.parent, self.remote, checkout)
+        # release-write.yml names the tagger in the job's environment.
+        git(checkout, "config", "user.email", "test@example.invalid")
+        git(checkout, "config", "user.name", "Test")
+        script, *argv = workflow_arguments(self.repo.parent, inputs)
+        self.assertEqual(script, "scripts/tag-release.py")
+        return tr.main(argv, repo=checkout)
 
     def write(self, name, version):
         path = self.repo / "plugins" / name / ".claude-plugin/plugin.json"
@@ -187,17 +200,74 @@ class TagReleaseTests(ReleaseFixture):
         status, out = self.run_main("harness-v1.8", "--expect-commit", side)
         self.assertEqual((status, self.github.calls), (1, []), out)
 
-    def test_the_remote_decides_after_an_unclear_answer(self):
+    def test_the_session_writes_nothing_but_a_workflow_start(self):
+        """Issue #398: a Claude Code cloud session may start a workflow, but not write a tag."""
         self.write("alpha", "1.1.0")
         bump = self.merge("bump alpha")
-        self.github.failure, self.github.applied = "HTTP 500", False
+        self.assertEqual(self.run_main("alpha", "--expect-commit", bump)[0], 0)
+        (method, path, body), = self.github.writes()
+        self.assertEqual((method, path), ("POST", "actions/workflows/release-write.yml/dispatches"))
+        self.assertRegex(body["inputs"].pop("request"), "^[0-9a-f]{16}$")
+        self.assertEqual(body, {"ref": "main", "inputs": {"operation": "tag", "target": "alpha", "commit": bump}})
+
+    def test_a_failed_or_unfinished_run_is_reported_with_its_link(self):
+        self.write("alpha", "1.1.0")
+        bump = self.merge("bump alpha")
+        self.github.workflow, self.github.conclusion = lambda inputs: 1, "failure"
         status, out = self.run_main("alpha", "--expect-commit", bump)
         self.assertEqual(status, 1)
-        self.assertIn("alpha/v1.1.0 was not created: HTTP 500", out)
-        self.github.failure, self.github.applied = "HTTP 500", True
+        self.assertIn("is not on origin: the workflow ended with failure: read https://example.invalid/run", out)
+        with mock.patch.object(self.github, "dispatch"), mock.patch.object(tr, "WAIT_SECONDS", 0.05), \
+                mock.patch.object(tr, "POLL_SECONDS", 0.01):
+            status, out = self.run_main("alpha", "--expect-commit", bump)
+        self.assertEqual(status, 1)
+        self.assertIn("may still finish", out)
+        self.assertIn("Run the inspection again", out)
+
+    def test_origin_decides_when_a_run_succeeds_without_the_tag(self):
+        self.write("alpha", "1.1.0")
+        bump = self.merge("bump alpha")
+        self.github.workflow = lambda inputs: 0
         status, out = self.run_main("alpha", "--expect-commit", bump)
-        self.assertEqual(status, 0, out)
-        self.assertEqual(self.remote_tags(), ["alpha/v1.1.0"])
+        self.assertEqual(status, 1)
+        self.assertIn("alpha/v1.1.0 is not on origin", out)
+
+    def test_origin_decides_after_an_unclear_answer(self):
+        """The tag stands, but the run ended badly, or an answer of the API was lost."""
+        for number, setting in enumerate(({"conclusion": "failure"}, {"unclear_dispatch": "gh api failed: HTTP 502"}), 1):
+            with self.subTest(setting=setting), mock.patch.multiple(self.github, **setting), \
+                    mock.patch.multiple(tr, WAIT_SECONDS=0.05, POLL_SECONDS=0.01):
+                self.write("alpha", f"1.{number}.0")
+                bump = self.merge("bump alpha")
+                status, out = self.run_main("alpha", "--expect-commit", bump)
+                self.assertEqual(status, 0, out)
+                self.assertIn(f"alpha/v1.{number}.0", self.remote_tags())
+
+    def test_a_refused_start_is_reported_at_once(self):
+        self.write("alpha", "1.1.0")
+        bump = self.merge("bump alpha")
+        refusal = mock.patch.object(self.github, "dispatch", side_effect=RuntimeError("gh api failed: HTTP 403"))
+        with refusal, mock.patch.object(tr.time, "sleep", side_effect=AssertionError("it waited")):
+            status, out = self.run_main("alpha", "--expect-commit", bump)
+        self.assertEqual(status, 1)
+        self.assertIn("HTTP 403", out)
+
+    def test_the_workflow_mode_is_refused_outside_github_actions(self):
+        self.write("alpha", "1.1.0")
+        bump = self.merge("bump alpha")
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": ""}):
+            status, out = self.run_main("alpha", "--expect-commit", bump, "--in-workflow")
+        self.assertEqual((status, self.remote_tags()), (1, []), out)
+
+    def test_the_workflow_judges_the_plan_again(self):
+        """A start with a commit that is not the bump, as a direct dispatch could send it."""
+        self.write("alpha", "1.1.0")
+        self.merge("bump alpha")
+        base = git(self.repo, "rev-parse", "HEAD~1")
+        inputs = {"operation": "tag", "target": "alpha", "commit": base, "request": "x"}
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            self.assertEqual(self.workflow(inputs), 1)
+        self.assertEqual(self.remote_tags(), [])
 
     def test_a_shallow_clone_still_finds_the_bump(self):
         self.write("alpha", "1.1.0")
@@ -214,14 +284,17 @@ class TagReleaseTests(ReleaseFixture):
     def test_a_ruleset_refusal_names_the_bypass_list(self):
         self.write("alpha", "1.1.0")
         bump = self.merge("bump alpha")
-        self.github.failure = "Repository rule violations found (HTTP 422)"
+        hook = self.remote / "hooks/pre-receive"
+        hook.write_text("#!/bin/sh\necho 'GH013: Repository rule violations found' >&2\nexit 1\n")
+        hook.chmod(0o755)
         status, out = self.run_main("alpha", "--expect-commit", bump)
-        self.assertEqual(status, 1)
-        self.assertIn("does not admit this account", out)
+        self.assertEqual((status, self.remote_tags()), (1, []))
+        self.assertIn("GH013", out)
+        self.assertIn("adds 'Deploy keys' to the bypass list", out)
 
 
 class ReleaseWorkflowTests(ReleaseFixture):
-    """The ruleset admits the agent, so the Release workflow is the second check on a plugin tag."""
+    """The Release workflow checks a plugin tag again, whoever created it."""
 
     def release_job(self, tag):
         """Run the `release` step's script on `tag` as Actions does, with a `gh` that only records."""

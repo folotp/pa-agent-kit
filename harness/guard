@@ -178,7 +178,7 @@ fi
 [ "${#cmd}" -le 200000 ] || deny "the command is too long for the guard to judge in time: split it, or put its payload in a file (\`git commit -F <file>\`, \`gh pr create --body-file <file>\`)"
 
 # The command is judged in two views; a denial in either denies. `read_nested_code` adds the commands
-# that quotes inside quotes hide from both. jq builds both, one character at
+# that quotes inside quotes or redirections hide from both. jq builds both, one character at
 # a time with foreach, which is linear. Measured in session 24b: bash 3.2's ${var//…} is
 # quadratic (8 s for 6 KB in a UTF-8 locale) and so are jq's regex functions on a long string
 # (gsub, scan, splits: 31 s for 190 KB), either of which runs past the hook timeout.
@@ -536,7 +536,8 @@ if [[ "$cmd" == *'`'* && ! "$cmd" =~ $nested_shell_re ]]; then
     tick=""
   fi
 fi
-end="([[:space:];&|)$tick]|$)"
+# A redirection ends the word it is attached to (issue #378).
+end="([[:space:];&|)<>$tick]|$)"
 
 # The release verbs, through a path, a wrapper or `mise exec`, and the gate's own release entry
 # points.
@@ -669,6 +670,13 @@ graphql_file_re="[[:space:]](--input([[:space:]=]|$)|(-F|--field)[[:space:]=]*[^
 text_search_re="^[[:space:]]*([ef]?grep|rg|git[[:space:]]+(grep|log|show|diff|blame))[[:space:]]"
 # A character that starts an expansion, whose result the guard cannot read.
 expansion_re='[$`]'
+# One expansion that holds no other of its kind.
+# shellcheck disable=SC2016 # the pattern matches the literal characters
+whole_expansion_re='\$\{[^{}]*\}|\$\([^()]*\)|`[^`]*`|\$[A-Za-z0-9_@*#?!-]+'
+# A word that is, or whose name is, an expansion (`$F`, `$K=x`).
+expansion_name_re='[[:space:]][^=[:space:]]*[$`]'
+# A literal segment that no workflow dispatch endpoint has.
+other_endpoint_re='/(issues|pulls|labels|milestones|comments|statuses|git|contents|releases|deployments|check-runs|runs)(/|$)'
 # Issue #331: a gh verb that closes or deletes an issue or a PR, and the GraphQL mutations.
 closure_re="${gh}(issue|pr)${flags}[[:space:]]+(close|delete)${end}"
 closure_mutation_re="(closeIssue|closePullRequest|deleteIssue)([^A-Za-z]|$)"
@@ -686,11 +694,13 @@ tag_push_re="[[:space:]](--ta[gs]*|--fol[a-z-]*|tag)${end}|[pP][uU][sS][hH][.][f
 # A plain dry run or --help changes nothing.
 release_reader_re="^[[:space:]]*(cat|head|tail|less|wc|ls|sed|grep|rg|diff|cp|mv|chmod|echo|printf|test|gh|git[[:space:]]+(-C[[:space:]]+[^[:space:]]+[[:space:]]+)?(add|blame|checkout|commit|diff|grep|log|ls-files|mv|restore|rm|show|status))${end}"
 release_dry_re="^[[:space:]]*(python[0-9.]*[[:space:]]+(-B[[:space:]]+)?)?([^[:space:]]*/)?(tag|publish|pin)-release[.]py[[:space:]]+([^[:space:]]+[[:space:]]+)*(--dry-run|--help|-h)${end}"
+workflow_run_re="${gh}workflow${flags}[[:space:]]+run${end}"
 # `gh release delete --cleanup-tag` deletes the tag too.
 cleanup_tag_re="${gh}release${flags}[[:space:]]+delete[[:space:]].*--cleanup-tag"
 # Draft flags as gh parses booleans (true: 1 t T true TRUE True; false: 0 f F false FALSE False).
 # A backtick after the flag does not count: a release created inside backticks stays refused.
 draft_re="[[:space:]](--draft(=([tT]([rR][uU][eE])?|1))?|-d)([[:space:];&|)]|$)"
+draft_attached_re="[[:space:]](--draft(=([tT]([rR][uU][eE])?|1))?|-d)[<>]"
 # An option of `gh release create` that takes a value, alone or after the bundled flags -d and -p.
 draft_value_re="[[:space:]](--(notes|title|notes-file|notes-start-tag|target|discussion-category|repo)|-[dp]*[ntFR])"
 empty_value_re="[[:space:]](--notes|--title|-n|-t)[[:space:]]+(\"\"|'')[[:space:]]"
@@ -973,7 +983,7 @@ need_approval() { approvals+=("$1"$'\t'"${2:-}"); }
 #   - Codex's shell tool, whose rules prompt for the prefixes only (probe G11). Codex reads the
 #     argument vector of one plain command, so the whole request must be that command.
 rule_asks() {
-  local forms="" wrapper=""
+  local forms="" wrapper="" form_re="" written=""
   [[ -z "$context_mode" && "$cmd" != *[\'\"\\]* ]] || return 1
   if [ "$agent" = claude ] && [ "$tool" = Bash ] && [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then
     case $mode in default | acceptEdits) ;; *) return 1 ;; esac
@@ -991,7 +1001,15 @@ rule_asks() {
   else
     return 1
   fi
-  [[ "$1" =~ ^[[:space:]]*(${wrapper}[[:space:]]+)?($forms) ]]
+  form_re="^[[:space:]]*(${wrapper}[[:space:]]+)?($forms)"
+  [[ "$1" =~ $form_re ]] || return 1
+  # The rule reads the commands as written, where a redirection inside the form hides it, so one of them
+  # must have the form too. A comment and a heredoc's lines are no commands.
+  [[ "$cmd" != *"#"* && "$cmd" != *"<<"* ]] || return 1
+  while IFS= read -r written; do
+    if [[ "$written" =~ $form_re ]]; then return 0; fi
+  done < <(printf '%s\n' "$cmd" | tr ';&|' '[\n*]')
+  return 1
 }
 
 # need_approval for the operation $2 of PART $1, unless a rendered rule already asks for it.
@@ -1003,13 +1021,79 @@ need_tag_approval() { ask_unless_rule "$1" "this creates a release tag, or may" 
 need_pin_approval() { ask_unless_rule "$1" "this moves the marketplace-wide stable tag" "in the workshop, run the exact command that /dev-plugin-release <plugin> --move-stable prints"; }
 need_publish_approval() { ask_unless_rule "$1" "this publishes a release, which is permanent" "$release_way"; }
 
+# Whether NAME may be the Release write workflow: anything but a plain name that is not its own. An ID,
+# a glob, an expansion or a redirection hides the name.
+release_write_named() {
+  local found=1
+  shopt -s nocasematch
+  [[ "$1" =~ ^[a-z0-9._/-]*[a-z][a-z0-9._/-]*$ && "$1" != *release?write* ]] || found=0
+  shopt -u nocasematch
+  return "$found"
+}
+# Whether the call to ENDPOINT, which holds an expansion, may dispatch a workflow. An expansion can hold
+# any text, slashes included, so each one counts as `*`; only literal text rules a dispatch out: a
+# last segment other than `dispatches`, or a segment that no dispatch endpoint has.
+hidden_dispatch() {
+  local text=$1 last=""
+  [[ "$text" =~ $expansion_re ]] || return 1
+  [ "${#text}" -le 4096 ] || return 0
+  text=${text//\{owner\}/owner}
+  text=${text//\{repo\}/repo}
+  while [[ "$text" =~ $whole_expansion_re ]]; do text=${text/"${BASH_REMATCH[0]}"/*}; done
+  # What is left of a nested or unfinished expansion may stand for anything, and so may `..`.
+  [[ "$text" != *[\$\`\(\)\{\}]* && "$text" != *..* ]] || return 0
+  text=${text%%[?#]*}
+  text=${text//[\"\'[:space:]]/}
+  last=${text%/}
+  last=${last##*/}
+  [[ "$last" == *\** || "$last" == dispatches ]] || return 1
+  [[ ! "$text" =~ $other_endpoint_re ]]
+}
+# Whether the `gh api` call may send the `ref` field that a dispatch needs. A field or argument whose
+# name is an expansion may be one. A tag there starts no job of the workflow.
+dispatch_fields() {
+  local rest=${api_canonical/"$api_endpoint"/}
+  [[ -n "$api_file_input" || "${rest//-f ref=refs\/tags\//}" == *"-f ref="* || "$rest" == *inputs* || "$rest" =~ $expansion_name_re ]]
+}
+deny_release_write() {
+  deny "this starts the Release write workflow, or may. Only the release scripts start it, after PA's approval: run the exact command that /dev-plugin-release or /dev-harness-release prints. For another workflow, name its file; for another endpoint, write it out"
+}
+# Issue #398: `gh workflow run` on the Release write workflow, or on one whose name does not show.
+judge_workflow_run() {
+  [[ "$1" == *workflow* && "$1" =~ $workflow_run_re ]] || return 0
+  bound_match
+  local rest="" word="" skip=""
+  local -a words
+  rest=${1#*"${BASH_REMATCH[0]}"}
+  set -f
+  # shellcheck disable=SC2206 # word splitting on blanks is the point; globbing is off
+  words=(${rest:0:4096})
+  set +f
+  for word in ${words[@]+"${words[@]}"}; do
+    if [ -n "$skip" ]; then skip=""; continue; fi
+    case $word in
+      -f | -F | -r | -R | --field | --raw-field | --ref | --repo) skip=1 ;;
+      -*) ;;
+      *)
+        # Punctuation of the shell may touch the name: `$(gh workflow run x.yml)`, `x.yml>log`.
+        word=${word%%[<>]*}
+        while [[ "$word" == *[\)\`] ]]; do word=${word%?}; done
+        ! release_write_named "$word" || deny_release_write
+        return 0
+        ;;
+    esac
+  done
+  # No name: xargs or standard input may add it.
+  [[ "$1" =~ [[:space:]](--help|-h)$end ]] || deny_release_write
+}
 # Issues #330, #331 and #305: judges by content the gh api call that canonical_api_call has just read
 # from PART: a write that can put a file under .github/workflows/ on GitHub without a push, that
-# closes an issue or a PR, or that creates a ref other than a branch. A path, a state or a tree entry
+# closes an issue or a PR, that creates a ref other
+# than a branch, or that starts the Release write workflow. A path, a state or a tree entry
 # that holds an expansion may be any of these, so it counts. canonical_api_call reads a quoted
 # endpoint with blanks (`"…/$(cat n)"`) as `_`: the whole call then stands for it.
 judge_api_content() {
-  local path=$api_endpoint end="/?$" writes="" states="" refs=""
+  local path=$api_endpoint end="/?$" writes="" states="" refs="" endpoint_text=""
   case $api_method in GET | HEAD) return 0 ;; esac
   if [ "$path" = _ ]; then path=$(printf '%s' "$1" | tr '\001' ' ') end=""; fi
   # Every spelling of the fields, and the query string; the last value of a field wins, so only
@@ -1030,6 +1114,23 @@ judge_api_content() {
     fi
   fi
   shopt -u nocasematch
+  # The Release write workflow is started by the release scripts, which PA approves (issue #398). Its ID
+  # names it too, and only GitHub knows which one that is. A dispatch always sends `ref`;
+  # with a tag there, the workflow's jobs do not run, and the call is judged as the creation of a tag.
+  case $api_method in PATCH | PUT | DELETE) ;; *)
+    # A quoted endpoint with blanks reads as `_`: judge the part up to its first field instead.
+    endpoint_text=$api_endpoint
+    [ "$endpoint_text" != _ ] || endpoint_text=${1%%[[:space:]]-[fF]*}
+    endpoint_text=${endpoint_text%%[[:space:]]--input*}
+    endpoint_text=${endpoint_text%%[[:space:]]--field*}
+    endpoint_text=${endpoint_text%%[[:space:]]--raw-field*}
+    if [[ "$path" =~ /actions/+workflows/+([^/[:space:]]+)/+dispatches$end ]]; then
+      ! release_write_named "${BASH_REMATCH[1]}" || deny_release_write
+    elif dispatch_fields && hidden_dispatch "$endpoint_text"; then
+      deny_release_write
+    fi
+    ;;
+  esac
   # A PATCH or DELETE of a ref whose name the guard cannot read may move or delete a release tag.
   if [[ "$api_method" == PATCH || "$api_method" == DELETE ]] && [[ "$path" =~ /git/[^[:space:]]*$expansion_re && "$path" != */git/refs/heads/* ]]; then
     deny "this gh api call changes a ref whose name is an expansion, which may be a release tag, and an agent never moves or deletes one: write the ref out"
@@ -1314,7 +1415,11 @@ refuse_hooks_skip() {
         -c?*) setting=${words[i]#-c} i=$((i + 1)) ;;
         -C | --git-dir | --work-tree | --namespace | --super-prefix | --attr-source) i=$((i + 2)); continue ;;
         -*) i=$((i + 1)); continue ;;
-        *) verb=${words[i]%%[\)\`]*}; break ;;
+        # A redirection attached to the verb is cut off where the reader decides. Elsewhere, and in the
+        # verb's place, it counts as a verb that runs hooks (fail closed).
+        *) verb=${words[i]%%[\)\`]*}
+          if [ -n "${verb%%[\<\>]*}" ] && reader_decides; then verb=${verb%%[\<\>]*}; fi
+          break ;;
       esac
       key=${setting%%=*}
       case $key in
@@ -1933,24 +2038,31 @@ split_commands() {
   [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 }
 
-# Sets nested_parts to the simple commands of TEXT that quotes hide from both views (issues #384 to #386): the
-# code a nested shell runs, and the commands in and around a substitution, each read with its own
-# quotes by shell-code.awk, which says what it reads. They are judged beside the views' parts by the
-# rules that judge a command, never instead of them.
+# Whether shell-code.awk follows every command of this request, so that a word a redirection is attached to
+# may be read as harmless: the line without redirections is judged too and has the last word. It does not
+# follow what quotes, backslashes and heredocs can hand to another program (`echo '…' | bash`), nor
+# context-mode's code, which can be in another language.
+reader_decides() { [[ -z "$context_mode" && "$cmd" != *[\'\"\\]* && "$cmd" != *"<<"* ]]; }
+
+# Sets nested_parts to the simple commands of TEXT that both views misread: the code a nested shell runs
+# and the commands in and around a substitution (issues #384 to #386), and each command that holds a
+# redirection, without it (issues #378, #381 and #394). shell-code.awk reads each with its own quotes, and
+# says what it reads. They are judged beside the views' parts by the rules that judge a command, never
+# instead of them.
 read_nested_code() {
   local part="" complete=""
   nested_parts=()
-  [[ "$1" == *[\'\"\\\`\(]* || "$1" == *"\${"* ]] || return 0
+  [[ "$1" == *[\'\"\\\`\(\<\>]* || "$1" == *"\${"* ]] || return 0
   # Past the hook's timeout a client lets the call through, and other checks still follow this one.
   [ "$SECONDS" -lt 9 ] || deny "the command takes too long to judge: split it, or put its payload in a file"
   while IFS= read -r part; do
     case $part in
       $'\002') complete=1 ;;
-      $'\002long') deny "cannot read the shell code inside quotes in time (too long, or nested too deep): run the inner command directly, or put it in a script file" ;;
+      $'\002long') deny "cannot read the redirections or the shell code inside quotes in time (too long, or nested too deep): split the command, or put it in a script file" ;;
       *) nested_parts+=("$part") ;;
     esac
   done < <(printf '%s\n' "$1" | LC_ALL=C awk -f "$guard_dir/shell-code.awk" 2>/dev/null)
-  [ -n "$complete" ] || deny "cannot read the shell code inside quotes ($core/shell-code.awk): run \`./dev setup\`, then retry, or run the inner command directly"
+  [ -n "$complete" ] || deny "cannot read the redirections and the shell code inside quotes ($core/shell-code.awk): run \`./dev setup\`, then retry, or run the inner command directly"
 }
 
 gh_repo_assigned="" gh_repo_values="" hooks_env_seen="" default_target_read="" default_target=""
@@ -2069,6 +2181,7 @@ judge_prose_free_part() {
   if [[ "$part" == *push* && "$part" =~ $push_re && "$part" =~ $tag_push_re ]]; then need_tag_approval "$part"; fi
   if [[ "$part" == *release* && "$part" =~ $release_edit_re && ("$part" =~ $undraft_re || "$part" =~ --draft=[^[:space:]]*$expansion_re) ]]; then need_publish_approval "$part"; fi
   [[ "$part" != *-release.py* ]] || judge_release_script "$part"
+  judge_workflow_run "$part"
   refuse_hooks_skip "$part"
   refuse_config_write "$part"
 }
@@ -2151,7 +2264,10 @@ creates_draft() {
   [[ ! "$cmd" =~ $empty_value_re ]] || blank="[[:space:]]"
   value_re="${draft_value_re}${blank}(--draft[^[:space:]]*|-d)${end}"
   while [[ "$text" =~ $value_re ]]; do text=${text/"${BASH_REMATCH[0]}"/ }; done
-  [[ "$text" =~ $draft_re ]]
+  [[ ! "$text" =~ $draft_re ]] || return 0
+  # A flag with a redirection attached (`--draft>/dev/null`) could be the file of another redirection
+  # (`> --draft>x`) or prose, so it counts only where the reader decides.
+  reader_decides && [[ "$text" =~ $draft_attached_re ]]
 }
 
 # Denies a git alias set on the command line of PART, one simple command of narrow_text.

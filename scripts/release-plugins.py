@@ -64,9 +64,9 @@ class Release:
         return f"{self.plugin}/v{self.version}"
 
 
-def git(*args: str, repo: Path = REPO_ROOT) -> str:
+def git(*args: str, repo: Path = REPO_ROOT, stdin: str | None = None) -> str:
     """Run git in `repo`; raise with git's message on failure."""
-    result = subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=False)
+    result = subprocess.run(["git", *args], cwd=repo, input=stdin, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout

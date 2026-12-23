@@ -2,6 +2,10 @@
 
 Date each significant catalog change and link the merged PR and any related plugin releases. The catalog is available from the default branch. See the [component index](../README.md#browse-by-component) for individual plugin releases.
 
+## 2026-12-23
+
+- Added [Harness Guard](../plugins/harness-guard/README.md), which runs the harness guard where Claude Code does not load a repository's hooks.
+
 ## 2026-11-25
 
 - Completed the marketplace and plugin metadata used by the catalogs. [PR #113](https://github.com/folotp/pa-agent-kit/pull/113)
