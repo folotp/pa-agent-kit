@@ -21,7 +21,9 @@ class Refusal(Exception):
 class RequestFailed(Refusal):
     def __init__(self, status=None, headers=None, unreachable=False):
         self.status, self.headers = status, headers or {}
-        self.rate_limited = status == 429 or (status == 403 and self.headers.get("x-ratelimit-remaining") == "0")
+        # A secondary limit answers 403 with `retry-after` while quota is left.
+        self.rate_limited = status == 429 or (status == 403 and (
+            self.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in self.headers))
         if unreachable:
             # Name the layer, never the address: proxy URLs can carry credentials.
             reason = ("GitHub could not be reached: a network, DNS or https_proxy failure. "

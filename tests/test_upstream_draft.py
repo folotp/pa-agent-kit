@@ -210,7 +210,11 @@ class UpstreamDraftTest(unittest.TestCase):
         self.assertEqual(find(self.reader, draft)["url"], url)
         with self.assertRaisesRegex(Refusal, "permalink"):
             find(self.reader, draft, url.replace("orgs/project", "orgs/other"))
-        self.draft("discussion-reply", parent_url=ORG + "#discussioncomment-10")
+        self.assertEqual(find(self.reader, draft, URL + "/discussions/3#discussioncomment-45")["url"], url)
+        for parent, given in ((ORG, URL + "/discussions/3"), (URL + "/discussions/3", ORG)):
+            self.parent["url"] = parent + "#discussioncomment-10"
+            reply, digest = self.draft("discussion-reply", parent_url=given + "#discussioncomment-10")
+            self.assertTrue(preview(self.reader, reply, digest)["verified"])
 
     def test_an_unreachable_destination_is_reported_and_leaves_the_post_to_pa(self):
         """A Claude Code cloud session answers 403 for a repository that is not attached to it (G1)."""
@@ -224,7 +228,8 @@ class UpstreamDraftTest(unittest.TestCase):
         url = URL + "/issues/9"
         self.assertEqual(find(self.reader, draft, url),
                          {"url": url, "read_back": False, "backlink": f"Filed upstream: {url}", "backlink_posted": False})
-        for refusal in (RequestFailed(404), RequestFailed(403, {"x-ratelimit-remaining": "0"}), RequestFailed(500)):
+        for refusal in (RequestFailed(404), RequestFailed(403, {"x-ratelimit-remaining": "0"}),
+                        RequestFailed(403, {"x-ratelimit-remaining": "4000", "retry-after": "60"}), RequestFailed(500)):
             self.refusal = refusal
             with self.subTest(refusal=str(refusal)), self.assertRaises(RequestFailed):
                 preview(self.reader, draft, digest)

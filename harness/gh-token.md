@@ -431,6 +431,8 @@ YAML form's field ids to text and is optional. A Markdown template takes the dra
 
 `"rehearsal": true` points a draft at one of PA's own repositories, private included, to try the flow.
 Without it, a destination in PA's namespace is refused.
+Locally the wrapper's token reads one repository, so track the rehearsal of a private repository on an
+issue of that same repository.
 
 ### What preview returns
 

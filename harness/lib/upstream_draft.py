@@ -214,13 +214,17 @@ def check_destination(reader, draft):
 
 def parent_comment(reader, draft):
     for comment in pages(reader, "discussion-comments", draft["repo"], number=draft["number"]):
-        if same_url(comment.get("url"), draft["parent_url"]):
+        if same_post(comment.get("url"), draft["parent_url"]):
             return comment
     raise Refusal("The parent is not a top-level comment on this discussion.")
 
 
-def same_url(left, right):
-    return isinstance(left, str) and left.casefold() == right.casefold()
+def same_post(left, right):
+    """Whether two permalinks of one draft name one post: the item's number and the comment's anchor.
+
+    `permalink` has checked the rest, and GitHub serves one discussion under both of its URL forms.
+    """
+    return isinstance(left, str) and left.casefold().rsplit("/", 1)[-1] == right.casefold().rsplit("/", 1)[-1]
 
 
 def same_text(left, right):
@@ -275,7 +279,7 @@ def matching_posts(reader, draft, url=None):
             continue
         titled = "title" in draft and same_text(item.get("title"), draft["title"])
         exact = same_text(item.get("body"), draft["body"]) and (titled or "title" not in draft)
-        if same_url(link, url) if url else exact or titled:
+        if same_post(link, url) if url else exact or titled:
             posts.append({"url": link, "matches_draft": exact})
     return posts
 
