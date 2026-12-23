@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Prepare a workshop plugin or advance its release. Owner operations are printed for PA."""
+"""Prepare a workshop plugin or advance its release.
+
+The two steps that need PA's yes, the tag and the publication, are printed as one exact command each:
+the agent runs it, and the client's `ask` rule stops it for PA. A session that does not act as the
+agent account (a local one, until harness session GA9) cannot create release tags, so there the
+same command is printed behind the owner wrapper, for PA's terminal."""
 
 from __future__ import annotations
 
@@ -20,6 +25,7 @@ CLAUDE_MARKETPLACE = ".claude-plugin/marketplace.json"
 WORKSHOP = "folotp/pa-agent-kit"
 WORKSHOP_URL = f"https://github.com/{WORKSHOP}"
 PORTABLE_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+AGENT_ACCOUNT = "folotp-agent"  # as in harness/lib/issue_triage/config.py
 BOTS = ("claude", "codex", "antigravity")
 BUMPS = ("patch", "minor", "major")
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -33,7 +39,8 @@ def load_script(name):
     return module
 
 
-tag_release = load_script("tag-release.py")
+publish_release = load_script("publish-release.py")
+tag_release = publish_release.tag_release
 release_plugins = tag_release.release_plugins
 plugin_zip = release_plugins.plugin_zip
 
@@ -45,8 +52,16 @@ def run(*args, repo=ROOT):
     return result.stdout.strip()
 
 
+def agent_session(repo=ROOT):
+    """Whether plain `gh` acts as the agent account here, as in a cloud session."""
+    result = subprocess.run(["gh", "api", "user", "--jq", ".login"], cwd=repo, capture_output=True, text=True)
+    return result.returncode == 0 and result.stdout.strip() == AGENT_ACCOUNT
+
+
 def as_bot(bot, *args, repo=ROOT):
-    return run(repo / "harness/gh-token.sh", bot, "--", *args, repo=repo)
+    """Run a command with the session's own credential (`bot` is None) or through the bot wrapper."""
+    wrapper = (repo / "harness/gh-token.sh", bot, "--") if bot else ()
+    return run(*wrapper, *args, repo=repo)
 
 
 def ending(done, left, next_command):
@@ -207,12 +222,18 @@ def next_version(value, increment):
 
 
 def open_bump_pr(bot, repo, source, plugin):
-    pulls = json.loads(as_bot(bot, "gh", "pr", "list", "--base", "main", "--state", "open",
-                              "--limit", "1000", "--json", "url,headRefName,files", repo=repo))
+    """URL of the open PR that bumps the plugin or changes its manifest. REST: a Claude Code cloud
+    session cannot send the GraphQL of `gh pr`."""
+    def pages(path):
+        return [item for page in json.loads(as_bot(bot, "gh", "api", "--paginate", "--slurp", path, repo=repo)) for item in page]
+
     manifests = {f"{source}/{name}" for name in release_plugins.MANIFEST_NAMES}
-    return next((item["url"] for item in pulls
-                 if item["headRefName"].startswith(f"bump/{plugin}-")
-                 or any(entry["path"] in manifests for entry in item["files"])), None)
+    pulls = pages("repos/{owner}/{repo}/pulls?state=open&base=main&per_page=100")
+    # The branch name first: the changed files cost one request, and one bot token, per PR.
+    return next((pull["html_url"] for pull in pulls if pull["head"]["ref"].startswith(f"bump/{plugin}-")), None) or next(
+        (pull["html_url"] for pull in pulls if any(
+            entry["filename"] in manifests
+            for entry in pages(f"repos/{{owner}}/{{repo}}/pulls/{pull['number']}/files?per_page=100"))), None)
 
 
 def update_version(repo, source, plugin, before, after):
@@ -268,16 +289,22 @@ def submit_bump(args, repo, sha, source, before, after):
 
     run("./dev", "ci", repo=worktree)
     as_bot(args.bot, "git", "push", "origin", f"HEAD:refs/heads/{branch}", repo=worktree)
-    url = as_bot(args.bot, "gh", "pr", "create", "--draft", "--base", "main", "--head", branch,
-                 "--title", f"chore({args.plugin}): bump to {after}",
-                 "--body", f"Bump the plugin manifest and README version to {after}.", repo=worktree)
+    url = as_bot(args.bot, "gh", "api", "-X", "POST", "repos/{owner}/{repo}/pulls", "-F", "draft=true",
+                 "-f", "base=main", "-f", f"head={branch}", "-f", f"title=chore({args.plugin}): bump to {after}",
+                 "-f", f"body=Bump the plugin manifest and README version to {after}.", "--jq", ".html_url", repo=worktree)
     ending(f"opened draft bump PR {url}", "review, mark ready and merge it when checks pass", "/dev-status")
 
 
-def owner_next(command, args, done):
-    print(shlex.join(command))
-    ending(done, "give explicit go, then run the printed command and choose Allow once in the "
-           "Keychain dialog for github-owner-token", f"/dev-plugin-release {args.plugin}")
+def ask_next(command, owner, done, next_command):
+    """Print one release command that needs PA's yes: for the session's own credential, or, with
+    `owner`, for PA's terminal."""
+    if not owner:
+        print("ask: " + shlex.join(command))
+        ending(done, "approve the command above when the client asks", next_command)
+    else:
+        print(shlex.join(["harness/gh-token.sh", "owner", "--", *command]))
+        ending(done, "give explicit go, then run the printed command and choose Allow once in the "
+               "Keychain dialog for github-owner-token", next_command)
 
 
 def plan_stable(repo, plugin, tag, rev):
@@ -301,9 +328,11 @@ def plan_stable(repo, plugin, tag, rev):
 
 
 def release_plugin(args, repo=ROOT):
+    if agent_session(repo):
+        args.bot = None
     clean_env = {key: value for key, value in os.environ.items()
                  if key not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")}
-    if subprocess.run(["gh", "auth", "status"], cwd=repo, env=clean_env,
+    if args.bot and subprocess.run(["gh", "auth", "status"], cwd=repo, env=clean_env,
                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
         raise ValueError("gh reports a stored login. Stop and tell PA")
     run("git", "fetch", "--quiet", "--no-tags", "origin", repo=repo)
@@ -313,7 +342,7 @@ def release_plugin(args, repo=ROOT):
     if not version or not release_plugins.SEMVER.fullmatch(version):
         raise ValueError(f"{args.plugin} has no valid version on origin/main")
     tag = f"{args.plugin}/v{version}"
-    tags = tag_release.remote_tag_names(repo, "origin")
+    tags = tag_release.remote_tags(repo)
     command = f"/dev-plugin-release {args.plugin}"
 
     if args.move_stable and tag not in tags:
@@ -330,8 +359,8 @@ def release_plugin(args, repo=ROOT):
                 return
             plan_bump(args, repo, rev, source, version)
         else:
-            owner_next(["harness/gh-token.sh", "owner", "--", "python3", "-B", "scripts/tag-release.py",
-                        args.plugin, "--expect-commit", sha], args, f"tag dry run passed for {planned} at {sha}")
+            ask_next(["python3", "-B", "scripts/tag-release.py", args.plugin, "--expect-commit", sha],
+                     bool(args.bot), f"tag dry run passed for {planned} at {sha}", command)
         return
 
     release = release_plugins.find_release(as_bot(args.bot, *release_plugins.RELEASE_LIST, repo=repo), tag)
@@ -344,27 +373,15 @@ def release_plugin(args, repo=ROOT):
         ending(f"{tag} is pushed", "wait for the Release workflow to draft and attach its assets", command)
         return
     if release["draft"]:
-        ref = f"refs/tags/{tag}"
-        run("git", "fetch", "--no-tags", "origin", f"{ref}:{ref}", repo=repo)
-        sha = run("git", "rev-parse", f"refs/tags/{tag}^{{commit}}", repo=repo)
-        run("git", "merge-base", "--is-ancestor", sha, rev, repo=repo)
-        release_plugins.release_for_tag(repo, tag, sha)
-        _, _, files, _ = plugin_zip.collect(repo, sha, args.plugin)
-        expected = {f"{args.plugin}-v{version}.plugin"}
-        expected.update(path.split("/")[1] + ".zip" for path in files
-                        if re.fullmatch(r"skills/[^/]+/SKILL\.md", path))
-        assets = {asset["name"] for asset in release["assets"]
-                  if asset["state"] == "uploaded" and asset["size"] > 0}
-        if expected != assets:
-            differences = sorted(expected ^ assets)
+        sha = tags[tag]
+        differences = publish_release.check_draft(repo, tag, sha, release)
+        if differences:
             ending(f"draft {tag} still has asset differences: {', '.join(differences)}",
                    "check the Release workflow and wait for the expected assets", command)
             return
         release_id = int(release["id"])
-        owner_next(["harness/gh-token.sh", "owner", "--", "gh", "api", "-X", "PATCH",
-                    f"repos/{{owner}}/{{repo}}/releases/{release_id}", "-f", f"tag_name={tag}", "-F", "draft=false",
-                    "--jq", "{id,tag_name,draft,immutable}"], args,
-                   f"verified draft {release_id} and {len(expected)} uploaded assets for {tag}")
+        ask_next(["python3", "-B", "scripts/publish-release.py", tag, "--release-id", str(release_id), "--expect-commit", sha],
+                 bool(args.bot), f"verified draft {release_id} and its {len(release['assets'])} uploaded assets for {tag}", command)
         return
     if not release.get("immutable"):
         raise ValueError(f"published release {tag} did not report immutability")

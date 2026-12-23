@@ -175,7 +175,9 @@ class CreateTests(unittest.TestCase):
                     fail_first_push = False
                     raise RuntimeError("fixture push failure")
                 return ""
-            self.assertEqual(command[:3], ("gh", "pr", "create"))
+            self.assertEqual(command[:5], ("gh", "api", "-X", "POST", "repos/{owner}/{repo}/pulls"))
+            self.assertIn("draft=true", command)
+            self.assertIn("head=bump/example-0.1.1", command)
             return "https://example.invalid/pull/1"
 
         with mock.patch.object(plugins, "run", side_effect=fake_run), \
@@ -186,7 +188,7 @@ class CreateTests(unittest.TestCase):
             plugins.submit_bump(args, self.repo, sha, "plugins/example", "0.1.0", "0.1.1")
         self.assertEqual(calls, [
             ("./dev", "check"), ("git", "commit"), ("./dev", "ci"), ("git", "push"),
-            ("./dev", "ci"), ("git", "push"), ("gh", "pr"),
+            ("./dev", "ci"), ("git", "push"), ("gh", "api"),
         ])
 
 
@@ -196,29 +198,34 @@ class ReleaseTests(unittest.TestCase):
         self.tag = "example/v1.2.0"
         self.sha = "a" * 40
 
-    def inspect(self, tagged=True, release=None, pr=None, increment=None, needs_bump=False):
+    def inspect(self, tagged=True, release=None, pr=None, increment=None, needs_bump=False, agent=False,
+                branch="bump/example-1.2.0", changed=()):
+        """The planner's output. `agent`: plain gh acts as the agent account, as in a cloud session."""
         self.args.increment = increment
-        pr_response = [{"headRefName": "bump/example-1.2.0", "url": pr, "files": []}] if pr else []
+        self.args.bot = "codex"
+        pulls = [{"number": 1, "html_url": pr, "head": {"ref": branch}}] if pr else []
         fake_run = mock.Mock(return_value=self.sha)
 
         def bot(bot_name, *command, **kwargs):
-            self.assertEqual(bot_name, "codex")
+            self.assertEqual(bot_name, None if agent else "codex")
             if command == plugins.release_plugins.RELEASE_LIST:
                 return json.dumps([[], [release] if release else []])
-            if command[:3] == ("gh", "pr", "list"):
-                return json.dumps(pr_response)
+            if command[:4] == ("gh", "api", "--paginate", "--slurp"):
+                return json.dumps([[], [{"filename": name} for name in changed] if "/files?" in command[4] else pulls])
             self.fail(f"unexpected mutation or lookup {command}")
 
         output = io.StringIO()
         with (
             mock.patch.object(plugins.subprocess, "run", return_value=mock.Mock(returncode=1)),
             mock.patch.object(plugins, "run", fake_run),
+            mock.patch.object(plugins, "agent_session", return_value=agent),
             mock.patch.object(plugins, "as_bot", side_effect=bot),
             mock.patch.object(plugins.plugin_zip, "marketplace_path", return_value="plugins/example"),
             mock.patch.object(plugins.release_plugins, "version_at", return_value="1.2.0"),
             mock.patch.object(plugins.release_plugins, "release_for_tag"),
-            mock.patch.object(plugins.plugin_zip, "collect", return_value=({}, "", ["skills/dummy/SKILL.md"], {})),
-            mock.patch.object(plugins.tag_release, "remote_tag_names", return_value={self.tag} if tagged else set()),
+            mock.patch.object(plugins.plugin_zip, "shipped_files", return_value=({}, "1.2.0", ["skills/dummy/SKILL.md"])),
+            mock.patch.object(plugins.publish_release, "git"),
+            mock.patch.object(plugins.tag_release, "remote_tags", return_value={self.tag: self.sha} if tagged else {}),
             mock.patch.object(plugins.tag_release, "plan_tag", return_value=(self.tag, self.sha),
                               side_effect=plugins.tag_release.BumpRequired if needs_bump else None),
             contextlib.redirect_stdout(output),
@@ -230,6 +237,27 @@ class ReleaseTests(unittest.TestCase):
         output = self.inspect(tagged=False, pr="https://example.invalid/pull/1")
         self.assertIn("https://example.invalid/pull/1", output)
         self.assertNotIn("github-owner-token", output)
+        output = self.inspect(tagged=False, pr="https://example.invalid/pull/2", branch="feat/other",
+                              changed=("plugins/example/plugin.json",))
+        self.assertIn("https://example.invalid/pull/2", output)
+        output = self.inspect(tagged=False, pr="https://example.invalid/pull/3", branch="feat/other", changed=("README.md",))
+        self.assertNotIn("https://example.invalid/pull/3", output)
+
+    def test_an_agent_session_gets_exactly_the_two_commands_that_ask(self):
+        """The rendered rules match these prefixes; the owner wrapper would ask for PA's token instead."""
+        tag = self.inspect(tagged=False, agent=True)
+        self.assertIn(f"ask: python3 -B scripts/tag-release.py example --expect-commit {self.sha}\n", tag)
+        assets = [{"name": name, "state": "uploaded", "size": 1} for name in ("example-v1.2.0.plugin", "dummy.zip")]
+        draft = self.inspect(release={"tag_name": self.tag, "id": 123, "draft": True, "assets": assets}, agent=True)
+        self.assertIn(f"ask: python3 -B scripts/publish-release.py {self.tag} --release-id 123 "
+                      f"--expect-commit {self.sha}\n", draft)
+        policy = json.loads((ROOT / "harness/github-policy.json").read_text())["operations"]
+        for output, name in ((tag, "release_tag"), (draft, "publish_release")):
+            self.assertNotIn("gh-token.sh", output)
+            command = next(line for line in output.splitlines() if line.startswith("ask: "))[len("ask: "):]
+            row = next(row for row in policy if row["id"] == name)
+            self.assertEqual(row["decision"], "ask")
+            self.assertTrue(any(command.split()[:len(prefix)] == prefix for prefix in row["prefixes"]), command)
 
     def test_tag_instruction_is_single_owner_operation_bound_to_dry_run_commit(self):
         output = self.inspect(tagged=False)
@@ -242,17 +270,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn("github-owner-token", output)
 
     def test_incomplete_draft_cannot_be_published(self):
-        output = self.inspect(release={"tag_name": self.tag, "draft": True, "assets": []})
+        output = self.inspect(release={"tag_name": self.tag, "id": 123, "draft": True, "assets": []})
         self.assertIn("dummy.zip", output)
-        self.assertNotIn("PATCH", output)
+        self.assertNotIn("publish-release.py", output)
 
     def test_publish_instruction_uses_id_and_tag_after_assets(self):
         assets = [{"name": name, "state": "uploaded", "size": 1}
                   for name in ("example-v1.2.0.plugin", "dummy.zip")]
         output = self.inspect(release={"tag_name": self.tag, "id": 123, "draft": True, "assets": assets})
-        self.assertIn("releases/123", output)
-        self.assertIn(f"tag_name={self.tag}", output)
-        self.assertIn("draft=" + "false", output)
+        self.assertIn(f"harness/gh-token.sh owner -- python3 -B scripts/publish-release.py {self.tag} "
+                      f"--release-id 123 --expect-commit {self.sha}", output)
 
     def test_stable_requires_an_immutable_published_release(self):
         self.args.move_stable = True

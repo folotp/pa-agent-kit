@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Draft the GitHub release for a plugin tag PA pushed, or preview which tags a merge calls for.
+"""Draft the GitHub release for a new plugin tag, or preview which tags a merge calls for.
 
-Merging a version bump is the release, in two parts. PA tags the merge commit
-`<plugin>/v<version>` by hand (the tag ruleset of session 25 lets only PA create
-`*/v*` tags: the GitHub Actions App cannot be a bypass actor on a personal
-repository). Pushing the tag runs `release.yml`, which calls this script with
+Merging a version bump is the release, in two parts. The agent tags the merge commit
+`<plugin>/v<version>` with tag-release.py after PA's yes (the tag ruleset lets only PA
+and the agent account create `*/v*` tags: the GitHub Actions App cannot be a bypass
+actor on a personal repository). The new tag runs `release.yml`, which calls this script with
 `--tag`: it opens a DRAFT GitHub release on the existing tag, builds the plugin's
 `.plugin` zip and one zip per skill from the tagged commit (scripts/plugin_zip.py)
 and uploads them. This script never creates or moves a tag and never publishes:
 repository release immutability makes a published release and its tag permanent,
-so use /dev-plugin-release to check the assets and prepare publication by ID.
+so use /dev-plugin-release to check the assets and publish after PA's second yes.
 
 Two modes:
   --tag <plugin>/v<version> [--head <sha>] [--dry-run]
@@ -204,9 +204,9 @@ def main() -> int:
         print(f"release-plugins: FAIL: {exc}")
         return 1
     if not releases:
-        print("release-plugins: no version change, no tag to push")
+        print("release-plugins: no version change, no tag to create")
     for release in releases:
-        print(f"release-plugins: push tag {release.tag} (PA, on the merge commit)")
+        print(f"release-plugins: tag to create {release.tag} (/dev-plugin-release {release.plugin})")
     return 0
 
 

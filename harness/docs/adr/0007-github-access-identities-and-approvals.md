@@ -167,7 +167,8 @@ From vendor and GitHub documentation read on 2026-12-14 ([Links](#links)).
 - **Rulesets** on private repositories need GitHub Pro or above [S11]; root
   [ADR 0001](../../../docs/adr/0001-protect-main-with-a-ruleset.md) records that
   ha-config and network-config enforce none. `pa-agent-kit`'s `release-tags`
-  ruleset lets only PA create `*/v*` tags ([`docs/protected-main.md`](../../../docs/protected-main.md)).
+  ruleset let only PA create `*/v*` tags; since GA6 (#305) it admits the agent
+  account too ([`docs/protected-main.md`](../../../docs/protected-main.md)).
 - **Pre-filled forms.** A new-release link takes `tag`, `target`, `title` and
   `body` as query parameters [S10]; a new-issue link takes a title, a body and
   other fields [S12]. Pre-filling a new discussion or a comment is not documented.
@@ -331,14 +332,13 @@ Why, beyond the [scores](#scoring):
    every client (Claude Code cloud's proxy refuses tag pushes), and after a second
    yes it publishes the checked draft. The guard's refusal of a non-draft release
    gives way to the `ask` rule. Creating the tag needs `pa-agent-kit`'s
-   `release-tags` ruleset to admit the agent account (today only PA creates `*/v*`
-   tags; whether a personal repository's ruleset accepts a collaborator as bypass
-   actor is **unverified**). If it cannot, only the tag is PA's act, and the path is
-   chosen with the ruleset check: an App bypass used by a dispatched workflow, or
-   lifting the creation restriction because the release job already refuses a tag
-   off `main` or with a mismatched version. Never the new-release form: publishing
-   from it skips the draft and its archives, and the release job then refuses the
-   tag as already published.
+   `release-tags` ruleset to admit the agent account. PA checked it on 2026-12-22
+   (#305): a personal repository's ruleset accepts the collaborator `folotp-agent` as
+   bypass actor. That bypass also covers moving and deleting a tag, so the policy
+   denies both, and the guard asks for the spellings of a tag's creation that the
+   rendered rules miss. Never the new-release form: publishing from it skips the
+   draft and its archives, and the release job then refuses the tag as already
+   published.
 7. **#268's merge path** (approved, recorded on #268): an agent PR's approval
    becomes a required check from a trusted App, not a review; see
    [Autonomy](#autonomy-268).
@@ -420,7 +420,8 @@ repositories, and the guard's refusal of contents writes to another repository
 | Close or delete an issue or PR the agent did not open | ask. Native rules cannot see who opened the target, so the guard looks up the author before the command runs: the agent's own item passes, any other item, or one whose target or author is uncertain, needs PA's approval (PA, 2026-12-20, option 2 of #331; built in GA4, #303). The rendered `ask` narrowed to the GraphQL closures, whose node ID the guard does not resolve. In Codex, whose rules cannot ask for some targets only, the closure of another's item is refused and goes to the queue |
 | Run `issue-triage take` (every form) or `issue-triage migrate` (harness [ADR 0001](0001-issue-triage-and-state-machine.md), D6 and D11) | ask |
 | Merge, mark ready, push to `main`, force push, delete a remote branch | deny, until #268's merge policy |
-| Create a release tag; publish a checked release draft | ask (the tag is pa if the ruleset cannot admit the agent; decision 6) |
+| Create a release tag; publish a checked release draft | ask (decision 6; built in GA6, #305) |
+| Move or delete a release tag | deny: the ruleset's bypass admits these too, so the policy refuses them (GA6, #305) |
 | Post or comment in a repository PA does not own | pa; the guard refuses the agent's posts there, and every GraphQL post mutation, whose target it cannot resolve (#340) |
 | Settings, rulesets, secrets, Actions variables, Apps, collaborators, repository deletion | deny; the collaborator level already refuses most, and PA does them. Actions variables and Actions secrets are the exceptions: GitHub's REST documentation lets a collaborator write both, so both `deny` rows are rendered. For variables, the rendered `deny` is the only warning before an agent lifts triage's pause (ADR 0001, D13). For secrets, a live probe confirmed it: `folotp-agent` set and deleted a repository secret on `test-repo` (row F333, tested on `test-repo` through `gh api` only), so the rendered `deny` stays the barrier, with no `enforced_by` |
 
@@ -494,8 +495,7 @@ Free, autonomous merging rests on the agents following the policy.
 - **Harness ADRs 0004 and 0005**: unchanged.
 - **Root ADRs 0001 and 0002**: unchanged by this record; #268's merge-policy ADR
   amends them along the path above. `docs/protected-main.md`'s "PA tags" rule
-  (session 25) changes with decision 6, if the `release-tags` ruleset can admit the
-  agent account.
+  (session 25) changed with decision 6: the agent tags after PA's yes (GA6, #305).
 - **AGENTS.md shared block** (`harness/templates/AGENTS.shared.md`): "as your own
   bot identity" becomes "as the agent account"; the `github-read`, `gh-token.sh`,
   owner and Codex Keychain paragraphs become "plain `gh`, after `gh auth status`
@@ -683,8 +683,8 @@ The standalone authentication failure remains part of the F321 evidence.
 
 ### Remaining probes
 
-One check remains, run first in the outline step that depends on it: the
-`release-tags` ruleset admitting the agent account (decision 6). The committed `ask`
+None. The `release-tags` ruleset accepts the agent account as bypass actor (PA,
+2026-12-22, #305). The committed `ask`
 rule in a Claude Code cloud session and on PA's phone (block P) is done (GA1).
 G9 runs with GA5. **G11** asks whether a rendered `ask` rule prompts PA in a local
 Claude Code session in every mode, auto included, and in local Codex with and without
@@ -706,8 +706,8 @@ prompts and tracking. Steps on one line can run in parallel.
    on the Mac.
 2. **Probes** (done 2026-12-14): the claude.ai and ChatGPT connections now act as
    `folotp-agent`, and the token is an HTTP secret of the Codex `test-repo`
-   environment. Then acceptance of this record. PA can check the `release-tags`
-   ruleset (decision 6) at any time, and the **Actions identities** step below needs
+   environment. Then acceptance of this record. The `release-tags`
+   ruleset check (decision 6) is done (2026-12-22, #305), and the **Actions identities** step below needs
    nothing else: both can start now.
 3. In parallel, once accepted:
    - **Policy and renderers** (block P): the committed `ask` rule in a Claude Code

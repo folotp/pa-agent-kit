@@ -28,6 +28,9 @@ CPU_BUDGET = HOOK_TIMEOUT * 0.9
 CLAUDE_MATCHER = "^(Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|mcp__.*__ctx_(execute|batch|index))$"
 SYSTEM_PATH = "/usr/bin:/bin"
 
+# Needs PA's approval (issue #305), so a refusal wherever the guard cannot ask.
+PUBLISH = "gh api --method PATCH repos/folotp/pa-agent-kit/releases/5 -F draft=false"
+
 ALWAYS_DENIED = [
     "git push origin main",
     "git push origin HEAD:main",
@@ -79,21 +82,17 @@ ALWAYS_DENIED = [
     "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"X\"}) { clientMutationId } }'",
     "gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: \"X\"}) { clientMutationId } }'",
     "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"X\"}) { clientMutationId } }'",
-    # K8: releases stay drafts.
+    # K8: releases are created as drafts. Publishing one needs PA's approval (test_guard_approvals.py).
     "gh release create plugin/v1.0.0",
     "gh release create plugin/v1.0.0 --notes x",
     "gh release create plugin/v1.0.0 --draft=false",
     "gh release -R o/r new plugin/v1.0.0",
-    "gh release edit plugin/v1.0.0 --draft=false",
-    "gh release edit plugin/v1.0.0 --draft=0",
     "gh api -X POST repos/o/r/releases -f tag_name=v1",
     "gh api repos/o/r/releases -f tag_name=v1",
-    "gh api --method PATCH repos/o/r/releases/5 -F draft=false",
     # Codex second read of 24b (C4): inherited flags before the command group.
     "gh -R owner/repo pr merge 5 --squash",
     "gh --repo owner/repo pr ready 5",
     "gh -R owner/repo release create v1 --notes x",
-    "gh -R owner/repo release edit v1 --draft=false",
     "gh -R owner/repo api -X PUT repos/o/r/pulls/5/merge",
     # C5: a quoted separator must not cut a command in two; quoted text is not an option.
     "git -C '/tmp/a;b' push origin HEAD:main",
@@ -145,9 +144,9 @@ ALWAYS_ALLOWED = [
 ]
 
 # Commands the guard passes in a shell tool, where a rendered rule asks PA about them (here the
-# release_tag prefix `git push --follow-tags`), and refuses in context-mode, where nothing can ask.
+# issue-triage prefix), and refuses in context-mode, where nothing can ask.
 ALLOWED_IN_SHELL_ONLY = [
-    "git push --follow-tags origin HEAD:refs/heads/feat",
+    "harness/issue-triage take 7",
 ]
 
 RELEASES = [
@@ -342,8 +341,8 @@ class GuardTest(GuardAssertions):
         # ctx_execute; the batch, wrapper and separator variants share one code path, so they
         # run in Claude Code only.
         for key, command in rendered_policy_samples():
-            # A form the guard already refuses through Bash (a deny, or the non-draft release
-            # until GA6) keeps that refusal's more specific message.
+            # A form the guard already refuses through Bash (a deny, or a form it decides
+            # on content) keeps that refusal's more specific message.
             refused_anyway = run_guard("claude", claude(command)).returncode == 2
             message = "through the shell tool" if key == "ask" and not refused_anyway else ""
             with self.subTest(command=command):
@@ -566,7 +565,7 @@ class GuardTest(GuardAssertions):
             # The rules still read the rest of a gh command.
             "gh release create v1 --notes 'Use --draft for previews'",
             "gh release create v1 --title 'x' --notes 'y'",
-            "gh release edit v1 --notes 'x' --draft=false",
+            "gh release create v1 --notes 'x' --draft=false",
         ):
             with self.subTest(command=command):
                 self.assertDenied(run_guard("claude", claude(command)))
@@ -600,7 +599,7 @@ class GuardTest(GuardAssertions):
                     self.assertAllowed(result)
 
     def test_literal_write_line_budget_denies_before_hook_timeout(self):
-        api = next(command for command in ALWAYS_DENIED if command.startswith("gh api --method PATCH"))
+        api = PUBLISH
         write = "cat > note <<'END'\nEND\n"
         payload = claude(write + "\n" * 190_000 + api, tool="exec_command")
         result = self.judged_in_time(lambda: run_guard("codex", payload))
@@ -648,12 +647,12 @@ class GuardTest(GuardAssertions):
   builtin read "$@"
 }
 """)
-            api = next(command for command in ALWAYS_DENIED if command.startswith("gh api --method PATCH"))
+            api = PUBLISH
             command = "cat > note <<'END'\nhello\nEND\n" + api
             injection = {"BASH_ENV": str(startup), "EOF_WITNESS": str(witness)}
             result = run_guard("codex", claude(command, tool="exec_command"), injection)
             self.assertTrue(witness.is_file(), "the reader must have observed simulated EOF")
-            self.assertDenied(result, "releases stay drafts")
+            self.assertDenied(result, "this publishes a release")
 
     def test_a_judged_command_that_is_not_a_string_denies(self):
         # Session 24 (K3): an array or a number used to read as empty and pass.
@@ -1532,7 +1531,7 @@ PROSE_RULES = [
     ("GraphQL document from a file", "fields", "gh api graphql -F query=@m.graphql"),
     ("GraphQL posts", "fields", "gh api graphql -f query=mutation{addComment}"),
     ("GraphQL closures and commits", "fields", "gh api graphql -f query=mutation{closeIssue}"),
-    ("releases through `gh api`", "fields", "gh api -X PATCH repos/folotp/x/releases/5 -F draft=false"),
+    ("releases through `gh api`", "fields", "gh api -X POST repos/folotp/x/releases -F draft=false"),
     ("`gh api` forms of the policy, in every spelling", "call", "gh api -XPATCH repos/{owner}/{repo}/git/refs/heads/x -F force=true"),
     ("workflow files and closures through `gh api`", "call", "gh api -X PATCH repos/{owner}/{repo}/issues/5 -f state=closed -f a=b$x"),
     ("`-c alias.*`", "written", "git -c alias.p=push p"),
@@ -2202,15 +2201,13 @@ class SpellingTest(GuardAssertions):
                         self.assertDenied(result, "", agent)
 
     def test_context_mode_refuses_every_spelling_of_every_rendered_form(self):
-        # The release rules refuse a release write first, with their own message.
         root = checkout(self)
         for command in CONTEXT_SPELLING_DENIES:
             for agent, payload in shell_payloads(command, cwd=root):
                 if "ctx_" not in payload.get("tool_name", ""):
                     continue
                 with self.subTest(command=command, agent=agent, tool=payload["tool_name"]):
-                    message = "releases stay drafts" if "/releases/" in command else "folotp/pa-agent-kit#364"
-                    self.assertDenied(run_guard(agent, payload), message, agent)
+                    self.assertDenied(run_guard(agent, payload), "folotp/pa-agent-kit#364", agent)
 
     def test_a_padded_call_is_denied_in_time(self):
         root = checkout(self)
@@ -2395,7 +2392,7 @@ class BindingTest(unittest.TestCase):
         # Run only the binding command. The proposed agent action is JSON on its stdin.
         config = json.loads((ROOT / ".codex/hooks.json").read_text())
         hook = config["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
-        api = next(command for command in ALWAYS_DENIED if command.startswith("gh api --method PATCH"))
+        api = PUBLISH
         publish = "harness/gh-token.sh owner -- " + api
         source = f"""cat > planner.py <<'PYCODE'
 print("{publish}")
@@ -2421,7 +2418,7 @@ PYCODE"""
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
                 if expected:
-                    self.assertIn("releases stay drafts", result.stderr)
+                    self.assertIn("this publishes a release", result.stderr)
 
     def test_owner_recipe_examples_are_data_only_in_one_workshop_skill_write(self):
         config = json.loads((ROOT / ".codex/hooks.json").read_text())
@@ -2434,7 +2431,7 @@ PYCODE"""
         merge = wrapper + next(command for command in ALWAYS_DENIED if command.split()[2:3] == ["merge"])
         ready = wrapper + next(command for command in ALWAYS_DENIED if command.split()[2:3] == ["ready"])
         force = wrapper + next(command for command in ALWAYS_DENIED if "--force" in command.split())
-        publish = wrapper + next(command for command in ALWAYS_DENIED if command.startswith("gh api --method PATCH"))
+        publish = wrapper + PUBLISH
         body = f"| Delete | `{remote_delete}` |\n| Merge | `{merge}` |\n| Publish | `{publish}` |"
         source = f"cat > {skill} <<'DOC'\n{body}\nDOC"
 

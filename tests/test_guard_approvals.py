@@ -4,6 +4,7 @@
   item, or one the guard cannot read, needs PA's approval;
 - a change of `.github/workflows/` (#330): the `pre-push` hook reads the pushed commits, the guard
   reads the GitHub API forms and the variable that states PA's approval of one push;
+- the creation of a release tag and the publication of a release draft (#305), in every spelling;
 - which client carries each refusal of the guard's suite (#303), so that a refusal leaves the guard
   only once every client's rendered rule carries it.
 
@@ -543,6 +544,146 @@ class WorkflowPushTest(unittest.TestCase):
         self.assertRefused(result, "cannot read the commits")
 
 
+class ReleaseTest(ApprovalAssertions):
+    """Issue #305: a release tag and a publication each need PA's yes. The release-tags ruleset admits
+    the agent account, so no other carrier stops a spelling that the rendered rules miss."""
+
+    TAG = "python3 -B scripts/tag-release.py alpha --expect-commit " + "a" * 40
+    PUBLISH = "python3 -B scripts/publish-release.py alpha/v1.0.0 --release-id 5 --expect-commit " + "a" * 40
+    TAGS = [
+        "python3 scripts/tag-release.py alpha",
+        "/usr/bin/python3.13 -B ./scripts/tag-release.py alpha",
+        "./dev x python3 -B scripts/tag-release.py alpha",
+        "scripts/tag-release.py alpha",
+        "bash -c 'python3 -B scripts/tag-release.py alpha'",
+        "python3 -X utf8 scripts/tag-release.py alpha",
+        "python3 -W ignore scripts/tag-release.py alpha",
+        "uv run scripts/tag-release.py alpha",
+        "echo $(python3 scripts/tag-release.py alpha)",
+        "python3 scripts/tag-release.py alpha --expect-commit a # --dry-run",
+        "git push origin alpha/v1.0.0",
+        "git push --tag origin",
+        "git push --follow-tag origin HEAD:refs/heads/x",
+        "git -c push.followTags=true push origin HEAD:refs/heads/x",
+        "git push origin HEAD:refs/tags/alpha/v1.0.0",
+        "git push -q origin 'refs/tags/harness-v1.8'",
+        "git push origin harness-v1.8",
+        "git push origin v1.2.0",
+        "git push origin HEAD:stable",
+        "git push -q --follow-tags origin HEAD:refs/heads/feat",
+        "git -C /tmp push origin --tags",
+        "gh api -X POST repos/{owner}/{repo}/git/refs -f ref=refs/tags/alpha/v1.0.0 -f sha=a",
+        "gh api repos/{owner}/{repo}/git/refs -F sha=a --raw-field=ref=refs/tags/harness-v1.8",
+        "gh api -XPOST repos/{owner}/{repo}/git/refs -f \"ref=$REF\" -f sha=a",
+        "gh api -X POST repos/{owner}/{repo}/git/refs -f ref=refs/heads/x -f ref=refs/tags/v1.0.0 -f sha=a",
+        "gh api -X POST repos/{owner}/{repo}/git/refs --input ref.json",
+        "gh api -X POST \"$URL\" -f ref=refs/tags/v1.0.0 -f sha=a",
+        "gh api graphql -f query='mutation { createRef(input: {repositoryId: \"R\", name: \"refs/tags/v1.0.0\", oid: \"a\"}) { clientMutationId } }'",
+        "gh api graphql -f query='mutation { a: createRef(input: {name: \"refs/heads/x\"}) { x } b: createRef(input: {name: \"refs/tags/v1\"}) { x } }'",
+    ]
+    PUBLICATIONS = [
+        "python3 scripts/publish-release.py alpha/v1.0.0 --release-id 5 --expect-commit a",
+        "cd /tmp && python3 -B /x/scripts/publish-release.py alpha/v1.0.0",
+        "python3 -X utf8 scripts/publish-release.py alpha/v1.0.0 --release-id 5",
+        "python3 scripts/publish-release.py alpha/v1.0.0 --release-id 5 # -h",
+        "gh release edit plugin/v1.0.0 --draft=false",
+        "gh release edit plugin/v1.0.0 --draft=0",
+        "gh -R folotp/pa-agent-kit release edit v1 --draft=false",
+        "gh release edit v1 --notes 'x' --draft=false",
+        "gh api --method PATCH repos/folotp/pa-agent-kit/releases/5 -F draft=false",
+        "gh api -X PATCH repos/{owner}/{repo}/releases/$ID -f tag_name=v1 -F draft=false",
+    ]
+    CHANGES = [
+        "gh api -X DELETE repos/{owner}/{repo}/git/refs/tags/alpha/v1.0.0",
+        "gh api repos/{owner}/{repo}/git/refs/tags/stable --method=delete",
+        "gh api -XPATCH repos/{owner}/{repo}/git/refs/tags/stable -f sha=a",
+        "gh release delete alpha/v1.0.0 --cleanup-tag --yes",
+        "gh release delete alpha/v1.0.0 --yes --cleanup-tag",
+        "gh -R folotp/pa-agent-kit release delete v1 --cleanup-tag",
+        "gh api -f query='mutation { deleteRef(input: {refId: \"R\"}) { clientMutationId } }' graphql",
+        "gh api /graphql -f query='mutation { updateRef(input: {refId: \"R\", oid: \"a\"}) { clientMutationId } }'",
+    ]
+    OTHERS = [
+        "cat scripts/tag-release.py",
+        "git diff scripts/publish-release.py",
+        "git add scripts/tag-release.py scripts/publish-release.py",
+        "python3 -B -m unittest tests/test_tag_release.py",
+        "python3 -B scripts/tag-release.py alpha --dry-run",
+        "python3 -B scripts/publish-release.py --help",
+        "git push origin HEAD:refs/heads/feat/v2.0-tags",
+        "git push -u origin claude/release-tagging",
+        "git tag alpha/v1.0.0",
+        "git fetch --tags origin",
+        "git commit -m 'docs: git push origin harness-v1.8 needs PA'",
+        "gh api -X POST repos/{owner}/{repo}/git/refs -f ref=refs/heads/feat -f sha=a",
+        "gh api -X POST repos/{owner}/{repo}/git/refs -f \"ref=refs/heads/$BRANCH\" -f sha=a",
+        "gh api repos/{owner}/{repo}/git/refs/tags/alpha/v1.0.0",
+        "gh release edit v1 --notes x",
+        "gh release upload v1 x.zip --clobber",
+    ]
+
+    def test_a_release_tag_needs_pa_in_each_client(self):
+        for command in self.TAGS:
+            self.assertNeedsPA(command, "release tag")
+
+    def test_a_publication_needs_pa_in_each_client(self):
+        for command in self.PUBLICATIONS:
+            self.assertNeedsPA(command, "publishes a release")
+
+    def test_moving_or_deleting_a_release_tag_is_refused_in_each_client(self):
+        for command in self.CHANGES:
+            with self.subTest(command=command):
+                for agent, payload in self.payloads(command):
+                    self.assertDenied(self.judge(agent, payload), "release tag", agent)
+
+    def test_other_commands_pass(self):
+        for command in self.OTHERS:
+            self.assertPasses(command)
+
+    def test_a_release_created_without_a_draft_is_still_refused(self):
+        for command in ("gh release create v1 --draft=false", "gh release create v1 --verify-tag",
+                        "gh api -X POST repos/{owner}/{repo}/releases -f tag_name=v1 -F draft=false",
+                        "gh api -X POST repos/{owner}/{repo}/releases -f tag_name=v1 -F draft=false "
+                        "-f body=https://github.com/folotp/pa-agent-kit/releases/tag/v0"):
+            with self.subTest(command=command):
+                for agent, payload in self.payloads(command):
+                    self.assertDenied(self.judge(agent, payload), "created as drafts", agent)
+
+    def test_the_workshops_two_commands_are_left_to_the_rendered_rule_where_it_asks(self):
+        cloud = {"CLAUDE_CODE_REMOTE": "true"}
+        prompts = [rule["pattern"] for rule in codex_rules(ROOT / ".codex/rules/github.rules") if rule["decision"] == "prompt"]
+        for command in (self.TAG, self.PUBLISH):
+            with self.subTest(command=command):
+                self.assertTrue(claude_rule_matches(command, RENDERED_ASK))
+                self.assertTrue(codex_rule_matches(command, prompts))
+                for mode in ("default", "acceptEdits"):
+                    self.assertAllowed(self.judge("claude", {**claude(command, mode), "cwd": str(self.root)}, env=cloud))
+                for mode in ("auto", "bypassPermissions"):
+                    self.assertDenied(self.judge("claude", {**claude(command, mode), "cwd": str(self.root)}, env=cloud), QUEUE)
+                self.assertAllowed(self.judge("codex", {**claude(command), "cwd": str(self.root)}))
+                self.assertAsksPA(self.judge("claude", {**claude(command), "cwd": str(self.root)}))
+                self.assertDenied(self.judge("antigravity", antigravity(command)), QUEUE, "antigravity")
+        # Codex reads the words of one plain command only.
+        for command in (f"{self.TAG}; ls", f"command {self.TAG}", self.TAG.replace("alpha", "'alpha'"),
+                        f"bash -lc '{self.TAG}'", f"{self.TAG}\nls",
+                        "/tmp/gh-token.sh claude -- git push --tags",
+                        "harness/gh-token.sh codex --repo folotp/pa-agent-kit -- git push --tags"):
+            with self.subTest(command=command):
+                self.assertDenied(self.judge("codex", {**claude(command), "cwd": str(self.root)}), QUEUE)
+
+        self.assertAllowed(self.judge("codex", {**claude("harness/gh-token.sh codex -- git push --tags"), "cwd": str(self.root)}))
+        # Claude Code's rendered pattern holds one space between two words.
+        self.assertDenied(self.judge("claude", {**claude(self.TAG.replace(" -B", "  -B"), "default"),
+                                                "cwd": str(self.root)}, env=cloud), QUEUE)
+
+    def test_context_mode_refuses_both_operations(self):
+        for command in (self.TAG, self.PUBLISH, self.TAGS[0], self.PUBLICATIONS[3], self.TAGS[5]):
+            for agent, payload in shell_payloads(command, cwd=str(self.root)):
+                if "ctx_" in payload.get("tool_name", ""):
+                    with self.subTest(command=command, agent=agent):
+                        self.assertDenied(self.judge(agent, payload), "", agent)
+
+
 def codex_rule_matches(command, rules):
     """Whether a rendered prefix_rule matches the argument vector of COMMAND, as Codex reads it."""
     try:
@@ -571,7 +712,7 @@ class CarrierTest(unittest.TestCase):
                 "--forc ", "--del ") if c not in hooks],
             "skipped hooks and aliases": hooks + test_guard.HooksPathTest.REFUSED + test_guard.HooksPathTest.ALIASES,
             "merge and ready": pick(" merge ", " ready ", "/merge", "mergePull", "markPull", "enablePull"),
-            "releases stay drafts": pick(" release ", "/releases"),
+            "releases are created as drafts": pick(" release ", "/releases"),
             "forced local branch deletion": test_guard.GuardTest.BRANCH_FORCE_DELETES,
             "abandoned branch deletion": test_guard.GuardTest.ABANDONED_DELETES,
             "contents of another repository": test_guard.GuardTest.CROSS_REPO_WRITES,
