@@ -335,7 +335,7 @@ def release_plugin(args, repo=ROOT):
     if args.bot and subprocess.run(["gh", "auth", "status"], cwd=repo, env=clean_env,
                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
         raise ValueError("gh reports a stored login. Stop and tell PA")
-    run("git", "fetch", "--quiet", "--no-tags", "origin", repo=repo)
+    tag_release.fetch_branches(repo)
     rev = run("git", "rev-parse", "origin/main", repo=repo)
     source = plugin_zip.marketplace_path(repo, rev, args.plugin)
     version = release_plugins.version_at(repo, rev, source)

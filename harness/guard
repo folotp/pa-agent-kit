@@ -355,7 +355,7 @@ def quoted_views:
       (if needs_marks and ($plain | counts_words) then marked | unmark | quoted | lines_with(test("[\u0003\u0004]")) else empty end)
   else . end;
 '
-view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|upstream|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED|-release[.]py"))), ([2] | implode)'
+view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED|-release[.]py"))), ([2] | implode)'
 views="$view_defs(both_views$view_lines"
 # The quote-aware view alone, for the #364 rewrite.
 views_quoted="$view_defs(quoted_views$view_lines"
@@ -537,10 +537,8 @@ end="([[:space:];&|)$tick]|$)"
 release_re="${sep}dev[[:space:]]+(apply|deploy)${end}"
 gate_re="${sep}gate[[:space:]]+(release|--stage2)${end}"
 baseline_re="${sep}gate[[:space:]]+(check[[:space:]]+)?--baseline${end}"
-personal_keychain_re="${sep}security[[:space:]].*(github-owner-token|github-upstream-token)"
-publisher_re="(github-upstream[[:space:]]+(publish|identity)|gh-token[.]sh[[:space:]]+upstream-(publish|identity))${end}"
-valid_publish_re='^(\./)?(harness|\.harness)/gh-token[.]sh upstream-publish /(private/)?(tmp/|var/folders/)[a-zA-Z0-9_./-]+ [a-f0-9]{64}$'
-valid_identity_re='^(\./)?(harness|\.harness)/gh-token[.]sh upstream-identity [a-zA-Z0-9][a-zA-Z0-9-]{0,38}$'
+# Every GitHub token of PA's in the Keychain, a retired one that PA has not deleted yet included.
+personal_keychain_re="${sep}security[[:space:]].*github-[[:alnum:]_-]*token"
 
 # The GraphQL mutations that merge a PR, mark it ready or set it to merge itself (gh api graphql,
 # curl, …).
@@ -679,17 +677,17 @@ api_release_re="${gh}api[[:space:]].*releases"
 tag_push_re="[[:space:]](--ta[gs]*|--fol[a-z-]*|tag)${end}|[pP][uU][sS][hH][.][fF][oO][lL][lL][oO][wW][tT]|[[:space:]:+](refs/)?tags/|[[:space:]:+]([A-Za-z0-9._-]+/v[0-9]+[.][0-9]|harness-v[0-9]|v[0-9]+([.][0-9]+)*${end}|stable${end})"
 # The workshop's two release commands. Any program can run a script (`python3 -X utf8 …`, `uv run …`),
 # so every simple command that names one counts, except a program that only reads or edits the file.
-# A dry run or --help changes nothing.
+# A plain dry run or --help changes nothing.
 release_reader_re="^[[:space:]]*(cat|head|tail|less|wc|ls|sed|grep|rg|diff|cp|mv|chmod|echo|printf|test|gh|git[[:space:]]+(-C[[:space:]]+[^[:space:]]+[[:space:]]+)?(add|blame|checkout|commit|diff|grep|log|ls-files|mv|restore|rm|show|status))${end}"
-release_dry_re="[[:space:]](--dry-run|--help|-h)${end}"
+release_dry_re="^[[:space:]]*(python[0-9.]*[[:space:]]+(-B[[:space:]]+)?)?([^[:space:]]*/)?(tag|publish)-release[.]py[[:space:]]+([^[:space:]]+[[:space:]]+)*(--dry-run|--help|-h)${end}"
 # `gh release delete --cleanup-tag` deletes the tag too.
 cleanup_tag_re="${gh}release${flags}[[:space:]]+delete[[:space:]].*--cleanup-tag"
 # Draft flags as gh parses booleans (true: 1 t T true TRUE True; false: 0 f F false FALSE False).
 # A backtick after the flag does not count: a release created inside backticks stays refused.
 draft_re="[[:space:]](--draft(=([tT]([rR][uU][eE])?|1))?|-d)([[:space:];&|)]|$)"
-# An option of `gh release create` that takes a value, alone or after the bundled flags -d and -p, and
-# the word after it when that word reads as a draft flag.
-draft_value_re="[[:space:]](--(notes|title|notes-file|notes-start-tag|target|discussion-category|repo)|-[dp]*[ntFR])[[:space:]]+(--draft[^[:space:]]*|-d)${end}"
+# An option of `gh release create` that takes a value, alone or after the bundled flags -d and -p.
+draft_value_re="[[:space:]](--(notes|title|notes-file|notes-start-tag|target|discussion-category|repo)|-[dp]*[ntFR])"
+empty_value_re="[[:space:]](--notes|--title|-n|-t)[[:space:]]+(\"\"|'')[[:space:]]"
 undraft_re="draft=([fF]([aA][lL][sS][eE])?|0)${end}"
 # gh api writes with -X/--method POST|PATCH|PUT, or by default as soon as it sends a field.
 api_write_re="[[:space:]](-X|--method)[[:space:]=]*([pP][oO][sS][tT]|[pP][aA][tT][cC][hH]|[pP][uU][tT])|[[:space:]](-f|-F|--field|--raw-field|--input)([[:space:]=]|$)|[[:space:]]-[fF][^[:space:]]"
@@ -1020,6 +1018,10 @@ judge_api_content() {
     fi
   fi
   shopt -u nocasematch
+  # A PATCH or DELETE of a ref whose name the guard cannot read may move or delete a release tag.
+  if [[ "$api_method" == PATCH || "$api_method" == DELETE ]] && [[ "$path" =~ /git/[^[:space:]]*$expansion_re && "$path" != */git/refs/heads/* ]]; then
+    deny "this gh api call changes a ref whose name is an expansion, which may be a release tag, and an agent never moves or deletes one: write the ref out"
+  fi
   # A new ref is a branch only when every ref it names says so.
   if [ "$api_method" = POST ] && [[ "$path" =~ /git/refs$end || ( "$path" =~ $expansion_re && "$api_canonical" == *"-f ref=refs/tags/"* ) ]]; then
     refs=${api_canonical//-f ref=refs\/heads\//}
@@ -1838,7 +1840,7 @@ owner_recipe_write=""
 if [[ "$cmd" == *"<<"* ]] && [[ "$tool" != mcp__*__ctx_batch ]] && [ -z "$control_characters" ]; then
   release_write=""
   [[ "$cmd" != *releases* && "$cmd" != *"$owner_skill"* ]] || release_write=1
-  if [ -n "$release_write" ] || [[ "$cmd" == *gh* || "$cmd" == *git* ]] || [ -n "$mentions_hookspath" ]; then
+  if [ -n "$release_write" ] || [[ "$cmd" == *gh* || "$cmd" == *git* || "$cmd" == *-release.py* ]] || [ -n "$mentions_hookspath" ]; then
     literal_file_writes
     case $? in
       0) literal_writes=1 ;;
@@ -1943,15 +1945,7 @@ deny_release() {
 judge_command() {
   local part=$1 verb="" cwd=""
   if [[ "$part" == *security* && "$part" =~ $personal_keychain_re ]]; then
-    deny "personal Keychain items are read only by the approved wrappers. Use /dev-file-upstream or /dev-run-with-owner-token"
-  fi
-  if [[ "$part" == *upstream* && "$part" =~ $publisher_re ]]; then
-    if [[ -n "$unattended" || "$tool" == mcp__* ]]; then
-      deny "the upstream credential requires an attended local shell. Use /dev-file-upstream"
-    fi
-    if [[ ! "$cmd" =~ $valid_publish_re && ! "$cmd" =~ $valid_identity_re ]]; then
-      deny "use exactly one fixed upstream wrapper command from /dev-file-upstream"
-    fi
+    deny "personal Keychain items are read only by the approved wrapper. Use /dev-run-with-owner-token"
   fi
   if [ -n "$unattended" ] && [[ "$part" =~ $baseline_re ]]; then
     deny "baseline recovery is not available in $unattended: tell PA which release record needs recovery; PA follows the Baseline procedure in the harness documentation"
@@ -2018,8 +2012,10 @@ judge_release_script() {
   # A reader that holds a substitution can still run the script.
   # shellcheck disable=SC2016 # the literal characters $ and backtick, not expansions
   [[ ! "$1" =~ $release_reader_re || "$1" == *['$`(']* ]] || return 0
-  # The flag may sit in a comment, which the script never reads.
-  [[ ! "$1" =~ $release_dry_re || "$cmd" == *'#'* ]] || return 0
+  # The flag counts only as the script's own argument: a comment, a quote, a redirection or an outer
+  # shell can hold it where the script never sees it.
+  # shellcheck disable=SC1003,SC2016 # the literal characters, not an escape or an expansion
+  [[ ! "$1" =~ $release_dry_re || "$cmd" == *['"\#<>$`(']* || "$cmd" == *"'"* ]] || return 0
   if [[ "$1" == *publish-release.py* ]]; then need_publish_approval "$1"; else need_tag_approval "$1"; fi
 }
 
@@ -2036,7 +2032,7 @@ judge_prose_free_part() {
     need_approval "HARNESS_APPROVED_WORKFLOW_PUSH lets a push change .github/workflows/ at the commit it names"
   fi
   if [[ "$part" == *push* && "$part" =~ $push_re && "$part" =~ $tag_push_re ]]; then need_tag_approval "$part"; fi
-  if [[ "$part" == *release* && "$part" =~ $release_edit_re && "$part" =~ $undraft_re ]]; then need_publish_approval "$part"; fi
+  if [[ "$part" == *release* && "$part" =~ $release_edit_re && ("$part" =~ $undraft_re || "$part" =~ --draft=[^[:space:]]*$expansion_re) ]]; then need_publish_approval "$part"; fi
   [[ "$part" != *-release.py* ]] || judge_release_script "$part"
   refuse_hooks_skip "$part"
   refuse_config_write "$part"
@@ -2105,15 +2101,21 @@ judge_field_values() {
   fi
   [[ "$part" =~ $api_write_re ]] || return 0
   canonical_api_call "$part"
-  [[ "$api_canonical " == *" -f draft=true "* ]] || deny_release "a release written through gh api needs draft=true"
+  # With --input, gh sends the file as the body and moves the fields to the query string.
+  [[ "$api_canonical " == *" -f draft=true "* && ! "$part" =~ [[:space:]]--input([[:space:]=]|$) ]] || deny_release "a release written through gh api needs the field draft=true, without --input"
 }
 
 # Issue #379: whether PART, a `gh release create`, holds a draft flag that gh reads as one: not the
 # value of the option before it, nor a file name after `--`.
 creates_draft() {
-  local text=${1#*release}
+  local text="" blank="[[:space:]]+" value_re=""
+  [[ "$1" =~ $release_create_re ]] || return 1
+  text=" ${1#*"${BASH_REMATCH[0]}"}"
   text=${text%%[[:space:]]--[[:space:]]*}
-  while [[ "$text" =~ $draft_value_re ]]; do text=${text/"${BASH_REMATCH[0]}"/ }; done
+  # The views drop quotes, so an empty value (`--notes ""`) leaves two blanks before the next option.
+  [[ ! "$cmd" =~ $empty_value_re ]] || blank="[[:space:]]"
+  value_re="${draft_value_re}${blank}(--draft[^[:space:]]*|-d)${end}"
+  while [[ "$text" =~ $value_re ]]; do text=${text/"${BASH_REMATCH[0]}"/ }; done
   [[ "$text" =~ $draft_re ]]
 }
 

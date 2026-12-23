@@ -137,6 +137,14 @@ def check_harness_tag(repo: Path, tag: str, commit: str | None, rev: str, existi
     require_free_tag(repo, tag, commit, existing)
 
 
+def fetch_branches(repo: Path) -> None:
+    """Fetch `origin`'s branches with their whole history: in a shallow clone, which cloud sessions use, the
+    oldest commit looks like the one that changed every file. Not --tags: git refuses to replace a
+    local copy of `stable`, which moves."""
+    shallow = git("rev-parse", "--is-shallow-repository", repo=repo).strip() == "true"
+    git("fetch", "--quiet", "--no-tags", *(["--unshallow"] if shallow else []), "origin", repo=repo)
+
+
 def remote_tags(repo: Path) -> dict[str, str]:
     """Return {tag name: the commit it stands for} on `origin`, annotated tags peeled."""
     tags = {}
@@ -180,8 +188,7 @@ def main(argv: list[str] | None = None, repo: Path = REPO_ROOT) -> int:
     try:
         if not args.dry_run and not FULL_SHA.fullmatch(args.expect_commit or ""):
             raise ValueError("creating a tag needs --expect-commit <full SHA>, the commit PA approved")
-        # Not --tags: git refuses to replace a local copy of `stable`, which moves.
-        git("fetch", "--quiet", "--no-tags", "origin", repo=repo)
+        fetch_branches(repo)
         existing = remote_tags(repo)
         if harness:
             tag, commit = args.target, args.expect_commit

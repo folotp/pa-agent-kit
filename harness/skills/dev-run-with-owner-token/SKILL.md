@@ -20,7 +20,6 @@ Follow the core's [GitHub approval guide](../../github-policy.md#when-an-ask-can
 | Dispatch a workflow | `<core>/gh-token.sh owner -- gh workflow run <workflow-file-or-id> --repo <owner>/<repo> --ref <branch-or-tag>` |
 | Rerun a CI run's failed jobs | `<core>/gh-token.sh owner -- gh run rerun <run-id> --repo <owner>/<repo> --failed` |
 | Delete a reviewed remote branch | `<core>/gh-token.sh owner -- git push origin --delete <branch>` |
-| Apply a batch of repository settings | `<core>/gh-token.sh owner -- gh api -X PATCH repos/<owner>/<repo> --input <file>` |
 | Archive a repository | `<core>/gh-token.sh owner -- gh repo archive <owner>/<repo> --yes` |
 | List PA's repositories | `<core>/gh-token.sh owner -- gh repo list <owner> --limit 100` |
 | Verify owner identity | `<core>/gh-token.sh owner -- gh api user --jq .login` |
@@ -45,16 +44,6 @@ For workshop releases, use `/dev-harness-release` or `/dev-plugin-release` as ap
 ```
 
 After publication, use read-only queries to verify the release ID, tag, draft and immutable state, and the expected Latest selection. If the result is uncertain, read it back before considering another patch.
-
-## Hand off one Dependabot merge
-
-Use `/dev-merge-dependabot-prs` to get the review order. Review the first eligible PR's diff, checks and review state at its full head SHA. Give PA the PR URL and SHA. For a repository that uses squash merges, PA's terminal line uses:
-
-```sh
-<core>/gh-token.sh owner -- gh pr merge <number> --repo <owner>/<repo> --squash --match-head-commit <full-reviewed-sha>
-```
-
-Confirm the repository's allowed merge method before preparing the line. PA performs the merge. If the head changes or a requirement blocks the merge, refresh the triage and review. Re-run triage after each merge before handing off another PR.
 
 ## Relay
 

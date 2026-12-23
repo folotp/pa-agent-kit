@@ -199,6 +199,18 @@ class TagReleaseTests(ReleaseFixture):
         self.assertEqual(status, 0, out)
         self.assertEqual(self.remote_tags(), ["alpha/v1.1.0"])
 
+    def test_a_shallow_clone_still_finds_the_bump(self):
+        self.write("alpha", "1.1.0")
+        bump = self.merge("bump alpha")
+        (self.repo / "other.txt").write_text("x")
+        self.merge("unrelated change")
+        shallow = self.repo.parent / "shallow"
+        git(self.repo.parent, "clone", "-q", "--depth", "1", f"file://{self.remote}", str(shallow))
+        self.repo = shallow
+        status, out = self.run_main("alpha", "--dry-run")
+        self.assertEqual(status, 0, out)
+        self.assertIn(bump[:12], out)
+
     def test_a_ruleset_refusal_names_the_bypass_list(self):
         self.write("alpha", "1.1.0")
         bump = self.merge("bump alpha")

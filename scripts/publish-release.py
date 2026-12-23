@@ -93,7 +93,7 @@ def main(argv: list[str] | None = None, repo: Path = REPO_ROOT) -> int:
     parser.add_argument("--dry-run", action="store_true", help="check the draft; publish nothing")
     args = parser.parse_args(argv)
     try:
-        git("fetch", "--quiet", "--no-tags", "origin", repo=repo)
+        tag_release.fetch_branches(repo)
         release = tag_release.api(repo, "GET", f"releases/{args.release_id}")
         differences = check_draft(repo, args.tag, args.expect_commit, release)
         if differences:

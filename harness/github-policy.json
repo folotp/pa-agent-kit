@@ -228,17 +228,13 @@
       "id": "upstream_post",
       "operation": "Only PA posts or comments in a repository PA does not own.",
       "decision": "pa",
-      "prefixes": [
-        ["harness/github-upstream", "publish"], ["./harness/github-upstream", "publish"],
-        [".harness/github-upstream", "publish"], ["./.harness/github-upstream", "publish"]
-      ],
       "contextual": [
         "gh issue create -R <upstream-owner>/<repo>",
         "gh issue comment <issue> -R <upstream-owner>/<repo>",
         "gh pr comment <pr> -R <upstream-owner>/<repo>",
         "gh api -X POST repos/<upstream-owner>/<repo>/issues or repos/<upstream-owner>/<repo>/issues/<number>/comments",
         "gh api graphql with addDiscussionComment and a discussion in an upstream repository",
-        "Repository ownership depends on the target, so the guard carries it: it refuses these gh and REST writes when the repository is not PA's, and every GraphQL post mutation, whose node-ID target it cannot resolve (folotp/pa-agent-kit#340); the agent prepares the post with /dev-file-upstream. GA11 changes the attended upstream flow."
+        "Repository ownership depends on the target, so the guard carries it: it refuses these gh and REST writes when the repository is not PA's, and every GraphQL post mutation, whose node-ID target it cannot resolve (folotp/pa-agent-kit#340); the agent prepares the post with /dev-file-upstream and PA posts it from the link."
       ]
     },
     {

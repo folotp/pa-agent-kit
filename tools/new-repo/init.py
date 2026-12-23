@@ -201,15 +201,9 @@ def run(argv=None):
     parser.add_argument("--dry-run", action="store_true", help="print the plan with no writes or API calls")
     parser.add_argument(
         "--defer-hooks", action="store_true",
-        help="prepare files before the owner creates main, then rerun without this option",
+        help="prepare the files without the tools and hooks, then rerun without this option",
     )
-    parser.add_argument("--apply-settings", action="store_true", help="apply GitHub settings before the initial push")
-    parser.add_argument("--yes", action="store_true", help="confirm the owner approved the settings write")
     args = parser.parse_args(argv)
-    if args.apply_settings and not args.dry_run and not (args.defer_hooks and args.yes):
-        parser.error("--apply-settings requires --defer-hooks and explicit owner approval (--yes)")
-    if args.apply_settings and not args.dry_run and not os.environ.get("GH_TOKEN"):
-        raise InitError("Run --apply-settings through the owner token command in your own terminal.")
     target = args.checkout.resolve()
     owner, name = repository(target)
     tag, commit = select_release(args.tag)
@@ -222,11 +216,11 @@ def run(argv=None):
         print(f"  Install released core {tag} ({commit[:12]}), agent files and locked tool configuration.")
         for path in baseline["files"]:
             print(f"  Install {path} if absent.")
-        print("  Defer hook activation until after the owner's initial push." if args.defer_hooks
+        print("  Defer hook activation." if args.defer_hooks
               else "  Run ./dev setup to install locked tools and activate hooks.")
-        settings.dry_plan(f"{owner}/{name}", args.profile, baseline, apply=True, handoff=False)
+        settings.dry_plan(f"{owner}/{name}", args.profile, baseline)
         print("done: plan printed")
-        print("left for PA: perform the initial workflow push with the owner token")
+        print("left for PA: nothing")
         print("next: rerun without --dry-run when ready")
         return 0
 
@@ -237,16 +231,12 @@ def run(argv=None):
     if not args.defer_hooks:
         command = "check" if active_hooks == CORE_HOOKS else "setup"
         subprocess.run(["./dev", command], cwd=target, check=True)
-    if args.apply_settings:
-        result = settings.run(["apply", f"{owner}/{name}", "--profile", args.profile, "--planned-mise-bump", "--yes"])
-        if result:
-            return result
     print(f"done: {tag} prepared; {count} new files or links")
     if args.defer_hooks:
-        print("left for PA: approve the owner-token push of the initial workflow commit")
-        print("next: /dev-repo-create")
+        print("left for PA: nothing")
+        print("next: rerun without --defer-hooks")
     else:
-        print("left for PA: review the GitHub settings and workflow handoff")
+        print("left for PA: review the setup pull request, then the settings (/dev-repo-create)")
         print(f'next: cd {shlex.quote(str(target))} && ./dev ci')
     return 0
 
@@ -254,6 +244,6 @@ def run(argv=None):
 if __name__ == "__main__":
     try:
         sys.exit(run())
-    except (InitError, settings.SettingsError, sync.SyncError, OSError, subprocess.CalledProcessError) as error:
+    except (InitError, sync.SyncError, OSError, subprocess.CalledProcessError) as error:
         print(f"init: {error}", file=sys.stderr)
         sys.exit(1)

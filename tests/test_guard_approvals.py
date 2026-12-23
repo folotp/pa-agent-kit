@@ -623,6 +623,7 @@ class ReleaseTest(ApprovalAssertions):
         "uv run scripts/tag-release.py alpha",
         "echo $(python3 scripts/tag-release.py alpha)",
         "python3 scripts/tag-release.py alpha --expect-commit a # --dry-run",
+        "bash -c 'python3 -B scripts/tag-release.py alpha' --dry-run",
         "git push origin alpha/v1.0.0",
         "git push --tag origin",
         "git push --follow-tag origin HEAD:refs/heads/x",
@@ -650,6 +651,7 @@ class ReleaseTest(ApprovalAssertions):
         "python3 scripts/publish-release.py alpha/v1.0.0 --release-id 5 # -h",
         "gh release edit plugin/v1.0.0 --draft=false",
         "gh release edit plugin/v1.0.0 --draft=0",
+        "gh release edit plugin/v1.0.0 --draft=$d",
         "gh -R folotp/pa-agent-kit release edit v1 --draft=false",
         "gh release edit v1 --notes 'x' --draft=false",
         "gh api --method PATCH repos/folotp/pa-agent-kit/releases/5 -F draft=false",
@@ -698,6 +700,16 @@ class ReleaseTest(ApprovalAssertions):
                 for agent, payload in self.payloads(command):
                     self.assertDenied(self.judge(agent, payload), "release tag", agent)
 
+    def test_a_ref_whose_name_is_an_expansion_is_not_moved_or_deleted(self):
+        for command in ('gh api -X DELETE "repos/{owner}/{repo}/git/refs/$ref"',
+                        "gh api -X PATCH repos/{owner}/{repo}/git/refs/$ref -f sha=a"):
+            with self.subTest(command=command):
+                for agent, payload in self.payloads(command):
+                    self.assertDenied(self.judge(agent, payload), "", agent)
+
+    def test_a_file_that_mentions_a_release_script_can_be_written(self):
+        self.assertPasses("cat > notes.md <<'EOF'\nRun python3 -B scripts/publish-release.py next.\nEOF")
+
     def test_other_commands_pass(self):
         for command in self.OTHERS:
             self.assertPasses(command)
@@ -716,13 +728,16 @@ class ReleaseTest(ApprovalAssertions):
         for command in ("gh release create v1 --notes --draft", "gh release create v1 --title --draft",
                         "gh release create v1 -n -d", "gh release create v1 -pt --draft x.zip",
                         "gh release create v1 --notes --draft --title --draft", "gh release create v1 -- --draft",
-                        "gh api -X POST repos/{owner}/{repo}/releases -f tag_name=v1 -f body=draft=true"):
+                        "gh api -X POST repos/{owner}/{repo}/releases -f tag_name=v1 -f body=draft=true",
+                        "gh api -X PATCH repos/{owner}/{repo}/releases/5 --input body.json -F draft=true"):
             with self.subTest(command=command):
                 for agent, payload in self.payloads(command):
                     self.assertDenied(self.judge(agent, payload), "created as drafts", agent)
         for command in ("gh release create v1 --notes --draft --draft", "gh release create v1 -n x -d",
                         "gh release create v1 --title=x --draft", "gh release create v1 --verify-tag --draft x.zip",
                         "harness/gh-token.sh claude -- gh release create v1 --draft",
+                        "/w/claude-release-tags/harness/gh-token.sh claude -- gh release create v1 --draft",
+                        'gh release create "${TAG}" --title "${TAG}" --notes "" --draft',
                         "gh api -X POST repos/{owner}/{repo}/releases -f tag_name=v1 -F draft=true"):
             self.assertPasses(command)
 

@@ -225,6 +225,7 @@ class ReleaseTests(unittest.TestCase):
             mock.patch.object(plugins.release_plugins, "release_for_tag"),
             mock.patch.object(plugins.plugin_zip, "shipped_files", return_value=({}, "1.2.0", ["skills/dummy/SKILL.md"])),
             mock.patch.object(plugins.publish_release, "git"),
+            mock.patch.object(plugins.tag_release, "fetch_branches"),
             mock.patch.object(plugins.tag_release, "remote_tags", return_value={self.tag: self.sha} if tagged else {}),
             mock.patch.object(plugins.tag_release, "plan_tag", return_value=(self.tag, self.sha),
                               side_effect=plugins.tag_release.BumpRequired if needs_bump else None),
