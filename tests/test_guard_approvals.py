@@ -58,7 +58,7 @@ class ApprovalAssertions(GuardAssertions):
         self.root = Path(checkout(self))
         self.core = self.root / "harness"
         self.core.mkdir()
-        for name in ("guard", "conf.awk", "agent-guard", "github-policy.json"):
+        for name in ("guard", "shell-code.awk", "conf.awk", "agent-guard", "github-policy.json"):
             shutil.copy2(ROOT / "harness" / name, self.core / name)
         (self.core / "github-read").write_text(READER)
         (self.core / "github-read").chmod(0o755)

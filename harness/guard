@@ -177,7 +177,8 @@ fi
 # judge quickly denies instead (session 24b: about 0.3 s per 50 KB here; the bindings allow 10 s).
 [ "${#cmd}" -le 200000 ] || deny "the command is too long for the guard to judge in time: split it, or put its payload in a file (\`git commit -F <file>\`, \`gh pr create --body-file <file>\`)"
 
-# The command is judged in two views; a denial in either denies. jq builds both, one character at
+# The command is judged in two views; a denial in either denies. `read_nested_code` adds the commands
+# that quotes inside quotes hide from both. jq builds both, one character at
 # a time with foreach, which is linear. Measured in session 24b: bash 3.2's ${var//…} is
 # quadratic (8 s for 6 KB in a UTF-8 locale) and so are jq's regex functions on a long string
 # (gsub, scan, splits: 31 s for 190 KB), either of which runs past the hook timeout.
@@ -1921,6 +1922,24 @@ split_commands() {
   [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 }
 
+# Sets nested_parts to the simple commands of TEXT that quotes hide from both views (issues #384 to #386): the
+# code a nested shell runs, and the commands in and around a substitution, each read with its own
+# quotes by shell-code.awk, which says what it reads. They are judged beside the views' parts by the
+# rules that judge a command, never instead of them.
+read_nested_code() {
+  local part="" complete=""
+  nested_parts=()
+  [[ "$1" == *[\'\"\\\`\(]* ]] || return 0
+  while IFS= read -r part; do
+    case $part in
+      $'\002') complete=1 ;;
+      $'\002long') deny "cannot read the shell code inside quotes in time (too long, or nested too deep): run the inner command directly, or put it in a script file" ;;
+      *) nested_parts+=("$part") ;;
+    esac
+  done < <(printf '%s\n' "$1" | LC_ALL=C awk -f "$guard_dir/shell-code.awk" 2>/dev/null)
+  [ -n "$complete" ] || deny "cannot read the shell code inside quotes ($core/shell-code.awk): run \`./dev setup\`, then retry, or run the inner command directly"
+}
+
 gh_repo_assigned="" gh_repo_values="" hooks_env_seen="" default_target_read="" default_target=""
 closure_seen="" closure_target="" named_repo="" config_words=0 nested_code="" split_value="" quoted_bracket=""
 api_summary="" api_method="" api_endpoint="" api_file_input="" cd_seen="" api_seen=""
@@ -2173,6 +2192,17 @@ fi
 # The views drop quotes, so `\gh api`, `"gh" api` and `gh 'api'` read as gh api (`api_seen`).
 if [ -z "$literal_writes" ] && [ -n "$api_seen" ]; then
   for part in ${narrow_parts[@]+"${narrow_parts[@]:narrow_quoted_from}"}; do judge_api_spelling "$part" 0; done
+fi
+
+# Last, so that the time it takes on a long request comes after every other refusal. Shell code only:
+# another language quotes in its own way. ctx_batch has no language and runs shell commands.
+if [ -z "$literal_writes" ] && { [ "$shell_text" = shell ] || [[ "$tool" == mcp__*__ctx_batch ]]; }; then
+  read_nested_code "$wide_text"
+  for part in ${nested_parts[@]+"${nested_parts[@]}"}; do
+    judge_command "$part"
+    refuse_command_line_alias "$part"
+    judge_prose_free_part "$part"
+  done
 fi
 
 approvals_pending=1
