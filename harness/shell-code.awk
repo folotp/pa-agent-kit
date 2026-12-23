@@ -1,4 +1,5 @@
-# shell-code.awk: the simple commands of shell code that quotes hide from the guard (issues #384 to #386).
+# shell-code.awk: the simple commands of shell code that quotes (issues #384 to #386) or redirections
+# (issues #378, #381 and #394) hide from the guard.
 #
 # Usage, from harness/guard only:  LC_ALL=C awk -f shell-code.awk   (the command text on stdin; a line
 # that holds only \002 separates two texts that run on their own, the entries of a ctx_batch call)
@@ -12,16 +13,20 @@
 #     here-string or heredoc that feeds one;
 #   - the words after a command that joins its arguments into shell code (`joins`, below).
 #
-# Output: each simple command of that code that calls git or gh, once, on a line of its own; and
-# each one of the top level that holds a substitution of several words, or `${…}` with a blank, a
-# separator or quotes in it, or that follows a comment or a heredoc with a quote in it (the guard's
-# quote-aware view reads the others well). In a line \001 is a quoted blank, \003 stands for an
-# empty quoted word, before a quoted word that starts with # and after a quoted number that a
-# redirection follows, and \005 \006 \007 \016 \017 are a quoted ( ) ` < >, as in the guard's own
-# views. The & or | of a redirection becomes a blank. A substitution leaves `$()`, or `<()` and
-# `>()`, in the word that holds it, because its own commands have their own lines. The last line is
-# \002 when the reading is complete, or \002long past a limit below; without either the reader
-# failed. The guard denies past a limit and when the reader failed.
+# Output, only for commands that name a program of the guard's rules, each line once:
+#   - each simple command that holds a redirection, at any level, without its redirections: the shell
+#     takes them out of the words, wherever they stand (issues #378, #381 and #394). zsh reads `>! file`
+#     as one redirection, and bash the `!` as the file, so such a command has a line for each;
+#   - each simple command of the code above, as written;
+#   - each one of the top level that holds a substitution of several words, or `${…}` with a blank, a
+#     separator or quotes in it, or that follows a comment or a heredoc with a quote in it (the guard's
+#     quote-aware view reads the others well).
+# In a line \001 is a quoted blank, \003 stands for an empty quoted word, before a quoted word that
+# starts with # and after a quoted number that a redirection follows, and \005 \006 \007 \016 \017 are a
+# quoted ( ) ` < >, as in the guard's own views. The & or | of a redirection becomes a blank. A
+# substitution leaves `$()`, or `<()` and `>()`, in the word that holds it, because its own commands
+# have their own lines. The last line is \002 when the reading is complete, or \002long past a limit
+# below; without either the reader failed. The guard denies past a limit and when the reader failed.
 #
 # The guard judges these lines beside its views, never instead of them, so a misreading here cannot
 # lose a refusal. Not read: the other text of a heredoc (it is input, not code), code in another
@@ -36,6 +41,9 @@ BEGIN {
   max_read = 400000   # characters read, over all levels of nesting (the guard accepts 200,000)
   max_lines = 500     # lines printed, each of which costs the guard about a millisecond
   max_level = 8       # levels of code in quotes
+  # The programs whose words a rule of the guard reads (`view_lines` there also lists variables, which no
+  # redirection hides). A rule on a new program needs it in both, and in ONE_PER_RULE of the tests.
+  programs = "(^|[^A-Za-z0-9_.-])(git|gh|gate|dev|security|(issue-)?triage|cd|pushd)([ \t<>]|$)|git-prune|-release[.]py"
   max_open = 40       # substitutions and ${…} open at once
   # Programs that run the shell code in their arguments, joined with blanks, and programs that run the
   # program their arguments name. One blank stands between two names.
@@ -50,7 +58,7 @@ BEGIN {
 $0 == "\002" { texts++; size[texts] = 0; level[texts] = 0; kind[texts] = "code"; next }
 {
   # Each character of the set becomes a token of its own, as the end of a line does.
-  gsub(/[ \t\r\f\v\\'"$`#(){}<>;&|=]/, "\n&\n")
+  gsub(/[][ \t\r\f\v\\'"$`#(){}<>;&|=]/, "\n&\n")
   count = split($0, tokens, "\n")
   for (i = 1; i <= count; i++) if (tokens[i] != "") append(texts, tokens[i])
   append(texts, "\n")
@@ -88,8 +96,15 @@ function more() { return at <= size[current] }
 
 # --- a frame: the simple command being read in one list of commands (its number is `f`) ---
 
-# Adds a token to the line that is printed, and to the word as the shell reads it.
-function show(f, c) { line[f, ++line_size[f]] = c }
+# Adds a token to the line that is printed, and outside a redirection to the line without them (`rest`).
+function show(f, c) {
+  line[f, ++line_size[f]] = c
+  if (redirection[f] != "") return
+  rest[f, ++rest_size[f]] = c
+  if (after_bang[f]) clobbered[f, rest_size[f]] = 1
+  else if ((f, rest_size[f]) in clobbered) delete clobbered[f, rest_size[f]]
+}
+# Adds a token to the word as the shell reads it.
 function keep(f, c) { word[f, ++word_size[f]] = c; if (c ~ /[ \t\n]/) word_blank[f] = 1 }
 function bare(f, c) { show(f, c); keep(f, c) }
 # A token that quotes or a backslash make text.
@@ -101,10 +116,12 @@ function literal(f, c) {
   keep(f, c)
 }
 
-# COUNT tokens of STORE (`word` or `line`) of frame F, as a string, built from short pieces.
+# COUNT tokens of STORE of frame F, as a string, built from short pieces: `word`, `line`, `rest`, or
+# `zsh`, which is `rest` without the files that zsh reads after `>!`.
 function joined(store, f, count,   i, piece, result) {
   for (i = 1; i <= count; i++) {
-    piece = piece (store == "word" ? word[f, i] : line[f, i])
+    if (store == "zsh" && (f, i) in clobbered) continue
+    piece = piece (store == "word" ? word[f, i] : store == "line" ? line[f, i] : rest[f, i])
     if (i % 256 == 0) { result = result piece; piece = "" }
   }
   return result piece
@@ -162,25 +179,32 @@ function end_word(f,   value, name, here, program) {
       }
     }
   }
+  if (here == "") after_bang[f] = 0
   word_size[f] = word_quoted[f] = word_blank[f] = 0
 }
 
 # `astray` is set once a comment or a heredoc held a quote or a backslash: the guard's views read it as
 # an open quote and can misread every command after it.
-function end_command(f,   result, i) {
+function end_command(f,   i) {
   end_word(f)
   for (i = 1; i <= heredocs[f]; i++) if (feeds_shell[f] || joining[f]) delimiter_shell[f, i] = 1
-  if (hidden[f] || astray || !top[f]) {
-    result = joined("line", f, line_size[f])
-    if (result ~ /(^|[^A-Za-z0-9_.-])(git|gh)([ \t<>]|$)|git-prune/ && !(result in printed)) {
-      if (++lines_printed > max_lines) too_long()
-      printed[result] = 1
-      print result
-    }
-  }
-  line_size[f] = words[f] = hidden[f] = joining[f] = 0
+  if (hidden[f] || astray || !top[f]) print_command(joined("line", f, line_size[f]))
+  if (redirected[f]) print_command(joined("rest", f, rest_size[f]))
+  if (banged[f]) print_command(joined("zsh", f, rest_size[f]))
+  line_size[f] = rest_size[f] = words[f] = hidden[f] = joining[f] = 0
   reads_code[f] = runs_shell[f] = feeds_shell[f] = wrapped[f] = calls_git[f] = 0
+  redirected[f] = banged[f] = after_bang[f] = 0
   redirection[f] = ""
+}
+
+function print_command(result) {
+  # Quoted blanks are \001. The blanks around a redirection would else hide that `--notes 2>x --draft`
+  # is an option and its value from a rule that counts them.
+  gsub(/[ \t]+/, " ", result)
+  if (result !~ programs || result in printed) return
+  if (++lines_printed > max_lines) too_long()
+  printed[result] = 1
+  print result
 }
 
 # --- the shell's grammar, as far as it decides where a command starts and ends ---
@@ -191,6 +215,7 @@ function commands(open,   f, c, parens, arithmetic) {
   if (open > max_open) too_long()
   f = ++frames
   top[f] = (level[current] == 0 && open == 0)
+  rest_size[f] = 0   # a command can be only a redirection, and gawk 5.2 crashes on a size never set
   parens = arithmetic = 0
   # `$((…))`: a << in it shifts, and starts no heredoc.
   if (open && peek() == "(") arithmetic = 1
@@ -229,17 +254,34 @@ function commands(open,   f, c, parens, arithmetic) {
   end_command(f)
 }
 
-# A redirection operator that starts with C. Its file, delimiter or text is the next word.
+# A redirection operator that starts with C. Its file, delimiter or text is the next word. A number, or a
+# name in braces, that stands right before it is its descriptor.
 function redirect(f, c, arithmetic,   operator) {
   if (word_quoted[f] && word_size[f] == 1 && word[f, 1] ~ /^[0-9]+$/) show(f, "\003")
+  if (!word_quoted[f] && redirection[f] == "" && word_size[f] > 0 && word_size[f] <= 64 &&
+      joined("word", f, word_size[f]) ~ /^([0-9]+|[{][A-Za-z_][^}]*[}])$/) {
+    rest_size[f] -= word_size[f]
+    word_size[f] = 0
+  }
   end_word(f)
+  redirected[f] = 1
+  redirection[f] = c   # from here on, show() leaves the operator and its word out of `rest`
   show(f, c)
   operator = c
   while (peek() ~ /^[<>]$/ && length(operator) < 3) { operator = operator peek(); show(f, take()) }
   if (operator == "<<" && peek() ~ /^-/) { operator = "<<-"; show(f, take_character()) }
-  else if (peek() == "&" || (peek() == "|" && c == ">")) { take(); show(f, " ") }
+  else if (peek() == "&" || (peek() == "|" && c == ">")) {
+    # zsh has `>&|` too.
+    if (take() == "&" && c == ">" && peek() == "|") take()
+    show(f, " ")
+  }
   # `((` can also open two subshells, where a here-string is live.
   redirection[f] = (arithmetic && operator ~ /^<<-?$/) ? "" : operator
+  if (c == ">" && peek() == "!") {
+    show(f, take())
+    if (peek() ~ /^[ \t]$/) { redirection[f] = ""; banged[f] = after_bang[f] = 1 }
+    else keep(f, "!")
+  }
 }
 
 # The bodies of the heredocs announced on the line that just ended.
@@ -285,25 +327,47 @@ function double_quoted(f, quote, open,   c) {
 function expansion(f, quoted, open,   c) {
   c = peek()
   if (c == "(") { take(); bare(f, "$"); substitution(f, open) }
-  else if (c == "{") { take(); bare(f, "$"); literal(f, "{"); parameter(f, quoted, open + 1) }
+  else if (c == "{" || (c == "[" && closes_bracket())) {
+    take(); bare(f, "$"); literal(f, c); parameter(f, quoted, open + 1, c == "{" ? "}" : "]")
+  }
   else if (c == "'" && !quoted) { take(); word_quoted[f] = 1; ansi_quoted(f) }
   else if (c == "\"" && !quoted) { take(); word_quoted[f] = 1; double_quoted(f, "\"", open) }
   else bare(f, "$")
 }
 
-# `${…}`: quotes and substitutions in it are its own, which the guard's views do not follow.
-function parameter(f, quoted, open,   c) {
+# Whether the `[` at hand is closed within its command: to dash, `$[` is text, and hides no separator.
+function closes_bracket() {
+  if (bracketed != current) match_brackets()
+  return (current, at) in closed
+}
+# Fills `closed` for the rest of the text in one pass, so that a text of many `$[` takes linear time.
+function match_brackets(   i, depth, c, opened) {
+  bracketed = current
+  for (i = at; i <= size[current]; i++) {
+    c = text[current, i]
+    if (c == "[") opened[++depth] = i
+    else if (c == "]") { if (depth > 0) closed[current, opened[depth--]] = 1 }
+    else if (c == ";" || c == "&" || c == "|" || c == "\n") depth = 0
+  }
+}
+
+# `${…}`, or the old arithmetic `$[…]`, up to LAST: quotes and substitutions in it are its own, which
+# the guard's views do not follow.
+function parameter(f, quoted, open, last,   c) {
   if (open > max_open) too_long()
   while (more()) {
     c = take()
-    if (c == "}") { literal(f, c); return }
+    if (c == last) { literal(f, c); return }
     if (c ~ /^[ \t\n;&|"'$`\\]$/) hidden[f] = 1
     if (c == "\\" && more()) literal(f, take())
     else if (c == "'" && !quoted) single_quoted(f)
     else if (c == "\"") double_quoted(f, "\"", open)
     else if (c == "$") expansion(f, quoted, open)
     else if (c == "`") backquoted(f, quoted)
-    else literal(f, c)
+    else {
+      literal(f, c)
+      if (c == "[" && last == "]") parameter(f, quoted, open + 1, last)
+    }
   }
 }
 
