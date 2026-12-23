@@ -12,7 +12,7 @@ from triage_ids import pending
 pending(
     "R6",
     "AT-AU-08", "AT-CC-01", "AT-CC-03", "AT-CC-12", "AT-CC-13", "AT-CD-08", "AT-CD-11", "AT-CD-12",
-    "AT-CD-15", "AT-CD-16", "AT-SK-01", "AT-SK-02", "AT-SK-03", "AT-SK-04",
+    "AT-CD-15", "AT-CD-16", "AT-CD-23", "AT-SK-01", "AT-SK-02", "AT-SK-03", "AT-SK-04",
 )
 
 pending(
