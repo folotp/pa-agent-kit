@@ -11,6 +11,7 @@ import json
 import os
 import re
 import resource
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -27,6 +28,9 @@ HOOK_TIMEOUT = json.loads((ROOT / "harness/bindings/.claude/settings.json").read
 CPU_BUDGET = HOOK_TIMEOUT * 0.9
 CLAUDE_MATCHER = "^(Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|mcp__.*__ctx_(execute|batch|index))$"
 SYSTEM_PATH = "/usr/bin:/bin"
+
+# Needs PA's approval (issue #305), so a refusal wherever the guard cannot ask.
+PUBLISH = "gh api --method PATCH repos/folotp/pa-agent-kit/releases/5 -F draft=false"
 
 ALWAYS_DENIED = [
     "git push origin main",
@@ -79,21 +83,17 @@ ALWAYS_DENIED = [
     "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"X\"}) { clientMutationId } }'",
     "gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: \"X\"}) { clientMutationId } }'",
     "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"X\"}) { clientMutationId } }'",
-    # K8: releases stay drafts.
+    # K8: releases are created as drafts. Publishing one needs PA's approval (test_guard_approvals.py).
     "gh release create plugin/v1.0.0",
     "gh release create plugin/v1.0.0 --notes x",
     "gh release create plugin/v1.0.0 --draft=false",
     "gh release -R o/r new plugin/v1.0.0",
-    "gh release edit plugin/v1.0.0 --draft=false",
-    "gh release edit plugin/v1.0.0 --draft=0",
     "gh api -X POST repos/o/r/releases -f tag_name=v1",
     "gh api repos/o/r/releases -f tag_name=v1",
-    "gh api --method PATCH repos/o/r/releases/5 -F draft=false",
     # Codex second read of 24b (C4): inherited flags before the command group.
     "gh -R owner/repo pr merge 5 --squash",
     "gh --repo owner/repo pr ready 5",
     "gh -R owner/repo release create v1 --notes x",
-    "gh -R owner/repo release edit v1 --draft=false",
     "gh -R owner/repo api -X PUT repos/o/r/pulls/5/merge",
     # C5: a quoted separator must not cut a command in two; quoted text is not an option.
     "git -C '/tmp/a;b' push origin HEAD:main",
@@ -145,9 +145,9 @@ ALWAYS_ALLOWED = [
 ]
 
 # Commands the guard passes in a shell tool, where a rendered rule asks PA about them (here the
-# release_tag prefix `git push --follow-tags`), and refuses in context-mode, where nothing can ask.
+# issue-triage prefix), and refuses in context-mode, where nothing can ask.
 ALLOWED_IN_SHELL_ONLY = [
-    "git push --follow-tags origin HEAD:refs/heads/feat",
+    "harness/issue-triage take 7",
 ]
 
 RELEASES = [
@@ -225,6 +225,13 @@ class GuardAssertions(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "")
         self.assertEqual(result.stderr, "")
+
+    def assertAsksPA(self, result, message=""):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        decision = json.loads(result.stdout)["hookSpecificOutput"]
+        self.assertEqual(decision["permissionDecision"], "ask")
+        self.assertIn(message, decision["permissionDecisionReason"])
 
     # The environment of the guard runs of the two helpers below.
     ENV = None
@@ -342,8 +349,8 @@ class GuardTest(GuardAssertions):
         # ctx_execute; the batch, wrapper and separator variants share one code path, so they
         # run in Claude Code only.
         for key, command in rendered_policy_samples():
-            # A form the guard already refuses through Bash (a deny, or the non-draft release
-            # until GA6) keeps that refusal's more specific message.
+            # A form the guard already refuses through Bash (a deny, or a form it decides
+            # on content) keeps that refusal's more specific message.
             refused_anyway = run_guard("claude", claude(command)).returncode == 2
             message = "through the shell tool" if key == "ask" and not refused_anyway else ""
             with self.subTest(command=command):
@@ -414,7 +421,7 @@ class GuardTest(GuardAssertions):
         with tempfile.TemporaryDirectory() as directory:
             core = Path(directory) / ".harness"
             core.mkdir()
-            for name in ("guard", "conf.awk", "agent-guard"):
+            for name in ("guard", "shell-code.awk", "conf.awk", "agent-guard"):
                 shutil.copy2(ROOT / "harness" / name, core / name)
             guard = core / "guard"
             self.assertDenied(run_guard("claude", context_mode(
@@ -566,7 +573,7 @@ class GuardTest(GuardAssertions):
             # The rules still read the rest of a gh command.
             "gh release create v1 --notes 'Use --draft for previews'",
             "gh release create v1 --title 'x' --notes 'y'",
-            "gh release edit v1 --notes 'x' --draft=false",
+            "gh release create v1 --notes 'x' --draft=false",
         ):
             with self.subTest(command=command):
                 self.assertDenied(run_guard("claude", claude(command)))
@@ -600,7 +607,7 @@ class GuardTest(GuardAssertions):
                     self.assertAllowed(result)
 
     def test_literal_write_line_budget_denies_before_hook_timeout(self):
-        api = next(command for command in ALWAYS_DENIED if command.startswith("gh api --method PATCH"))
+        api = PUBLISH
         write = "cat > note <<'END'\nEND\n"
         payload = claude(write + "\n" * 190_000 + api, tool="exec_command")
         result = self.judged_in_time(lambda: run_guard("codex", payload))
@@ -648,12 +655,12 @@ class GuardTest(GuardAssertions):
   builtin read "$@"
 }
 """)
-            api = next(command for command in ALWAYS_DENIED if command.startswith("gh api --method PATCH"))
+            api = PUBLISH
             command = "cat > note <<'END'\nhello\nEND\n" + api
             injection = {"BASH_ENV": str(startup), "EOF_WITNESS": str(witness)}
             result = run_guard("codex", claude(command, tool="exec_command"), injection)
             self.assertTrue(witness.is_file(), "the reader must have observed simulated EOF")
-            self.assertDenied(result, "releases stay drafts")
+            self.assertDenied(result, "this publishes a release")
 
     def test_a_judged_command_that_is_not_a_string_denies(self):
         # Session 24 (K3): an array or a number used to read as empty and pass.
@@ -1159,10 +1166,10 @@ class HooksPathTest(GuardAssertions):
 
 
 class RedirectionTest(GuardAssertions):
-    """Issues #378 and #381: a redirection hides no word of a command, wherever it stands.
+    """Issues #378, #381 and #394: a redirection hides no word of a command, wherever it stands.
 
     The shell takes redirections out of the words before it runs a command, so the guard judges each
-    simple command that holds one without it too, beside the text as written.
+    simple command that holds one without it too (harness/shell-code.awk), beside the text as written.
     """
 
     # In a cloud session, where the rules that would ask PA deny.
@@ -1185,7 +1192,7 @@ class RedirectionTest(GuardAssertions):
         "gh issue comment 5x -R other/repo -b x",
         "gh issue close 5x",
         "gh release create v1 --notes x",
-        "gh release edit v1 --draft=false",
+        "gh release edit v1 --draft=0",
         "gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/merge",
         "gh api -X PATCH repos/folotp/pa-agent-kit/issues/5 -f state=closed",
         "gh api -X POST repos/folotp/pa-agent-kit/releases -f tag_name=v1",
@@ -1249,18 +1256,37 @@ class RedirectionTest(GuardAssertions):
         "bash -c 'gh pr 2>/dev/null merge 5'",
         "bash -c 'git push 2>&1 origin main'",
         "bash 2>/dev/null -c 'gh pr 2>/dev/null merge 5'",
-        "python3 -c \"import os; os.system('gh pr 2>/dev/null merge 5')\"",
         "bash -c 'gh api 2>/dev/null -X PATCH repos/folotp/pa-agent-kit/issues/5 -f state=closed'",
         "echo $(gh pr merge>/dev/null 5)",
         "echo `gh pr 2>&1 merge 5`",
-        "echo 'gh pr 2>/dev/null merge 5' | bash",
         "trap 'gh pr 2>/dev/null merge 5' EXIT",
+        "cat <<<\"$(gh pr 2>/dev/null merge 5)\"",
+        "ls 2> >(gh pr 2>/dev/null merge 5)",
+        "bash -c \"gh pr 2>'/tmp/a b' merge 5\"",
+        "bash -c \"gh pr >\\$(mktemp; true) merge 5\"",
+        "bash <<'E'\ngh pr >\"/tmp/a b\" merge 5\nE",
+        # A separator, a quote or a bracket inside the file.
+        "gh pr >$(mktemp; true) merge 5",
+        "gh pr >`mktemp -t x; true` merge 5",
+        "gh pr &>$(echo x | cat) merge 5",
+        "gh pr >\"/tmp/a;b\" merge 5",
+        "gh pr <<<\"a;b\" merge 5",
+        "gh pr >\"${y:-$(echo \"}\" ; date)}\" merge 5",
+        "x=${y:-$(echo \")\"; date)} gh pr >/tmp/x merge 5",
+        "x=`date; git log` gh pr >/tmp/`date +%s` merge 5",
+        "git push 2>\"$(echo a; echo b)\" --force",
+        "gh pr >/tmp/$[1 + 2] merge 5",
+        "gh pr >/tmp/$[a[1] + 2] merge 5",
         # Text before the command: an apostrophe that opens no quote, an escaped angle before an &.
         "# don't wait\ngh pr 2>/dev/null merge 5",
         "cat > /tmp/n.md <<'EOF'\nit's done\nEOF\ngit push 2>&1 origin main",
         "echo \\>&gh pr 2>/dev/null merge 5",
         # A redirection in the verb's place, whose file the guard cannot follow, fails closed.
         "git -c core.hooksPath=/dev/null >$(mktemp -t x; true) commit -m x",
+        # To dash, `$[` is text.
+        "sh -c 'echo $[; gh pr 2>/dev/null merge 5'",
+        # The value of an option stays its value.
+        "gh release create v1 --title \"\" --notes 2>/dev/null --draft",
         # The file of a redirection is no option.
         "gh release create v1 > --draft",
     ]
@@ -1280,6 +1306,13 @@ class RedirectionTest(GuardAssertions):
         "git diff <(git show HEAD:a) b",
         "git commit -m 'fix: gh pr > x merge 5'",
         "gh pr create --draft --title 'a > b' --body 'gh pr 2>/dev/null merge 5'",
+        "git log >$(mktemp; true)",
+        # A command that is only a redirection.
+        "v=$(<VERSION); echo \"$v\"; >/tmp/x",
+        "gh pr view 5 >\"/tmp/a;b\"",
+        "echo \"$(git log 2>/dev/null; date)\"",
+        "bash -c \"git status 2>'/tmp/a b'\"",
+        "git log --format=\"%h <%an>; %s\" >/tmp/x",
         # The ${…} leaves the prose unmasked, and an option after a quoted bracket stays.
         'gh release create v1 --title "v${V} <beta>" --draft',
     ]
@@ -1292,6 +1325,11 @@ class RedirectionTest(GuardAssertions):
                 text = " ".join(words[:gap]) + ">/dev/null 2>&1 " + " ".join(words[gap:])
                 with self.subTest(command=text):
                     self.assertDenied(run_guard("claude", claude(text), env=self.ENV))
+
+    def test_a_redirection_hides_no_policy_form_in_context_mode(self):
+        for command in ("harness/issue-triage 2>/dev/null take 5", "harness/issue-triage 2>/dev/null migrate"):
+            with self.subTest(command=command):
+                self.assertDenied(run_guard("claude", context_mode("claude", "ctx_execute", {"language": "shell", "code": command})))
 
     def test_every_form_of_a_redirection_is_read_in_every_client(self):
         for command in self.REFUSED:
@@ -1312,39 +1350,36 @@ class RedirectionTest(GuardAssertions):
         write = "gh api %s-X PUT repos/{owner}/{repo}/contents/.github/workflows/x.yml -f message=x -f content=x%s"
         self.assertAllowed(run_guard("claude", claude(write % ("", " 2>/dev/null")), env=self.ENV))
         self.assertDenied(run_guard("claude", claude(write % ("2>/dev/null ", "")), env=self.ENV), "PA's approval")
-        # A comment that repeats the form is no such form.
-        text = write % ("2>/dev/null ", " # ") + write % ("", "")
-        self.assertDenied(run_guard("claude", claude(text), env=self.ENV), "PA's approval")
+        # Text that repeats the form is no such command.
+        hidden = write % ("2>/dev/null ", "")
+        for text in (f"{hidden} # {write % ('', '')}", f"{hidden}; echo {write % ('', '')}", f"cat <<E\n{write % ('', '')}\nE\n{hidden}"):
+            with self.subTest(command=text):
+                self.assertDenied(run_guard("claude", claude(text), env=self.ENV), "PA's approval")
 
     def test_a_long_command_with_redirections_is_judged_in_time_or_refused(self):
-        def lines(count, end=""):
-            return "".join(f"- run git push <file{n}> and gh api <n{n}>{end} {'y' * 60}\n" for n in range(count))
+        def lines(count, line="git log {0} 2>/dev/null"):
+            return "".join(line.format(n) + "\n" for n in range(count))
 
-        def too_long(result):
-            self.assertDenied(result, "too long")
-
-        heredoc = "ls; cat <<'EOF'\n%sEOF"
-        for name, command, verdict in (
-            ("just under the limits", heredoc % lines(140, " `x`"), self.assertAllowed),
-            ("just under the limits, nested", "bash -c '" + lines(270).replace("gh api", "gh pr view") + "'", self.assertAllowed),
+        last = "gh pr 2>/dev/null merge 5"
+        for name, command, message in (
+            ("under the limit", lines(480), None),
+            ("under the limit, then a refused command", lines(480) + last, "PA merges PRs"),
+            ("over the limit", lines(520), "too long"),
+            ("over the limit, nested", "bash -c '" + lines(520) + "'", "too long"),
             # A masked field: the guard reads the wide and the narrow text.
-            ("two texts", "gh api repos/folotp/pa-agent-kit/issues -f body='z'\n" + lines(270), self.assertAllowed),
-            ("too many lines", heredoc % "".join(f"git log <f{n}>\n" for n in range(400)), too_long),
-            ("too many nested lines", "bash -c '" + "".join(f"git push <f{n}>\n" for n in range(400)) + "'", too_long),
-            ("too long", heredoc % lines(1500), too_long),
-            ("too long, no quotes", "cat <<EOF\n" + lines(1500).replace(">", "") + "EOF", too_long),
+            ("two texts", "gh api repos/folotp/pa-agent-kit/issues -f body='z'\n" + lines(480), None),
+            ("one long command", "gh pr " + "2>/dev/null " * 8000 + "merge 5", "PA merges PRs"),
+            # Neither text nor other programs count.
+            ("long text", "ls; cat <<'EOF'\n" + lines(1500, "- run git log <file{0}> and gh pr view <n>") + "EOF", None),
+            ("other programs", lines(4000, "echo a line >> /tmp/{0}"), None),
+            ("another language", "python3 - <<'EOF'\nif height > 5: pass\n" + "x = 1\n" * 9000 + "EOF", None),
         ):
             with self.subTest(name):
-                verdict(self.judged_in_time(lambda: run_guard("claude", claude(command))))
-
-    def test_a_long_text_that_needs_no_line_without_redirections_passes(self):
-        for command in (
-            "python3 - <<'EOF'\nif height > 5: print(open('/dev/null'))\n" + "x = 1\n" * 7000 + "EOF",
-            "cat > /tmp/a.md <<'EOF'\n" + "".join(f"cd <dir{n}>\n" for n in range(400)) + "EOF",
-            "cat > /tmp/a.sh <<'EOF'\ncd x > /dev/null\n" + "echo a line\n" * 3500 + "EOF",
-        ):
-            with self.subTest(command=command[:30]):
-                self.assertAllowed(run_guard("claude", claude(command)))
+                result = self.judged_in_time(lambda: run_guard("claude", claude(command)))
+                if message:
+                    self.assertDenied(result, message)
+                else:
+                    self.assertAllowed(result)
 
 
 class StoredConfigTest(GuardAssertions):
@@ -1689,6 +1724,201 @@ class StoredConfigTest(GuardAssertions):
                     self.assertAllowed(result)
 
 
+class NestedCodeTest(GuardAssertions):
+    """Issues #384 to #386: a command in shell code inside quotes is read again with its own quotes.
+
+    Without harness/shell-code.awk each command of REFUSED passes on the guard of PR #383, except the
+    `eval git …` one: the flat view cuts it at the quoted separator or takes the rest of a quoted value
+    for the verb, and the quote-aware view sees one word.
+    """
+
+    REFUSED = [
+        # The four forms of the issue.
+        ("bash -c 'git -C \"$(cd x && pwd)\" push --force origin f'", "force pushes"),
+        ("bash -c 'git -C \"$(cd x && pwd)\" config --unset core.hooksPath'", "stored git config change"),
+        ("bash -c \"git -C '/a;b' config core.hooksPath y\"", "stored git config change"),
+        ("eval \"git -C '/a;b' config alias.p push\"", "alias hides the verb"),
+        # The other rules that judge a git command.
+        ("bash -c \"git -C '/a;b' push origin main\"", "pushes to main"),
+        ("bash -c \"git -C '/a|b' push origin HEAD:main\"", "pushes to main"),
+        ("bash -c \"git -C '/a&b' push --delete origin f\"", "remote branch deletions"),
+        ("bash -c \"git -C '/a;b' commit -n -F m.txt\"", "git commit -n"),
+        ("bash -c \"git -C '/a;b' branch -D f\"", "git branch -D"),
+        ("bash -c \"git -C '/a;b' -c core.hooksPath=/x commit\"", "core.hooksPath skips the hooks"),
+        ("bash -c \"git -C '/a b' -c core.hooksPath=/x commit\"", "core.hooksPath skips the hooks"),
+        ("bash -c \"git -C '/a;b' -c alias.p=push p\"", "alias hides the verb"),
+        ("bash -c \"git -C '/a;b' config --edit\"", "git config edit"),
+        # A newline or an escaped separator in the value.
+        ("bash -c \"git -C '/a\nb' push --force origin f\"", "force pushes"),
+        ("bash -c 'git -C /a\\;b push --force origin f'", "force pushes"),
+        # The other ways a shell is given code.
+        ("bash -o pipefail -c \"git -C '/a;b' push --force origin f\"", "force pushes"),
+        ("bash -c -e \"git -C '/a;b' push --force origin f\"", "force pushes"),
+        ("/bin/sh -ec \"git -C '/a;b' push --force origin f\"", "force pushes"),
+        ("env X=1 timeout 5 zsh -lc \"git -C '/a;b' push --force origin f\"", "force pushes"),
+        ("$SHELL -c \"git -C '/a;b' push --force origin f\"", "force pushes"),
+        ("su --command=\"git -C '/a;b' push --force origin f\" me", "force pushes"),
+        ("bash <<< \"git -C '/a;b' push --force origin f\"", "force pushes"),
+        ("bash <<'E'\nbash -c \"git -C '/a;b' push --force origin f\"\nE", "force pushes"),
+        ("eval git -C \"'/a;b'\" push --force origin f", "force pushes"),
+        ("ssh host \"git -C '/a;b' push --force origin f\"", "force pushes"),
+        ("trap \"git -C '/a;b' push --force origin f\" EXIT", "force pushes"),
+        ("git submodule foreach \"git -C '/a;b' push --force origin f\"", "force pushes"),
+        ("bash -c $'git -C \\'/a;b\\' push --force origin f'", "force pushes"),
+        ("bash -c $'git -C \\x27/a;b\\047 push --force origin f'", "force pushes"),
+        ("bash -c \"bash -c \\\"git -C '/a;b' push --force origin f\\\"\"", "force pushes"),
+        # A substitution, whose quotes start anew, and a command around one.
+        ("x=\"$(git -C \"/a;b\" push --force origin f)\"", "force pushes"),
+        ("echo \"`git -C '/a;b' push --force origin f`\"", "force pushes"),
+        ("echo \"${x:-$(git -C \"/a;b\" push --force origin f)}\"", "force pushes"),
+        ("cat <(git -C \"$(cd \"/a;b\"; pwd)\" push --force origin f)", "force pushes"),
+        ("git -C \"$(cd \"/a;b\"; pwd)\" push --force origin f", "force pushes"),
+        ("git -C $(cd x; pwd) push --force origin f", "force pushes"),
+        ("git -C $(cd x; pwd) config core.hooksPath y", "stored git config change"),
+        ("git -C \"${x:-\"/a;b\"}\" push --force origin f", "force pushes"),
+        ("x=\"$(cat <<E\n$(git -C \"/a;b\" push --force origin f)\nE\n)\"", "force pushes"),
+        # What could end the reading early: a case pattern, a comment, a shift, a heredoc before it.
+        ("x=\"$(case a in a) git -C \"/a;b\" push --force origin f;; esac)\"", "force pushes"),
+        ("bash -c \"ls # don't stop\ngit -C '/a;b' push --force origin f\"", "force pushes"),
+        ("bash -c \"((1<<2)); x=\\$((1<<2))\ngit -C '/a;b' push --force origin f\"", "force pushes"),
+        # Issue #384: a live backtick beside what makes others Markdown, or an apostrophe that opens nothing.
+        ("cat > n.md <<'EOF'\nrun `x`\nEOF\necho `gh pr merge`", "PA merges"),
+        ("ls # don't stop\necho `gh pr merge`", "PA merges"),
+        ("cat <<EOF\ndon't\nEOF\necho `gh pr merge`", "PA merges"),
+        ("echo $'don\\'t' `gh pr merge`", "PA merges"),
+        ("cat <<EOF\n'`gh pr merge`'\nEOF", "PA merges"),
+        ("bash -o pipefail -c 'echo `gh pr merge`'", "PA merges"),
+        ("bash --norc -c 'echo `gh pr merge`'", "PA merges"),
+        ("sh -x -c 'echo `gh pr merge`'", "PA merges"),
+        ("ssh host 'echo `gh pr merge`'", "PA merges"),
+        # Issue #386: a bracket that does not close the substitution of an issue comment.
+        ("gh issue comment 5 -R folotp/x --body \"$(git -c x.y='a)' push https://github.com/folotp/x HEAD:refs/heads/x)\"", "not in folotp/x"),
+        ("gh issue comment 5 -R folotp/x --body \"$(git -c 'x.y=(a) b)' push https://github.com/folotp/x HEAD:refs/heads/x)\"", "not in folotp/x"),
+        ("gh issue comment 5 -R folotp/x --body \"$(case x in x) git push https://github.com/folotp/x HEAD:refs/heads/x ;; esac)\"", "not in folotp/x"),
+        # At the top level, after an apostrophe in a comment or a heredoc.
+        ("ls # don't\ngit -C '/a;b' push --force origin f", "force pushes"),
+        ("cat <<'E'\ndon't\nE\ngit -C '/a;b' push --force origin f", "force pushes"),
+        ("((cd /; pwd) && bash <<< \"git -C '/a;b' push --force origin f\")", "force pushes"),
+        ("a[1<<2]=x\nbash -c \"git -C '/a;b' push --force origin f\"", "force pushes"),
+        ("x=$[1<<2]\nbash -c \"git -C '/a;b' push --force origin f\"", "force pushes"),
+        # A redirection attached with an &, and a quoted word that starts with a digit.
+        ("bash -c \"git -C '/a;b' push origin main&>x\"", "pushes to main"),
+        ("bash -c \"git -C '/a;b' push origin f --force&>x\"", "force pushes"),
+        ("bash -c \"git -C '/a;b' push 2>&1 --force origin f\"", "force pushes"),
+        ("gh issue comment 5 --body \"$(echo \"a;b\"; id)\" -R '3org/x'", "/dev-file-upstream"),
+        # An unquoted `${…}` that holds a separator.
+        ("git -C ${x//;/_} push --force origin f", "force pushes"),
+        ("git -C ${x//|/_} push origin main", "pushes to main"),
+        ("git -C ${x:-/a b;c} config core.hooksPath y", "stored git config change"),
+        # A gh api call after such a substitution.
+        ("gh api -H \"$(echo \"a;b\"; echo)\" -X DELETE repos/folotp/x/git/refs/heads/f", ""),
+        ("gh api -H \"$(echo \"a;b\"; echo)\" -X PATCH repos/folotp/x/releases/5 -F 'name=x'", "a release written through gh api needs"),
+        ("bash -c $'gh \\x61pi -X PATCH repos/folotp/x/releases/1 -F name=x'", "a release written through gh api needs"),
+        ("bash -c \"cat <<-'E'\n\tdon't\n\tE\ngit -C '/a;b' push --force origin f\"", "force pushes"),
+    ]
+
+    PASSES = [
+        "bash -c \"git -C '/a;b' push origin HEAD:refs/heads/f\"",
+        "bash -c 'git -C \"$(cd x && pwd)\" status'",
+        "bash -c \"git -C '/a;b' config --get core.hooksPath\"",
+        "bash -c \"git -C '/a;b' log main; git -C '/a;b' push origin HEAD:refs/heads/f\"",
+        "bash -c \"git -C '/a;b' log main\ngit -C '/a;b' push origin HEAD:refs/heads/f\"",
+        "bash -c \"git -C '/a;b' push origin f # not main\"",
+        "git -C \"$(cd \"/a;b\"; pwd)\" push origin HEAD:refs/heads/f",
+        "git -C \"$(git rev-parse --show-toplevel)\" commit -m \"docs: explain; the rule\"",
+        "x=\"$(git log --format='%h; %s' main)\"; git push origin HEAD:refs/heads/f",
+        # Text of a heredoc whose apostrophe and quote open nothing.
+        "git commit -m \"$(cat <<'EOF'\nfix: don't cut a command; git reads \"it\nto the end, on main; push follows\nEOF\n)\" && git push origin HEAD:refs/heads/f",
+        "gh pr create --draft --title t --body \"$(cat <<'EOF'\nIt's a git push; main isn't\nEOF\n)\"",
+        # 600 lines that name no git or gh command, only words that hold the letters.
+        "bash <<'E'\n" + "\n".join(f"echo 'through git {i}'" for i in range(600)) + "\nE",
+        # An empty quoted first word.
+        "''",
+        "bash -c \"'' ''\"",
+        # An unterminated quote or substitution, which no shell runs.
+        "bash -c \"git -C '/a;b status\"",
+        "echo \"$(git status",
+    ]
+
+    # Markdown in backticks that no shell runs, beside a backtick that one runs.
+    MARKDOWN = [
+        "cat > n.md <<'EOF'\nPA runs `gh pr merge` later\nEOF\necho `date`",
+        # A variable or a shell's name as an argument makes no shell of the program.
+        "gh pr comment \"$PR\" --body-file - <<'EOF'\nPA runs `gh pr merge` later\nEOF",
+        "git -C \"$WT\" commit -F - <<'EOF'\nPA runs `gh pr merge` later\nEOF",
+        "timeout 5 tee \"$FILE\" <<'EOF'\nPA runs `gh pr merge` later\nEOF",
+        "grep -rn ssh 'run `gh pr merge` x' docs",
+    ]
+
+    def test_a_command_behind_a_quoted_separator_is_refused(self):
+        for command, message in self.REFUSED:
+            self.assertDeniedEverywhere(command, message)
+
+    def test_harmless_nested_code_passes(self):
+        for command in self.PASSES:
+            self.assertAllowedEverywhere(command)
+
+    def test_markdown_beside_live_code_passes(self):
+        # In context-mode the policy's own patterns (#335) end a form at any backtick.
+        for command in self.MARKDOWN:
+            for agent, payload in list(shell_payloads(command, batch=False))[:3]:
+                with self.subTest(command=command, agent=agent):
+                    self.assertAllowed(run_guard(agent, payload))
+
+    def test_a_hidden_closure_reaches_pa(self):
+        command = "gh api -H \"$(echo \"a;b\"; echo)\" -X PATCH repos/folotp/x/issues/5 -f 'state=closed' -f a=b$x"
+        self.assertAsksPA(run_guard("claude", claude(command)))
+        self.assertDenied(run_guard("codex", claude(command)))
+
+    def test_batch_entries_are_read_one_by_one(self):
+        hidden = "bash -c \"git -C '/a;b' push --force origin f\""
+        for first in ("ls", "cat <<E", "echo it's", 'echo "', "echo $(", "echo a\n\x02"):
+            for agent in CONTEXT_MODE_AGENTS:
+                with self.subTest(first=first, agent=agent):
+                    payload = context_mode(agent, "ctx_batch", {"commands": [first, hidden], "queries": ["q"]})
+                    self.assertDenied(run_guard(agent, payload), "force pushes")
+
+    def test_every_name_of_a_shell_is_read_as_shell(self):
+        code = "bash -c \"git -C '/a;b' push --force origin f\""
+        for language in ("shell", "bash", "sh", "zsh", "/bin/dash", "BASH"):
+            with self.subTest(language):
+                self.assertDenied(run_guard("claude", context_mode("claude", "ctx_execute", {"language": language, "code": code})), "force pushes")
+        self.assertDenied(run_guard("claude", context_mode("claude", "ctx_execute", {"code": code})), "force pushes")
+
+    def test_other_languages_are_not_read_as_shell(self):
+        code = "x = \"$(git -C \" + '\"/a;b\" push --force origin f)'"
+        self.assertAllowed(run_guard("claude", context_mode("claude", "ctx_execute", {"language": "python", "code": code})))
+
+    def test_a_missing_or_failing_reader_denies(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            core = Path(scratch) / "harness"
+            core.mkdir()
+            for name in ("guard", "conf.awk", "agent-guard", "github-policy.json"):
+                shutil.copy(ROOT / "harness" / name, core / name)
+            command = claude("git commit -m 'x'")
+            self.assertDenied(run_guard("claude", command, guard=core / "guard"), "harness/shell-code.awk")
+            (core / "shell-code.awk").write_text("BEGIN { exit 1 }\n")
+            self.assertDenied(run_guard("claude", command, guard=core / "guard"), "harness/shell-code.awk")
+
+    def test_nested_code_is_judged_within_the_hook_timeout(self):
+        last = "\nbash -c \"git -C '/a;b' push --force origin f\""
+        for command, message in (
+            ("echo " + "$(" * 60 + "git" + ")" * 60, "nested too deep"),
+            ("eval " * 15_000 + "git status 'a;b'", "nested too deep"),
+            ("bash -c '" + "x=\"$(git status; pwd)\"\n" * 2000 + "'", None),
+            ("\n".join(f"echo \"$(git log {i}; pwd)\"" for i in range(600)), "too long"),
+            ("bash -c '" + "x=\"$(git status; pwd)\"\n" * 2000 + "'" + last, "force pushes"),
+            ("echo \"" + "a git line; it is long " * 3500 + "$(pwd)\"" + last, "force pushes"),
+            ("bash -c \"" + "echo 'a git line' " * 4500 + "\"" + last, "force pushes"),
+        ):
+            with self.subTest(length=len(command), message=message):
+                result = self.judged_in_time(lambda: run_guard("claude", claude(command)))
+                if message:
+                    self.assertDenied(result, message)
+                else:
+                    self.assertAllowed(result)
+
+
 # Every refusal rule of the guard with the text it reads (issue #365): the name in the table 'Which
 # text each rule reads' of docs/harness-core.md, its kind there, and one command that only this
 # rule refuses. The kinds:
@@ -1720,7 +1950,7 @@ PROSE_RULES = [
     ("GraphQL document from a file", "fields", "gh api graphql -F query=@m.graphql"),
     ("GraphQL posts", "fields", "gh api graphql -f query=mutation{addComment}"),
     ("GraphQL closures and commits", "fields", "gh api graphql -f query=mutation{closeIssue}"),
-    ("releases through `gh api`", "fields", "gh api -X PATCH repos/folotp/x/releases/5 -F draft=false"),
+    ("releases through `gh api`", "fields", "gh api -X POST repos/folotp/x/releases -F draft=false"),
     ("`gh api` forms of the policy, in every spelling", "call", "gh api -XPATCH repos/{owner}/{repo}/git/refs/heads/x -F force=true"),
     ("workflow files and closures through `gh api`", "call", "gh api -X PATCH repos/{owner}/{repo}/issues/5 -f state=closed -f a=b$x"),
     ("`-c alias.*`", "written", "git -c alias.p=push p"),
@@ -2391,15 +2621,13 @@ class SpellingTest(GuardAssertions):
                         self.assertDenied(result, "", agent)
 
     def test_context_mode_refuses_every_spelling_of_every_rendered_form(self):
-        # The release rules refuse a release write first, with their own message.
         root = checkout(self)
         for command in CONTEXT_SPELLING_DENIES:
             for agent, payload in shell_payloads(command, cwd=root):
                 if "ctx_" not in payload.get("tool_name", ""):
                     continue
                 with self.subTest(command=command, agent=agent, tool=payload["tool_name"]):
-                    message = "releases stay drafts" if "/releases/" in command else "folotp/pa-agent-kit#364"
-                    self.assertDenied(run_guard(agent, payload), message, agent)
+                    self.assertDenied(run_guard(agent, payload), "folotp/pa-agent-kit#364", agent)
 
     def test_a_padded_call_is_denied_in_time(self):
         root = checkout(self)
@@ -2506,7 +2734,7 @@ class CodexRestTest(GuardAssertions):
         with tempfile.TemporaryDirectory() as directory:
             core = Path(directory) / ".harness"
             core.mkdir()
-            for name in ("guard", "conf.awk", "agent-guard"):
+            for name in ("guard", "shell-code.awk", "conf.awk", "agent-guard"):
                 shutil.copy2(ROOT / "harness" / name, core / name)
             guard = core / "guard"
             self.assertDenied(run_guard("codex", claude("gh api repos/o/r/issues", tool="exec_command"), guard=guard),
@@ -2584,7 +2812,7 @@ class BindingTest(unittest.TestCase):
         # Run only the binding command. The proposed agent action is JSON on its stdin.
         config = json.loads((ROOT / ".codex/hooks.json").read_text())
         hook = config["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
-        api = next(command for command in ALWAYS_DENIED if command.startswith("gh api --method PATCH"))
+        api = PUBLISH
         publish = "harness/gh-token.sh owner -- " + api
         source = f"""cat > planner.py <<'PYCODE'
 print("{publish}")
@@ -2610,7 +2838,7 @@ PYCODE"""
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
                 if expected:
-                    self.assertIn("releases stay drafts", result.stderr)
+                    self.assertIn("this publishes a release", result.stderr)
 
     def test_owner_recipe_examples_are_data_only_in_one_workshop_skill_write(self):
         config = json.loads((ROOT / ".codex/hooks.json").read_text())
@@ -2623,7 +2851,7 @@ PYCODE"""
         merge = wrapper + next(command for command in ALWAYS_DENIED if command.split()[2:3] == ["merge"])
         ready = wrapper + next(command for command in ALWAYS_DENIED if command.split()[2:3] == ["ready"])
         force = wrapper + next(command for command in ALWAYS_DENIED if "--force" in command.split())
-        publish = wrapper + next(command for command in ALWAYS_DENIED if command.startswith("gh api --method PATCH"))
+        publish = wrapper + PUBLISH
         body = f"| Delete | `{remote_delete}` |\n| Merge | `{merge}` |\n| Publish | `{publish}` |"
         source = f"cat > {skill} <<'DOC'\n{body}\nDOC"
 
@@ -2745,7 +2973,7 @@ class AgentGuardTest(unittest.TestCase):
         self.root = Path(directory.name).resolve()
         self.core = self.root / ".harness"
         self.core.mkdir()
-        for name in ("guard", "conf.awk", "agent-guard", "github-policy.json"):
+        for name in ("guard", "shell-code.awk", "conf.awk", "agent-guard", "github-policy.json"):
             shutil.copy2(ROOT / "harness" / name, self.core / name)
         self.config = self.root / "harness.toml"
         self.config.write_text('secret_paths = ["private.txt", "runtime/", "**/.state/", "**/*.vars*", '

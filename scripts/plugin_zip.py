@@ -45,6 +45,7 @@ import argparse
 import hashlib
 import json
 import posixpath
+import re
 import subprocess
 import sys
 import zipfile
@@ -145,10 +146,9 @@ def plugin_names(repo: Path, rev: str) -> list[str]:
     return [entry["name"] for entry in manifest.get("plugins", [])]
 
 
-def collect(repo: Path, rev: str, name: str):
-    """Return (entries, version, files, payloads) for plugin `name` at `rev`.
-
-    `files` are the plugin-relative paths that ship; `payloads` maps each to its bytes."""
+def shipped_files(repo: Path, rev: str, name: str):
+    """Return (entries, version, files) for plugin `name` at `rev`; `files` are the plugin-relative
+    paths that ship."""
     prefix = marketplace_path(repo, rev, name)
     entries = tree_entries(repo, rev, prefix)
     manifest_rel = next((m for m in MANIFEST_NAMES if m in entries), None)
@@ -166,7 +166,28 @@ def collect(repo: Path, rev: str, name: str):
     files = select(set(entries), allowlist)
     if not files:
         raise PackageError(f"{name}: nothing to package")
+    return entries, version, files
+
+
+def collect(repo: Path, rev: str, name: str):
+    """Return what `shipped_files` returns, and a map of each shipped file to its bytes."""
+    entries, version, files = shipped_files(repo, rev, name)
     return entries, version, files, {rel: resolve_symlink(repo, entries, rel) for rel in files}
+
+
+def plugin_archive(name: str, version: str) -> str:
+    return f"{name}-v{version}.plugin"
+
+
+def skill_names(files: list[str]) -> list[str]:
+    """A skill is a directory `skills/<skill>/` holding a SKILL.md among the shipped files."""
+    return sorted(f.split("/")[1] for f in files if re.fullmatch(r"skills/[^/]+/SKILL\.md", f))
+
+
+def archive_names(repo: Path, rev: str, name: str) -> set[str]:
+    """Return the names of the files that `build` and `build_skills` write for plugin `name` at `rev`."""
+    _, version, files = shipped_files(repo, rev, name)
+    return {plugin_archive(name, version), *(f"{skill}.zip" for skill in skill_names(files))}
 
 
 def write_zip(path: Path, members: dict[str, tuple[bytes, bool]]) -> None:
@@ -185,7 +206,7 @@ def write_zip(path: Path, members: dict[str, tuple[bytes, bool]]) -> None:
 def build(repo: Path, rev: str, name: str, out_dir: Path) -> Path:
     """Write `<name>-v<version>.plugin` into `out_dir` from `rev` and return its path."""
     entries, version, files, payloads = collect(repo, rev, name)
-    path = out_dir / f"{name}-v{version}.plugin"
+    path = out_dir / plugin_archive(name, version)
     write_zip(path, {rel: (payloads[rel], entries[rel][0] == "100755") for rel in files})
     return path
 
@@ -193,14 +214,10 @@ def build(repo: Path, rev: str, name: str, out_dir: Path) -> Path:
 def build_skills(repo: Path, rev: str, name: str, out_dir: Path) -> list[Path]:
     """Write one `<skill>.zip` per skill of plugin `name`, with SKILL.md at the zip root.
 
-    This is the shape hosts that import skills one by one (the Gemini app) accept.
-    A skill is a directory `skills/<skill>/` holding a SKILL.md among the shipped files."""
+    This is the shape hosts that import skills one by one (the Gemini app) accept."""
     entries, _version, files, payloads = collect(repo, rev, name)
-    skills = sorted({f.split("/")[1] for f in files
-                     if f.startswith("skills/") and f.count("/") >= 2 and f.endswith("/SKILL.md")
-                     and f.count("/") == 2})
     paths = []
-    for skill in skills:
+    for skill in skill_names(files):
         root = f"skills/{skill}/"
         members = {f[len(root):]: (payloads[f], entries[f][0] == "100755")
                    for f in files if f.startswith(root)}
