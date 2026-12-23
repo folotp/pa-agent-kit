@@ -234,11 +234,8 @@ The next session in the same window resumes the draft PR before anything else.
 
 ### 2.5 Models and effort
 
-Each session names a profile, A, B or C, of the
-[GitHub access plan, §2.4](github-access-implementation-plan.md#24-models-and-effort),
-the only statement of the model mapping (PA has neither Fable nor Astra), and its
-review tier. Section 5 repeats the Claude Code and Codex commands above each
-prompt.
+Each session names a profile from the [model-selection guide](../model-selection.md#profiles)
+and its review tier. Use the guide to configure the named client.
 
 ### 2.6 Skills
 
@@ -259,7 +256,7 @@ The sizes are estimates of changed lines, tests included. A session's gate is
 inside its "Done when". About 6,500 lines remain in the whole of triage, out of
 about 9,700 before the simplification.
 
-**R0. Apply the simplification.** Sonnet 5.5, `high`. Done on 2026-12-12 (this
+**R0. Apply the simplification.** Profile C. Done on 2026-12-12 (this
 change; there is no prompt below, since it is the session that wrote them).
 
 - ADR 0001 amended in place for every verdict D1 to D17, with the new probes V27 to
@@ -274,7 +271,7 @@ Built before R0 and kept: the traceability check, the package
 configuration, variables, `explain`), and the command `harness/issue-triage` with
 `explain` and `validate`. The guide is still out of `harness/core.files` until R7.
 
-**R1 (#233). Reader.** Sonnet 5.5, `high`. About 600 lines.
+**R1 (#233). Reader.** Profile C. About 600 lines.
 
 - The seven operations of ADR D11 in `harness/lib/github_read.py`: `labels`,
   `issue-timeline`, `issue-relationships` (its targets include those of
@@ -289,7 +286,7 @@ configuration, variables, `explain`), and the command `harness/issue-triage` wit
 - Done when: every operation returns the documented shape on test-repo; the
   budget refusal is tested.
 
-**R2 (#234). Evidence, provenance, sanitization and the scorer.** Opus 5.5, `high`.
+**R2 (#234). Evidence, provenance, sanitization and the scorer.** Profile A.
 About 800 lines.
 
 - `evidence <n>`: the full provenance-tagged bundle; the revision hash (D3); the
@@ -306,8 +303,7 @@ About 800 lines.
   owner's, an outsider's, a spoofed marker, a long body, a near-duplicate pair)
   match the expected bundles saved as fixtures; nothing is written.
 
-**R3 (#235). Rules, next actor, summary, the assignee queue and lint.** Sonnet 5.5,
-`high`. About 700 lines.
+**R3 (#235). Rules, next actor, summary, the assignee queue and lint.** Profile C. About 700 lines.
 
 - The status adapter (match by `id` or `category`); derivation of the nine states
   (D3) with precedence; inconsistent combinations; review evidence per deliverable;
@@ -332,7 +328,7 @@ About 800 lines.
   checks the planned writes; `preview` on test-repo prints a state for each of the
   five fixture issues. No write path exists yet.
 
-**R4. Writer.** Opus 5.5, `high`. About 900 lines.
+**R4. Writer.** Profile A. About 900 lines.
 
 - `apply <n>` as the only writer: re-read before each write, additive and removal
   endpoints, read-back, `pending` then `done` records in the summary, the scope of
@@ -524,8 +520,7 @@ condition. The prompts of R1 to R4, which are done, are in git history.
 
 ### R5 (#239), resumed
 
-Local, any client, in the existing worktree. Claude Code: `claude --model opus
---effort medium`. Codex: `gpt-6.1-sol` / `max`.
+Local, any client, in the existing worktree. Profile B.
 
 ```
 /goal Issue #239 is done per its "Done when" list: the paused R5 work is rebased on main, take is not a registered subcommand, the post-review fixes had a fresh Sensitive review, the PR is ready, and Codex is handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -535,8 +530,7 @@ Resume session R5 (issue #239) of harness/docs/issue-triage-implementation-plan.
 
 ### R6 (#240)
 
-Local only, Claude Code only (profile A has no Codex mapping), with PA present to
-answer prompts: `claude --model opus --effort high`.
+Local only, Claude Code only, with PA present to answer prompts. Profile A.
 
 ```
 /goal Issue #240 is done per its "Done when" list: take is registered behind its ask row with a regression test for the take and migrate rows, take ran live on folotp/test-repo#107 with one prompt answered by PA and no duplicate on a second run, the github-issues skill runs each action on folotp/test-repo, the command refuses cleanly under the GraphQL limit, the plugin drift check fails on an edited copy, V31 is recorded, in a ready PR, and Codex is handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -546,8 +540,7 @@ Implement session R6 (issue #240) of harness/docs/issue-triage-implementation-pl
 
 ### R7 (#241)
 
-Local, any client. Claude Code: `claude --model sonnet --effort high`. Codex:
-`gpt-6.2-sol` / `high`.
+Local, any client. Profile C.
 
 ```
 /goal Issue #241 is done per its "Done when" list, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -557,8 +550,7 @@ Implement session R7 (issue #241) of harness/docs/issue-triage-implementation-pl
 
 ### R8 (#243)
 
-Local, any client. Claude Code: `claude --model sonnet --effort high`. Codex:
-`gpt-6.2-sol` / `high`.
+Local, any client. Profile C.
 
 ```
 /goal Issue #243 is done per its "Done when" list, with actionlint, check-pins and the workflow tests green, the workflow installed in folotp/test-repo through a PR PA merged, the Actions rows proven there and #291 answered, in a ready PR, and Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -568,8 +560,7 @@ Implement session R8 (issue #243) of harness/docs/issue-triage-implementation-pl
 
 ### R9 (#245)
 
-Local, any client. Claude Code: `claude --model sonnet --effort high`. Codex:
-`gpt-6.2-sol` / `high`.
+Local, any client. Profile C.
 
 ```
 /goal Issue #245 is done: the backtest of ADR D14 §4 has run on ha-config and pa-agent-kit, its report is in a ready PR, PA has reviewed ten live decisions, and Codex is handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -579,8 +570,7 @@ Run session R9 (issue #245) of harness/docs/issue-triage-implementation-plan.md 
 
 ### R10 (#246)
 
-Local, any client. Claude Code: `claude --model opus --effort medium`. Codex:
-`gpt-6.1-sol` / `max`.
+Local, any client. Profile B.
 
 ```
 /goal Issue #246 is done: the backtest gate of ADR D14 §4 is measured and met, every sub-issue of #166 except this one is closed, and the mode-apply PR is ready, with Codex handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).

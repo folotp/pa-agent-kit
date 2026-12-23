@@ -159,54 +159,8 @@ The merge is PA's and is never part of a goal's condition.
 
 ### 2.4 Models and effort
 
-PA has Claude Code (Opus 5.5, Sonnet 5.5, Haiku 5.5), Codex and Antigravity,
-without Fable or Astra. A session's profile picks the Claude Code model and effort;
-its Codex model and effort come only from PA's lookup below, never from the nearest
-model.
-
-**PA's Claude Code to Codex lookup** (coding tasks; set by PA on 2026-12-21; each
-cell is the Codex model ID / reasoning effort):
-
-| Claude Code model | Low | Medium | High | Extra High | Max |
-|---|---|---|---|---|---|
-| `claude-opus-5-5` | `gpt-6.2-sol` / `medium` | `gpt-6.1-sol` / `max` | no mapping | no mapping | no mapping |
-| `claude-sonnet-5-5` | `gpt-6.2-sol` / `low` | `gpt-6.2-sol` / `medium` | `gpt-6.2-sol` / `high` | `gpt-6.2-sol` / `max` | no mapping |
-| `claude-haiku-5-5` | `gpt-6.1-terra` / `low` | `gpt-6.1-terra` / `low` | `gpt-6.1-terra` / `medium` | `gpt-6.1-terra` / `high` | `gpt-6.1-terra` / `max` |
-
-- An omitted Claude effort means Medium. Extra High is written `xhigh`. Codex
-  desktop may show `low` as "Light".
-- An unmapped pair, or a Codex model or effort that is unavailable, is **no
-  mapping**: the session runs in Claude Code, unless PA picks another profile.
-- The mapped pairs are coding recommendations based on benchmark results.
-- Opus 5.5 Medium maps to `gpt-6.1-sol` / `max`, not a 6.2 model, on purpose. It
-  matches Opus 5.5 Medium on terminal tasks and codebase Q&A in Artificial
-  Analysis' [Codex versus Claude Code comparison](https://artificialanalysis.ai/agents/coding-agents/comparisons/codex-vs-claude-code)
-  (read 2026-12-21; the page shows no date):
-
-  | Configuration | Coding Agent Index | FrontierCode-AA 2.0 | Terminal-Bench 4.1 | SWE-Atlas-QnA-AA | Cost / time per task |
-  |---|---:|---:|---:|---:|---|
-  | Claude Code, Opus 5.5 Medium | 47 | 26 | 54 | 60 | $1.88 / 17.4 min |
-  | Codex, `gpt-6.1-sol` Max | 52 | 42 | 54 | 60 | $1.51 / 21.9 min |
-  | Codex, `gpt-6.2-sol` Xhigh | 50 | 40 | 58 | 51 | $0.90 / 12.6 min |
-  | Codex, `gpt-6.2-sol` Max | 49 | 42 | 58 | 46 | $1.22 / 17.5 min |
-
-  `gpt-6.2-sol` / `xhigh` does better on terminal tasks and costs less, but scores
-  9 points lower on codebase Q&A. A terminal-heavy session (probes, CI runs) may
-  pick it and say so in its handoff. #361 will move this evidence into a
-  harness-core model-selection guide.
-
-| Profile | Use | Claude Code | Codex |
-|---|---|---|---|
-| **A** | A protection, a credential or the policy's single source changes: one wrong rule loses a refusal | Opus 5.5, `high`: `claude --model opus --effort high` | no mapping: Claude Code only |
-| **B** | A gated path changes, with tests that pin it | Opus 5.5, `medium`: `claude --model opus --effort medium` | `gpt-6.1-sol` / `max` |
-| **C** | Well-specified code or docs with tests | Sonnet 5.5, `high`: `claude --model sonnet --effort high` | `gpt-6.2-sol` / `high` |
-| **D** | Probes and evidence runs: follow a script and record what happens | Sonnet 5.5, `medium`: `claude --model sonnet --effort medium` | `gpt-6.2-sol` / `medium` |
-
-In Codex, pick the model with `/model` (or `-m <model ID>`) and set the effort with
-`-c model_reasoning_effort=<level>` or `/model`'s effort choice. Antigravity's
-sessions (GA5, one run of GA12) use the model in its picker closest to the profile's
-Claude model, at high thinking; PA's lookup covers only Claude Code and Codex.
-Haiku and the lighter Codex models are not used: no session is mechanical enough.
+Each session names a profile from the [model-selection guide](../model-selection.md#profiles)
+and its review tier. Follow the guide when a required client's mapping is missing.
 
 ### 2.5 Overflow
 
@@ -306,7 +260,7 @@ Profile A. Tier Sensitive.
   pass in all three clients' binding checks; the handoff asks PA for the G6 re-run.
 
 **GA5. Antigravity: rule location (G9) and its renderer.** Antigravity only (local
-App). Profile C, in Antigravity's closest model. Tier Sensitive.
+App). Profile C. Tier Sensitive.
 
 - ADR: "Facts", Antigravity; "Building block P" (its table's Antigravity row);
   probe G9.
@@ -510,7 +464,7 @@ it names. A client without `/goal` reads the first line as the done condition.
 ### GA1 (#300)
 
 Claude Code cloud, started by PA from the Claude app on the phone, on `folotp/test-repo`
-with `folotp/pa-agent-kit` attached. Sonnet 5.5, `medium`.
+with `folotp/pa-agent-kit` attached. Profile D.
 
 ```
 /goal Issue #300 is done per its "Done when" list: the committed ask and deny rules were exercised in Accept Edits and default modes, the result is in ADR 0007's probe table through a ready PR and on #298, the probe branch is gone, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -521,7 +475,7 @@ Run session GA1 (issue #300) of harness/docs/github-access-implementation-plan.m
 ### GA2 (#301)
 
 Codex cloud, a task in the `test-repo` environment, with write access to
-`folotp/pa-agent-kit`. `gpt-6.2-sol` / `medium`.
+`folotp/pa-agent-kit`. Profile D.
 
 ```
 /goal Issue #301 is done per its "Done when" list: a commit authored and committed by folotp-agent was pushed with git from a Codex cloud task, a REST draft PR by folotp-agent was opened and closed, the result is in ADR 0007's probe table through a ready PR and on #298, and Codex review is handled per the plan's review policy (satisfied when it did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -531,7 +485,7 @@ Run session GA2 (issue #301) of harness/docs/github-access-implementation-plan.m
 
 ### GA3 (#302)
 
-Claude Code only: Opus 5.5, `high` (profile A has no Codex mapping, §2.4).
+Claude Code only. Profile A.
 
 ```
 /goal Issue #302 is done per its "Done when" list: probe G11 is recorded in ADR 0007, the policy file holds every row of ADR 0007's initial policy, one generator renders it for Claude Code and Codex with a test per decision and client, ./dev check fails on a drifted rendered file, ./dev sync carries it to a scratch consumer, all in a ready PR, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -545,7 +499,7 @@ Audit all GA3 acceptance criteria. Read ADR 0007's building block P, initial pol
 
 ### GA4 (#303)
 
-Claude Code only: Opus 5.5, `high` (profile A has no Codex mapping, §2.4).
+Claude Code only. Profile A.
 
 ```
 /goal Issue #303 is done per its "Done when" list: every refusal of the guard's previous test suite is still refused, by the guard or by a rendered rule, proven by tests in every client binding, the guard keeps only what clients and GitHub cannot express, in a ready PR whose handoff asks PA for the G6 re-run, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -555,8 +509,7 @@ Implement session GA4 (issue #303) of harness/docs/github-access-implementation-
 
 ### GA5 (#304)
 
-Antigravity only (local App), on PA's Mac. The model closest to Sonnet 5.5, high
-thinking.
+Antigravity only (local App), on PA's Mac. Profile C.
 
 ```
 Goal: issue #304 is done per its "Done when" list: probe G9 is recorded in ADR 0007, the Antigravity rules are rendered from the policy and proven to prompt and refuse in a live session (or the gap is a finding and the guard keeps that refusal), in a ready PR, with Codex handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -566,7 +519,7 @@ Implement session GA5 (issue #304) of harness/docs/github-access-implementation-
 
 ### GA6 (#305)
 
-Any client. Claude Code: Opus 5.5, `medium`. Codex: `gpt-6.1-sol` / `max`. Starts after PA's
+Any client. Profile B. Starts after PA's
 ruleset check is posted on the issue.
 
 ```
@@ -577,7 +530,7 @@ Implement session GA6 (issue #305) of harness/docs/github-access-implementation-
 
 ### GA7 (#306)
 
-Any client. Claude Code: Sonnet 5.5, `high`. Codex: `gpt-6.2-sol` / `high`.
+Any client. Profile C.
 
 ```
 /goal Issue #306 is done per its "Done when" list: an upstream rehearsal on folotp/test-repo went from a prepared link through PA's one tap to the read-back and the tracker backlink, no file names the upstream token, the owner lines of the Dependabot, settings-drift and repo-create skills are PA steps prepared by the agent, in a ready PR that closes #265, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -587,7 +540,7 @@ Implement session GA7 (issue #306) of harness/docs/github-access-implementation-
 
 ### GA8 (#307)
 
-Any client. Claude Code: Sonnet 5.5, `high`. Codex: `gpt-6.2-sol` / `high`.
+Any client. Profile C.
 
 ```
 /goal Issue #307 is done per its "Done when" list: every workflow secret is inventoried by job, main-only jobs use an environment restricted to main, the App key secret for #268's acceptor is declared (triage keeps GITHUB_TOKEN), actionlint, check-pins and the workflow tests pass with no permission widened, PA's checklist is in the PR and docs/protected-main.md, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -597,7 +550,7 @@ Implement session GA8 (issue #307) of harness/docs/github-access-implementation-
 
 ### GA9 (#308)
 
-Claude Code only: Opus 5.5, `high` (profile A has no Codex mapping, §2.4).
+Claude Code only. Profile A.
 
 ```
 /goal Issue #308 is done per its "Done when" list: github-read, the helpers and every listed skill use the session's own credential, gh-token.sh, its Keychain items and /dev-run-with-owner-token are gone, the AGENTS.md shared block's credential paragraphs say plain gh after gh auth status shows the agent account, tests pass with no Keychain, github-read's REST operations are shown working in a Claude Code cloud session, in a ready PR, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -607,7 +560,7 @@ Implement session GA9 (issue #308) of harness/docs/github-access-implementation-
 
 ### GA10 (#309)
 
-Any client. Claude Code: Sonnet 5.5, `high`. Codex: `gpt-6.2-sol` / `high`.
+Any client. Profile C.
 
 ```
 /goal Issue #309 is done per its "Done when" list: a commit in each local client carries folotp-agent with no .git/config write, the pre-push test refuses a foreign author, Codex local reaches GitHub without escalation, each client's cloud setup is documented with PA's checklist, in a ready PR, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -617,7 +570,7 @@ Implement session GA10 (issue #309) of harness/docs/github-access-implementation
 
 ### GA11 (#310)
 
-Any client. Claude Code: Sonnet 5.5, `high`. Codex: `gpt-6.2-sol` / `high`.
+Any client. Profile C.
 
 ```
 /goal Issue #310 is done per its "Done when" list: the ADR 0003 amendment exists and is indexed, harness ADR 0006, both review guidelines, the GitHub access guide, docs/harness-core.md, README.md and docs/protected-main.md match ADR 0007, and harness ADR 0001 and its triage docs still do, ./dev check passes, in a ready PR, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -628,9 +581,7 @@ Implement session GA11 (issue #310) of harness/docs/github-access-implementation
 ### GA12 (#311)
 
 Five runs of the same prompt, one in each place: Claude Code local, Claude Code cloud
-(Mac off), Codex local, Codex cloud (Mac off), Antigravity local. Claude Code:
-Sonnet 5.5, `medium`. Codex: `gpt-6.2-sol` / `medium`. Antigravity: the model closest to
-Sonnet 5.5.
+(Mac off), Codex local, Codex cloud (Mac off), Antigravity local. Profile D.
 
 ```
 /goal This run's evidence table for issue #311 is posted on #298 and every failure is filed as a finding blocking GA13; if this run changed a file, its PR is ready and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
@@ -640,7 +591,7 @@ Run one evidence run of session GA12 (issue #311) of harness/docs/github-access-
 
 ### GA13 (#312)
 
-Any client. Claude Code: Sonnet 5.5, `high`. Codex: `gpt-6.2-sol` / `high`.
+Any client. Profile C.
 
 ```
 /goal Issue #312 is done: every other sub-issue of #298 is closed, each "Done when" item of #298 is met with linked evidence, the PR moving ADR 0007 to Accepted is ready, the adoption issues exist in ha-config and network-config, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).

@@ -4,8 +4,8 @@
 profile = "plugin"
 
 # Offline check run by `./dev check` and at the start of `./dev ci`: specs.lock against its watch list, then
-# issue triage's traceability, guide-versus-constants and fast-test checks (tools/workshop/check_triage.py).
-check = "python3 -B tools/specs/specs.py check && python3 -B tools/workshop/check_triage.py"
+# issue triage's traceability, guide-versus-constants and fast tests, then model-selection drift.
+check = "python3 -B tools/specs/specs.py check && python3 -B tools/workshop/check_triage.py && python3 -B tests/test_model_selection_drift.py"
 
 # Commands that must resolve under mise (names as found on PATH, not mise tool names).
 tools = ["python3", "shellcheck", "actionlint", "jq", "ruby"]
