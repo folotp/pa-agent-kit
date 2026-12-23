@@ -127,7 +127,7 @@ Decision and the workshop's own exceptions: [ADR 0003](https://github.com/folotp
 
 ### Cloud sessions
 
-A cloud session has no mise: `./dev` stops with `mise not found` and installs nothing. Install mise with its official installer (it lands in `~/.local/bin`, where `./dev` looks), then run `./dev setup`.
+A cloud session has no mise: `./dev` stops with `mise not found` and installs nothing. Install mise with its official installer (it lands in `~/.local/bin`, where `./dev` looks), then run `./dev setup`. An environment whose setup field holds the workshop's one-line setup (its `docs/harness-core.md`, 'The line to paste') has mise and the base tools already: run `./dev setup` only.
 
 ## CI lessons
 

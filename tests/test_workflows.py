@@ -233,9 +233,11 @@ class MiseBumpTemplateTest(unittest.TestCase):
             WORKFLOWS / "mise-bump.yml",
             self.ROOT / "harness" / "templates" / "ci.yml",
             self.TEMPLATE,
+            self.ROOT / "scripts" / "cloud-env-setup.sh",
         ]
         for key in ("MISE_VERSION", "MISE_SHA256"):
-            pattern = re.compile(rf"^\s+{key}: (\S+)$", re.M)
+            # `KEY: value` in a workflow, `KEY="value"` in the cloud setup script.
+            pattern = re.compile(rf"""^\s*{key}(?:: |=")([^\s"]+)"?$""", re.M)
             values = {path.name: pattern.search(path.read_text()).group(1) for path in files}
             with self.subTest(key):
                 self.assertEqual(len(set(values.values())), 1, values)

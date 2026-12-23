@@ -197,7 +197,7 @@ The approval covers one commit: a new commit on the branch that changes a workfl
 
 `mise.toml` pins every tool that `./dev ci` calls; `mise.lock` holds checksums for `macos-arm64` and `linux-x64`. Settings in `mise.toml` turn every implicit install off. To change a pin, edit `mise.toml`, run `mise lock --platform macos-arm64,linux-x64`, then `./dev setup`, and commit both files. `config/toolchain.json` (a minimum-version check that pinned nothing) is gone; mise is the single source of tool versions.
 
-**How pins move.** Pins move in three ways: Dependabot moves the SHA-pinned actions (`.github/dependabot.yml`); the mise-bump job (`mise-bump.yml`) moves the mise pins of `mise.toml` and `mise.lock`, which Dependabot cannot update: monthly versions with a 7-day release age, weekly security updates; the twice-yearly harness review covers the rest, the mise binary pin of the workflows and the npm pins of the cloud LSP servers (`LSP_NPM_PACKAGES` in `scripts/cloud-env-setup.sh`) included. The job (`harness/templates/mise-bump.yml`; the workshop adds its `main-only` environment to both jobs in `.github/workflows/mise-bump.yml`, a live repository takes a copy of the portable template) runs `mise upgrade --bump` with `--minimum-release-age 7d` monthly and `--bump --vulnerable` weekly (OSV.dev, no age hold), keeps `python` on its major.minor line and `node` on its major line. A read-only job verifies the new lock and hands a patch to the publishing job through a run artifact. That job checks the paths before committing and limits the branch to `mise.toml`, `mise.lock` and `.mise/locks/`; one PR per kind, never merged by the job. It reports a newer mise release at least 7 days old but never edits the workflows: a bot cannot push workflow files, so a person raises `MISE_VERSION`, `MISE_SHA256` and, when needed, `min_version`. The job needs mise 2026.11.12 or later (`--vulnerable`; 2026.11.9 has neither it nor `mise audit`). The harness review checks whether GitHub's Dependabot supported-ecosystems page lists mise as generally available, to replace the job with a `mise` entry in `dependabot.yml`.
+**How pins move.** Pins move in three ways: Dependabot moves the SHA-pinned actions (`.github/dependabot.yml`); the mise-bump job (`mise-bump.yml`) moves the mise pins of `mise.toml` and `mise.lock`, which Dependabot cannot update: monthly versions with a 7-day release age, weekly security updates; the twice-yearly harness review covers the rest, the mise binary pin of the workflows and the pins of `scripts/cloud-env-setup.sh` ([table](#the-setup-script-of-a-cloud-environment)) included. The job (`harness/templates/mise-bump.yml`; the workshop adds its `main-only` environment to both jobs in `.github/workflows/mise-bump.yml`, a live repository takes a copy of the portable template) runs `mise upgrade --bump` with `--minimum-release-age 7d` monthly and `--bump --vulnerable` weekly (OSV.dev, no age hold), keeps `python` on its major.minor line and `node` on its major line. A read-only job verifies the new lock and hands a patch to the publishing job through a run artifact. That job checks the paths before committing and limits the branch to `mise.toml`, `mise.lock` and `.mise/locks/`; one PR per kind, never merged by the job. It reports a newer mise release at least 7 days old but never edits the workflows: a bot cannot push workflow files, so a person raises `MISE_VERSION`, `MISE_SHA256` and, when needed, `min_version`. The job needs mise 2026.11.12 or later (`--vulnerable`; 2026.11.9 has neither it nor `mise audit`). The harness review checks whether GitHub's Dependabot supported-ecosystems page lists mise as generally available, to replace the job with a `mise` entry in `dependabot.yml`.
 
 ### Updating the binary pin
 
@@ -238,9 +238,42 @@ Checked 2026-11-17 in a cloud session on this repository:
 - `./dev ci` also passes there (27 tests, validator, shellcheck, actionlint).
 - mise warns that actionlint is deprecated in favour of the maintained fork `jactionlint`. The pin is unchanged; moving to the fork is a separate decision.
 
-Cloud recipe: install mise with its official installer, then `./dev setup`.
+Cloud recipe: install mise with its official installer, then `./dev setup`. In an environment that runs the setup script below, mise is already there and only `./dev setup` is left.
 
-`scripts/cloud-env-setup.sh` does both: it installs the Linux x64 mise release named by its `MISE_VERSION` and checks it against `MISE_SHA256` (the same pin as the workflows), trusts `mise.toml`, installs `gh` where the image lacks it, runs `./dev setup` through an isolated `PATH` and installs the platform `jq` the guard needs before mise exists. Pasted into a cloud environment's setup script it runs before checkout and defers the repository steps; run again after checkout it installs the locked tools. Once the locked tools are installed it also runs `./dev x plugins/organon/scripts/dev prepare`, which builds the Organon gate environment (locked Python packages and tokenizer data) while the network works, so the cloud session runs the Organon spec and token gates offline; the cloud environment's network access must allow PyPI, GitHub and the tokenizer data host during setup. `uv` and `shfmt` come from `mise.toml`, not from the script; a cloud session runs the Organon gates as `./dev x plugins/organon/scripts/dev <gate>` so they are on `PATH`. A pasted copy must be refreshed to pick up a changed script. The pin in this script moves with the workflows' (a person changes all of them; the mise-bump job only reports a newer release).
+### The setup script of a cloud environment
+
+`scripts/cloud-env-setup.sh` is the one setup script of every cloud environment, for this repository and for PA's others, private ones included. The environment holds no copy of it, only a line that downloads it: this repository is public, so the download needs no token, and the script reads no file next to it. It stays in `scripts/` and is not a core file, because a consumer downloads it and never needs its own copy.
+
+| It installs | Version | Where |
+|---|---|---|
+| Node.js 24, first on `PATH` before the image's own; its `npm install -g` puts commands in `~/.local/bin` | `NODE_VERSION`, checked against `NODE_SHA256` | `/opt`, linked in `~/.local/bin` |
+| `uv` | `UV_VERSION`, from PyPI | linked in `~/.local/bin` |
+| `actionlint` | `ACTIONLINT_VERSION`, built from the Go module proxy | `~/.local/bin` |
+| The four LSP servers | `LSP_NPM_PACKAGES`, from npm | `~/.local/share/lsp-servers`, linked in `~/.local/bin` |
+| mise | `MISE_VERSION`, checked against `MISE_SHA256` (the pin of the workflows) | `~/.local/bin` |
+| `jq`, `gh`, `shellcheck`, `shfmt`, each only where the image lacks it | the distribution's | system |
+
+These tools are for the session's own commands. A check run through `./dev` uses the locked tools of `mise.toml`, so a base tool never decides a check.
+
+Run from the checkout of a repository that has `./dev` and `mise.toml`, the script also trusts `mise.toml` and runs `./dev setup`. In this repository it then runs `./dev x plugins/organon/scripts/dev prepare`, which builds the Organon gate environment (locked Python packages and tokenizer data) while the network works, so that the session runs the Organon spec and token gates offline, as `./dev x plugins/organon/scripts/dev <gate>`. Anywhere else, such as a session with several repositories, it stops after the base tools, and each checkout needs its own `./dev setup`.
+
+A failed step is named at the end and never blocks the session. Measured on 2026-12-23 in a Claude Code cloud session: about 35 seconds for the base tools from nothing, and 38 seconds for a run from this repository's checkout (locked tools and the Organon environment included, Node.js already there). Keep it well under five minutes: beyond that Claude Code does not cache the environment, and every session waits for the whole setup.
+
+#### The line to paste
+
+```bash
+f="$(mktemp)" && curl -fsSL --retry 3 -o "$f" https://raw.githubusercontent.com/folotp/pa-agent-kit/main/scripts/cloud-env-setup.sh && bash "$f" || echo "cloud setup script not downloaded; continuing"
+```
+
+It follows `main`. The alternative is a commit: replace `main` in the address with a full commit SHA.
+
+| | Following `main` (recommended) | A commit SHA |
+|---|---|---|
+| A merged change arrives | By itself, when the environment's cache expires (about two days), or at once when PA edits the setup field | When PA pastes the new SHA in every environment |
+| What can run as root in every session of the environment | Whatever is merged here. Only PA merges to `main` | The version PA read |
+| Drift | None | Each environment until it is edited, the problem #259 reported |
+
+A pull request that changes the script is therefore reviewed as code that runs as root next to PA's private repositories.
 
 ### Cloud environment of each client
 
@@ -251,18 +284,18 @@ A cloud session starts from an environment that PA configures once, in the vendo
 | Where | claude.ai/code, environment selector, settings icon of the environment | Settings > Codex Cloud > Environments > … > Edit | Not on PA's plan (ADR 0007, G4): no environment to configure |
 | GitHub access | The vendor's connection, as `folotp-agent`. No token to add | The vendor's connection for git, and `GH_TOKEN` as a network secret for `gh`, with `api.github.com` and `github.com` as its allowed domains | — |
 | Commit identity | The four `GIT_*` variables in **Environment variables** | The four `GIT_*` variables in **Environment variables** | — |
-| Setup | `scripts/cloud-env-setup.sh` pasted in **Setup script** | `scripts/cloud-env-setup.sh` pasted in **Install script** | — |
-| Network | **Limited** with package managers allowed covers GitHub, npm and PyPI; add the tokenizer data host for the Organon gates | Package manager domains, plus `api.github.com` and the tokenizer data host | — |
+| Setup | [The line to paste](#the-line-to-paste), in **Setup script** | The same line, in **Install script** | — |
+| Network | **Limited** with package managers allowed covers GitHub, nodejs.org, npm, PyPI, the Go proxy and the apt mirrors; add the tokenizer data host for the Organon gates | Package manager domains, plus `nodejs.org`, `api.github.com` and the tokenizer data host | — |
 | Takes effect | New sessions; a running one keeps the values it read | New tasks, after **Republish** | — |
 
-The values of the variables are the name and the email of `harness/agent-identity`. The variables are needed even though `.claude/settings.json` sets them: a project's cloud thread, or a Claude Code cloud session with several repositories attached, reads no `env`, hook or permission rule from any of them (code.claude.com, settings in cloud sessions, read 2026-12-23), and its default author is `Claude`. The setup script ends by naming the variables that are missing, never a value. Never put a token in an environment variable: the agent can read those.
+The values of the variables are the name and the email of `harness/agent-identity`. The variables are needed even though `.claude/settings.json` sets them: a project's cloud thread, or a Claude Code cloud session with several repositories attached, reads no `env`, hook or permission rule from any of them (code.claude.com, settings in cloud sessions, read 2026-12-23), and its default author is `Claude`. The setup script ends by naming the variables its shell lacks, never a value. Claude Code runs it before it sets the variables, so there it names all four; run again in a session, it names the ones really missing. Never put a token in an environment variable: the agent can read those.
 
 **LSP servers in cloud sessions: not active today.** Claude Code's documentation (code.claude.com, tools reference and code-intelligence pages) says that cloud sessions do not start plugin language servers, so the LSP tool stays inactive there. Checked 2026-12-11 in a cloud session on this repository: the four servers, `shellcheck` and `ENABLE_LSP_TOOL=1` were all in place, the plugins were installed, and the session still had no LSP tool. The documentation may change; recheck when a Claude Code release note mentions cloud LSP support. Until then, a cloud session uses `shellcheck` and `./dev ci` for Bash, and the repository's validators for JSON and YAML; Pyright runs only in a terminal or IDE session.
 
 What this repository does about it:
 
 - **Plugins come from the claude.ai account.** `pyright-lsp`, `bash-lsp`, `json-lsp` and `yaml-lsp` are enabled through the account's synced plugins and marketplace, not through this repository. The committed `.claude/settings.json` sets only `ENABLE_LSP_TOOL=1`. An earlier version also declared the third-party `zircote/lsp-marketplace` and the four plugins there; it was removed because the account sync already provides them and the repository should not carry an unpinned third-party marketplace.
-- **The servers are still installed in advance.** The setup script installs them as npm globals (`LSP_NPM_PACKAGES`, pinned by a person) plus the distribution `shellcheck`, so that they are ready when cloud sessions start language servers. A plugin starts its server by command name, so they are not mise tools: mise's directories stay off the outer `PATH`. The step needs Node.js in the image and the npm registry and apt mirrors in the network access; a failure is reported and never blocks the session. If the recheck shows that cloud LSP will not arrive, remove the step and its pins from the script, the harness review and this section.
+- **The servers are still installed in advance.** The setup script installs them with npm (`LSP_NPM_PACKAGES`, pinned by a person) plus the distribution `shellcheck`, so that they are ready when cloud sessions start language servers. A plugin starts its server by command name, so they are not mise tools: mise's directories stay off the outer `PATH`. The step needs Node.js in the image and the npm registry and apt mirrors in the network access; a failure is reported and never blocks the session. If the recheck shows that cloud LSP will not arrive, remove the step and its pins from the script, the harness review and this section.
 - **The servers give editor feedback only.** The pinned mise `shellcheck` still gates `./dev check` and `./dev ci`.
 
 ## Gate: what the two step-0 wrappers share
