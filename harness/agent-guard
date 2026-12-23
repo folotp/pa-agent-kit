@@ -8,8 +8,9 @@ It turns the agent's payload into Claude Code's shape (a tool name and its input
   - protected paths (harness.toml, secret_paths), for the three agents: file tools, searches,
     apply_patch (each file of the patch), shell commands that name such a path, and, for the
     agents that have context-mode, its ctx_execute, ctx_batch and ctx_index (context_mode_calls);
-  - for Codex and Antigravity only, the repository's Claude Code hooks ("scripts"), run on the
-    translated call. Claude Code binds those itself.
+  - the repository's Claude Code hooks ("scripts"), run on the translated call, for Codex and
+    Antigravity. Claude Code binds those itself, except in a session that loads no repository
+    settings: there the harness-guard plugin sets HARNESS_SETTINGS_ABSENT (issue #390).
 Claude Code's `ask` has no counterpart here: Codex lets a call through when a hook answers `ask`,
 so an `ask` is a denial. Antigravity's payload has no permission mode, so it counts as unattended.
 So does a Codex mode that does not ask (`codex exec` reports bypassPermissions).
@@ -67,6 +68,9 @@ PARAMETER_WORD = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?[=+?-]([^{}]*)\}")
 # Commands that name a path without opening it, unless they redirect or take a pattern file.
 NAME_ONLY = re.compile(r"^\s*(git\s+(check-ignore|ls-files|status)|test|\[\[?)\s")
 NOT_NAME_ONLY = re.compile(r"[<>]|\s(-\w*X|--exclude)")
+# The directory that a command changes to: `cd DIR`, `pushd DIR`, `git -C DIR`, `--git-dir DIR`.
+CHANGED_DIR = re.compile(
+    r"""(?:(?<![\w./-])(?:cd|pushd)|(?<!\S)(?:-C|--git-dir|--work-tree))[ \t=]+("[^"]*"|'[^']*'|[^\s;&|()]+)""")
 # Path keys of the repository guards before harness-v1.4. Path rules come only from secret_paths,
 # and `./dev sync` moves these keys there (review C4). A forwarding config that still holds one
 # denies every call, so that its rules are never silently unenforced.
@@ -427,7 +431,7 @@ def judge_paths(paths, tool, args, cwd, original_tool, original_args):
                 paths.check(text, cwd)
 
 
-# --- the repository's Claude Code hooks, for the other agents ----------------------------------
+# --- the repository's Claude Code hooks, where Claude Code does not run them itself -------------
 
 def work_dirs(cwd):
     """Where the call runs, and the checkout that holds it (this one if it is in no checkout).
@@ -441,10 +445,54 @@ def work_dirs(cwd):
     return cwd, top.stdout.strip() if top.returncode == 0 and top.stdout.strip() else ROOT
 
 
+def common_git_dir(directory):
+    """The repository that holds `directory`, the same for each of its worktrees, or None."""
+    run = subprocess.run(["git", "-C", directory, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                         capture_output=True, text=True)
+    return run.stdout.strip() if run.returncode == 0 else None
+
+
+def call_place(args, cwd):
+    """The existing directory that a call concerns: the named file's, else the call's own."""
+    named = next((args[key] for key in ("file_path", "notebook_path", "path") if isinstance(args.get(key), str)), "")
+    place = os.path.join(cwd, named)
+    while not os.path.isdir(place):
+        place = os.path.dirname(place) or ROOT
+    return place
+
+
+def is_elsewhere(args, cwd):
+    """Whether a Claude Code call concerns another repository than this one.
+
+    A session with several clones runs the guard of each on every call. A script judges the state of
+    its own checkout (its branch, say), so it would refuse work in a neighbour for a state that is not
+    the neighbour's. A command is elsewhere only when its directory and every directory it changes to
+    are in another repository and it names no checkout of this one: a directory that cannot be read as
+    written (a glob, a variable) or that holds several clones may lead here, so the call is judged.
+    """
+    here = common_git_dir(ROOT)
+    command = args.get("command")
+    if not isinstance(command, str):
+        return common_git_dir(call_place(args, cwd)) not in (None, here)
+    targets = [os.path.join(cwd, literal_word(word)) for word in CHANGED_DIR.findall(command)]
+    places = [common_git_dir(target) if os.path.isdir(target) else None for target in targets]
+    # Above every checkout only the directories that the command names count.
+    if not places or common_git_dir(cwd) is not None:
+        places.append(common_git_dir(cwd))
+    names = "|".join(re.escape(os.path.basename(root)) for root in checkouts())
+    return not {None, here} & set(places) and not re.search(rf"(?<![\w.-])(?:{names})(?![\w.-])", command)
+
+
 def run_scripts(conf, tool, args, cwd, mode):
     if not any(re.search(entry["match"], tool) for entry in conf.get("scripts", [])):
         return
+    if AGENT == "claude" and is_elsewhere(args, cwd):
+        return
     run_in, project = work_dirs(cwd)
+    if AGENT == "claude":
+        project = work_dirs(call_place(args, cwd))[1]
+        if common_git_dir(project) != common_git_dir(ROOT):
+            project = ROOT
     payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": args,
                           "cwd": cwd, "permission_mode": mode})
     for entry in conf.get("scripts", []):
@@ -462,7 +510,7 @@ def run_scripts(conf, tool, args, cwd, mode):
             decision = json.loads(run.stdout)["hookSpecificOutput"]
             if decision["permissionDecision"] != "allow":
                 raise Deny(f"{decision.get('permissionDecisionReason', name)}; it needs PA's answer, "
-                           "which this agent's hook cannot ask for: tell PA, or use Claude Code")
+                           "which this hook cannot ask for: tell PA, or use a session that loads the repository's settings")
 
 
 def main():
@@ -492,14 +540,14 @@ def main():
     if not isinstance(payload, dict):
         raise Deny("cannot read the hook payload")
     found, cwd = calls(payload, conf)
-    mode = payload.get("permission_mode") if AGENT == "codex" else ""
+    mode = payload.get("permission_mode") if AGENT in ("claude", "codex") else ""
     if mode not in ATTENDED:
         mode = "bypassPermissions"
     paths = Paths(sys.argv[2].split(), protected)
     original_tool, original_args = found[0]
     for tool, args in found:
         judge_paths(paths, tool, args, cwd, original_tool, original_args)
-        if AGENT != "claude":
+        if AGENT != "claude" or os.environ.get("HARNESS_SETTINGS_ABSENT"):
             run_scripts(conf, tool, args, cwd, mode)
 
 

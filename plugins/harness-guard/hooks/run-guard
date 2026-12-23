@@ -161,8 +161,10 @@ while IFS= read -r root; do
   if [ -z "$guard" ] || ! is_owned "$root"; then continue; fi
 
   status=0
-  # The committed hook gives the guard its own checkout as CLAUDE_PROJECT_DIR; so does this one.
-  output="$(printf '%s' "$payload" | CLAUDE_PROJECT_DIR="$root" bash "$guard" claude)" || status=$?
+  # The committed hook gives the guard its own checkout as CLAUDE_PROJECT_DIR; so does this one. The
+  # second variable says that the checkout's permission rules and hook scripts are not loaded either:
+  # a guard that knows it judges and runs them itself (an older core ignores it).
+  output="$(printf '%s' "$payload" | CLAUDE_PROJECT_DIR="$root" HARNESS_SETTINGS_ABSENT=1 bash "$guard" claude)" || status=$?
   case "$status" in
     0) [ -n "$answer" ] || answer="$output" ;;
     2) exit 2 ;; # the guard has printed its reason on stderr
