@@ -1,28 +1,57 @@
 ---
 name: dev-file-upstream
-description: Research an upstream GitHub issue from a local tracker, follow the destination's intake, and file one explicitly approved public contribution with a local backlink.
+description: Research an upstream GitHub issue from a local tracker, follow the destination's intake, and prepare one public contribution that PA posts from a link, then record it on the tracker.
 ---
 
 # File upstream
 
-Start from a local tracking issue and the expected posting login. The core is `harness` in the workshop and `.harness` in a consumer. Prefer the standing `./<core>/github-read <bot> JSON` command throughout preparation and reconciliation. Its failures are read failures. The upstream token must remain locked during research.
+Only PA posts in a repository PA does not own. You research, prepare the exact text and a link, and hand both to PA. PA posts. You then read the post back and record it on the local tracker. The guard refuses any other route.
+
+Start from a local tracking issue. `<core>` is `harness` in the workshop and `.harness` in a consumer. Use `./<core>/github-read <bot> JSON` for research. Its failures are read failures.
+
+In a Claude Code cloud session, every GitHub read reaches only the repositories attached to the session, and discussions cannot be read. Read GitHub with `gh api` (REST) instead of `github-read`, and attach the upstream repository if the session offers a way to. When the destination stays out of reach, say which of the checks below you could not make, and continue: PA sees the destination's own page before posting.
 
 ## Find the destination and prior work
 
-1. Read the local tracker and all its comments. Record its canonical repository, issue number and node ID. Inspect the proposed upstream repository and its default branch. Follow maintainer instructions and contact links.
-2. Search open and closed issues, PRs and discussions, including the posting author's earlier work (`author:LOGIN`). Use `search-issues` with `is:issue` or `is:pr`, and `search-discussions`. Follow each returned `next` as `page` or `cursor`. Read the relevant issue or discussion and paginate comments and replies. A discussion's `answer` can point directly to the accepted answer, including a reply. Show useful matches and their links. If a match resolves the request, end with its link. Suggest a comment or a specific reply only if new evidence belongs there. Local workshop #133 and #134 are practice cases for duplicate research.
-3. Inspect the effective issue chooser. List the upstream .github/ISSUE_TEMPLATE directory and read its configuration and candidate Markdown or YAML files with `file` (decode the base64 content as UTF-8). Valid local templates or configuration suppress the default directory. Inspect applicable single Markdown templates and contributing guidance in `.github`, the root, then `docs`. Check the owner's public `OWNER/.github` defaults when the repository has no applicable local files. Use the native chooser if its effective behavior remains unclear. Follow `contact_links` and `blank_issues_enabled`, including redirects to Discussions. Read every page of `issue-types`. If an endpoint is unavailable, retain that uncertainty and verify through the native form when metadata matters.
-4. For Discussions, read all category pages, then inspect the description, slug, format and permissions of the matching category. Look for the upstream .github/DISCUSSION_TEMPLATE/SLUG.yml file, including applicable inherited defaults. A Q&A category allows accepted answers. An announcement may allow comments while restricting creation. Use the native category form when GitHub's read API cannot establish permission to start a topic. A reply must target a top-level comment. Check the parent link and the discussion it belongs to.
-5. Fill from evidence, including the template's title prefix, required fields, Markdown headings, dropdown choices, and checkbox answers. Ask only for missing facts or attestations. Redact diagnostics. For issue types, labels, assignees, projects, or other form-applied metadata, use the native form path below. For discussion labels use the native form as well. Save the relevant matches, intake choice and limitation in the review message.
+1. Read the local tracker and all its comments. Inspect the proposed upstream repository and its default branch. Follow maintainer instructions and contact links.
+2. Search open and closed issues, PRs and discussions, including PA's earlier posts (`author:LOGIN`). Use `search-issues` with `is:issue` or `is:pr`, and `search-discussions`. Follow each returned `next` as `page` or `cursor`. Read the relevant issue or discussion and paginate comments and replies. A discussion's `answer` can point directly to the accepted answer, including a reply. Show useful matches and their links. If a match resolves the request, end with its link. Suggest a comment or a specific reply only if new evidence belongs there. Local workshop #133 and #134 are practice cases for duplicate research.
+3. Inspect the effective issue chooser. List the upstream .github/ISSUE_TEMPLATE directory and read its configuration and candidate Markdown or YAML files with `file` (decode the base64 content as UTF-8). Valid local templates or configuration suppress the default directory. Inspect applicable single Markdown templates and contributing guidance in `.github`, the root, then `docs`. Check the owner's public `OWNER/.github` defaults when the repository has no applicable local files. Follow `contact_links` and `blank_issues_enabled`, including redirects to Discussions.
+4. For Discussions, read all category pages, then choose the category from its description and slug. Look for the upstream .github/DISCUSSION_TEMPLATE/SLUG.yml file, including applicable inherited defaults. A Q&A category allows accepted answers. An announcement may allow comments while restricting creation. A reply must target a top-level comment.
+5. Fill from evidence, including the template's title prefix, required fields, Markdown headings, dropdown choices, and checkbox answers. Ask only for missing facts or attestations. Redact diagnostics. Save the relevant matches, intake choice and any limitation for the review message.
 
-## Review and publish once
+## Prepare the post
 
-Use a private temporary regular JSON file with the schema in the core's `gh-token.md`. Include the local tracking issue for the backlink. Run `<core>/gh-token.sh upstream-preview DRAFT`. Present the canonical destination, action, relevant issue, discussion, category and parent links, exact title and body, lowercase SHA-256 digest, and the named backlink. Ask PA for approval of this exact content and destination. Material changes require a new preview and approval.
+Write the draft as a private temporary JSON file, with the schema in the core's `gh-token.md` ('Upstream posts'). Run, from the tracking repository:
 
-When preview returns a native form link, present the completed title, body and individual answers, explain the limitation and let PA publish through the form. Read the resulting issue and confirm the requested type and any required metadata before describing them as applied. Record its permalink on the local tracker once after checking existing comments.
+```sh
+<core>/gh-token.sh <bot> --read-only -- <core>/upstream-draft preview DRAFT
+```
 
-After explicit approval use `<core>/gh-token.sh upstream-publish DRAFT SHA256` as a single attended local shell command from the repository root. In local Codex this needs exact-command escalation with no prefix rule. In Claude Code, run that one command with the sandbox off (`dangerouslyDisableSandbox: true`), once, with PA at the screen: the sandbox keeps the reservation directory read-only on purpose, so a sandboxed agent cannot edit or clear reservations. Never add that directory to the sandbox write allowlist. A refusal saying the state directory is not writable means nothing was sent: rerun the same command outside the sandbox, without status or reconcile. PA selects **Allow** on the separate Keychain prompt. A refusal before sending warrants checking the named cause. An authentication refusal needs credential renewal. Retain the draft and digest until the outcome is settled.
+In a Claude Code cloud session, run `<core>/upstream-draft preview DRAFT` alone.
 
-On exit 3 or a lost tool response, inspect the local reservation using `<core>/gh-token.sh upstream-status DRAFT SHA256`. In the standing reader, paginate new issues or discussions in the reviewed repository or category, or comments and replies on the exact target. Compare the author's login, the reservation time, exact title and body, and the reviewed parent where applicable. Report an ambiguous or absent match to PA. In an attended terminal, `<core>/gh-token.sh upstream-reconcile DRAFT SHA256` automates these reads. Never retry public publication because a response was lost, GitHub returned GraphQL errors, or a local backlink failed.
+When the preview refuses the draft or its destination, fix the cause it names and preview again. If it shows `already_posted`, stop and show PA that link.
 
-After confirmed publication use the local bot to add the already approved backlink. Run `<core>/gh-token.sh BOT -- <core>/github-upstream backlink DRAFT SHA256 TRACKING-REPO` from the tracking repository. In Claude Code it also writes its lock in the reservation directory, so run it the same way as publication: one call with the sandbox off. The bot wrapper remains scoped to that repository. If the agent found the post through the fixed reader after a lost response, the backlink command repeats reconciliation before any local write to recover the receipt. If the local write fails, rerun only the backlink after checking the tracking issue. If a prior process left its lock, check the tracking comments and consult the recovery procedure in the core's `gh-token.md`. Return the upstream permalink and backlink status.
+## Hand it to PA
+
+Give PA, in this order:
+
+1. the `post_url` as a link;
+2. what is left to do there: nothing but submitting when `paste` is empty, otherwise each field named in `paste`, with its exact text in a code block to copy;
+3. the destination, action and exact title and body, the relevant matches and limitations, and the SHA-256;
+4. the tracking issue that will get the backlink.
+
+When `verified` is false, say that the destination was not checked. For a YAML form, list the answers of the fields that the link does not fill, and any dropdown or checkbox to choose. PA's submission is the approval: ask for nothing else. Do not wait in a loop: continue when PA says it is posted. If PA asks for a change, edit the draft and preview it again.
+
+When you cannot reach PA in the session, follow the core's [approval queue instruction](../../github-policy.md#when-an-ask-cannot-reach-pa) with the same content.
+
+## Read it back and record it
+
+```sh
+<core>/gh-token.sh <bot> --read-only -- <core>/upstream-draft find DRAFT SHA256 [PERMALINK]
+```
+
+- It finds the post by its author, title and text. When it finds none or several, ask PA for the permalink and pass it.
+- `matches_draft` false means that PA changed the text or a form composed it: read the post and tell PA what differs. Confirm an issue type or label on the post before describing it as applied.
+- `read_back` false means that only PA's link names the post: say so.
+
+If `backlink_posted` is false, post the `backlink` text once on the tracking issue, with the REST comment endpoint (`gh api -X POST repos/OWNER/NAME/issues/NUMBER/comments -f body=…`; locally through `<core>/gh-token.sh <bot> --`). If that call fails or its answer is lost, run `find` again before retrying. Report the upstream permalink and the backlink's link.

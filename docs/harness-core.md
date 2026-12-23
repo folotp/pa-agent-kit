@@ -497,7 +497,6 @@ A literal counts as prose only when the flag before it is an option itself. In `
 | Rule | Text | Why |
 |---|---|---|
 | personal Keychain items | wide | a command |
-| upstream publisher | wide | a command |
 | baseline recovery | wide | a command |
 | release verbs | wide | a command |
 | contents of another repository | wide | the target is a flag, a URL or the endpoint; a link in a PR body names no target |
@@ -753,13 +752,14 @@ When consumer preflight stops before branch creation, the launcher keeps the det
 
 ## GitHub research and upstream contributions
 
-The core ships a fixed GitHub read command, an attended upstream publisher, and
-/dev-file-upstream. A standing command permission applies only to the reader and the
-client's bot. The caller selects a validated repository, operation, page or GraphQL
+The core ships a fixed GitHub read command and /dev-file-upstream, which prepares a post for
+a repository PA does not own: `harness/upstream-draft` checks the draft and builds the link, PA
+posts from it, and the agent reads the post back and links it on the tracker. A standing command
+permission applies only to the reader and the client's bot. The caller selects a validated repository, operation, page or GraphQL
 cursor. The reader uses GitHub's fixed API host and reviewed queries. It reuses the
 existing repository-scoped App key and obtains a read-only token without exposing it
 to caller-supplied commands. Trust applies to the reviewed local worktree.
 
 Sync installs the Codex rule as a root template and adds the narrow Claude entries to
-retained settings with a working guard. The App wrapper keeps every token limited to one repository, and cross-repository issue work and reads follow [harness ADR 0006](../harness/docs/adr/0006-cross-repository-issue-work-and-reads.md): issues in any of PA's repositories through `--repo`, contents only in the current checkout (guard rule). The personal publishing item is distinct from the owner item and App key.
-See [the core token guide](../harness/gh-token.md) for setup and recovery.
+retained settings with a working guard. The App wrapper keeps every token limited to one repository, and cross-repository issue work and reads follow [harness ADR 0006](../harness/docs/adr/0006-cross-repository-issue-work-and-reads.md): issues in any of PA's repositories through `--repo`, contents only in the current checkout (guard rule).
+See [the core token guide](../harness/gh-token.md#upstream-posts) for the draft format.

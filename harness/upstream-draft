@@ -1,0 +1,49 @@
+#!/usr/bin/env -S python3 -I -B
+"""Prepare one upstream post for PA, then read PA's post back. It only reads GitHub (gh-token.md, 'Upstream posts')."""
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from github_http import Refusal
+from github_read import Reader
+from upstream_draft import find, preview, snapshot
+
+
+def session_reader():
+    """A reader on the session's token: the wrapper's locally, the connection's placeholder in a cloud session."""
+    token = os.environ.get("GH_TOKEN")
+    if not token:
+        core = Path(__file__).resolve().parent.name
+        raise Refusal(f"No GitHub token. Run {core}/gh-token.sh <bot> --read-only -- {core}/upstream-draft … "
+                      "from the tracking repository.")
+    return Reader(credential=lambda _owner: token, token_first=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    commands = parser.add_subparsers(dest="operation", required=True)
+    command = commands.add_parser("preview", help="check the draft and print the link for PA", allow_abbrev=False)
+    command.add_argument("draft")
+    command = commands.add_parser("find", help="read PA's post back and print the tracker backlink", allow_abbrev=False)
+    command.add_argument("draft")
+    command.add_argument("digest", help="the sha256 that preview printed")
+    command.add_argument("permalink", nargs="?", help="PA's link to the post, when the search does not find it")
+    args = parser.parse_args()
+    try:
+        draft, digest = snapshot(args.draft, getattr(args, "digest", None))
+        reader = session_reader()
+        result = preview(reader, draft, digest) if args.operation == "preview" else find(reader, draft, args.permalink)
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        return 0
+    except Refusal as exc:
+        print(f"upstream-draft: {exc}", file=sys.stderr)
+    except (OSError, AttributeError, KeyError, TypeError, ValueError):
+        print("upstream-draft: the draft or the GitHub response could not be read.", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

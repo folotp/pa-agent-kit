@@ -17,7 +17,7 @@ github-policy.json
 github-policy.md
 binding-ownership.json
 github-read
-github-upstream
+upstream-draft
 # Issue triage code, prompts and starter templates also ride with lib/ and templates/ below.
 issue-triage
 issue-triage.md

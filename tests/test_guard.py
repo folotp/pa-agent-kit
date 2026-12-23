@@ -1510,7 +1510,6 @@ class StoredConfigTest(GuardAssertions):
 #   written  quoted text counts, except single-quoted gh prose.
 PROSE_RULES = [
     ("personal Keychain items", "wide", "security find-generic-password -s github-owner-token"),
-    ("upstream publisher", "wide", "harness/github-upstream publish x"),
     ("baseline recovery", "wide", "harness/gate --baseline deploy"),
     ("release verbs", "wide", "./dev deploy --domain light"),
     ("contents of another repository", "wide", "git push https://github.com/folotp/other.git HEAD:refs/heads/feat"),
@@ -2058,10 +2057,11 @@ class UpstreamPostTest(GuardAssertions):
         self.assertDenied(result, "/dev-file-upstream")
 
     def test_the_owner_is_the_token_scripts_owner_account(self):
-        # One value for PA's account: the guard's comparison and gh-token.sh's OWNER_ACCOUNT.
+        # One value for PA's account: the guard's comparison, gh-token.sh's OWNER_ACCOUNT and the upstream draft's.
         guard = re.search(r'^pa_owner=(\S+)', GUARD.read_text(), re.M).group(1)
         token = re.search(r'^readonly OWNER_ACCOUNT="([^"]+)"', (ROOT / "harness" / "gh-token.sh").read_text(), re.M).group(1)
-        self.assertEqual(guard, token)
+        draft = re.search(r'^PA = "([^"]+)"', (ROOT / "harness/lib/upstream_draft.py").read_text(), re.M).group(1)
+        self.assertEqual({guard, token, draft}, {"folotp"})
 
 
 # Issue #338: the REST forms of #338's table. Claude Code's rendered `deny` rule refuses each; Codex

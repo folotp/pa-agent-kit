@@ -889,7 +889,7 @@ fi
         self.assertIn("head " + "a" * 40, self.group("Review in this order")[0])
         self.assertIn("draft", self.group("Waiting")[0])
         self.assertIn("merge state blocked", self.group("Waiting")[1])
-        self.assertEqual(self.lines[-1], "next: /dev-run-with-owner-token")
+        self.assertEqual(self.lines[-1], "next: /dev-merge-dependabot-prs")
         self.assertEqual(self.git("status", "--short"), before)
 
     def test_dependabot_queue_handles_missing_auth_and_partial_data(self):

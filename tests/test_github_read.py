@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from test_github_upstream import CLI, Response, WebFixture
+from test_github_transport import CLI, Response, WebFixture
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness/lib"))
