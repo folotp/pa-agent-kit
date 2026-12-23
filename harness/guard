@@ -202,9 +202,12 @@ def blank: . == 32 or . == 9 or . == 10 or . == 11 or . == 12 or . == 13;
 # Without quotes, escapes, dollar markers or shell separators, both views copy
 # the input, including its newlines. Keep both outputs for the same rule checks.
 def has_view_syntax: test("[\"\u0027\\\\$;&|]");
+# In each pass a lowercase letter that no escape or dollar sign precedes is copied at once: the
+# branches after it cost most of the time of a long text.
 def flat:
   [foreach (explode[], null) as $c ({bs: false, dol: false, emit: []};
-     if $c == null then .emit = (if .dol then [36] else [] end)
+     if $c > 96 and $c < 123 and (.bs or .dol | not) then .emit = [$c]
+     elif $c == null then .emit = (if .dol then [36] else [] end)
      elif .bs and $c == 10 then .bs = false | .dol = false | .emit = []
      else
        (if .dol and $c != 39 and $c != 34 then [36] else [] end) as $pre
@@ -224,6 +227,7 @@ def decoded:
   end;
 def quoted:
   [foreach (explode[], null) as $c ({q: "", esc: false, dol: false, '"$view_state"'emit: []};
+     if $c > 96 and $c < 123 and (.esc or .dol or .num | not) then .emit = [$c] else
      '"$view_step_open"'
      if $c == null then .emit = (if .dol then [36] else [] end)
      elif .esc then
@@ -254,41 +258,85 @@ def quoted:
            elif ($c == 39 and .q == "a") or ($c == 34 and .q == "d") then .q = "" | .emit = []
            elif ($c | blank) then .emit = [1] else .emit = [$c] end
          end
-     end'"$view_step_close"';
+     end'"$view_step_close"' end;
      .emit[])] | implode;
 # Both views drop quotes, so an empty word (`--comment ""`) disappears, and a quoted or escaped word
-# that starts like a redirection reads as one. `marked` puts \003 in such a word. They also end a
-# simple command at the & of a redirection (`2>&1`, `&>file`), and `marked` puts \004 there. The lines
-# that hold a mark are judged beside the plain ones, never instead: in nested shell code the plain
-# reading is the right one. Only the rules that count words need them (git config, core.hooksPath,
-# gh api). n counts the quotes of a word that holds nothing else but $ or backslashes (nested
-# quoting), and is -1 for any other word; p is the character before; amp holds back an &.
+# that starts like a redirection or a comment reads as one. `marked` puts \003 in such a word. They
+# also end a simple command at the & or | of a redirection (`2>&1`, `&>file`, `>|file`), and `marked`
+# puts \004 there. A quoted or escaped ( ) ` < > becomes \005 \006 \007 \016 \017: it is text, not
+# syntax. The lines that hold a mark are judged beside the plain ones, never instead: in nested shell
+# code (the flat view, where `unmark` restores the characters) the plain reading is the right one.
+# Only the rules that count words need them (git config, core.hooksPath, gh api).
+# n counts the quotes of a word that holds nothing else but $ or backslashes (nested quoting), and is
+# -1 for any other word; p is the character before; amp holds back an &. q is the open quote (97 is
+# the $-quote form), and up the quotes around each open substitution (1000 more for a backtick).
 def marked:
-  [foreach (explode[], null) as $c ({n: 0, p: 0, amp: false, emit: []};
+  [foreach (explode[], null) as $c ({n: 0, p: 0, amp: false, q: 0, esc: false, up: [], emit: []};
      (if .amp then (if $c == 62 then [4] else [38] end) else [] end) as $held
      | .amp = false
+     | .esc as $escaped
+     | (if $c == null then []
+        elif ($c | IN(40, 41, 96, 60, 62)) and
+             ($escaped or .q == 39 or .q == 97 or (.q == 34 and $c != 96 and ($c != 40 or .p != 36))) then
+          [if $c == 40 then 5 elif $c == 41 then 6 elif $c == 96 then 7 elif $c == 60 then 14 else 15 end]
+        else [$c] end) as $char
      | if $c == 34 or $c == 39 then .emit = [$c] | (if .n < 0 then . else .n += 1 end)
        elif ($c == 36 or $c == 92) and .n >= 0 then .emit = [$c]
-       elif $c == 38 and (.p == 60 or .p == 62) then .emit = [4] | .n = -1
+       elif ($c == 38 and (.p == 60 or .p == 62)) or ($c == 124 and .p == 62) then .emit = [4] | .n = -1
        else
          ($c == null or ($c | blank) or ($c | IN(59, 38, 124, 40, 41, 96))) as $ends
-         | .emit = (if (.n > 1 and $ends) or (.n >= 0 and (.n > 0 or .p == 92) and ($c | IN(60, 62, range(48; 58)))) then [3] else [] end)
-                   + (if $c == null or $c == 38 then [] else [$c] end)
+         | .emit = (if (.n > 1 and $ends) or (.n >= 0 and (.n > 0 or .p == 92) and ($c | IN(35, 60, 62, range(48; 58)))) then [3] else [] end)
+                   + (if $c == 38 then [] else $char end)
          | .amp = ($c == 38)
          | .n = (if $ends then 0 else -1 end)
        end
-     | .emit = $held + .emit | .p = ($c // 0);
+     | if $escaped then .esc = false
+       elif $c == 92 then .esc = (.q != 39)
+       elif $c == 39 then .q = (if .q == 0 then (if .p == 36 then 97 else 39 end) elif .q == 34 then 34 else 0 end)
+       elif $c == 34 then .q = (if .q == 0 then 34 elif .q == 34 then 0 else .q end)
+       elif $c == 40 and $char == [40] then .up += [.q] | .q = 0
+       elif $c == 41 and .q == 0 and (.up | length) > 0 and .up[-1] < 1000 then .q = .up[-1] | .up = .up[:-1]
+       elif $c == 96 and $char == [96] then
+         if .q == 0 and (.up | length) > 0 and .up[-1] >= 1000 then .q = .up[-1] - 1000 | .up = .up[:-1]
+         else .up += [.q + 1000] | .q = 0 end
+       else . end
+     | .emit = $held + .emit | .p = (if $escaped and $c == 36 then 0 else $c // 0 end);
      .emit[])] | implode;
+# explode and implode, because gsub takes seconds on a long text.
+def unmark:
+  if test("[\u0005-\u0007\u000e\u000f]") then
+    explode | map(if . == 5 then 40 elif . == 6 then 41 elif . == 7 then 96 elif . == 14 then 60 elif . == 15 then 62 else . end) | implode
+  else . end;
 def counts_words: test("config|hookspath|api"; "i");
-def with_marked(view):
-  [view] as $plain
-  | $plain[],
-    (if test("[\"\u0027][\\\\$]*[\"\u0027<>0-9]|\\\\[<>0-9]|[<>]&|&>") and any($plain[]; counts_words)
-     then marked | view | split("\n") | map(select(test("[\u0003\u0004]") and counts_words)) | join("\n")
-     else empty end);
-def both_views: if has_view_syntax then with_marked(flat, quoted) else (., .) end;
+def needs_marks:
+  test("[\"\u0027][\\\\$]*[\"\u0027<>0-9#]|\\\\[<>0-9#]|[<>]&|&>|>\\|")
+  or (test("[()`<>]") and test("[\"\u0027\\\\]") and test("config"; "i") and test("core|alias|edit|\\s-[a-z]*e\\b"; "i"));
+# A line of the quote-aware view where a bracket is text, in a git config call that can be refused.
+def config_text:
+  test("[\u0005-\u0007\u000e\u000f]") and test("git[\\s0-9<>\u0004]") and test("config.*(core|alias|edit|\\s-\\S*e)"; "i");
+def lines_with(marks): split("\n") | map(select(marks and counts_words)) | join("\n");
+# The flat view, a line that tells split_commands where the quote-aware view starts, and that view,
+# each with its marked lines.
+def both_views:
+  "\u0002git" as $boundary
+  | if has_view_syntax then
+    flat as $flat | quoted as $quoted
+    | (if needs_marks and ([$flat, $quoted] | any(counts_words)) then marked else null end) as $marked
+    | $flat,
+      (if $marked then $marked | unmark | flat | lines_with(test("[\u0003\u0004]")) else empty end),
+      $boundary, $quoted,
+      (if $marked then
+         $marked | (quoted | split("\n") | map(if test("config"; "i") then . else unmark end) | join("\n")
+                   | lines_with(test("[\u0003\u0004]") or config_text))
+       else empty end)
+  else (., $boundary, .) end;
 def quoted_view: if has_view_syntax then quoted else . end;
-def quoted_views: if has_view_syntax then with_marked(quoted) else . end;
+def quoted_views:
+  if has_view_syntax then
+    quoted as $plain
+    | $plain,
+      (if needs_marks and ($plain | counts_words) then marked | unmark | quoted | lines_with(test("[\u0003\u0004]")) else empty end)
+  else . end;
 '
 view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|upstream|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED"))), ([2] | implode)'
 views="$view_defs(both_views$view_lines"
@@ -379,7 +427,7 @@ def endword: if .inw then .st = advance(.w) | .prev2 = .prev | .prev = .w | .w =
 # A word is kept up to 40 characters, and a later character that starts an expansion with it.
 def addc($c): .inw = true | .w = (if (.w | length) < 40 or ($c | IN(36, 123, 42, 63, 91)) and (.w | length) < 41 then .w + ([$c] | implode) else .w end);
 def mask:
-  [foreach (explode[], null) as $c ({q: "", esc: false, dol: false, lt: false, st: "start", w: "", prev: "", prev2: "", inw: false, emit: []};
+  [foreach (explode[], null) as $c ({q: "", esc: false, dol: false, lt: false, rd: false, st: "start", w: "", prev: "", prev2: "", inw: false, emit: []};
      if $c == null then .emit = (if .q != "" then [-1] else [] end)
      elif .q == "m" then .emit = [] | (if $c == 39 then .q = "" else . end)
      elif .q == "M" then
@@ -389,8 +437,14 @@ def mask:
          elif $c == 34 then .q = "" | .dol = false
          elif $c == 96 or (.dol and ($c == 40 or $c == 123)) then .emit = [-1]
          else .dol = ($c == 36) end
+     elif .q == "s" and $c > 96 and $c < 123 and (.w | length) > 39 then .emit = [$c]
      elif .q == "s" then .emit = [$c] | (if $c == 39 then .q = "" else addc($c) end)
-     elif .esc then .esc = false | .dol = false | .lt = false | .emit = [$c] | (if .q == "" and $c == 10 then . else addc($c) end)
+     elif .esc then
+       .esc = false | .dol = false | .lt = false | .rd = false | .emit = [$c]
+       # In double quotes the shell keeps the backslash before any other character.
+       | if .q == "" and $c == 10 then .
+         elif .q == "d" and ($c | IN(36, 96, 34, 92, 10) | not) then addc(92) | addc($c)
+         else addc($c) end
      elif .q != "" then
        .emit = [$c]
        | (if .q == "d" and ((.dol and ($c == 40 or $c == 123)) or $c == 96) then .emit = [-1]
@@ -409,11 +463,13 @@ def mask:
           elif $c == 34 then
             if $ext and prose_here(false) then .q = "M" | .inw = true | .emit = [34, 95, 34] else .q = "d" | .inw = true end
           elif $c == 35 and (.inw | not) then .emit = [-1]
+          # The & or | of a redirection (`>&file`, `>|file`) starts no command.
+          elif .rd and ($c == 38 or $c == 124) then .
           elif $c == 10 or $c == 59 or $c == 38 or $c == 124 then endword | .st = "start" | .prev = "" | .prev2 = ""
           elif $c == 40 or $c == 41 or $c == 60 or $c == 62 then endword | .st = "other"
           elif $c == 32 or $c == 9 then endword
           else addc($c) end)
-       | .dol = ($c == 36) | .lt = ($c == 60)
+       | .dol = ($c == 36) | .lt = ($c == 60) | .rd = ($c == 60 or $c == 62)
      end;
      .emit[])]
   | if any(.[]; . < 0) then null else implode end;
@@ -509,13 +565,18 @@ hooks_setting_re="${sep}git${flags}[[:space:]]+(-c[[:space:]]*|--config-env[[:sp
 # takes seconds on a long line. `refuse_config_write` then finds the verb and reads the words.
 config_git_re="${sep}git([[:space:]]+(-|config([[:space:];&|)\`<>]|$))|[[:space:]]*"$'[0-9\004]*'"[<>])"
 # A redirection, with its file when it is attached (group 1). `<(` and `>(` start a word instead.
-redirection_re=$'^[0-9\004]*[<>]+([^(].*)?$'
-# A git option whose quoted or escaped value holds a blank. The flat view makes several words of it
-# (`bash -c 'git -C "/tmp/a b" config …'`), so the verb is not the first word that is no option.
-split_value_re="(-[cC]|--(git-dir|work-tree|namespace|config-env|super-prefix|attr-source))[[:space:]=]*([^[:space:]'\"\\]|\"[^\"[:space:]]*\"|'[^'[:space:]]*')*([\\]*['\"][^'\"]*[[:space:]]|[\\][[:space:]])"
+redirection_re=$'^[0-9\004]*[<>]+\004?([^(].*)?$'
+# A brace expansion, which the shell turns into several words (`${x}` is none).
+brace_re='(^|[^$])\{[^}]*(,|[.][.])[^}]*\}'
+# A command that joins its arguments and has a shell read them again.
+rejoined_re="(eval|ssh|watch|parallel)[[:space:]]"
+# A git option whose quoted or escaped value holds a blank. In nested code only the flat view shows
+# the call, and it makes several words of the value (`bash -c 'git -C "/tmp/a b" config …'`), so the
+# verb is not the first word that is no option.
+split_value_re="(-[cC]|--(git-dir|work-tree|namespace|config-env|super-prefix|attr-source))[[:space:]=]*([^[:space:]'\"\\]|\"[^\"[:space:]]*\"|'[^'[:space:]]*')*([\\]*['\"]([^'\"\$\`]|\$[^(]|\$[(][^)]*[)]|\`[^\`]*\`)*[[:space:]]|[\\][[:space:]])"
 # What such a call must hold to be refused: one of the keys or sections, or an editor form. The
 # others are not read word by word, which takes about 1 ms each.
-config_risk_re="[cC][oO][rR][eE]([.][hH]|[[:space:])\`<>]|\$)|[aA][lL][iI][aA][sS]|[[:space:]](-[^[:space:]]*e|edit)"
+config_risk_re="[cC][oO][rR][eE]([.][hH{]|[[:space:])\`<>]|\$)|[aA][lL][iI][aA][sS]|[[:space:]](-[^[:space:]]*e|edit)"
 # The git verbs that run no hook. With core.hooksPath set, any other verb, an unknown one included,
 # counts as one that runs hooks: the pre-commit, commit-msg and pre-push hooks the harness relies
 # on run on verbs that commit or push (commit, merge, rebase, am, cherry-pick, revert, pull, push),
@@ -1211,10 +1272,16 @@ refuse_hooks_skip() {
 # first other word or at `--`: an action (`--get…`, `--list`, `--add`, `--unset…`, in any unique
 # abbreviation), or an option whose value is the next word (`--file`, `--type`, `--comment`, …), so
 # `--comment --get` is no read. The first other word may be a verb of Git 2.46 and later (`get`,
-# `set`, `unset`, …) with options of its own. Without an action, a key alone is a read and a key with a
-# value a write; `xargs` adds a value that the text does not show. A redirection is no value, the
+# `set`, `unset`, …) with options of its own; the next one is the key. Without an action, a key alone
+# is a read and a key with a value a write; `xargs` adds a value that the text does not show. A word
+# that starts with an expansion (`$OPTIONS`) may be options or nothing, so the key can still follow.
+# A redirection is no value, even between an option and its value, and a comment ends the call. The
 # words inside a substitution (`--file $(git rev-parse --git-dir)/config`) are none of the call's, and
 # a `)` or backtick that the call did not open ends it. Keys and sections match without case.
+#
+# The quote-aware view shows a call at the top level exactly. In nested code (`in_nested_code`) the
+# flat view is the only reading, and a quoted value is several words there: then the key may stand
+# anywhere after the options, and a # may be text.
 #
 # The guard reads 4,096 characters of each call, at most 32 calls in one simple command and 30,000
 # words in a request, counting both views and only calls that name one of these keys or an editor.
@@ -1224,12 +1291,13 @@ deny_config() {
     hooks) deny "a stored git config change of core.hooksPath turns the git hooks off for every later command: \`./dev setup\` installs the core's hooks and is the only way to set it (\`git config --get core.hooksPath\` reads it); fix what a hook reports with /dev-run-ci-locally" ;;
     alias) deny "a stored git alias is refused: an alias hides the verb of every later command; run the plain git command, and tell PA if PA's own aliases need a change (\`git config --get-regexp '^alias'\` reads them)" ;;
     edit) deny "git config edit opens the whole configuration in an editor, which can set core.hooksPath or an alias: read it with \`git config --list\`, and set one key with \`git config <key> <value>\`" ;;
-    long) deny "cannot read this git config call in time ($2): run each \`git config <key> <value>\` on its own, or \`git config --list\` to read" ;;
+    long) deny "cannot read this git config call ($2): run each \`git config <key> <value>\` on its own, or \`git config --list\` to read" ;;
   esac
 }
 refuse_config_write() {
   [[ "$1" == *config* ]] || return 0
-  local call=$1 head="" count=0 i=0 word="" verb="" loose="" piped=""
+  local call=$1 head="" count=0 i=0 verb="" piped="" nested="" all=""
+  local word="" inside="" skip="" skip_file="" open=0 backtick="" ticks="" last=""
   local -a words
   [[ "$1" != *xargs* ]] || piped=1
   while [[ "$call" =~ $config_git_re ]]; do
@@ -1239,6 +1307,8 @@ refuse_config_write() {
     call="${head#*git}${call#*"$head"}"
     [[ "$call" == *config* ]] || return 0
     [[ ${#call} -gt 4096 || "$call" =~ $config_risk_re ]] || continue
+    nested=""
+    ! in_nested_code || nested=1
     set -f
     # shellcheck disable=SC2206 # word splitting on blanks is the point; globbing is off
     words=(${call:0:4096})
@@ -1246,48 +1316,63 @@ refuse_config_write() {
     # Splitting a word costs about a sixteenth of judging it.
     config_words=$((config_words + ${#words[@]} / 16))
     [ "$config_words" -le 30000 ] || deny_config long "too many git config calls in one request"
-    i=0 verb="" loose=""
-    while [ "$i" -lt "${#words[@]}" ] && [ "$i" -lt 64 ]; do
+    all=${words[*]}
+    i=0 verb="" skip="" skip_file="" open=0 backtick="" ticks="" last=""
+    while [ "$i" -lt "${#words[@]}" ] && [ "$i" -lt 64 ] && [ -z "$last" ]; do
       word=${words[i]}
+      i=$((i + 1))
+      next_word || continue
+      if [ -n "$skip" ]; then [ "$open" -gt 0 ] || skip=""; continue; fi
       case $word in
-        -c | -C | --config-env | --git-dir | --work-tree | --namespace | --super-prefix | --attr-source)
-          [[ "${words[i + 1]:-}" != *[\(\`]* ]] || loose=1
-          i=$((i + 2))
-          ;;
-        -*)
-          [[ "$word" != *[\(\`]* ]] || loose=1
-          i=$((i + 1))
-          ;;
-        *)
-          if [[ "$word" =~ $redirection_re ]]; then
-            if [ -n "${BASH_REMATCH[1]:-}" ]; then i=$((i + 1)); else i=$((i + 2)); fi
-          else
-            verb=${word%%[<>]*}
-            break
-          fi
-          ;;
+        -c | -C | --config-env | --git-dir | --work-tree | --namespace | --super-prefix | --attr-source) skip=1 ;;
+        -*) ;;
+        *) verb=$word; break ;;
       esac
     done
     if [ -z "$verb" ]; then
-      [ "$i" -lt 64 ] && [ "${#call}" -le 4096 ] || deny_config long "too many options before its verb"
+      [ -n "$last" ] || { [ "$i" -lt 64 ] && [ "${#call}" -le 4096 ]; } || deny_config long "too many options before its verb"
       continue
     fi
-    # The rest of `config>file` is a redirection of the call.
-    [ "$verb" != config ] || judge_config_call "${word#config}" "${words[@]:i+1}"
-    # An option value that is several words here, or a verb the text does not show: each later word
+    if [ "$verb" = config ] && [ -z "$last" ]; then
+      # `config> file`: the file is no word of the call.
+      if [ -n "$skip_file" ]; then judge_config_call ">" "${words[@]:i}"; else judge_config_call "${words[@]:i}"; fi
+    fi
+    # A verb the text does not show, or an option value that is several words here: each later word
     # `config` may be the verb.
-    [[ -n "$loose" || "$verb" == *[\$\(\`]* ]] || may_split_a_value "$1" || continue
-    for ((i = i + 1; i < ${#words[@]}; i++)); do
+    [[ "$verb" == *[\$\(\`]* ]] || { [ -n "$nested" ] && [[ "$1" != *$'\001'* ]] && has_split_value; } || continue
+    for ((; i < ${#words[@]}; i++)); do
       [ "${words[i]}" != config ] || judge_config_call "${words[@]:i+1}"
     done
     [ "${#call}" -le 4096 ] || [[ ! "$call" =~ $config_risk_re ]] || deny_config long "it is longer than 4,096 characters"
   done
 }
 
-# Whether PART, a line of the flat view, may hold a git option value that it splits into words. The
-# quote-aware view keeps such a value in one word (\001). The command is searched once per request.
-may_split_a_value() {
-  [[ "$1" != *$'\001'* ]] || return 1
+# Whether the request may hold shell code in quotes: the quote-aware view shows a git call inside one
+# word (`git\001config`), or a command joins its arguments and reads them again. A substitution that
+# is whole in its word (`"$(git rev-parse --show-toplevel)"`) holds no quotes, so it does not count.
+# Found once per request, without a regex: bash 3.2 cannot match \001 in one.
+in_nested_code() {
+  local line="" before="" closing=""
+  if [ -z "$nested_code" ]; then
+    nested_code=no
+    if [[ "$cmd" =~ $nested_shell_re || "$cmd" =~ $rejoined_re ]]; then
+      nested_code=yes
+    else
+      for line in "${wide_parts[@]}"; do
+        while [[ "$line" == *git$'\001'* ]]; do
+          before=${line%%git$'\001'*}
+          line=${line#*git$'\001'}
+          case $before in *"\$(") closing=")" ;; *\`) closing="\`" ;; *) closing="" ;; esac
+          if [[ -z "$closing" || "${line%%[[:space:]]*}" != *"$closing"* ]]; then nested_code=yes; break 2; fi
+        done
+      done
+    fi
+  fi
+  [ "$nested_code" = yes ]
+}
+
+# Whether a git option value in the command holds a quoted blank. Found once per request.
+has_split_value() {
   if [ -z "$split_value" ]; then
     split_value=no
     [[ ! "$cmd" =~ $split_value_re ]] || split_value=yes
@@ -1295,41 +1380,72 @@ may_split_a_value() {
   [ "$split_value" = yes ]
 }
 
-# Judges the words after one `config` (refuse_config_write). Reads its caller's `call` and `piped`.
+# Reads `word`, the next word of a git call, for refuse_config_write and judge_config_call, whose
+# variables it uses and sets. Fails when the word is none of the call's: it belongs to a substitution
+# (open, backtick), it is a redirection or its file (skip_file), or nothing of it is left. A
+# redirection attached to the word is cut off, and `last` is set when the word ends the call. `skip`
+# says that the next word is an option's value; the caller consumes it, and it ends here when that
+# value is a substitution of several words.
+next_word() {
+  inside=""
+  [ "$open" -eq 0 ] || inside=1
+  [[ "$word" != *[\(\)\`]* ]] || follow_substitutions
+  if [ -n "$skip_file" ]; then [ "$open" -gt 0 ] || skip_file=""; return 1; fi
+  if [ -n "$inside" ]; then [ "$open" -gt 0 ] || skip=""; return 1; fi
+  [[ "$word" == *[\<\>]* ]] || { [ -n "$word" ]; return; }
+  if [[ "$word" =~ $redirection_re ]]; then [ -n "${BASH_REMATCH[1]:-}" ] || skip_file=1; return 1; fi
+  if [[ "$word" != [\<\>]\(* ]]; then
+    # In nested code the value of an option may be a quoted text that ends with `>`.
+    [[ "$word" != *[\<\>$'\004'] || ( -n "$nested" && -n "$skip" ) ]] || skip_file=1
+    word=${word%%[<>]*}
+  fi
+}
+
+# Counts in `open` the substitutions that `word` opens and closes (`backtick` when the open one is
+# `…`). A `)` or backtick that closes none ends the call: `last` is set and `word` is cut there. A
+# backtick outside a substitution opens one when the call holds an even number of them from here
+# (`ticks`); with an odd number the first one closes the substitution around the call, unless its
+# place in the word shows that it opens one whose end the views split off.
+follow_substitutions() {
+  local rest=$word before="" char="" text=""
+  while [[ "$rest" == *[\(\)\`]* ]]; do
+    before=${rest%%[\(\)\`]*}
+    rest=${rest:${#before}}
+    char=${rest:0:1} rest=${rest:1}
+    case $char in
+      "(") [[ "$open" -eq 0 && "$before" != *[\$\<\>] ]] || open=$((open + 1)) ;;
+      ")") if [ "$open" -gt 0 ]; then open=$((open - 1)); else last=1; fi ;;
+      *)
+        if [ -z "$ticks" ]; then
+          ticks=0 text=$all
+          while [[ "$text" == *\`* ]]; do text=${text#*\`}; ticks=$((ticks + 1)); done
+          config_words=$((config_words + ticks))
+        fi
+        if [ -n "$backtick" ]; then backtick="" open=$((open - 1))
+        elif [ $((ticks % 2)) -eq 0 ] || [[ -n "$rest" && ( -z "$before" || "$before" == *= || -n "$skip" || "$word" == -* ) ]]; then
+          backtick=1 open=$((open + 1))
+        else last=1; fi
+        ticks=$((ticks - 1))
+        ;;
+    esac
+    if [ -n "$last" ]; then word=${word:0:${#word}-${#rest}-1}; return; fi
+  done
+}
+
+# Judges the words after one `config` (refuse_config_write). Reads its caller's `call`, `piped` and
+# `nested`.
 judge_config_call() {
-  local word="" bundle="" action="" key="" value_seen="" section="" skip="" reading_options=1 last=""
-  # The substitutions that the call opened and has not closed yet; `backtick` when one is `…`.
-  local open=0 backtick="" inside="" before="" rest="" char=""
+  local bundle="" action="" key="" value_seen="" section="" reading_options=1 all="$*"
+  local word="" inside="" skip="" skip_file="" open=0 backtick="" ticks="" last=""
   for word in "$@"; do
     config_words=$((config_words + 1))
     [ -z "$last" ] || break
-    inside=""
-    [ "$open" -eq 0 ] || inside=1
-    rest=$word
-    while [[ "$rest" == *[\(\)\`]* ]]; do
-      before=${rest%%[\(\)\`]*}
-      rest=${rest:${#before}}
-      char=${rest:0:1} rest=${rest:1}
-      case $char in
-        "(") open=$((open + 1)) ;;
-        ")") if [ "$open" -gt 0 ]; then open=$((open - 1)); else last=1; fi ;;
-        *)
-          if [ -n "$backtick" ]; then backtick="" open=$((open - 1))
-          elif [[ -n "$rest" && ( -z "$before" || "$before" == *= ) ]]; then backtick=1 open=$((open + 1))
-          else last=1; fi
-          ;;
-      esac
-      if [ -n "$last" ]; then word=${word:0:${#word}-${#rest}-1}; break; fi
-    done
-    if [ -n "$skip" ]; then [ "$open" -gt 0 ] || skip=""; continue; fi
-    [ -z "$inside" ] || continue
-    if [[ "$word" =~ $redirection_re ]]; then [ -n "${BASH_REMATCH[1]:-}" ] || skip=1; continue; fi
-    # A redirection attached to a word (`core.hooksPath>/dev/null`).
-    if [[ "$word" == ?*[\<\>]* && "$word" != [\<\>]\(* ]]; then
-      [[ "$word" != *[\<\>] ]] || skip=1
-      word=${word%%[<>]*}
+    if [[ "$word" == \#* && "$open" -eq 0 && -z "$nested" ]]; then last=1; break; fi
+    next_word || continue
+    if [[ -n "$reading_options" && "$action" != read && "$word" =~ $brace_re ]]; then
+      deny_config long "it holds a brace expansion before its key or in it"
     fi
-    [ -n "$word" ] || continue
+    if [ -n "$skip" ]; then [ "$open" -gt 0 ] || skip=""; continue; fi
     if [ -n "$reading_options" ]; then
       case $word in
         --) reading_options=""; continue ;;
@@ -1356,6 +1472,8 @@ judge_config_call() {
           done
           continue
           ;;
+        # An expansion may be options, or nothing.
+        [\$\`*?\{]*) [ "$action" != read ] || return 0; continue ;;
       esac
       # A verb takes options too; it is read after others as well (`--local set`), which git refuses.
       if [ -z "$action" ]; then
@@ -1377,6 +1495,8 @@ judge_config_call() {
       [cC][oO][rR][eE]) section=${section:-hooks} ;;
       [aA][lL][iI][aA][sS]) section=${section:-alias} ;;
     esac
+    # Another key: the words after it are its value.
+    [[ -n "$key$nested" || "$action" == section ]] || return 0
   done
   case $action in
     read) return 0 ;;
@@ -1400,21 +1520,54 @@ repos_matching() {
   done
 }
 
+writes_contents() {
+  [[ "$1" =~ $push_re || "$1" =~ $contents_pr_re ]] || { [[ "$1" =~ $contents_api_re ]] && [[ "$1" =~ $api_write_re ]]; }
+}
+
+# Prints what the substitutions of TEXT, one simple command, hold, each on its own line: `$(…)`,
+# `<(…)`, `>(…)` and `…`. One without its end holds the rest.
+substituted_text() {
+  local rest=$1 head="" char="" open=0 body=""
+  while [[ "$rest" =~ $substitution_re ]]; do
+    rest=${rest#*"${BASH_REMATCH[0]}"}
+    if [ "${BASH_REMATCH[0]}" = '`' ]; then
+      printf '%s\n' "${rest%%\`*}"
+      [[ "$rest" == *\`* ]] || return 0
+      rest=${rest#*\`}
+      continue
+    fi
+    open=1 body=""
+    while [ "$open" -gt 0 ] && [[ "$rest" == *[\(\)]* ]]; do
+      head=${rest%%[\(\)]*}
+      rest=${rest:${#head}}
+      char=${rest:0:1} rest=${rest:1}
+      if [ "$char" = "(" ]; then open=$((open + 1)); else open=$((open - 1)); fi
+      body="$body$head$char"
+    done
+    [ "$open" -eq 0 ] || { body="$body$rest"; rest=""; }
+    printf '%s\n' "$body"
+  done
+}
+
 # Succeeds, with the repository in named_repo, when PART writes contents (a push, a PR written, a gh
 # api write on contents, refs, pulls or branches) and names a repository other than the current
 # checkout's, through --repo or -R, a GitHub URL or a repos/OWNER/NAME/ path. The origin is read only
 # once a repository is named. With no readable origin every named repository counts as another one:
 # the rule fails closed. named_repo is a global, so that no subshell is forked per simple command
 # (half the time of a body of 2,200 lines, issue #365).
+#
+# The text of an issue or comment is no command (`gh issue create --title "git push fails"`), so of
+# such a part only the substitutions are judged (`--body "$(git push …)"`).
 other_repo_written() {
   local part=$1 named="" current="" looked=""
   named_repo=""
   [[ "$part" == *push* || "$part" == *gh* ]] || return 1
-  if [[ ! "$part" =~ $push_re && ! "$part" =~ $contents_pr_re ]] &&
-     { [[ ! "$part" =~ $contents_api_re ]] || [[ ! "$part" =~ $api_write_re ]]; }; then
-    return 1
+  writes_contents "$part" || return 1
+  if [[ "$part" =~ $prose_command_re ]]; then
+    [[ "$part" =~ $substitution_re ]] || return 1
+    part=$(substituted_text "$part")
+    writes_contents "$part" || return 1
   fi
-  [[ ! "$part" =~ $prose_command_re || "$part" =~ $substitution_re ]] || return 1
   while IFS= read -r named; do
     [ -n "$looked" ] || { current="$(current_repo)"; looked=1; }
     if [ "$(lower "$named")" != "$current" ]; then named_repo=$named; return 0; fi
@@ -1610,22 +1763,27 @@ mask_prose() {
   [[ ! "$masked_text" =~ $redefined_re ]] || masked_text="$cmd"
 }
 
-# Sets parts to the simple commands of TEXT, in the views that the jq program VIEWS prints.
+# Sets parts to the simple commands of TEXT, in the views that the jq program VIEWS prints, and
+# quoted_from to the index of the first one of the quote-aware view.
 # Read through a process substitution, not a here-document: bash writes a here-document to a
 # temporary file, and where it cannot (an unwritable TMPDIR, a sandbox) the loop read nothing and
 # every command passed (until session 24b). A jq or pipe failure leaves out the \002 line, and
 # the guard denies.
 split_commands() {
   local part="" complete=""
-  parts=()
+  parts=() quoted_from=0
   while IFS= read -r part; do
-    if [ "$part" = $'\002' ]; then complete=1; else parts+=("$part"); fi
+    case $part in
+      $'\002') complete=1 ;;
+      $'\002git') quoted_from=${#parts[@]} ;;
+      *) parts+=("$part") ;;
+    esac
   done < <(printf '%s' "$1" | jq -Rrs "$2" 2>/dev/null)
   [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 }
 
 gh_repo_assigned="" gh_repo_values="" hooks_env_seen="" default_target_read="" default_target=""
-closure_seen="" closure_target="" named_repo="" config_words=0 split_value=""
+closure_seen="" closure_target="" named_repo="" config_words=0 nested_code="" split_value=""
 api_summary="" api_method="" api_endpoint="" api_file_input="" cd_seen="" api_seen=""
 
 # The policy's rendered forms that this tool's client cannot apply itself (#335 and #338), on PART.
@@ -1792,6 +1950,7 @@ wide_text=$masked_text
 split_commands "$wide_text" "$views"
 # Bash 3.2 calls an empty array unbound under `set -u`.
 wide_parts=(${parts[@]+"${parts[@]}"})
+narrow_quoted_from=$quoted_from
 for part in ${wide_parts[@]+"${wide_parts[@]}"}; do
   judge_command "$part"
   [[ "$part" != *gh*api* || ! "$part" =~ ${gh}api ]] || api_seen=1
@@ -1814,6 +1973,7 @@ if [ -n "$api_seen" ] || [[ "$cmd" == *[aA][lL][iI][aA][sS].* ]]; then
   if [ "$narrow_text" != "$wide_text" ]; then
     split_commands "$narrow_text" "$views"
     narrow_parts=(${parts[@]+"${parts[@]}"})
+    narrow_quoted_from=$quoted_from
   fi
 fi
 for part in ${narrow_parts[@]+"${narrow_parts[@]}"}; do refuse_command_line_alias "$part"; done
@@ -1828,11 +1988,10 @@ fi
 # every rendered form), in every client: the call rewritten in the policy's spelling is judged
 # by the policy's patterns. The policy's own spelling is judged too: Antigravity has no rendered
 # rule yet (GA5), and a rendered Claude Code rule does not match `command gh …` or a path to gh.
-# The quote-aware view only (`views_quoted`), so that a quoted body stays one word.
+# The quote-aware view only, so that a quoted body stays one word.
 # The views drop quotes, so `\gh api`, `"gh" api` and `gh 'api'` read as gh api (`api_seen`).
 if [ -z "$literal_writes" ] && [ -n "$api_seen" ]; then
-  split_commands "$narrow_text" "$views_quoted"
-  for part in ${parts[@]+"${parts[@]}"}; do judge_api_spelling "$part" 0; done
+  for part in ${narrow_parts[@]+"${narrow_parts[@]:narrow_quoted_from}"}; do judge_api_spelling "$part" 0; done
 fi
 
 approvals_pending=1

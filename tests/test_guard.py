@@ -808,6 +808,19 @@ class GuardTest(GuardAssertions):
     def test_contents_are_not_written_in_another_repository(self):
         """Issue #267: files, branches and PRs only in the current checkout's repository."""
         root = self.checkout()
+        for command in (
+            "gh issue create -R folotp/ha-config --title \"git push fails\" --body \"$(cat body.md)\"",
+            "gh issue comment 5 -R folotp/ha-config --body \"after the git push of $(git rev-parse HEAD)\"",
+            "gh issue comment 5 -R folotp/ha-config --body \"after the git push of `git rev-parse HEAD`\"",
+        ):
+            with self.subTest(command=command):
+                self.assertAllowed(run_guard("claude", self.in_checkout(command, root)))
+        for command in (
+            "gh issue comment 5 -R folotp/ha-config --body \"$(git push https://github.com/folotp/ha-config HEAD:refs/heads/x)\"",
+            "gh issue comment 5 -R folotp/ha-config --body \"`date` `git push https://github.com/folotp/ha-config HEAD:refs/heads/x`\"",
+        ):
+            with self.subTest(command=command):
+                self.assertDenied(run_guard("claude", self.in_checkout(command, root)), "only in this checkout's repository")
         for command in self.CROSS_REPO_WRITES:
             with self.subTest(command):
                 self.assertDenied(run_guard("claude", self.in_checkout(command, root)), "only in this checkout's repository")
@@ -1150,6 +1163,44 @@ class StoredConfigTest(GuardAssertions):
         "git config core.hooksPath '2>x'",
         "git config core.hooksPath --get",
         "git config set core.hooksPath --get",
+        # A redirection between an option and its value is not the value.
+        "git config --comment 2>/dev/null --get core.hooksPath /x",
+        "git config --comment 2> /dev/null --get core.hooksPath /x",
+        "git config --file 2>/dev/null .git/config --unset core.hooksPath",
+        "git config --comment>/dev/null --get core.hooksPath /x",
+        "git -C 2>/dev/null . config core.hooksPath /x",
+        "git -C>/dev/null . config core.hooksPath /x",
+        # `>|` and `>&` end no command.
+        "git config core.hooksPath >| /dev/null /x",
+        "git config >| /dev/null core.hooksPath /x",
+        "git config core.hooksPath >& /dev/null /x",
+        "git >| /dev/null config core.hooksPath /x",
+        # A backtick substitution anywhere in a word.
+        "git config --file .git/`echo config` core.hooksPath /x",
+        "git config --file ./`true`.git/config --unset core.hooksPath",
+        "git config --file \"$HOME/`echo x`/config\" core.hooksPath /x",
+        "echo `date`; git config --file .git/`echo config` core.hooksPath /x",
+        # A quoted bracket, angle or # is text.
+        "git config --comment \"(\" core.hooksPath \"/x)\"",
+        "git config --comment \"a ( b\" core.hooksPath \"/x)\"",
+        "git config --comment ')' core.hooksPath /x",
+        "git config --comment '$(' core.hooksPath '/x)'",
+        "git config --comment 'a<b>' --unset core.hooksPath",
+        "git config --comment '`' core.hooksPath /x",
+        "git -c 'a.b=<y>' config core.hooksPath /x",
+        "git config core.hooksPath '#x'",
+        "git config core.hooksPath \\#x",
+        "git config --comment '#x' core.hooksPath /x",
+        "git config --comment 'a #b' core.hooksPath /x",
+        "bash -c 'git config --comment \"a #b\" core.hooksPath /x'",
+        "bash -c 'git config --comment \"a b\" core.hooksPath /x'",
+        "eval git config '--comment \"a b\"' core.hooksPath /x",
+        "bash -c 'git -C \"$(pwd)/a b\" config core.hooksPath /x'",
+        "x=\"$(git config --comment \"a b\" core.hooksPath /x)\"",
+        # Options held in a variable, or nothing.
+        "git config $OPTIONS core.hooksPath /x",
+        "git config \"$SCOPE\" --unset core.hooksPath",
+        "git config $(echo --local) core.hooksPath /x",
         # `--get` as the value of another option makes no read.
         "git config --comment --get core.hooksPath /dev/null",
         "git config --file --get core.hooksPath /dev/null",
@@ -1191,6 +1242,8 @@ class StoredConfigTest(GuardAssertions):
         "git config --replace-all alias.p push",
         "git -C /tmp/x config Alias.P push",
         "git config alias.p.command push",
+        "git config --file \"$HOME/`echo x`/config\" alias.p push",
+        "git config --file $(git rev-parse --git-dir)/config --unset alias.p",
         "git config alias.p ''",
         "git config --comment \"\" alias.p push",
         "git config alias.p push; git p origin HEAD:refs/heads/x",
@@ -1216,8 +1269,36 @@ class StoredConfigTest(GuardAssertions):
         "git -C /tmp/x config --local --edit",
     ]
 
+    # A brace expansion before the key can make the key, its value or an action.
+    BRACES = [
+        "git config {core.hooksPath,/x}",
+        "git config core.hooks{Path,X} /x",
+        "git config core.{hooksPath,x} /x",
+        "git config {--unset,core.hooksPath}",
+        "git config --file {x,core.hooksPath} /x",
+    ]
+
     READS = [
         "git config --get core.hooksPath",
+        # A comment after a read.
+        "git config core.hooksPath  # should print harness/githooks",
+        "git config alias.co # shows the alias",
+        "cd \"$(git rev-parse --show-toplevel)\" && git config core.hooksPath # shows it",
+        "git config user.name 'x' # core.hooksPath stays",
+        "git config core.hooksPath >| /tmp/out",
+        "git config core.hooksPath >& /tmp/out",
+        "git config --get-regexp '^(alias|core)[.]{1,2}'",
+        "bash -c 'x=$(git config core.hooksPath 2>/dev/null) y=1'",
+        "bash -c '[ \"$(git config core.hooksPath 2>&1)\" = x ]'",
+        "echo \"`git config core.hooksPath`/pre-commit\" `date`",
+        # Another key, whose value mentions one of the two.
+        "git config branch.feat.description \"remove the alias.co shortcut\"",
+        "git config branch.feat.description 'set core.hooksPath to nothing'",
+        # Another verb, after an option value that holds a substitution or a blank.
+        "git -C \"$(git rev-parse --show-toplevel)\" commit -m \"docs: explain config edit\"",
+        "git -C $(pwd) add config edit",
+        "git -C `pwd` add config edit",
+        "git -C \"/tmp/a b\" add config core.hooksPath x",
         "git config --get-all core.hooksPath",
         "git config --get-regexp core.hooksPath",
         "git config --get-regexp '^alias[.]'",
@@ -1298,6 +1379,10 @@ class StoredConfigTest(GuardAssertions):
         for command in self.EDITS:
             self.assertDeniedEverywhere(command, "git config edit", "`git config --list`")
 
+    def test_a_brace_expansion_before_the_key_is_refused(self):
+        for command in self.BRACES:
+            self.assertDeniedEverywhere(command, "brace expansion")
+
     def test_reads_other_keys_and_setup_pass(self):
         for command in self.READS:
             self.assertAllowedEverywhere(command)
@@ -1311,7 +1396,7 @@ class StoredConfigTest(GuardAssertions):
         # characters it reads, deny (fail closed).
         for command, message in (
             ("echo " + "git config user.name x " * 150, "too many git config calls"),
-            ("echo " + "git config user.name x " * 8000, "longer than 4,096 characters"),
+            ("echo " + "git config user.name x " * 8000, "too many git config calls"),
             ("git config --file " + "x" * 5000 + " core.hooksPath /dev/null", "cannot read this git config call"),
             ("git config --get user.name " + "x" * 5000, None),
             # Many lines of many calls: other keys cost no word-by-word reading, and past 1,024 calls
@@ -1323,6 +1408,7 @@ class StoredConfigTest(GuardAssertions):
             ("git -c a.b=" + "x" * 4200 + " config --unset core.hooksPath", "too many options"),
             ("git config --file 'a$(' core.hooksPath", "does not close"),
             ("git log --grep " + "config " * 20000, None),
+            ("cat > f.md <<'EOF'\n" + "Use `git config --get core.hooksPath` to read\n" * 1200 + "EOF\ngit add f.md", None),
             ("gh issue comment 1 --body \"" + "git config core.hooksPath /dev/null " * 4000 + "\"", None),
         ):
             with self.subTest(length=len(command), message=message):
@@ -1412,6 +1498,12 @@ class ProseRulesTest(GuardAssertions):
         "gh release create v1 --draft --notes --notes '--draft=false'",
         "gh release create v1 --draft --target -n \"--draft=false\"",
         "gh release create v1 --draft --target -n '--draft=false'",
+        # In double quotes the shell keeps a backslash, so this is no flag.
+        "git commit -m x \"\\-m\" '--no-verify'",
+        # The & or | of a redirection starts no command, so `git` is a file here.
+        "eval >&git commit -m '; git push origin main'",
+        "eval >|git commit -m '; git push origin main'",
+        "eval >&gh issue comment 5 --body '; git push origin main'",
         # An expansion before the flag can become such an option.
         "git commit $'--trailer' -m '--no-verify'",
         "git commit $\"--trailer\" -m '--no-verify'",
@@ -1572,7 +1664,7 @@ class ProseRulesTest(GuardAssertions):
 
     def test_a_long_gh_api_body_is_judged_in_time(self):
         # The spelling rule runs last: a body that took it past the hook timeout lost its refusals.
-        body = "\n".join(f"- line {i} about git, gh and api {i}" for i in range(3000))
+        body = "\n".join(f"- line {i} about git, gh and api {i}" for i in range(4800))
         for command, message in (
             (f"gh api -X POST repos/folotp/x/issues/5/comments -f body='{body}'", None),
             (f"gh api -XPATCH repos/{{owner}}/{{repo}}/git/refs/heads/x -f body='{body}' -F force=true", "PA does it"),
