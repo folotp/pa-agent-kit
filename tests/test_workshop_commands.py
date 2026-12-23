@@ -199,7 +199,7 @@ class ReleaseTests(unittest.TestCase):
         self.sha = "a" * 40
 
     def inspect(self, tagged=True, release=None, pr=None, increment=None, needs_bump=False, agent=False,
-                branch="bump/example-1.2.0", changed=()):
+                branch="bump/example-1.2.0", changed=(), stable=None):
         """The planner's output. `agent`: plain gh acts as the agent account, as in a cloud session."""
         self.args.increment = increment
         self.args.bot = "codex"
@@ -224,9 +224,10 @@ class ReleaseTests(unittest.TestCase):
             mock.patch.object(plugins.release_plugins, "version_at", return_value="1.2.0"),
             mock.patch.object(plugins.release_plugins, "release_for_tag"),
             mock.patch.object(plugins.plugin_zip, "shipped_files", return_value=({}, "1.2.0", ["skills/dummy/SKILL.md"])),
-            mock.patch.object(plugins.publish_release, "git"),
+            mock.patch.object(plugins.tag_release, "is_ancestor", return_value=True),
             mock.patch.object(plugins.tag_release, "fetch_branches"),
-            mock.patch.object(plugins.tag_release, "remote_tags", return_value={self.tag: self.sha} if tagged else {}),
+            mock.patch.object(plugins.tag_release, "remote_tags", return_value={
+                **({self.tag: self.sha} if tagged else {}), **({"stable": stable} if stable else {})}),
             mock.patch.object(plugins.tag_release, "plan_tag", return_value=(self.tag, self.sha),
                               side_effect=plugins.tag_release.BumpRequired if needs_bump else None),
             contextlib.redirect_stdout(output),
@@ -289,31 +290,24 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(release=release), self.assertRaisesRegex(ValueError, "published immutable"):
                 self.inspect(release=release)
 
-    def test_stable_plan_binds_the_owner_push_to_the_remote_pin(self):
+    def test_stable_plan_binds_the_command_to_the_observed_pin(self):
         release = {"tag_name": self.tag, "draft": False, "immutable": True}
         self.args.move_stable = True
-        for old in ("", "b" * 40, self.sha):
-            with self.subTest(old=old):
-                def git(*args, **kwargs):
-                    if args[:2] == ("git", "ls-remote"):
-                        return f"{old}\trefs/tags/stable" if old else ""
-                    self.assertIn(args[1], ("fetch", "rev-parse", "merge-base"))
-                    return self.sha
-
-                with mock.patch.object(plugins, "run", side_effect=git):
-                    output = io.StringIO()
-                    with contextlib.redirect_stdout(output):
-                        plugins.plan_stable(plugins.ROOT, "example", self.tag, self.sha)
-                plan = output.getvalue()
-                if old == self.sha:
-                    self.assertIn("remote stable points at", plan)
-                    self.assertNotIn("owner --", plan)
-                else:
-                    self.assertIn('cd "$HOME/Developer/pa-agent-kit" && harness/gh-token.sh owner --', plan)
-                    self.assertIn(f"--force-with-lease=refs/tags/stable:{old} origin {self.sha}:refs/tags/stable", plan)
-        with mock.patch.object(plugins, "plan_stable") as stage:
-            self.inspect(release=release)
-        stage.assert_called_once_with(plugins.ROOT, "example", self.tag, self.sha)
+        row = next(row for row in json.loads((ROOT / "harness/github-policy.json").read_text())["operations"]
+                   if row["id"] == "move_stable")
+        for old in (None, "b" * 40):
+            for agent in (True, False):
+                with self.subTest(old=old, agent=agent), \
+                        mock.patch.object(plugins.pin_release.tag_release, "is_ancestor", return_value=True):
+                    plan = self.inspect(release=release, agent=agent, stable=old)
+                    command = (f"python3 -B scripts/pin-release.py {self.tag} --expect-commit {self.sha} "
+                               f"--expect-stable {old or 'none'}")
+                    self.assertIn(("ask: " if agent else "harness/gh-token.sh owner -- ") + command + "\n", plan)
+                    self.assertTrue(any(command.split()[:len(prefix)] == prefix for prefix in row["prefixes"]))
+                    self.assertIn("every plugin", plan)
+        plan = self.inspect(release=release, agent=True, stable=self.sha)
+        self.assertIn("remote stable points at", plan)
+        self.assertNotIn("pin-release.py", plan)
 
     def test_published_release_offers_refresh_or_bump(self):
         release = {"tag_name": self.tag, "draft": False, "immutable": True}

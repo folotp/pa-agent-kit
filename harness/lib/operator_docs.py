@@ -8,7 +8,7 @@ import subprocess
 from urllib.parse import quote
 
 PA_STEP = re.compile(
-    r"\bgh-token\.sh owner --|\btag-release\.py\b|--draft=false\b|\bdraft=false\b"
+    r"\bgh-token\.sh owner --|\b(?:tag|pin)-release\.py\b|--draft=false\b|\bdraft=false\b"
     r"|\bgit branch -D\b|\bgit pull\b|\bcodex exec\b|\bgh workflow run\b"
 )
 DEV_COMMAND = re.compile(r"(?<![\w:/])(?:/|\$)dev-[a-z0-9]+(?:-[a-z0-9]+)*\b")

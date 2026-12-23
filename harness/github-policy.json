@@ -191,8 +191,19 @@
       ]
     },
     {
+      "id": "move_stable",
+      "operation": "Get PA's approval before moving the marketplace-wide stable tag.",
+      "decision": "ask",
+      "prefixes": [["python3", "-B", "scripts/pin-release.py"]],
+      "contextual": [
+        "python3 -B scripts/pin-release.py is the workshop's command and the only way to move stable: it checks that the release is published and immutable and that stable has not changed since the plan, and both clients' rules ask for it by its prefix, each time.",
+        "The guard carries every other spelling of the script: it asks PA in an attended Claude Code session, leaves the rendered form to its rule in a Claude Code cloud session and in Codex, and refuses elsewhere.",
+        "Any other move or deletion of stable, or of another tag: the change_release_tag row"
+      ]
+    },
+    {
       "id": "change_release_tag",
-      "operation": "An agent never moves or deletes a release tag.",
+      "operation": "An agent never moves or deletes a release tag, except stable through scripts/pin-release.py.",
       "decision": "deny",
       "claude": [
         "Bash(gh api -X PATCH *repos/*/git/refs/tags/*)", "Bash(gh api --method PATCH *repos/*/git/refs/tags/*)",

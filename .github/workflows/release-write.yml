@@ -1,8 +1,8 @@
 name: release-write # one word, like the file: the guard reads this name in commands
-# Creates a release tag or publishes a checked draft, for an agent whose client asked PA first, and
-# drafts a harness core release, which needs no approval (harness ADR 0007, decision 6; issue #398).
-# scripts/tag-release.py, draft-release.py and publish-release.py start it: a Claude Code cloud session may start a workflow, but may not write a tag or a release.
-# Nothing here checks that PA said yes. The approval is the client's prompt on the tag and publish scripts, and
+# Creates a release tag, publishes a checked draft or moves `stable`, for an agent whose client asked PA
+# first, and drafts a harness core release, which needs no approval (harness ADR 0007, decision 6; issue #398).
+# scripts/tag-release.py, draft-release.py, publish-release.py and pin-release.py start it: a Claude Code cloud session may start a workflow, but may not write a tag or a release.
+# Nothing here checks that PA said yes. The approval is the client's prompt on the tag, publish and pin scripts, and
 # the guard refuses a direct start of this workflow. The scripts check everything again here.
 run-name: ${{ inputs.operation }} ${{ inputs.target }} (${{ inputs.request }})
 on:
@@ -11,7 +11,7 @@ on:
       operation:
         description: What to do
         type: choice
-        options: [tag, draft, publish]
+        options: [tag, draft, publish, pin]
         required: true
       target:
         description: Plugin name or harness-vX.Y for a tag; the release tag otherwise
@@ -24,6 +24,9 @@ on:
         default: ''
       make_latest:
         description: true or false, whether GitHub shows the release as Latest (publication only)
+        default: ''
+      stable:
+        description: Full SHA that stable stands for now, or none (pin only)
         default: ''
       notes:
         description: Release notes (draft only)
@@ -46,7 +49,7 @@ jobs:
   # changed on a branch cannot read it. The `release-tags` ruleset admits deploy keys and no agent.
   # A tag pushed with the job's own token would start no Release run.
   tag:
-    if: inputs.operation == 'tag' && github.ref == 'refs/heads/main'
+    if: (inputs.operation == 'tag' || inputs.operation == 'pin') && github.ref == 'refs/heads/main'
     environment: release-tags
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -56,15 +59,24 @@ jobs:
           fetch-depth: 0
           ssh-key: ${{ secrets.RELEASE_TAGS_DEPLOY_KEY }}
       - name: Create the tag
+        if: inputs.operation == 'tag'
         env:
           TARGET: ${{ inputs.target }}
           COMMIT: ${{ inputs.commit }}
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: python3 -B scripts/tag-release.py "$TARGET" --expect-commit "$COMMIT" --in-workflow
+      - name: Move stable
+        if: inputs.operation == 'pin'
+        env:
+          TARGET: ${{ inputs.target }}
+          COMMIT: ${{ inputs.commit }}
+          STABLE: ${{ inputs.stable }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -B scripts/pin-release.py "$TARGET" --expect-commit "$COMMIT" --expect-stable "$STABLE" --in-workflow
 
   release:
-    if: inputs.operation != 'tag' && github.ref == 'refs/heads/main'
+    if: (inputs.operation == 'draft' || inputs.operation == 'publish') && github.ref == 'refs/heads/main'
     environment: main-only
     runs-on: ubuntu-latest
     timeout-minutes: 5
