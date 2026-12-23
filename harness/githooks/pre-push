@@ -2,8 +2,8 @@
 # Core git hook (finding K14). `./dev setup` installs it through core.hooksPath = <core>/githooks,
 # and `./dev check` refuses when that is not the active hooks path. Refuses any push to main or
 # master (changes reach main only through a PR that PA merges), any push whose new commits are not the
-# agent account's, and any push whose new commits change .github/workflows/ that PA did not approve
-# (both below), runs `./dev check`, then the repository's own `.githooks/pre-push`, with the same arguments and the same ref lines on stdin,
+# agent account's, any push with a tag that a git setting can have added, and any push whose new commits change .github/workflows/ that PA did not approve
+# (all below), runs `./dev check`, then the repository's own `.githooks/pre-push`, with the same arguments and the same ref lines on stdin,
 # when it has an executable one. Bypassable with --no-verify, which the guard denies to agents:
 # a convenience, not a control (GitHub's protection of main is the control where it exists).
 # stdin, one line per ref: <local ref> <local sha> <remote ref> <remote sha>
@@ -23,6 +23,21 @@ printf '%s\n' "$refs" | while read -r _ _ remote_ref _; do
       ;;
   esac
 done || exit 1
+
+# A tag that only git's configuration may have added to the push: no command names it, so neither the
+# guard nor a client rule asked PA (a release tag needs PA's yes, issue #305). git passes a `-c` setting
+# to its hooks, so this reads what the push itself used.
+case "$refs" in *" refs/tags/"*)
+  adds_tags=""
+  [ "$(git config --type=bool --get push.followTags 2>/dev/null)" != true ] || adds_tags="push.followTags"
+  [ "$(git config --type=bool --get "remote.${1:-origin}.mirror" 2>/dev/null)" != true ] || adds_tags="remote.${1:-origin}.mirror"
+  ! git config --get-all "remote.${1:-origin}.push" >/dev/null 2>&1 || adds_tags="remote.${1:-origin}.push"
+  if [ -n "$adds_tags" ]; then
+    echo "pre-push: refused: this push holds a tag, and the git setting $adds_tags can have added it without a command that names it. Remove that setting, or turn it off, then push again; a release tag needs PA's approval." >&2
+    exit 1
+  fi
+  ;;
+esac
 
 # Two checks read the new commits; only this hook sees them exactly, in every client and however the
 # push is written (`git -C`, a script).

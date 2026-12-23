@@ -468,6 +468,29 @@ class WorkflowPushTest(unittest.TestCase):
         self.commit("docs/.github/workflows/not-one.yml")
         self.assertPushed(self.push())
 
+    def test_a_tag_that_a_git_setting_adds_is_refused(self):
+        """Issue #305: `push.followTags` and its like send a release tag that no command names."""
+        self.commit("docs/a.md")
+        self.git("tag", "-a", "-m", "x", "plugin/v1.0.0")
+        for key, value in (("push.followTags", "yes"), ("remote.origin.mirror", "true"),
+                           ("remote.origin.push", "refs/tags/*:refs/tags/*")):
+            with self.subTest(key=key):
+                self.git("config", key, value)
+                args = ("origin", "HEAD:refs/heads/feat") if key.startswith("push") else ("origin",)
+                self.assertRefused(self.push(*args), f"the git setting {key}")
+                self.git("config", "--unset", key)
+        self.assertRefused(self.git("-c", "push.followTags=true", "push", "origin", "HEAD:refs/heads/feat", check=False),
+                           "push.followTags")
+        self.assertEqual(self.git("ls-remote", "--tags", "origin").stdout, "")
+        self.git("config", "push.followTags", "true")
+        self.git("tag", "-d", "plugin/v1.0.0")
+        self.assertPushed(self.push())
+
+    def test_a_tag_that_the_command_names_passes_the_hook(self):
+        self.commit("docs/a.md")
+        self.git("tag", "-a", "-m", "x", "plugin/v1.0.0")
+        self.assertPushed(self.push("origin", "refs/tags/plugin/v1.0.0"))
+
     def test_a_push_with_a_workflow_change_is_refused_however_it_is_written(self):
         self.commit("docs/a.md")
         tip = self.commit(".github/workflows/new.yml")
