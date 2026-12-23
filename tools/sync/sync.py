@@ -884,6 +884,22 @@ def checkpoint(target, value):
     return path
 
 
+def commit_env(target):
+    """The environment of a sync commit: the agent account of the core just installed in `target` as
+    author and committer, because that core's pre-push hook refuses any other. The wrapper that runs
+    the sync is the previous core's and may still set a bot. A core without the file sets nothing."""
+    env = verification_env()
+    path = target / ".harness" / "agent-identity"
+    if path.is_file():
+        fields = dict(line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines()
+                      if "=" in line and not line.startswith("#"))
+        if not fields.get("name") or not fields.get("email"):
+            raise SyncError(".harness/agent-identity: expected a name= and an email= line")
+        for role in ("AUTHOR", "COMMITTER"):
+            env.update({f"GIT_{role}_NAME": fields["name"], f"GIT_{role}_EMAIL": fields["email"]})
+    return env
+
+
 def commit_checked(target, rev, message):
     tree = git(target, "write-tree").stdout
     head = git(target, "rev-parse", "HEAD").stdout.strip()
@@ -893,7 +909,7 @@ def commit_checked(target, rev, message):
             or git(target, "ls-files", "--others", "--exclude-standard").stdout
             or tree != git(target, "write-tree").stdout):
         raise SyncError("consumer check changed the candidate; review the worktree")
-    git(target, "commit", "-q", "-m", f"chore: sync harness core {rev}", "-m", message.read_text(), env=verification_env())
+    git(target, "commit", "-q", "-m", f"chore: sync harness core {rev}", "-m", message.read_text(), env=commit_env(target))
     message.unlink()
 
 
@@ -1049,7 +1065,7 @@ def main(argv):
                 print(f"Terminal: cd {shlex.quote(str(target))} && {shlex.join(command)}", file=sys.stderr)
             raise
     else:
-        git(target, "commit", "-q", "-m", f"chore: sync harness core {args.rev}", "-m", body)
+        git(target, "commit", "-q", "-m", f"chore: sync harness core {args.rev}", "-m", body, env=commit_env(target))
     print(git(target, "show", "--stat", "--format=", "HEAD").stdout)
     if args.pr:
         return 0

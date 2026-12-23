@@ -278,7 +278,7 @@ main() {
   [[ -n $mode ]] || usage
   [[ $mode != exec || $# -gt 0 ]] || die "no command after --"
 
-  local client_id key_b64 pem jwt install_json install_id token_json token slug bot_id
+  local client_id key_b64 pem jwt install_json install_id token_json token slug
   client_id=$(app_client_id "$app") || die "unknown app: $app (claude, codex, antigravity)"
   [[ -n $client_id ]] || die "no Client ID recorded for $app in this script"
   [[ -x /usr/bin/openssl ]] || die "App authentication needs /usr/bin/openssl"
@@ -349,15 +349,20 @@ main() {
     return
   fi
 
-  # exec: commit as the bot, run the command, revoke the token afterwards.
+  # exec: run the command with the bot's token, revoke the token afterwards. The bot opens the PRs and
+  # comments; commits are the agent account's in every client (harness ADR 0007, Identity).
   slug=$(api GET /app Bearer "$jwt" | jq -er '.slug | strings | select(test("^[a-zA-Z0-9-]+$"))') || die "missing App identity"
   unset jwt
-  bot_id=$(api GET "/users/${slug}%5Bbot%5D" token "$token" | jq -er '.id | numbers | select(. > 0 and floor == .)') || die "missing bot identity"
+  local name email identity
+  identity="$(dirname "${BASH_SOURCE[0]}")/agent-identity"
+  name=$(sed -n 's/^name=//p' "$identity") || die "missing agent identity"
+  email=$(sed -n 's/^email=//p' "$identity") || die "missing agent identity"
+  [[ -n $name && -n $email ]] || die "missing agent identity"
   export HARNESS_BOT="$app"  # Used to render the next terminal command.
   export HARNESS_BOT_REPO="$repo"  # Binds the fixed upstream backlink to the actual bot scope.
-  export GIT_AUTHOR_NAME="${slug}[bot]" GIT_COMMITTER_NAME="${slug}[bot]"
-  export GIT_AUTHOR_EMAIL="${bot_id}+${slug}[bot]@users.noreply.github.com"
-  export GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
+  export HARNESS_BOT_LOGIN="${slug}[bot]"  # Who the token acts as on GitHub, never who commits.
+  export GIT_AUTHOR_NAME="$name" GIT_AUTHOR_EMAIL="$email"
+  export GIT_COMMITTER_NAME="$name" GIT_COMMITTER_EMAIL="$email"
   export_git_auth "$token"
   printf 'gh-token: running as %s[bot] on %s\n' "$slug" "$repo" >&2
 

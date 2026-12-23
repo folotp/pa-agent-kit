@@ -33,7 +33,7 @@ class HarnessSyncTest(unittest.TestCase):
             "HOME": str(self.tmp / "home"),
             "TMPDIR": str(self.tmp / "t"),
             "GH_LOG": str(self.tmp / "gh.log"),
-            "GH_TOKEN": "fixture", "GIT_AUTHOR_NAME": "fixture[bot]", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+            "GH_TOKEN": "fixture", "HARNESS_BOT_LOGIN": "fixture[bot]", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
             "GIT_CONFIG_NOSYSTEM": "1",
         }
@@ -269,7 +269,7 @@ class HarnessSyncTest(unittest.TestCase):
         self.assertFalse((self.tmp / "gh.log").exists())
 
     def test_requires_the_bot_wrapper_before_contacting_the_consumer_origin(self):
-        for override in ({"GH_TOKEN": ""}, {"GIT_AUTHOR_NAME": "fixture"}):
+        for override in ({"GH_TOKEN": ""}, {"HARNESS_BOT_LOGIN": ""}, {"HARNESS_BOT_LOGIN": "fixture"}):
             with self.subTest(override=list(override)):
                 result = self.run_sync("harness-v0.2", **override)
                 self.assertEqual(result.returncode, 1)

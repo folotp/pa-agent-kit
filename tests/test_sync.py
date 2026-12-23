@@ -18,6 +18,8 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+
+from repo_fixtures import agent_identity
 from unittest import mock
 
 from test_dev import clean_env, run_dev
@@ -67,7 +69,10 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(git(self.consumer, "branch", "--show-current").strip(), "harness-sync/harness-v0.1")
         self.assertEqual(git(self.consumer, "rev-list", "--count", "main..HEAD").strip(), "1")
-        for name in ("dev", "conf.awk", "gate", "guard", "agent-guard", "core.files",
+        # The consumer's new pre-push hook refuses any other identity (harness ADR 0007).
+        agent = "{} <{}>".format(*agent_identity())
+        self.assertEqual(git(self.consumer, "log", "-1", "--format=%an <%ae>|%cn <%ce>").strip(), f"{agent}|{agent}")
+        for name in ("dev", "conf.awk", "gate", "guard", "agent-guard", "core.files", "agent-identity",
                      "bindings/.claude/settings.json", "templates/AGENTS.shared.md", "lib/operator_docs.py"):
             self.assertEqual((self.consumer / ".harness" / name).read_bytes(), (ROOT / "harness" / name).read_bytes(), name)
         self.assertTrue(os.access(self.consumer / ".harness" / "dev", os.X_OK))
@@ -128,7 +133,8 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(first.returncode, 0, first.stderr)
         core = json.loads(self.binding(dest))["permissions"]
         settings = json.loads((self.consumer / dest).read_text())
-        self.assertEqual(settings["env"], own["env"])
+        identity = json.loads(self.binding(dest))["env"]
+        self.assertEqual(settings["env"], {**own["env"], **identity})
         self.assertIn("Bash(gh pr view *)", settings["permissions"]["allow"])
         self.assertEqual(settings["permissions"]["ask"], ["Bash(rm *)", *core["ask"]])
         self.assertEqual(settings["permissions"]["deny"], ["Read(./.env)", *core["deny"]])
@@ -161,7 +167,7 @@ class SyncTest(unittest.TestCase):
         self.assertLess(merged["permissions"]["ask"].index("Bash(sudo *)"), 4, "kept in place")
         self.assertEqual(sorted(merged["permissions"]["deny"]), sorted(["Read(./.env)", *newer["deny"]]))
         self.assertEqual(merged["permissions"]["deny"][0], "Read(./.env)", "kept in place")
-        self.assertEqual(merged["env"], own["env"])
+        self.assertEqual(merged["env"], {**own["env"], **identity})
         for rule in retired:
             self.assertIn(f"`{rule}`", following.stdout, "the report names each entry it removed")
         self.assert_policy_check(0)
@@ -195,7 +201,8 @@ class SyncTest(unittest.TestCase):
         path = self.consumer / ".harness/bindings" / dest
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps(stored))
-        own = {"disableAllHooks": True, "permissions": {"deny": ["Read(./.env)", "Bash(gh retired *)"]}}
+        own = {"disableAllHooks": True, "env": stored["env"],
+               "permissions": {"deny": ["Read(./.env)", "Bash(gh retired *)"]}}
         result = self.keep_binding(dest, json.dumps(own))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads((self.consumer / dest).read_text()), own)
@@ -244,6 +251,9 @@ class SyncTest(unittest.TestCase):
             with self.subTest(current=current, previous=previous, incoming=incoming):
                 self.assertEqual(sync.merge_entries(current, previous, incoming),
                                  renderer.merge_entries(current, previous, incoming))
+        identity = renderer.identity_env(ROOT / "harness" / renderer.IDENTITY)
+        self.assertCountEqual([entry["key"] for entry in claude if entry["mode"] == "replace"],
+                              [["env", name] for name in identity])
         self.assertIn("generated", declared[renderer.CODEX.as_posix()])
         self.assertIn("binding-ownership.json", (ROOT / "harness/core.files").read_text().split())
 
@@ -541,7 +551,7 @@ class SyncTest(unittest.TestCase):
         text = (self.consumer / ".claude/settings.json").read_text()
         merged = json.loads(text)
         core = json.loads(self.binding(".claude/settings.json"))["hooks"]["PreToolUse"]
-        self.assertEqual(list(merged), ["permissions", "hooks", "model", "sandbox"])
+        self.assertEqual(list(merged), ["permissions", "hooks", "model", "sandbox", "env"])
         self.assertEqual(merged["hooks"]["PreToolUse"], own["hooks"]["PreToolUse"] + core)
         self.assertEqual(merged["permissions"]["allow"],
                          own["permissions"]["allow"] + ["Bash(./.harness/github-read claude *)"])

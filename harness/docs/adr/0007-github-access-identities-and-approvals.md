@@ -387,6 +387,15 @@ variables (variables, because the sandbox refuses writes to `.git/config`, G6), 
 the core's `pre-push` hook refuses a push whose new commits carry another identity,
 in every client.
 
+Refined in GA10 (#309, 2026-12-23). `harness/agent-identity` is the one copy of the name
+and email. Claude Code local gets the variables from the rendered `env`, Codex local from
+`[shell_environment_policy.set]`, and both clouds from the environment's own variables: a
+Claude Code cloud session with several repositories reads no `env` from any of them.
+Antigravity documents no setting for its agent's shell, so its agent exports them in the
+command that commits. The hook also accepts `github-actions[bot]` inside GitHub Actions,
+where the bump jobs push (decision 11). Until GA9 retires it, `gh-token.sh` commits as the
+agent account too and names the App's bot in `HARNESS_BOT_LOGIN`.
+
 ### `/steward` and the guard
 
 `/steward`, and `/ship`, which watches the same way, refuse to start in a checkout
@@ -466,7 +475,8 @@ Free, autonomous merging rests on the agents following the policy.
 - A Claude Code cloud session reaches only its attached repositories (G1); work in
   another one needs it attached.
 - Codex's local sandbox has no network (G5): its permission profile needs the two
-  GitHub hosts.
+  GitHub hosts. GA10 adds them behind Codex's network proxy, which Codex still calls
+  experimental; without the proxy the profile would open every host.
 - No `/steward` or `/ship` in local Claude Code sessions (decision 8).
 - A terminal push from the Mac authenticates as the agent account, since git routes
   github.com credentials to `gh`. Accepted: PA does not push by hand.
