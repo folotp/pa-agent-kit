@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Compare or apply the workshop GitHub settings baseline with an owner token."""
+"""Compare a repository's GitHub settings with the workshop baseline, and prepare each change for PA.
+
+It only reads, with the session's own credential. PA changes a setting in GitHub (harness ADR 0007,
+decision 3 and the "Settings" policy row): each difference, and each setting this credential cannot
+read, comes with its page and the exact value.
+"""
 
 import argparse
 import base64
@@ -23,6 +28,30 @@ BOOL_ENDPOINTS = {
     "immutable_releases": "immutable-releases",
 }
 MISSING = object()
+# Where PA changes each setting: the page under https://github.com/OWNER/NAME/settings, and GitHub's name for it.
+PAGES = {
+    "repository.allow_merge_commit": ("", "General → Pull Requests → Allow merge commits"),
+    "repository.allow_squash_merge": ("", "General → Pull Requests → Allow squash merging"),
+    "repository.allow_rebase_merge": ("", "General → Pull Requests → Allow rebase merging"),
+    "repository.allow_auto_merge": ("", "General → Pull Requests → Allow auto-merge"),
+    "repository.delete_branch_on_merge": ("", "General → Pull Requests → Automatically delete head branches"),
+    "repository.pull_request_creation_policy": ("", "General → Features → Pull requests, who can create them"),
+    "repository.security_and_analysis.secret_scanning.status":
+        ("/security_analysis", "Advanced Security → Secret Protection"),
+    "repository.security_and_analysis.secret_scanning_push_protection.status":
+        ("/security_analysis", "Advanced Security → Secret Protection → Push protection"),
+    "actions_permissions.enabled": ("/actions", "Actions → General → Actions permissions"),
+    "actions_permissions.allowed_actions":
+        ("/actions", "Actions → General → Actions permissions, which actions may run"),
+    "actions_permissions.sha_pinning_required":
+        ("/actions", "Actions → General → Require actions to be pinned to a full-length commit SHA"),
+    "workflow_permissions.default_workflow_permissions": ("/actions", "Actions → General → Workflow permissions"),
+    "workflow_permissions.can_approve_pull_request_reviews":
+        ("/actions", "Actions → General → Allow GitHub Actions to create and approve pull requests"),
+    "dependabot_alerts": ("/security_analysis", "Advanced Security → Dependabot alerts"),
+    "dependabot_security_updates": ("/security_analysis", "Advanced Security → Dependabot security updates"),
+    "immutable_releases": ("", "General → Releases → Enable release immutability"),
+}
 
 
 class SettingsError(Exception):
@@ -30,41 +59,37 @@ class SettingsError(Exception):
 
 
 class GitHub:
-    """Keep request data on stdin and avoid emitting authentication or full API responses."""
+    """Read-only by construction. It avoids emitting authentication or full API responses."""
 
-    def request(self, method, endpoint, payload=None):
+    def get(self, endpoint):
         env = os.environ.copy()
         env.pop("GH_DEBUG", None)
         env["GH_PROMPT_DISABLED"] = "1"
         args = [
-            "gh", "api", "--hostname", "github.com", "--include", "--method", method,
+            "gh", "api", "--hostname", "github.com", "--include", "--method", "GET",
             "-H", "Accept: application/vnd.github+json",
             "-H", "X-GitHub-Api-Version: 2026-03-10", endpoint,
         ]
-        body = None
-        if payload is not None:
-            args.extend(["--input", "-"])
-            body = json.dumps(payload)
-        result = subprocess.run(args, input=body, capture_output=True, text=True, env=env)
+        result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env)
         headers, _, response = result.stdout.partition("\n\n")
         match = re.match(r"HTTP/\S+ (\d{3})\b", headers)
         if not match:
-            raise SettingsError(f"{method} {endpoint}: no GitHub HTTP response.")
+            raise SettingsError(f"GET {endpoint}: no GitHub HTTP response.")
         status = int(match[1])
         if response.strip():
             try:
                 document = json.loads(response)
             except json.JSONDecodeError:
-                raise SettingsError(f"{method} {endpoint}: GitHub returned invalid JSON.") from None
+                raise SettingsError(f"GET {endpoint}: GitHub returned invalid JSON.") from None
         else:
             document = None
         return status, document
 
 
-def expect(api, method, endpoint, accepted, payload=None):
-    status, document = api.request(method, endpoint, payload)
+def expect(api, endpoint, accepted):
+    status, document = api.get(endpoint)
     if status not in accepted:
-        raise SettingsError(f"{method} {endpoint}: GitHub returned HTTP {status}.")
+        raise SettingsError(f"GET {endpoint}: GitHub returned HTTP {status}.")
     return status, document
 
 
@@ -81,48 +106,41 @@ def at(document, path):
     return value
 
 
-def assign(document, path, value):
-    *parents, key = path.split(".")
-    for parent in parents:
-        document = document.setdefault(parent, {})
-    document[key] = value
-
-
 @dataclass
 class Review:
     differences: list = field(default_factory=list)
     manual: list = field(default_factory=list)
-    changes: list = field(default_factory=list)
+    unread: list = field(default_factory=list)
+    imports: list = field(default_factory=list)
 
     def compare(self, label, expected, found):
         if found is MISSING:
-            raise SettingsError(f"GitHub did not return {label}. Check owner administration access.")
+            self.unread.append((label, expected))
+            return False
         if found == expected:
             return False
         self.differences.append((label, expected, found))
         return True
 
-    def change(self, method, endpoint, payload=None):
-        self.changes.append((method, endpoint, payload))
+
+def read_optional(api, endpoint, accepted, admin):
+    """`(status, document)`, or None when this credential may not read the endpoint.
+
+    GitHub answers 403, or 404 to an account without administration access, so without that access a
+    404 never means "off".
+    """
+    status, document = api.get(endpoint)
+    if status == 403 or (status == 404 and not admin):
+        return None
+    if status not in accepted:
+        raise SettingsError(f"GET {endpoint}: GitHub returned HTTP {status}.")
+    return status, document
 
 
-def grouped_fields(review, endpoint, category, fields, found, applies, method):
-    changed = {}
-    for path, field in fields.items():
-        if not applies(field):
-            continue
-        value = field["value"]
-        if review.compare(f"{category}.{path}", value, at(found, path)):
-            assign(changed, path, value)
-    if changed:
-        if method == "PUT":
-            # These endpoints express the whole repository-level policy. Retain the live
-            # value of any conditional field that isn't part of this repository's baseline.
-            payload = {key: found[key] for key in fields if key in found}
-            payload.update(changed)
-        else:
-            payload = changed
-        review.change(method, endpoint, payload)
+def compare_fields(review, category, fields, found, applies):
+    for path, item in fields.items():
+        if applies(item):
+            review.compare(f"{category}.{path}", item["value"], at(found, path))
 
 
 def plan_unavailable(status, document, private):
@@ -132,14 +150,17 @@ def plan_unavailable(status, document, private):
     )
 
 
-def review_classic_protection(api, review, root, branch, private):
+def review_classic_protection(api, review, root, branch, private, admin):
     """Report classic branch protection left on a branch that a ruleset now protects.
 
-    The baseline protects branches with rulesets only. Classic protection is never
-    written or deleted here: removing it is PA's step once the ruleset is verified.
+    The baseline protects branches with rulesets only. Removing classic protection is PA's step
+    once the ruleset is verified.
     """
     endpoint = f"{root}/branches/{branch}/protection"
-    status, current = api.request("GET", endpoint)
+    if not admin:
+        review.manual.append(f"Confirm in Settings → Branches that {branch} has no classic branch protection.")
+        return
+    status, current = api.get(endpoint)
     if status == 404 or plan_unavailable(status, current, private):
         return
     if status != 200:
@@ -196,43 +217,15 @@ def comparable_rules(expected, actual):
         **{key: actual[key] for key in expected if key not in ("rules", "conditions", "bypass_actors")},
         "conditions": {"ref_name": {key: sorted(items) for key, items in actual["conditions"]["ref_name"].items()}},
         "rules": sorted(rules, key=lambda rule: rule["type"]),
-        "bypass_actors": sorted(actual["bypass_actors"], key=lambda actor: json.dumps(actor, sort_keys=True)),
+        **({"bypass_actors": sorted(actual["bypass_actors"], key=lambda actor: json.dumps(actor, sort_keys=True))}
+           if "bypass_actors" in expected else {}),
     }
 
 
-def merged_rules(expected, actual):
-    """Build the PUT body: baseline rules over the live ones, live extras preserved.
-
-    A PUT replaces the whole rules list, so a rule or parameter the baseline does not
-    name is copied from the live ruleset, and a required check keeps its reporting app.
-    """
-    payload = deepcopy(expected)
-    live = {rule["type"]: rule for rule in actual.get("rules", [])}
-    rules = []
-    for rule in payload["rules"]:
-        found = live.pop(rule["type"], None)
-        if found and "parameters" in rule:
-            parameters = {**found.get("parameters", {}), **rule["parameters"]}
-            if rule["type"] == "required_status_checks":
-                apps = {
-                    check["context"]: check["integration_id"]
-                    for check in found.get("parameters", {}).get("required_status_checks", [])
-                    if check.get("integration_id") is not None
-                }
-                parameters["required_status_checks"] = [
-                    {**check, **({"integration_id": apps[check["context"]]} if check["context"] in apps else {})}
-                    for check in rule["parameters"]["required_status_checks"]
-                ]
-            rule = {**rule, "parameters": parameters}
-        rules.append(rule)
-    payload["rules"] = rules + list(live.values())
-    return payload
-
-
 def review_rulesets(api, review, root, specs, private, required_check=None):
-    """Compare each named repository ruleset with the baseline; plan a POST or PUT."""
+    """Compare each named repository ruleset with the baseline; prepare an import for a missing one."""
     endpoint = f"{root}/rulesets"
-    status, listing = api.request("GET", f"{endpoint}?includes_parents=false&per_page=100")
+    status, listing = api.get(f"{endpoint}?includes_parents=false&per_page=100")
     if plan_unavailable(status, listing, private):
         for spec in specs:
             review.manual.append(f"The {spec['name']} ruleset requires a plan that supports private repositories.")
@@ -249,22 +242,21 @@ def review_rulesets(api, review, root, specs, private, required_check=None):
             raise SettingsError(f"More than one repository ruleset is named {expected['name']}.")
         if not matches:
             review.compare(label, comparable_rules(expected, expected), None)
-            review.change("POST", endpoint, expected)
+            review.imports.append(expected)
             continue
         resource = f"{endpoint}/{matches[0]}"
-        _, rule = expect(api, "GET", resource, {200})
+        _, rule = expect(api, resource, {200})
+        if "bypass_actors" not in rule:  # GitHub shows them only to an account that can edit the ruleset.
+            review.unread.append((f"{label} bypass list", spec["bypass_actors"]))
+            expected.pop("bypass_actors")
         missing = expected.keys() - rule.keys()
         if missing:
-            raise SettingsError(f"The {label} read-back is missing {', '.join(sorted(missing))}. Check owner access.")
-        if review.compare(label, comparable_rules(expected, expected), comparable_rules(expected, rule)):
-            review.change("PUT", resource, merged_rules(expected, rule))
+            raise SettingsError(f"The {label} read-back is missing {', '.join(sorted(missing))}. ")
+        review.compare(label, comparable_rules(expected, expected), comparable_rules(expected, rule))
 
 
-def review_codeowners(api, review, root, file_spec, owner, before_first_push):
-    status, document = expect(api, "GET", f"{root}/contents/.github/CODEOWNERS", {200, 404, 409})
-    if status in (404, 409) and before_first_push:
-        review.manual.append("Verify CODEOWNERS after the owner pushes the initial files.")
-        return
+def review_codeowners(api, review, root, file_spec, owner):
+    status, document = expect(api, f"{root}/contents/.github/CODEOWNERS", {200, 404, 409})
     expected = file_spec["value"].format(repository_owner=owner).encode()
     try:
         content = base64.b64decode(document["content"]) if status == 200 and document["encoding"] == "base64" else None
@@ -274,19 +266,18 @@ def review_codeowners(api, review, root, file_spec, owner, before_first_push):
         review.manual.append("Submit a regular pull request to correct the repository’s CODEOWNERS file.")
 
 
-def inspect(api, repo, baseline, planned_bump=False, required_check=None):
+def inspect(api, repo, baseline, required_check=None):
     root = f"repos/{repo}"
-    _, repository = expect(api, "GET", root, {200})
+    _, repository = expect(api, root, {200})
     if repository.get("full_name", "").casefold() != repo.casefold():
         raise SettingsError("GitHub resolved the request to a different repository.")
-    if not repository.get("permissions", {}).get("admin"):
-        raise SettingsError("The baseline read-back requires repository administration access.")
+    admin = repository.get("permissions", {}).get("admin") is True
     private = repository["private"]
     api_fields = baseline["api"]
     review = Review()
     workflow = f"{root}/actions/workflows/mise-bump.yml"
-    bump_status, _ = expect(api, "GET", workflow, {200, 404})
-    bump = planned_bump or bump_status == 200
+    bump_status, _ = expect(api, workflow, {200, 404})
+    bump = bump_status == 200
 
     def applies(item):
         return {
@@ -295,36 +286,35 @@ def inspect(api, repo, baseline, planned_bump=False, required_check=None):
             "mise_bump_installed": bump,
         }[item.get("when")]
 
-    grouped_fields(review, root, "repository", api_fields["repository"], repository, applies, "PATCH")
+    compare_fields(review, "repository", api_fields["repository"], repository, applies)
     for category, suffix in (("actions_permissions", "actions/permissions"),
                              ("workflow_permissions", "actions/permissions/workflow")):
-        endpoint = f"{root}/{suffix}"
-        _, found = expect(api, "GET", endpoint, {200})
-        grouped_fields(review, endpoint, category, api_fields[category], found, applies, "PUT")
+        answer = read_optional(api, f"{root}/{suffix}", {200}, admin)
+        compare_fields(review, category, api_fields[category], answer[1] if answer else {}, applies)
     for setting, suffix in BOOL_ENDPOINTS.items():
-        endpoint = f"{root}/{suffix}"
         success = 204 if setting == "dependabot_alerts" else 200
-        status, actual = expect(api, "GET", endpoint, {success, 404})
+        answer = read_optional(api, f"{root}/{suffix}", {success, 404}, admin)
         expected = api_fields[setting]["value"]
-        if setting == "dependabot_alerts":
-            actual = status == 204
+        if answer is None:
+            actual = MISSING
+        elif setting == "dependabot_alerts":
+            actual = answer[0] == 204
         elif setting == "immutable_releases":
-            actual = at(actual, "enabled") if status == 200 else False
-        elif status == 200:
-            actual = {key: at(actual, key) for key in expected}
+            actual = at(answer[1], "enabled") if answer[0] == 200 else False
+        elif answer[0] == 200:
+            actual = {key: at(answer[1], key) for key in expected}
             if MISSING in actual.values():
                 raise SettingsError("GitHub returned an incomplete Dependabot security updates status.")
         else:
             actual = None
-        if review.compare(setting, expected, actual):
-            review.change("PUT", endpoint)
+        review.compare(setting, expected, actual)
     branch_ruleset = api_fields["branch_ruleset"]["value"]
     for branch in branch_ruleset_branches(branch_ruleset):
-        review_classic_protection(api, review, root, branch, private)
+        review_classic_protection(api, review, root, branch, private, admin)
     specs = [branch_ruleset, api_fields["tag_ruleset"]["value"]]
     review_rulesets(api, review, root, specs, private, required_check)
     review_codeowners(api, review, root, baseline["files"][".github/CODEOWNERS"],
-                      repository["owner"]["login"], planned_bump)
+                      repository["owner"]["login"])
     return review, private, bump
 
 
@@ -344,89 +334,71 @@ def browser_checks(baseline, profile, private=None, bump=True):
         print(f"  - {check['page']}{qualifier} — {check['value']}")
 
 
-def dry_plan(repo, profile, baseline, apply=False, handoff=True):
+def dry_plan(repo, profile, baseline):
+    """The reads of a check, without contacting GitHub."""
     root = f"repos/{repo}"
-    if apply:
-        print("  GET user (verify the repository owner)")
-    branches = branch_ruleset_branches(baseline["api"]["branch_ruleset"]["value"])
-    checks = (
-        (root, "PATCH"),
-        (f"{root}/actions/workflows/mise-bump.yml", None),
-        (f"{root}/actions/permissions", "PUT"),
-        (f"{root}/actions/permissions/workflow", "PUT"),
-        *((f"{root}/{suffix}", "PUT") for suffix in BOOL_ENDPOINTS.values()),
-        (f"{root}/contents/.github/CODEOWNERS", None),
-    )
-    for endpoint, method in checks:
-        print(f"  GET {endpoint}")
-        if apply and method:
-            print(f"    If changed: {method} {endpoint}; then GET to verify")
-    for branch in branches:
-        print(f"  GET {root}/branches/{branch}/protection")
-        print("    If classic protection is set: report it for PA to remove; never written")
-    print(f"  GET {root}/rulesets?includes_parents=false&per_page=100")
-    print(f"  For each named ruleset that exists: GET {root}/rulesets/<id>")
-    if apply:
-        print(f"    If missing: POST {root}/rulesets; then GET to verify")
-        print(f"    If changed: PUT {root}/rulesets/<id>; then GET to verify")
+    suffixes = ["", "/actions/workflows/mise-bump.yml", "/actions/permissions", "/actions/permissions/workflow",
+                *(f"/{suffix}" for suffix in BOOL_ENDPOINTS.values()), "/contents/.github/CODEOWNERS",
+                *(f"/branches/{branch}/protection"
+                  for branch in branch_ruleset_branches(baseline["api"]["branch_ruleset"]["value"])),
+                "/rulesets?includes_parents=false&per_page=100", "/rulesets/<id>"]
+    for suffix in suffixes:
+        print(f"  GET {root}{suffix}")
     browser_checks(baseline, profile)
-    if handoff:
-        print("done: settings plan printed")
-        print("left for PA: approve the settings write and release the owner token")
-        print("next: /dev-github-settings-fix-drift")
 
 
-def report(review, private, bump, baseline, profile):
-    for key, expected, actual in review.differences:
-        print(f"  {key}: expected {json.dumps(expected, sort_keys=True)}, found {json.dumps(actual, sort_keys=True)}")
+def setting_step(repo, label, expected):
+    """One setting for PA: GitHub's name for it, the value, and the link to its page."""
+    page, name = ("/rules", f"Rules → Rulesets → {label}") if "ruleset" in label else PAGES[label]
+    return f"{name}: {json.dumps(expected, sort_keys=True)} — https://github.com/{repo}/settings{page}"
+
+
+def report(review, private, bump, baseline, profile, repo):
+    for label, expected, actual in review.differences:
+        found = json.dumps(actual, sort_keys=True)
+        if label.startswith("CODEOWNERS"):
+            print(f"  Differs: {label}")
+        else:
+            print(f"  PA sets: {setting_step(repo, label, expected)} (now {found})")
+    for label, expected in review.unread:
+        print(f"  PA checks (this credential cannot read it): {setting_step(repo, label, expected)}")
+    for ruleset in review.imports:
+        print(f"  Import the {ruleset['name']} ruleset (Rules → Rulesets → New ruleset → Import a ruleset) from this JSON:")
+        print(json.dumps(ruleset, indent=2))
     for item in review.manual:
         print(f"  Check by hand: {item}")
     browser_checks(baseline, profile, private, bump)
+    unread = f"; {len(review.unread)} setting(s) not readable with this credential" if review.unread else ""
     if review.differences:
-        print(f"done: read-back found {len(review.differences)} difference(s)")
-        print("left for PA: review the differences and complete the browser checklist")
+        print(f"done: read-back found {len(review.differences)} difference(s){unread}")
+        print("left for PA: set and check the listed settings in GitHub, then complete the browser checklist")
         print("next: /dev-github-settings-fix-drift")
     else:
-        print("done: verifiable settings match the baseline")
-        print("left for PA: complete the browser checklist")
-        print("next: /dev-repo-create")
+        print(f"done: every setting read matches the baseline{unread}")
+        print("left for PA: " + ("check the listed settings and " if review.unread else "") + "complete the browser checklist")
+        print("next: /dev-help")
     return bool(review.differences)
 
 
 def run(argv=None, api=None):
     baseline = load_baseline()
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("check", "apply"))
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("operation", choices=("check",))
     parser.add_argument("repository", help="GitHub repository in owner/name form")
     parser.add_argument("--profile", required=True, choices=baseline["profiles"])
     parser.add_argument("--dry-run", action="store_true", help="print calls without contacting GitHub")
-    parser.add_argument("--planned-mise-bump", action="store_true", help="include the bump workflow prepared for first push")
     parser.add_argument("--required-check", help="CI check name if this repository uses a different name than the starter")
-    parser.add_argument("--yes", action="store_true", help="confirm the owner approved the settings write")
     args = parser.parse_args(argv)
     if not REPOSITORY.fullmatch(args.repository) or args.repository.split("/")[1] in (".", ".."):
         parser.error("repository must be a GitHub owner/name")
-    applying = args.operation == "apply"
     if args.dry_run:
-        dry_plan(args.repository, args.profile, baseline, applying)
+        dry_plan(args.repository, args.profile, baseline)
+        print("done: settings plan printed")
+        print("left for PA: nothing")
+        print("next: /dev-github-settings-check-drift")
         return 0
-    if applying and not args.yes:
-        parser.error("apply requires explicit owner approval (--yes)")
-    if api is None:
-        if not os.environ.get("GH_TOKEN"):
-            raise SettingsError("Run through the owner token command in your own terminal.")
-        api = GitHub()
-    if applying:
-        _, actor = expect(api, "GET", "user", {200})
-        if actor.get("login", "").lower() != args.repository.split("/")[0].lower():
-            raise SettingsError("Run the settings write as the personal repository owner.")
-    review_args = (api, args.repository, baseline, args.planned_mise_bump, args.required_check)
-    review, private, bump = inspect(*review_args)
-    if applying and review.changes:
-        for method, endpoint, payload in review.changes:
-            expect(api, method, endpoint, {200, 201, 204}, payload)
-        review, private, bump = inspect(*review_args)
-    return int(report(review, private, bump, baseline, args.profile))
+    review, private, bump = inspect(api or GitHub(), args.repository, baseline, args.required_check)
+    return int(report(review, private, bump, baseline, args.profile, args.repository))
 
 
 if __name__ == "__main__":

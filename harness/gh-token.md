@@ -55,7 +55,7 @@ PA kept it without one.
 |---|---|---|---|
 | claude | `administration` | read | Kept by PA on 2026-12-08. Read as the bot: branch protection and ruleset details for the merge-readiness check ([#218](https://github.com/folotp/pa-agent-kit/issues/218)); the repository settings `adopt-check` reports (harness ADR 0001, D14); the settings read-back of `tools/new-repo` without the owner token |
 | claude | `agent_tasks`, `agent_variables`, `artifact_metadata`, `attestations`, `codespaces`, `codespaces_lifecycle_admin`, `codespaces_metadata`, `copilot_agent_settings`, `deployments`, `discussions`, `license_compliance_alerts`, `merge_queues`, `packages`, `repository_custom_properties`, `repository_hooks`, `repository_license_policy` | read | Kept by PA on 2026-12-08, with no operation using them yet. All read; none writes |
-| codex | `discussions` | read | Set by PA on 2026-12-08 (it was write, with no use on PA's repositories). Upstream discussion posts use the attended owner credential, not the App |
+| codex | `discussions` | read | Set by PA on 2026-12-08 (it was write, with no use on PA's repositories). PA posts upstream discussions, never the App |
 | antigravity | — | — | The common baseline only |
 
 A scope or level that is not in an App's rows is above its baseline. Workflows,
@@ -271,8 +271,6 @@ included); for any other owner, the current checkout's grant. GitHub also applie
 permission levels, and a PA repository where the App is not installed is refused at the
 installation lookup. A bot key
 must already have noninteractive Keychain access. No additional credential is needed.
-Other clients can set HARNESS_GITHUB_READER_APP to their bot name before starting a session
-so publisher preflight and reconciliation use that same read-only identity.
 
 In a trusted Codex checkout, the repository exec policy allows only the named reader
 and bot prefix. In Claude Code, the corresponding Bash permission and command-specific
@@ -283,7 +281,7 @@ code in the checkout. See [Antigravity permissions](https://antigravity.google/d
 
 The reader also works inside an agent sandbox that refuses direct DNS and egress, as
 Claude Code's does, so it does not depend on that exclusion taking effect. The Python
-transport (`harness/lib/github_http.py`, shared with upstream publishing) tunnels through
+transport (`harness/lib/github_http.py`, shared with issue triage and `upstream-draft`) tunnels through
 the `http://` CONNECT proxy named in `https_proxy` or `HTTPS_PROXY`, unless `no_proxy` or
 `NO_PROXY` exempts the GitHub host. A `user:password` in that proxy URL is sent only to the
 proxy as `Proxy-Authorization`. The GitHub credential stays inside the TLS session, which is
@@ -395,82 +393,66 @@ links as URLs. Repository-file operations use the default branch. The signed-out
 chooser may redirect to login. Resolve its configuration, templates and community defaults
 using repository reads in that case.
 
-## Attended upstream publishing
+## Upstream posts
 
-Create a separate short-lived classic token at <https://github.com/settings/tokens> with only
-public_repo. Create a login Keychain password named github-upstream-token with the posting
-GitHub login as its account. Require confirmation and the password on every access and keep
-the allowed-app list empty, as for the owner item. Enter the token in Keychain Access.
-Keep the owner token in its own item. Before the first genuine filing, run the relative
-core wrapper's upstream-identity operation with the expected login twice from an attended
-local terminal. Each invocation must independently prompt and return only the expected login
-and scope. Choose Allow once, never Always Allow. Also deny one diagnostic lookup and verify
-it prints no identity and performs no submission. Repeat the identity verification after renewal.
-An HTTP 401 during publication calls for renewal and verification.
+Only PA posts in a repository PA does not own
+([ADR 0007](docs/adr/0007-github-access-identities-and-approvals.md), decision 5). The harness holds
+no credential for it. `/dev-file-upstream` prepares the post, PA submits it in GitHub from a link, and
+the agent reads it back and links it on the local tracker. `upstream-draft` does the checks. It only
+reads GitHub, with the session's token (`GH_TOKEN`: the bot wrapper's locally, the connection's
+placeholder in a Claude Code cloud session).
 
-### Draft and approval
+```sh
+harness/gh-token.sh codex --read-only -- harness/upstream-draft preview DRAFT
+harness/gh-token.sh codex --read-only -- harness/upstream-draft find DRAFT SHA256 [PERMALINK]
+```
 
-Use /dev-file-upstream for intake and review. Create a temporary directory with mktemp -d
-and a private regular file within it. JSON is strict UTF-8 with unique keys. SHA-256 is computed
-over the complete file bytes, including formatting and the final newline, if present. The
-file is opened once per invocation. Publication uses only values decoded from that snapshot.
-The preview shows the digest and exact title and body represented by those values.
+Use `.harness/` in a consumer. In a Claude Code cloud session, run `upstream-draft` without the wrapper.
 
-All drafts contain action, repo (canonical OWNER/NAME), repo_id (GitHub node ID), author
-(the verified posting login), body, and tracking (an object with repo, number and id).
-Add only the applicable operation fields.
+### Draft
 
-| action | Additional fields |
+A private regular file, such as one in a directory from `mktemp -d`. JSON is strict UTF-8 with unique
+keys. SHA-256 is computed over the complete file bytes, so `find` refuses a draft that changed after
+its preview.
+
+All drafts contain `action`, `repo` (canonical `OWNER/NAME`), `body`, and `tracking` (an object with the
+`repo` and `number` of an issue in one of PA's repositories). Add only the applicable fields:
+
+| action | Additional fields | What the link does |
+| --- | --- | --- |
+| `issue` | `title`, optional `form` | Opens the new-issue form with the title and body filled |
+| `issue-comment` | `number` | Opens the issue; PA pastes the body |
+| `discussion` | `title`, `category` (its slug) | Opens the category's form; PA pastes the title and body |
+| `discussion-comment` | `number` | Opens the discussion; PA pastes the body |
+| `discussion-reply` | `number`, `parent_url` (the top-level comment's permalink) | Opens the parent comment; PA pastes the body |
+
+`form` names an issue template: `{"template": "bug.yml", "fields": {"version": "1.2"}}`. `fields` maps a
+YAML form's field ids to text and is optional. A Markdown template takes the draft's body.
+
+`"rehearsal": true` points a draft at one of PA's own repositories, private included, to try the flow.
+Without it, a destination in PA's namespace is refused.
+
+### What preview returns
+
+| Key | Meaning |
 | --- | --- |
-| issue | title |
-| issue-comment | number and target_id |
-| discussion | title, category_id and category_slug |
-| discussion-comment | number and target_id |
-| discussion-reply | number, target_id, parent_id and parent_url |
+| `sha256` | The digest to pass to `find` |
+| `verified` | `false` when this session cannot read the destination (`limitation` says so): a Claude Code cloud session reads only its attached repositories, and no discussion. PA then checks the destination on its page |
+| `already_posted` | PA's posts that already carry this exact text |
+| `post_url`, `link_fills`, `paste` | The link, the fields it fills, and the fields PA pastes. A link longer than 6,000 bytes leaves the text to paste |
+| `backlink_on` | The tracking issue |
 
-For a creation through a native form, add native_form with template (filename) and reason
-(the metadata limitation). Preview returns the appropriate native URL and the publisher
-refuses the API submission. GitHub can silently drop a type supplied by a caller without
-push access. Check the resulting type using the reader before reporting it as applied.
-The documented GraphQL category schema identifies Q&A categories. For a category where
-creation eligibility cannot be established through the API, use the native creation form.
-Replies to an unlocked discussion use the discussion and comment IDs and do not require
-permission to start a topic in its category.
+It refuses a draft with a home path, an email address, an internal host name or a private address, and a
+destination that is private, renamed, archived, locked or without the needed feature.
 
-### Recovery
+### What find returns
 
-The publisher reports refusal before sending, a definitive GitHub rejection, confirmed
-publication with a permalink, or status 3 if a post may exist. A transport failure, server
-error, GraphQL errors in an HTTP 200, or an unusable response are uncertain. There are
-no HTTP redirects or automatic retries. Codex still uses exact-command escalation for
-attended publication. The separate Keychain read occurs only after privacy and destination
-checks and PA's review. The launcher sends the token only to the fixed GitHub API host.
+The post's `url`; `matches_draft`, which ignores line endings and surrounding blanks; `read_back`, which is
+`false` when the session cannot read the destination and only PA's permalink names the post; the
+`backlink` text; and `backlink_posted`, read from the tracking issue's comments. It looks at the 150
+newest issues or discussions, or at every comment of the target. With no match or several, it asks for
+PA's permalink. An organization's discussion (`https://github.com/orgs/OWNER/discussions/…`) is accepted
+for a repository of that owner.
 
-In Claude Code, the agent sandbox keeps the reservation directory
-(`~/.local/state/pa-harness-upstream`) read-only. That is deliberate: reservations are the
-guard against a duplicate public post, and a sandboxed agent must not be able to edit or
-clear them, so never add the directory to `sandbox.filesystem.allowWrite`. Run upstream-publish
-and the bot's backlink each as one fixed command with the sandbox off
-(`dangerouslyDisableSandbox: true`), after preview and approval, with PA at the screen for the
-permission and Keychain prompts. upstream-preview, upstream-status and upstream-reconcile
-(apart from recording a match it finds) only read and work inside the sandbox. Publication
-probes the directory before the Keychain read, and the backlink before its lock: when it is
-not writable, both refuse with "not writable; nothing was sent", and the same command can
-simply be rerun outside the sandbox.
-
-The user's local state directory holds a private digest reservation and the starting time
-before sending. Preserve the draft and reservation after any uncertainty. Run upstream-reconcile
-with the same draft and digest. It paginates the reviewed target and matches author, time,
-content and parent. One unambiguous match restores the permalink. A missing or ambiguous
-match needs PA's intervention. Keep the reservation and investigate through reads.
-A rejected digest also stays reserved. Resolve the rejection and obtain fresh review for a
-new submission. No command clears reservations or resends them.
-
-After confirmation, the local bot checks the tracker for the public link before posting
-its backlink. Run only the backlink operation after a local failure. After a definitive
-local rejection, it may post again after checking the tracker. After an uncertain local
-failure, it reads for the link and leaves an absent match for PA to resolve. If the process was
-terminated and left a backlink.lock directory inside the matching digest directory,
-PA verifies that no process still holds that lock and checks the tracking issue comments
-before removing the empty lock directory. The next backlink attempt still checks the
-comments before sending. No public write occurs during backlink recovery.
+Nothing is stored locally. If posting the backlink fails or its answer is lost, run `find` again: it says
+whether the tracker already has the link.

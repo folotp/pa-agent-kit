@@ -18,20 +18,17 @@ class Refusal(Exception):
     """An operation could not proceed."""
 
 
-class Uncertain(Refusal):
-    """A submission may have reached GitHub."""
-
-
 class RequestFailed(Refusal):
     def __init__(self, status=None, headers=None, unreachable=False):
         self.status, self.headers = status, headers or {}
+        self.rate_limited = status == 429 or (status == 403 and self.headers.get("x-ratelimit-remaining") == "0")
         if unreachable:
             # Name the layer, never the address: proxy URLs can carry credentials.
             reason = ("GitHub could not be reached: a network, DNS or https_proxy failure. "
                       "In an agent sandbox, check that https_proxy is set and allows the GitHub host.")
         elif status == 401:
             reason = "GitHub rejected authentication (HTTP 401). Check identity and renew the credential."
-        elif status == 429 or (status == 403 and self.headers.get("x-ratelimit-remaining") == "0"):
+        elif self.rate_limited:
             reason = "GitHub rate limited this read. Wait for the rate limit to reset."
         elif status in (403, 404):
             reason = f"GitHub refused access or the resource is unavailable (HTTP {status})."

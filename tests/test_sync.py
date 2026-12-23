@@ -95,7 +95,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(config.returncode, 0, config.stderr)
         self.assertIn("/dev-file-upstream", config.stdout)
         self.assertTrue(os.access(self.consumer / ".harness/github-read", os.X_OK))
-        self.assertTrue(os.access(self.consumer / ".harness/github-upstream", os.X_OK))
+        self.assertTrue(os.access(self.consumer / ".harness/upstream-draft", os.X_OK))
         self.assertIn("github-read", (self.consumer / "AGENTS.md").read_text())
 
     def test_sync_carries_policy_and_installs_both_client_bindings(self):

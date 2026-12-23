@@ -1,4 +1,4 @@
-"""Allowlisted GitHub reads shared by the MCP tool, publisher preflight and reconciliation."""
+"""Allowlisted GitHub reads shared by the reader command, issue triage and the upstream draft check."""
 import json
 import re
 import subprocess

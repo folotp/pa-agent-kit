@@ -331,7 +331,7 @@ Tier Sensitive.
 - ADR: "Decision outcome", decision 3, "Identity", "Effects on existing records"
   (ADR 0006, the `AGENTS.md` shared block's credential paragraphs).
 - `github-read` and the helpers (`harness/lib/github_http.py`,
-  `github_credentials.py`, the triage client, the branch-cleanup scripts,
+  `harness/upstream-draft`, the triage client, the branch-cleanup scripts,
   `/dev-read-github-actions-log`, `/dev-merge-dependabot-prs`,
   `/dev-delete-merged-branches`, `/dev-delete-abandoned-branches`,
   `/dev-check-release-readiness`, `/dev-status`, `/dev-update-local-repo`,

@@ -96,7 +96,7 @@ if [ "${1:-}" = dependabot ]; then
     status=1
   fi
   case "$status" in
-    0) ending "Dependabot triage complete" "review the first eligible PR and its exact head above" "/dev-run-with-owner-token" ;;
+    0) ending "Dependabot triage complete" "review the first eligible PR at its head above, then merge it from its link" "/dev-merge-dependabot-prs" ;;
     4) ending "Dependabot triage complete; no PR eligible" "review the waiting PRs above" "/dev-merge-dependabot-prs" ;;
     5) ending "no open Dependabot PRs on main" "nothing" "/dev-help" ;;
     *) ending "Dependabot triage incomplete" "nothing" "/dev-merge-dependabot-prs" >&2; exit 1 ;;

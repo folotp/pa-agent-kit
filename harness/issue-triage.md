@@ -205,7 +205,7 @@ The `github-issues` skill covers every issue action for agents (create,
 edit, comment, relate, split, claim, release, ask you, complete, close,
 reopen, duplicate, "what is waiting for me"). In a repository of yours it
 reads that repository's configuration at runtime; for any other repository
-it hands off to `dev-file-upstream`, which needs your approval. A generated
+it hands off to `dev-file-upstream`: the agent prepares the post and you submit it. A generated
 PA Marketplace plugin carries the skill into chat clients; the check of each
 client's GitHub connector is in R6.
 

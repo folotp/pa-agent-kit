@@ -1,17 +1,17 @@
 ---
 name: dev-github-settings-fix-drift
-description: Prepare an owner-approved reconciliation of GitHub settings against the workshop baseline and verify the result by reading it back.
+description: Prepare the GitHub settings changes that bring a repository back to the workshop baseline, for PA to make in GitHub, and verify the result by reading it back.
 argument-hint: '<owner/repo> --profile <plain|live>'
 disable-model-invocation: true
-compatibility: "Requires the workshop checkout and GitHub CLI. Applying changes requires owner approval and access."
+compatibility: "Requires the workshop checkout and GitHub CLI with the session's own credential. PA changes the settings in GitHub."
 ---
 
-Run `/dev-github-settings-check-drift` first and summarize the drift. Get explicit approval for the settings write on that repository. Use the profile and any required check name selected for the read.
+Run `/dev-github-settings-check-drift` first, with the profile and any required check name of the repository. Only PA changes repository settings, in GitHub: never prepare a command or a credential for it.
 
-Give the operator the command for their own terminal, substituting the absolute workshop path and actual values.
+Give PA one numbered list, grouped by settings page so that PA opens each page once:
 
-```bash
-cd "<workshop>" && ./harness/gh-token.sh owner -- python3 -B ./tools/new-repo/settings.py apply "<owner/repo>" --profile "<profile>" --yes
-```
+1. For each `PA sets` line: the link, GitHub's name of the setting, the value to choose and the current value.
+2. For a missing ruleset: save the printed JSON to a file PA can open, then the link to the Rulesets page and **New ruleset → Import a ruleset**. For a ruleset that differs, name only the rules to change.
+3. For each `PA checks` line: the link and the value to confirm.
 
-Relay the settings read-back and browser checklist. If a write fails partway, get a fresh read with `/dev-github-settings-check-drift` before asking for another write. CODEOWNERS changes use an ordinary pull request.
+When PA says it is done, run `/dev-github-settings-check-drift` again and relay the read-back. Report a setting that this credential cannot read as confirmed by PA, not as verified. CODEOWNERS changes use an ordinary pull request.

@@ -353,7 +353,7 @@ def quoted_views:
       (if needs_marks and ($plain | counts_words) then marked | unmark | quoted | lines_with(test("[\u0003\u0004]")) else empty end)
   else . end;
 '
-view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|upstream|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED"))), ([2] | implode)'
+view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED"))), ([2] | implode)'
 views="$view_defs(both_views$view_lines"
 # The quote-aware view alone, for the #364 rewrite.
 views_quoted="$view_defs(quoted_views$view_lines"
@@ -535,10 +535,8 @@ end="([[:space:];&|)$tick]|$)"
 release_re="${sep}dev[[:space:]]+(apply|deploy)${end}"
 gate_re="${sep}gate[[:space:]]+(release|--stage2)${end}"
 baseline_re="${sep}gate[[:space:]]+(check[[:space:]]+)?--baseline${end}"
-personal_keychain_re="${sep}security[[:space:]].*(github-owner-token|github-upstream-token)"
-publisher_re="(github-upstream[[:space:]]+(publish|identity)|gh-token[.]sh[[:space:]]+upstream-(publish|identity))${end}"
-valid_publish_re='^(\./)?(harness|\.harness)/gh-token[.]sh upstream-publish /(private/)?(tmp/|var/folders/)[a-zA-Z0-9_./-]+ [a-f0-9]{64}$'
-valid_identity_re='^(\./)?(harness|\.harness)/gh-token[.]sh upstream-identity [a-zA-Z0-9][a-zA-Z0-9-]{0,38}$'
+# Every GitHub token of PA's in the Keychain, a retired one that PA has not deleted yet included.
+personal_keychain_re="${sep}security[[:space:]].*github-[[:alnum:]_-]*token"
 
 # The GraphQL mutations that merge a PR, mark it ready or set it to merge itself (gh api graphql,
 # curl, …).
@@ -1891,15 +1889,7 @@ deny_release() {
 judge_command() {
   local part=$1 verb="" cwd=""
   if [[ "$part" == *security* && "$part" =~ $personal_keychain_re ]]; then
-    deny "personal Keychain items are read only by the approved wrappers. Use /dev-file-upstream or /dev-run-with-owner-token"
-  fi
-  if [[ "$part" == *upstream* && "$part" =~ $publisher_re ]]; then
-    if [[ -n "$unattended" || "$tool" == mcp__* ]]; then
-      deny "the upstream credential requires an attended local shell. Use /dev-file-upstream"
-    fi
-    if [[ ! "$cmd" =~ $valid_publish_re && ! "$cmd" =~ $valid_identity_re ]]; then
-      deny "use exactly one fixed upstream wrapper command from /dev-file-upstream"
-    fi
+    deny "personal Keychain items are read only by the approved wrapper. Use /dev-run-with-owner-token"
   fi
   if [ -n "$unattended" ] && [[ "$part" =~ $baseline_re ]]; then
     deny "baseline recovery is not available in $unattended: tell PA which release record needs recovery; PA follows the Baseline procedure in the harness documentation"
