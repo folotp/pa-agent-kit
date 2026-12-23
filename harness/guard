@@ -289,6 +289,7 @@ def quoted:
 # the $-quote form), and up the quotes around each open substitution (1000 more for a backtick).
 def marked:
   [foreach (explode[], null) as $c ({n: 0, p: 0, amp: false, q: 0, esc: false, up: [], emit: []};
+     if $c > 96 and $c < 123 and (.amp or .esc | not) then .emit = [$c] | .n = -1 | .p = $c else
      (if .amp then (if $c == 62 then [4] else [38] end) else [] end) as $held
      | .amp = false
      | .esc as $escaped
@@ -317,7 +318,7 @@ def marked:
          if .q == 0 and (.up | length) > 0 and .up[-1] >= 1000 then .q = .up[-1] - 1000 | .up = .up[:-1]
          else .up += [.q + 1000] | .q = 0 end
        else . end
-     | .emit = $held + .emit | .p = (if $escaped and $c == 36 then 0 else $c // 0 end);
+     | .emit = $held + .emit | .p = (if $escaped and $c == 36 then 0 else $c // 0 end) end;
      .emit[])] | implode;
 # explode and implode, because gsub takes seconds on a long text.
 def unmark:
