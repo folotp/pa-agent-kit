@@ -185,7 +185,6 @@ def run_workflow(repo: Path, **inputs: str) -> str | None:
             return problem
     run, deadline = None, time.monotonic() + WAIT_SECONDS
     while time.monotonic() < deadline:
-        time.sleep(POLL_SECONDS)
         try:
             runs = api(repo, "GET", f"actions/workflows/{WRITE_WORKFLOW}/runs?event=workflow_dispatch&per_page=30")
         except (RuntimeError, ValueError) as exc:
@@ -194,6 +193,7 @@ def run_workflow(repo: Path, **inputs: str) -> str | None:
             run = next((item for item in runs["workflow_runs"] if request in item["display_title"]), None)
             if run and run["status"] == "completed":
                 return None if run["conclusion"] == "success" else f"the workflow ended with {run['conclusion']}: read {run['html_url']}"
+        time.sleep(POLL_SECONDS)
     where = run["html_url"] if run else problem or "its run is not listed yet"
     return f"no result after {WAIT_SECONDS} s, and the workflow may still finish ({where}). Run the inspection again, not this command"
 

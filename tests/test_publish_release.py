@@ -90,7 +90,7 @@ class PublishReleaseTests(unittest.TestCase):
     def test_refuses_a_missing_or_moved_tag(self):
         self.assert_refused(", not at", commit="b" * 40)
         git(self.remote, "update-ref", "-d", f"refs/tags/{self.tag}")
-        self.assert_refused("stands for nothing")
+        self.assert_refused("is not on origin")
 
     def test_refuses_a_tag_off_main(self):
         git(self.repo, "checkout", "-qb", "side")
