@@ -184,8 +184,8 @@
       "contextual": [
         "git push origin refs/tags/<plugin>/v<version>, or harness-v<version> for the core",
         "gh api -X POST 'repos/{owner}/{repo}/git/refs' -f ref=refs/tags/<plugin>/v<version> -f sha=<sha>",
-        "python3 -B scripts/tag-release.py is the workshop's command: it creates the tag through the REST refs API after checking the commit and version, and both clients' rules ask for it by its prefix.",
-        "The guard carries every other form: it asks PA in an attended Claude Code session, leaves a rendered form to its rule in a Claude Code cloud session and in Codex, and refuses elsewhere. The release-tags ruleset admits folotp-agent (ADR 0007, decision 6), so it no longer stops an agent's tag.",
+        "python3 -B scripts/tag-release.py is the workshop's command: it checks the commit and version, then starts the workflow that creates the tag, and both clients' rules ask for it by its prefix.",
+        "The guard carries every other form: it asks PA in an attended Claude Code session, leaves a rendered form to its rule in a Claude Code cloud session and in Codex, and refuses elsewhere. The release-tags ruleset admits only PA and the deploy key of the Release write workflow (ADR 0007, decision 6).",
         "gh api graphql with createRef and a ref that is not under refs/heads/",
         "Changing a local tag alone leaves GitHub unchanged."
       ]
@@ -207,6 +207,22 @@
       ]
     },
     {
+      "id": "start_release_write",
+      "operation": "Only the release scripts start the Release write workflow.",
+      "decision": "deny",
+      "prefixes": [["gh", "workflow", "run", "release-write.yml"]],
+      "claude": [
+        "Bash(gh workflow run release-write*)",
+        "Bash(gh api -X POST *repos/*/actions/workflows/release-write.yml/dispatches*)",
+        "Bash(gh api --method POST *repos/*/actions/workflows/release-write.yml/dispatches*)"
+      ],
+      "contextual": [
+        "gh workflow run release-write.yml",
+        "gh api -X POST 'repos/{owner}/{repo}/actions/workflows/release-write.yml/dispatches'",
+        "The workflow cannot tell whether PA approved: PA's yes is the prompt on scripts/tag-release.py and scripts/publish-release.py, which start it (ADR 0007, decision 6). The guard also refuses a workflow named by its ID or by an expansion."
+      ]
+    },
+    {
       "id": "publish_release",
       "operation": "Get PA's second approval before publishing a checked release draft.",
       "decision": "ask",
@@ -219,7 +235,7 @@
       "contextual": [
         "gh release edit <tag> --draft=false",
         "gh api -X PATCH 'repos/{owner}/{repo}/releases/<id>' -F draft=false",
-        "python3 -B scripts/publish-release.py is the workshop's command: it checks the draft, its tag and its archives again, then publishes by ID, and both clients' rules ask for it by its prefix.",
+        "python3 -B scripts/publish-release.py is the workshop's command: it checks the draft, its tag and its archives again, then starts the workflow that publishes by ID, and both clients' rules ask for it by its prefix.",
         "The guard carries every other form: it asks PA in an attended Claude Code session, leaves a rendered form to its rule in a Claude Code cloud session and in Codex, and refuses elsewhere.",
         "Creating a release that is not a draft is refused by the guard in every client: publication always starts from a checked draft (ADR 0007, decision 6)."
       ]

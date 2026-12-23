@@ -55,6 +55,8 @@ the current workflows read is `CLAUDE_CODE_OAUTH_TOKEN`.
 | `.github/workflows/mise-bump.yml` | `publish` | Same triggers as `prepare`, after it succeeds and finds changes | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the bump branch and PR, runner artifact credential for downloading the patch |
 | `.github/workflows/release.yml` | `preview` | Manual dispatch from `main` | Read-only `GITHUB_TOKEN` for checkout |
 | `.github/workflows/release.yml` | `release` | Push of a `*/v*` tag or manual dispatch on a tag. Requires the tagged commit on `main`. | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the draft and assets |
+| `.github/workflows/release-write.yml` | `tag` | Dispatch on `main` by the tag script of `/dev-plugin-release` or `/dev-harness-release`, after PA's yes in the client | `RELEASE_TAGS_DEPLOY_KEY`, from the `release-tags` environment, for checkout and the tag push |
+| `.github/workflows/release-write.yml` | `release` | Dispatch on `main` by the draft script of `/dev-harness-release`, without approval, or by the publish script of `/dev-plugin-release` or `/dev-harness-release`, after PA's yes in the client | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the draft or the publication |
 | `.github/workflows/specs-bump.yml` | `bump` | Schedule or manual dispatch from `main` | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the bump branch and PR |
 | `.github/workflows/validate.yml` | `validate` | `pull_request`, schedule or manual dispatch | `GITHUB_TOKEN` for checkout, tool setup and `./dev ci` |
 | `.github/workflows/validate.yml` | `version-bump` | `pull_request` | `GITHUB_TOKEN` for checkout |
@@ -67,8 +69,10 @@ the current workflows read is `CLAUDE_CODE_OAUTH_TOKEN`.
 | `harness/templates/mise-bump.yml` | `publish` | Same triggers as `prepare`, after it succeeds and finds changes | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the bump branch and PR, runner artifact credential for downloading the patch |
 
 In the workshop, `main-only` covers `claude`, `open-issue`, both mise
-bump jobs, the release preview and the specs bump. The tag release keeps its
-tag ref and ancestry check. Validation and Claude PR review still run on PR
+bump jobs, the release preview, the draft of a core release, the publication of a release and the specs bump.
+The `release-tags` environment, also restricted to `main`, holds the deploy key
+that creates release tags ([setup](releases.md#how-a-release-happens)). The tag
+release keeps its tag ref and ancestry check. Validation and Claude PR review still run on PR
 refs. The portable templates require no environment and can run in private
 GitHub Free consumer repositories.
 
@@ -237,7 +241,7 @@ Preserve client-specific invocation controls.
 - **Trigger on a pushed version tag.** The workflow builds the plugin from the tagged commit, which must already be on `main`.
 - **A draft release, never a published one.** Release immutability, once enabled, makes a published release and its tag permanent, so the `.plugin` zips must be attached first. The workflow therefore attaches the zips to a draft and stops there; use `/dev-plugin-release` to prepare publication once the assets are attached.
 - **`contents: write` only in the release job.** The validation workflow stays read-only.
-- **The agent tags after PA's yes, the job drafts (session 25, changed by harness ADR 0007, decision 6).** The `release-tags` ruleset lets only PA and the agent account `folotp-agent` create `*/v*`, `harness-v*` and `stable` tags, and GitHub refuses the GitHub Actions App as a bypass actor on a personal repository, so the job cannot tag. A tag is also a deliberate act: a merge alone releases nothing. The agent creates it through the REST refs API with `scripts/tag-release.py`, and publishes the checked draft with `scripts/publish-release.py`, both prepared by `/dev-plugin-release` or `/dev-harness-release`; each command waits for PA's yes in the client. The ruleset cannot ask, so that yes rests on the client's rule and the guard, and the release job stays the second check: it refuses a tag off `main` or with a mismatched version.
+- **The agent tags after PA's yes, the job drafts (session 25, changed by harness ADR 0007, decision 6).** The `release-tags` ruleset lets only PA and the repository's deploy key create `*/v*`, `harness-v*` and `stable` tags, and GitHub refuses the GitHub Actions App as a bypass actor on a personal repository, so the job's own token cannot tag. A tag is also a deliberate act: a merge alone releases nothing. The agent creates it with `scripts/tag-release.py`, and publishes the checked draft with `scripts/publish-release.py`. Both start the Release write workflow, which does the write (issue #398), and both are prepared by `/dev-plugin-release` or `/dev-harness-release`; each command waits for PA's yes in the client. Neither the ruleset nor the workflow can ask, so that yes rests on the client's rule and the guard. The scripts check again inside the workflow, and the release job is one more check: it refuses a tag off `main` or with a mismatched version.
 - **Reruns reuse the draft.** The release script finds the existing draft in the releases list and replaces its assets.
 
 ## Maintenance and recovery

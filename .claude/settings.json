@@ -500,7 +500,23 @@
       "Bash(gh api graphql *deleteRef*)",
       "Bash(*gh-token.sh claude*-- gh api graphql *deleteRef*)",
       "Bash(*gh-token.sh codex*-- gh api graphql *deleteRef*)",
-      "Bash(*gh-token.sh antigravity*-- gh api graphql *deleteRef*)"
+      "Bash(*gh-token.sh antigravity*-- gh api graphql *deleteRef*)",
+      "Bash(gh workflow run release-write.yml *)",
+      "Bash(*gh-token.sh claude*-- gh workflow run release-write.yml *)",
+      "Bash(*gh-token.sh codex*-- gh workflow run release-write.yml *)",
+      "Bash(*gh-token.sh antigravity*-- gh workflow run release-write.yml *)",
+      "Bash(gh api -X POST *repos/*/actions/workflows/release-write.yml/dispatches*)",
+      "Bash(*gh-token.sh claude*-- gh api -X POST *repos/*/actions/workflows/release-write.yml/dispatches*)",
+      "Bash(*gh-token.sh codex*-- gh api -X POST *repos/*/actions/workflows/release-write.yml/dispatches*)",
+      "Bash(*gh-token.sh antigravity*-- gh api -X POST *repos/*/actions/workflows/release-write.yml/dispatches*)",
+      "Bash(gh api --method POST *repos/*/actions/workflows/release-write.yml/dispatches*)",
+      "Bash(*gh-token.sh claude*-- gh api --method POST *repos/*/actions/workflows/release-write.yml/dispatches*)",
+      "Bash(*gh-token.sh codex*-- gh api --method POST *repos/*/actions/workflows/release-write.yml/dispatches*)",
+      "Bash(*gh-token.sh antigravity*-- gh api --method POST *repos/*/actions/workflows/release-write.yml/dispatches*)",
+      "Bash(gh workflow run release-write*)",
+      "Bash(*gh-token.sh claude*-- gh workflow run release-write*)",
+      "Bash(*gh-token.sh codex*-- gh workflow run release-write*)",
+      "Bash(*gh-token.sh antigravity*-- gh workflow run release-write*)"
     ]
   },
   "sandbox": {
