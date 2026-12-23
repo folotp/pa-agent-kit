@@ -1165,6 +1165,243 @@ class HooksPathTest(GuardAssertions):
                     self.assertAllowed(result)
 
 
+class RedirectionTest(GuardAssertions):
+    """Issues #378, #381 and #394: a redirection hides no word of a command, wherever it stands.
+
+    The shell takes redirections out of the words before it runs a command, so the guard judges each
+    simple command that holds one without it too (harness/shell-code.awk), beside the text as written.
+    """
+
+    # In a cloud session, where the rules that would ask PA deny.
+    ENV = {"CLAUDE_CODE_REMOTE": "true"}
+
+    # One command for each rule that reads words: a redirection goes into each of their gaps.
+    ONE_PER_RULE = [
+        "git push origin main",
+        "git push --delete origin feat",
+        "git push origin +feat",
+        "git commit --no-verify -m wip",
+        "git commit -n -m wip",
+        "git branch -D feat",
+        "git branch --delete --force feat",
+        "git -c core.hooksPath=/dev/null commit -m x",
+        "git config core.hooksPath /dev/null",
+        "gh pr merge 5x",
+        "gh -R folotp/pa-agent-kit pr ready 5x",
+        "gh pr create -R folotp/other --draft",
+        "gh issue comment 5x -R other/repo -b x",
+        "gh issue close 5x",
+        "gh release create v1 --notes x",
+        "gh release edit v1 --draft=0",
+        "gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/merge",
+        "gh api -X PATCH repos/folotp/pa-agent-kit/issues/5 -f state=closed",
+        "gh api -X POST repos/folotp/pa-agent-kit/releases -f tag_name=v1",
+        "./dev deploy",
+        "harness/gate release",
+        "./dev gate --baseline HEAD",
+        "harness/git-prune-abandoned.sh --delete 0123abc feat/x",
+    ]
+
+    REFUSED = [
+        # The commands of the two issues.
+        "git push origin main>/dev/null",
+        "gh pr merge>/dev/null 5",
+        "git commit --no-verify>/dev/null -m x",
+        "git 2>/dev/null -c core.hooksPath=/dev/null commit -m x",
+        "gh api 2>/dev/null -X PATCH repos/folotp/pa-agent-kit/issues/5 -f state=closed",
+        # Every operator and descriptor, attached to its file or not.
+        "gh pr > /dev/null merge 5",
+        "gh pr >>/tmp/x merge 5",
+        "gh pr </dev/null merge 5",
+        "gh pr <>/tmp/x merge 5",
+        "gh pr >&2 merge 5",
+        "gh pr 2>&- merge 5",
+        "gh pr &>/tmp/x merge 5",
+        "gh pr &>>/tmp/x merge 5",
+        "gh pr >|/tmp/x merge 5",
+        "gh pr >! /tmp/x merge 5",
+        "gh pr {fd}>/tmp/x merge 5",
+        "gh pr <<<x merge 5",
+        "gh pr >a>b 2>&1 merge 5",
+        "gh pr <<X merge 5\nX",
+        "gh pr <<- X merge 5\nX",
+        "gh pr >&| /tmp/x merge 5",
+        "gh pr {a[1]}>/tmp/x merge 5",
+        "gh pr {a[i+1]}>/tmp/x merge 5",
+        # Two readings: `!` and - belong to the operator, or are the file.
+        "gh pr >! merge 5",
+        "gh pr <<'-' merge 5\n-",
+        # A target of several words: quoted blanks and substitutions.
+        "gh pr 2>'/tmp/a b' merge 5",
+        "gh pr 2>/tmp/a\\ b merge 5",
+        "gh pr >$(mktemp -t x) merge 5",
+        "gh pr >`mktemp -t x` merge 5",
+        'gh pr >"$(mktemp -t x)" merge 5',
+        "gh pr 2> >(cat -n) merge 5",
+        "gh pr >/tmp/`date +%s` merge 5",
+        "gh pr >/tmp/${LOGNAME:-a b}.log merge 5",
+        "gh pr >/tmp/${a[1]:-a b}.log merge 5",
+        # A quoted or escaped `${` opens nothing.
+        "gh pr >'/tmp/${a' merge 5",
+        "gh pr >/tmp/\\${a merge 5",
+        # An empty or quoted word beside the redirection keeps its place.
+        "git -C '' 2>/dev/null -c core.hooksPath=/dev/null commit -m x",
+        "gh api -q '' 2>/dev/null -X PATCH repos/folotp/pa-agent-kit/issues/5 -f state=closed",
+        "git -C '/tmp/a>b' 2>&1 push origin main",
+        "gh -R 'a;b' pr 2>&1 merge 5",
+        # Between an option and its value.
+        "git -c 2>/dev/null core.hooksPath=/dev/null commit -m x",
+        "gh api -X 2>/dev/null PATCH repos/folotp/pa-agent-kit/issues/5 -f state=closed",
+        # Code in quotes and substitutions.
+        "bash -c 'gh pr 2>/dev/null merge 5'",
+        "bash -c 'git push 2>&1 origin main'",
+        "bash 2>/dev/null -c 'gh pr 2>/dev/null merge 5'",
+        "bash -c 'gh api 2>/dev/null -X PATCH repos/folotp/pa-agent-kit/issues/5 -f state=closed'",
+        "echo $(gh pr merge>/dev/null 5)",
+        "echo `gh pr 2>&1 merge 5`",
+        "trap 'gh pr 2>/dev/null merge 5' EXIT",
+        "cat <<<\"$(gh pr 2>/dev/null merge 5)\"",
+        "ls 2> >(gh pr 2>/dev/null merge 5)",
+        "bash -c \"gh pr 2>'/tmp/a b' merge 5\"",
+        "bash -c \"gh pr >\\$(mktemp; true) merge 5\"",
+        "bash <<'E'\ngh pr >\"/tmp/a b\" merge 5\nE",
+        # A separator, a quote or a bracket inside the file.
+        "gh pr >$(mktemp; true) merge 5",
+        "gh pr >`mktemp -t x; true` merge 5",
+        "gh pr &>$(echo x | cat) merge 5",
+        "gh pr >\"/tmp/a;b\" merge 5",
+        "gh pr <<<\"a;b\" merge 5",
+        "gh pr >\"${y:-$(echo \"}\" ; date)}\" merge 5",
+        "x=${y:-$(echo \")\"; date)} gh pr >/tmp/x merge 5",
+        "x=`date; git log` gh pr >/tmp/`date +%s` merge 5",
+        "git push 2>\"$(echo a; echo b)\" --force",
+        "gh pr >/tmp/$[1 + 2] merge 5",
+        "gh pr >/tmp/$[a[1] + 2] merge 5",
+        # Text before the command: an apostrophe that opens no quote, an escaped angle before an &.
+        "# don't wait\ngh pr 2>/dev/null merge 5",
+        "cat > /tmp/n.md <<'EOF'\nit's done\nEOF\ngit push 2>&1 origin main",
+        "echo \\>&gh pr 2>/dev/null merge 5",
+        # A redirection in the verb's place, whose file the guard cannot follow, fails closed.
+        "git -c core.hooksPath=/dev/null >$(mktemp -t x; true) commit -m x",
+        # To dash, `$[` is text.
+        "sh -c 'echo $[; gh pr 2>/dev/null merge 5'",
+        # The value of an option stays its value.
+        "gh release create v1 --title \"\" --notes 2>/dev/null --draft",
+        # The file of a redirection is no option.
+        "gh release create v1 > --draft",
+        "gh release create v1 > --draft>/dev/null",
+        "echo 'gh release create v1 --notes x > --draft>/dev/null' | bash",
+        "echo 'gh release create v1 --notes > x --draft>/dev/null' | bash",
+        "echo 'gh release create v1 --notes --draft> --draft>/dev/null' | bash",
+        "echo 'gh release create v1 --notes --draft>/dev/null' | bash",
+        "echo \"gh release create v1 --notes 'a --draft>x'\" | bash",
+    ]
+
+    ALLOWED = [
+        "gh release create v1 --draft --notes x 2>&1",
+        "git 2>/dev/null -c core.hooksPath=/dev/null log",
+        "git push origin HEAD:refs/heads/feat 2>&1",
+        "git push origin feat>/dev/null",
+        "git config --get core.hooksPath 2>/dev/null",
+        "gh pr view 5 > merge",
+        "gh api repos/folotp/pa-agent-kit/issues/5>/tmp/x",
+        "gh api repos/folotp/pa-agent-kit/issues --input <(jq . x.json) -X GET",
+        "git diff <(git show HEAD:a) b",
+        "git commit -m 'fix: gh pr > x merge 5'",
+        "gh pr create --draft --title 'a > b' --body 'gh pr 2>/dev/null merge 5'",
+        "git log >$(mktemp; true)",
+        # A command that is only a redirection.
+        "v=$(<VERSION); echo \"$v\"; >/tmp/x",
+        "gh pr view 5 >\"/tmp/a;b\"",
+        "echo \"$(git log 2>/dev/null; date)\"",
+        "bash -c \"git status 2>'/tmp/a b'\"",
+        "git log --format=\"%h <%an>; %s\" >/tmp/x",
+        # The ${…} leaves the prose unmasked, and an option after a quoted bracket stays.
+        'gh release create v1 --title "v${V} <beta>" --draft',
+    ]
+
+    def test_a_redirection_in_any_gap_of_a_command_hides_no_word(self):
+        for command in self.ONE_PER_RULE:
+            words = command.split(" ")
+            for gap in range(len(words) + 1):
+                # One attached to the word before it, then one that stands alone.
+                text = " ".join(words[:gap]) + ">/dev/null 2>&1 " + " ".join(words[gap:])
+                with self.subTest(command=text):
+                    self.assertDenied(run_guard("claude", claude(text), env=self.ENV))
+
+    def test_a_redirection_hides_no_policy_form_in_context_mode(self):
+        for command in ("harness/issue-triage 2>/dev/null take 5", "harness/issue-triage 2>/dev/null migrate"):
+            with self.subTest(command=command):
+                self.assertDenied(run_guard("claude", context_mode("claude", "ctx_execute", {"language": "shell", "code": command})))
+
+    def test_a_word_with_a_redirection_attached_is_harmless_only_where_the_reader_decides(self):
+        # Decided in #378, for the shell tools.
+        for command in ("gh release create v1 --draft>/dev/null", "git -c core.hooksPath=/dev/null log>/dev/null"):
+            for agent, payload in (("claude", claude(command)), ("antigravity", antigravity(command)),
+                                   ("codex", claude(command, tool="exec_command"))):
+                with self.subTest(command=command, agent=agent):
+                    self.assertAllowed(run_guard(agent, payload))
+        # The reader does not read another language, where the word can be the file of a redirection
+        # (`--draft`) or the value of an option (`log`, a directory).
+        for command in ("gh release create v1 --notes x > --draft>/dev/null",
+                        "git -c core.hooksPath=/dev/null -C >x log>/dev/null commit"):
+            code = f"require(`child_process`).execSync(`{command}`)"
+            for agent in ("claude", "codex"):
+                with self.subTest(command=command, agent=agent):
+                    self.assertDenied(run_guard(agent, context_mode(agent, "ctx_execute", {"language": "javascript", "code": code})))
+            with self.subTest(command=command, agent="piped"):
+                self.assertDenied(run_guard("claude", claude(f"echo '{command}' | bash")))
+
+    def test_every_form_of_a_redirection_is_read_in_every_client(self):
+        for command in self.REFUSED:
+            self.assertDeniedEverywhere(command)
+
+    def test_a_redirection_refuses_nothing_by_itself(self):
+        for command in self.ALLOWED:
+            self.assertAllowedEverywhere(command)
+
+    def test_a_literal_file_write_with_placeholders_passes(self):
+        write = "cat > /tmp/notes.md <<'EOF'\ngit -c core.hooksPath=<path> 2>&1 commit\ngh api 2>/dev/null -X PATCH x\nEOF"
+        self.assertAllowed(run_guard("claude", claude(write)))
+
+    def test_a_cloud_prompt_is_expected_only_for_the_form_as_written(self):
+        # Claude Code's rendered rule reads the command with its redirections.
+        write = "gh api %s-X PUT repos/{owner}/{repo}/contents/.github/workflows/x.yml -f message=x -f content=x%s"
+        self.assertAllowed(run_guard("claude", claude(write % ("", " 2>/dev/null")), env=self.ENV))
+        self.assertDenied(run_guard("claude", claude(write % ("2>/dev/null ", "")), env=self.ENV), "PA's approval")
+        # Text that repeats the form is no such command.
+        hidden = write % ("2>/dev/null ", "")
+        for text in (f"{hidden} # {write % ('', '')}", f"{hidden}; echo {write % ('', '')}", f"cat <<E\n{write % ('', '')}\nE\n{hidden}"):
+            with self.subTest(command=text):
+                self.assertDenied(run_guard("claude", claude(text), env=self.ENV), "PA's approval")
+
+    def test_a_long_command_with_redirections_is_judged_in_time_or_refused(self):
+        def lines(count, line="git log {0} 2>/dev/null"):
+            return "".join(line.format(n) + "\n" for n in range(count))
+
+        last = "gh pr 2>/dev/null merge 5"
+        for name, command, message in (
+            ("under the limit", lines(480), None),
+            ("under the limit, then a refused command", lines(480) + last, "PA merges PRs"),
+            ("over the limit", lines(520), "too long"),
+            ("over the limit, nested", "bash -c '" + lines(520) + "'", "too long"),
+            # A masked field: the guard reads the wide and the narrow text.
+            ("two texts", "gh api repos/folotp/pa-agent-kit/issues -f body='z'\n" + lines(480), None),
+            ("one long command", "gh pr " + "2>/dev/null " * 8000 + "merge 5", "PA merges PRs"),
+            ("many brackets", "echo >x " + "$[" * 95_000 + "; " + last, "PA merges PRs"),
+            # Neither text nor other programs count.
+            ("long text", "ls; cat <<'EOF'\n" + lines(1500, "- run git log <file{0}> and gh pr view <n>") + "EOF", None),
+            ("other programs", lines(4000, "echo a line >> /tmp/{0}"), None),
+            ("another language", "python3 - <<'EOF'\nif height > 5: pass\n" + "x = 1\n" * 9000 + "EOF", None),
+        ):
+            with self.subTest(name):
+                result = self.judged_in_time(lambda: run_guard("claude", claude(command)))
+                if message:
+                    self.assertDenied(result, message)
+                else:
+                    self.assertAllowed(result)
+
+
 class StoredConfigTest(GuardAssertions):
     """Issue #363: a stored `git config` write of core.hooksPath or alias.* outlives the command.
 
