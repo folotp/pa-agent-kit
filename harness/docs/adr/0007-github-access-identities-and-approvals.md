@@ -388,9 +388,7 @@ the core's `pre-push` hook refuses a push whose new commits carry another identi
 in every client.
 
 Refined in GA10 (#309, 2026-12-23). `harness/agent-identity` is the one copy of the name
-and email. Claude Code local gets the variables from the rendered `env`, Codex local from
-`[shell_environment_policy.set]`, and both clouds from the environment's own variables: a
-Claude Code cloud session with several repositories reads no `env` from any of them.
+and email; `docs/harness-core.md`, 'Git hooks', says where each client sets the variables.
 Antigravity documents no setting for its agent's shell, so its agent exports them in the
 command that commits. The hook also accepts `github-actions[bot]` inside GitHub Actions,
 where the bump jobs push (decision 11). Until GA9 retires it, `gh-token.sh` commits as the

@@ -222,7 +222,7 @@ class GitHubPolicyTest(unittest.TestCase):
         self.assertIn("agent identity drift", result.stderr)
 
     def test_an_identity_that_could_break_a_client_file_is_refused(self):
-        for text in ("", "name=a\n", 'name=a"b\nemail=c\n', "name=a\nemail=<c>\n"):
+        for text in ("", "[user]\nname=a\n", "[user]\nname=a b\nemail=c\n", "[user]\nname=a\nemail=<c>\n", "[user\n"):
             with self.subTest(text=text):
                 (self.core / "agent-identity").write_text(text)
                 result = self.run_generator("--write")

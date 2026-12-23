@@ -56,8 +56,8 @@ for name in $(git remote); do
   [ "$(repo_of "$(git remote get-url "$name" 2>/dev/null)")" != "$pushed_repo" ] || known="$known --remotes=$name"
 done
 identity="${0%/*}/../agent-identity"
-agent_name="$(sed -n 's/^name=//p' "$identity")"
-agent_email="$(sed -n 's/^email=//p' "$identity")"
+agent_name="$(git config -f "$identity" user.name)"
+agent_email="$(git config -f "$identity" user.email)"
 if [ -z "$agent_name" ] || [ -z "$agent_email" ]; then
   echo "pre-push: refused: cannot read the agent account's identity from $identity; re-sync the core." >&2
   exit 1
@@ -68,9 +68,8 @@ printf '%s\n' "$refs" | while read -r _ local_sha remote_ref remote_sha; do
   case "$local_sha" in *[!0]*) ;; *) continue ;; esac # a deletion, or no ref at all
   git cat-file -e "$remote_sha^{commit}" 2>/dev/null || remote_sha=""
   # shellcheck disable=SC2086 # known is a list of words
-  commits="$(git rev-list "$local_sha" --not $known ${remote_sha:+"$remote_sha"})" &&
-    idents="$(git rev-list --format='%h%x09%an <%ae>%x09%cn <%ce>' "$local_sha" --not $known ${remote_sha:+"$remote_sha"})" &&
-    files="$(printf '%s\n' "$commits" | git diff-tree --stdin --root -r -c --name-only --format='commit %h %s' -- ':(top).github/workflows')" || {
+  idents="$(git rev-list --format='%h%x09%an <%ae>%x09%cn <%ce>' "$local_sha" --not $known ${remote_sha:+"$remote_sha"})" &&
+    files="$(printf '%s\n' "$idents" | awk 'NR % 2 { print $2 }' | git diff-tree --stdin --root -r -c --name-only --format='commit %h %s' -- ':(top).github/workflows')" || {
     echo "pre-push: refused: cannot read the commits pushed to $remote_ref, so cannot tell who made them or whether they change .github/workflows/; run 'git fetch $remote', then push again." >&2
     exit 1
   }

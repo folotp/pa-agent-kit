@@ -355,9 +355,8 @@ main() {
   unset jwt
   local name email identity
   identity="$(dirname "${BASH_SOURCE[0]}")/agent-identity"
-  name=$(sed -n 's/^name=//p' "$identity") || die "missing agent identity"
-  email=$(sed -n 's/^email=//p' "$identity") || die "missing agent identity"
-  [[ -n $name && -n $email ]] || die "missing agent identity"
+  name=$(git config -f "$identity" user.name) || die "missing agent identity"
+  email=$(git config -f "$identity" user.email) || die "missing agent identity"
   export HARNESS_BOT="$app"  # Used to render the next terminal command.
   export HARNESS_BOT_REPO="$repo"  # Binds the fixed upstream backlink to the actual bot scope.
   export HARNESS_BOT_LOGIN="${slug}[bot]"  # Who the token acts as on GitHub, never who commits.

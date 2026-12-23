@@ -9,6 +9,7 @@ file is the repository's own, so its identity is checked, never written.
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -40,11 +41,13 @@ def nonempty(value):
 
 def identity_env(path):
     """The four git variables that make the agent account author and committer of each commit."""
-    fields = dict(line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines()
-                  if "=" in line and not line.startswith("#"))
-    # A quote, a backslash or an angle bracket would break the TOML line or git's own ident format.
-    if set(fields) != {"name", "email"} or not all(re.fullmatch(r"[^\s\"\\\\<>]+", value) for value in fields.values()):
-        raise ValueError(f"{path.name}: expected one plain name= and one plain email= line")
+    fields = {}
+    for field in ("name", "email"):
+        read = subprocess.run(["git", "config", "-f", str(path), f"user.{field}"], capture_output=True, text=True)
+        fields[field] = read.stdout.rstrip("\n")
+        # A quote, a backslash or an angle bracket would break the TOML line or git's own ident format.
+        if read.returncode or not re.fullmatch(r"[^\s\"\\<>]+", fields[field]):
+            raise ValueError(f"{path.name}: expected a plain user.name and user.email")
     return {f"GIT_{role}_{field.upper()}": fields[field] for role in ("AUTHOR", "COMMITTER") for field in ("name", "email")}
 
 

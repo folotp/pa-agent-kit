@@ -891,12 +891,9 @@ def commit_env(target):
     env = verification_env()
     path = target / ".harness" / "agent-identity"
     if path.is_file():
-        fields = dict(line.split("=", 1) for line in path.read_text(encoding="utf-8").splitlines()
-                      if "=" in line and not line.startswith("#"))
-        if not fields.get("name") or not fields.get("email"):
-            raise SyncError(".harness/agent-identity: expected a name= and an email= line")
-        for role in ("AUTHOR", "COMMITTER"):
-            env.update({f"GIT_{role}_NAME": fields["name"], f"GIT_{role}_EMAIL": fields["email"]})
+        for field in ("name", "email"):
+            value = git(target, "config", "-f", str(path), f"user.{field}").stdout.strip()
+            env.update({f"GIT_{role}_{field.upper()}": value for role in ("AUTHOR", "COMMITTER")})
     return env
 
 

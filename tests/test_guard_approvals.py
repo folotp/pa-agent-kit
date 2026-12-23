@@ -427,12 +427,12 @@ class WorkflowPushTest(unittest.TestCase):
         return subprocess.run(["git", "-c", f"user.name={IDENTITY[0]}", "-c", f"user.email={IDENTITY[1]}", "-C", str(self.clone), *args],
                               env={"PATH": SYSTEM_PATH, "HOME": str(self.dir), **env}, capture_output=True, text=True, check=check)
 
-    def commit(self, path, text="x\n"):
+    def commit(self, path, text="x\n", **env):
         target = self.clone / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
         self.git("add", "-A")
-        self.git("commit", "-q", "-m", f"change {path}")
+        self.git("commit", "-q", "-m", f"change {path}", **env)
         return self.git("rev-parse", "HEAD").stdout.strip()
 
     def push(self, *args, **env):
@@ -547,18 +547,12 @@ class WorkflowPushTest(unittest.TestCase):
     FOREIGN = {"GIT_AUTHOR_NAME": "Claude", "GIT_AUTHOR_EMAIL": "noreply@anthropic.com",
                "GIT_COMMITTER_NAME": "Claude", "GIT_COMMITTER_EMAIL": "noreply@anthropic.com"}
 
-    def commit_as(self, path, **env):
-        (self.clone / path).write_text("x\n")
-        self.git("add", "-A")
-        self.git("commit", "-q", "-m", f"add {path}", **env)
-        return self.git("rev-parse", "HEAD").stdout.strip()
-
     def test_a_commit_of_another_identity_is_refused_as_author_or_committer(self):
         other = "not the agent account's"
         for name in self.FOREIGN:
             with self.subTest(name=name):
                 self.git("switch", "-q", "-C", "feat", "main")
-                self.commit_as("a.md", **{name: self.FOREIGN[name]})
+                self.commit("a.md", **{name: self.FOREIGN[name]})
                 self.assertRefused(self.push(), other)
                 self.commit("b.md")  # A later agent commit does not cover it.
                 self.assertRefused(self.push(), other)
@@ -574,11 +568,11 @@ class WorkflowPushTest(unittest.TestCase):
         self.assertRefused(self.push(), "Claude")
 
     def test_a_workflow_approval_does_not_cover_the_identity(self):
-        tip = self.commit_as("a.md", **self.FOREIGN)
+        tip = self.commit("a.md", **self.FOREIGN)
         self.assertRefused(self.push(HARNESS_APPROVED_WORKFLOW_PUSH=tip), "not the agent account's")
 
     def test_the_printed_fix_makes_the_push_pass(self):
-        self.commit_as("a.md", **self.FOREIGN)
+        self.commit("a.md", **self.FOREIGN)
         refusal = self.push().stderr
         fix = [line.strip() for line in refusal.splitlines() if line.startswith("    ")]
         self.assertEqual(len(fix), 3, refusal)
@@ -588,7 +582,7 @@ class WorkflowPushTest(unittest.TestCase):
 
     def test_commits_that_origin_already_holds_may_have_any_author(self):
         self.git("switch", "-q", "main")
-        self.commit_as("pa.md", **self.FOREIGN)
+        self.commit("pa.md", **self.FOREIGN)
         self.git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "main")
         self.git("switch", "-q", "feat")
         self.commit("a.md")
@@ -597,10 +591,10 @@ class WorkflowPushTest(unittest.TestCase):
 
     def test_the_job_bot_passes_only_inside_github_actions(self):
         bot = {"NAME": "github-actions[bot]", "EMAIL": "41898282+github-actions[bot]@users.noreply.github.com"}
-        self.commit_as("a.md", **{f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER") for key, value in bot.items()})
+        self.commit("a.md", **{f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER") for key, value in bot.items()})
         self.assertRefused(self.push(), "github-actions[bot]")
         self.assertPushed(self.push(GITHUB_ACTIONS="true"))
-        self.commit_as("b.md", **self.FOREIGN)
+        self.commit("b.md", **self.FOREIGN)
         self.assertRefused(self.push(GITHUB_ACTIONS="true"), "Claude")
 
     def test_a_missing_identity_file_refuses_every_push(self):

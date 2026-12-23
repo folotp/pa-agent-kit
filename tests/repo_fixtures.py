@@ -53,9 +53,8 @@ sys.exit(subprocess.run([os.environ["REAL_JQ"], "-r", program], input=answer, te
 
 def agent_identity():
     """The name and the email that the core's agent-identity file gives every agent commit."""
-    fields = dict(line.split("=", 1) for line in (ROOT / "harness/agent-identity").read_text().splitlines()
-                  if "=" in line and not line.startswith("#"))
-    return fields["name"], fields["email"]
+    return tuple(subprocess.check_output(["git", "config", "-f", str(ROOT / "harness/agent-identity"), f"user.{field}"],
+                                         text=True).strip() for field in ("name", "email"))
 
 
 def install_gh_graphql_stub(bin_dir):
