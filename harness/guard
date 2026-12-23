@@ -1936,7 +1936,7 @@ read_nested_code() {
   nested_parts=()
   [[ "$1" == *[\'\"\\\`\(]* || "$1" == *"\${"* ]] || return 0
   # Past the hook's timeout a client lets the call through, and other checks still follow this one.
-  [ "$SECONDS" -lt 8 ] || deny "the command takes too long to judge: split it, or put its payload in a file"
+  [ "$SECONDS" -lt 9 ] || deny "the command takes too long to judge: split it, or put its payload in a file"
   while IFS= read -r part; do
     case $part in
       $'\002') complete=1 ;;
@@ -2227,13 +2227,16 @@ fi
 if [ -n "$nested_text" ]; then
   read_nested_code "$nested_text"
   for part in ${nested_parts[@]+"${nested_parts[@]}"}; do note_request_facts "$part"; done
+  nested_api=""
   for part in ${nested_parts[@]+"${nested_parts[@]}"}; do
+    [[ ! "$part" =~ $api_cmd_re ]] || nested_api=1
     judge_command "$part"
     refuse_command_line_alias "$part"
     judge_prose_free_part "$part"
   done
-  # The rules of a gh api call read its field values, which only the narrower text shows.
-  if [ -n "$api_seen" ]; then
+  # The rules of a gh api call read its field values, which only the narrower text shows. Reading that
+  # text again takes over a second when it holds a long body, so only a call found above asks for it.
+  if [ -n "$nested_api" ]; then
     if [[ "$tool" != mcp__*__ctx_batch ]]; then
       mask_prose false
       [ "$masked_text" = "$wide_text" ] || read_nested_code "$masked_text"

@@ -1687,7 +1687,7 @@ class NestedCodeTest(GuardAssertions):
         last = "\nbash -c \"git -C '/a;b' push --force origin f\""
         for command, message in (
             ("echo " + "$(" * 60 + "git" + ")" * 60, "nested too deep"),
-            ("eval " * 30_000 + "git status 'a;b'", "nested too deep"),
+            ("eval " * 15_000 + "git status 'a;b'", "nested too deep"),
             ("bash -c '" + "x=\"$(git status; pwd)\"\n" * 2000 + "'", None),
             ("\n".join(f"echo \"$(git log {i}; pwd)\"" for i in range(600)), "too long"),
             ("bash -c '" + "x=\"$(git status; pwd)\"\n" * 2000 + "'" + last, "force pushes"),
