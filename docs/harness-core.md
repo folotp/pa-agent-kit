@@ -257,7 +257,7 @@ These tools are for the session's own commands. A check run through `./dev` uses
 
 Run from the checkout of a repository that has `./dev` and `mise.toml`, the script also trusts `mise.toml` and runs `./dev setup`. In this repository it then runs `./dev x plugins/organon/scripts/dev prepare`, which builds the Organon gate environment (locked Python packages and tokenizer data) while the network works, so that the session runs the Organon spec and token gates offline, as `./dev x plugins/organon/scripts/dev <gate>`. Anywhere else, such as a session with several repositories, it stops after the base tools, and each checkout needs its own `./dev setup`.
 
-A failed step is named at the end and never blocks the session. Measured on 2026-12-23 in a Claude Code cloud session: 30 seconds for the base tools, 38 seconds with this repository's locked tools and the Organon environment. Keep it well under five minutes: beyond that Claude Code does not cache the environment, and every session waits for the whole setup.
+A failed step is named at the end and never blocks the session. Measured on 2026-12-23 in a Claude Code cloud session: about 35 seconds for the base tools from nothing, and 38 seconds for a run from this repository's checkout (locked tools and the Organon environment included, Node.js already there). Keep it well under five minutes: beyond that Claude Code does not cache the environment, and every session waits for the whole setup.
 
 #### The line to paste
 
