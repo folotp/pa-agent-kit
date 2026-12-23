@@ -114,7 +114,7 @@ def recover(record=None):
     def run():
         reader, _ = evidence.run_reader(repo)
         return work.Work(reader, lambda scope: client.WorkClient(os.environ["GH_TOKEN"], repo, owner, scope),
-                         repo, config.load_remote(reader, repo), os.environ["GIT_AUTHOR_NAME"], os.environ["HARNESS_BOT"])
+                         repo, config.load_remote(reader, repo), os.environ["HARNESS_BOT_LOGIN"], os.environ["HARNESS_BOT"])
 
     holder = run()
     holder.reserve_claim_transition(holder.open_work(number))

@@ -24,12 +24,14 @@ import unittest
 from pathlib import Path
 
 import test_guard  # its test classes by module name only: an imported class would run here a second time
+from repo_fixtures import agent_identity
 from test_github_policy import BOTS, RENDERER, codex_rules
 from test_guard import (
     ALWAYS_DENIED, CODEX_REST_DENIES, HOOK_TIMEOUT, ROOT, SPELLING_DENIES, SYSTEM_PATH, GuardAssertions, antigravity,
     checkout, claude, claude_rule_matches, run_guard, shell_payloads,
 )
 
+IDENTITY = agent_identity()  # who the pre-push hook lets push
 QUEUE = "When an ask cannot reach PA"
 RENDERED_ASK = json.loads((ROOT / ".claude/settings.json").read_text())["permissions"]["ask"]
 # Issue numbers of the stand-in reader, by who opened them.
@@ -423,15 +425,15 @@ class WorkflowPushTest(unittest.TestCase):
     git, so the same in every client; no guard is involved."""
 
     def git(self, *args, check=True, **env):
-        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(self.clone), *args],
+        return subprocess.run(["git", "-c", f"user.name={IDENTITY[0]}", "-c", f"user.email={IDENTITY[1]}", "-C", str(self.clone), *args],
                               env={"PATH": SYSTEM_PATH, "HOME": str(self.dir), **env}, capture_output=True, text=True, check=check)
 
-    def commit(self, path, text="x\n"):
+    def commit(self, path, text="x\n", **env):
         target = self.clone / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
         self.git("add", "-A")
-        self.git("commit", "-q", "-m", f"change {path}")
+        self.git("commit", "-q", "-m", f"change {path}", **env)
         return self.git("rev-parse", "HEAD").stdout.strip()
 
     def push(self, *args, **env):
@@ -542,6 +544,66 @@ class WorkflowPushTest(unittest.TestCase):
         result = subprocess.run([str(hook), "origin", "url"], cwd=self.clone, input=f"refs/heads/x {'1' * 40} refs/heads/x {'0' * 40}\n",
                                 env={"PATH": SYSTEM_PATH, "HOME": str(self.dir)}, capture_output=True, text=True)
         self.assertRefused(result, "cannot read the commits")
+
+    FOREIGN = {"GIT_AUTHOR_NAME": "Claude", "GIT_AUTHOR_EMAIL": "noreply@anthropic.com",
+               "GIT_COMMITTER_NAME": "Claude", "GIT_COMMITTER_EMAIL": "noreply@anthropic.com"}
+
+    def test_a_commit_of_another_identity_is_refused_as_author_or_committer(self):
+        other = "not the agent account's"
+        for name in self.FOREIGN:
+            with self.subTest(name=name):
+                self.git("switch", "-q", "-C", "feat", "main")
+                self.commit("a.md", **{name: self.FOREIGN[name]})
+                self.assertRefused(self.push(), other)
+                self.commit("b.md")  # A later agent commit does not cover it.
+                self.assertRefused(self.push(), other)
+        self.assertEqual(self.git("ls-remote", "origin", "refs/heads/feat").stdout, "")
+
+    def test_an_empty_commit_and_a_merge_of_another_identity_are_refused(self):
+        self.git("commit", "-q", "--allow-empty", "-m", "empty", **self.FOREIGN)
+        self.assertRefused(self.push(), "author Claude <noreply@anthropic.com>, committer Claude")
+        self.git("switch", "-q", "-C", "feat", "main")
+        self.commit("a.md")
+        self.git("switch", "-q", "-C", "merged", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "merge", "feat", **self.FOREIGN)
+        self.assertRefused(self.push(), "Claude")
+
+    def test_a_workflow_approval_does_not_cover_the_identity(self):
+        tip = self.commit("a.md", **self.FOREIGN)
+        self.assertRefused(self.push(HARNESS_APPROVED_WORKFLOW_PUSH=tip), "not the agent account's")
+
+    def test_the_printed_fix_makes_the_push_pass(self):
+        self.commit("a.md", **self.FOREIGN)
+        refusal = self.push().stderr
+        fix = [line.strip() for line in refusal.splitlines() if line.startswith("    ")]
+        self.assertEqual(len(fix), 3, refusal)
+        subprocess.run(["bash", "-ec", "\n".join(fix)], cwd=self.clone, check=True, capture_output=True,
+                       env={"PATH": SYSTEM_PATH, "HOME": str(self.dir)})
+        self.assertPushed(self.push())
+
+    def test_commits_that_origin_already_holds_may_have_any_author(self):
+        self.git("switch", "-q", "main")
+        self.commit("pa.md", **self.FOREIGN)
+        self.git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "main")
+        self.git("switch", "-q", "feat")
+        self.commit("a.md")
+        self.git("merge", "-q", "-m", "merge main", "main")
+        self.assertPushed(self.push())
+
+    def test_the_job_bot_passes_only_inside_github_actions(self):
+        bot = {"NAME": "github-actions[bot]", "EMAIL": "41898282+github-actions[bot]@users.noreply.github.com"}
+        self.commit("a.md", **{f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER") for key, value in bot.items()})
+        self.assertRefused(self.push(), "github-actions[bot]")
+        self.assertPushed(self.push(GITHUB_ACTIONS="true"))
+        self.commit("b.md", **self.FOREIGN)
+        self.assertRefused(self.push(GITHUB_ACTIONS="true"), "Claude")
+
+    def test_a_missing_identity_file_refuses_every_push(self):
+        hooks = self.dir / "core" / "githooks"
+        shutil.copytree(ROOT / "harness" / "githooks", hooks)
+        self.git("config", "core.hooksPath", str(hooks))
+        self.commit("a.md")
+        self.assertRefused(self.push(), "agent account's identity")
 
 
 class ReleaseTest(ApprovalAssertions):

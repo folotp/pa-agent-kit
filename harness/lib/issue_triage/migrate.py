@@ -376,7 +376,7 @@ def command(args, *, reader=None, repository=None):
     fetched = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+?)(?:\.git)?",
                            origin.stdout.strip()) if origin.returncode == 0 else None
     repo = repository or os.environ.get("HARNESS_BOT_REPO")
-    token, actor = os.environ.get("GH_TOKEN"), os.environ.get("GIT_AUTHOR_NAME")
+    token, actor = os.environ.get("GH_TOKEN"), os.environ.get("HARNESS_BOT_LOGIN")
     if not (token and actor and repo and fetched and fetched[1].casefold() == repo.casefold()):
         parser.error("use the session's repository-scoped GitHub access from the target checkout")
     try:

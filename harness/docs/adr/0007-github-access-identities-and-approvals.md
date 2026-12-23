@@ -387,6 +387,13 @@ variables (variables, because the sandbox refuses writes to `.git/config`, G6), 
 the core's `pre-push` hook refuses a push whose new commits carry another identity,
 in every client.
 
+Refined in GA10 (#309, 2026-12-23). `harness/agent-identity` is the one copy of the name
+and email; `docs/harness-core.md`, 'Git hooks', says where each client sets the variables.
+Antigravity documents no setting for its agent's shell, so its agent exports them in the
+command that commits. The hook also accepts `github-actions[bot]` inside GitHub Actions,
+where the bump jobs push (decision 11). Until GA9 retires it, `gh-token.sh` commits as the
+agent account too and names the App's bot in `HARNESS_BOT_LOGIN`.
+
 ### `/steward` and the guard
 
 `/steward`, and `/ship`, which watches the same way, refuse to start in a checkout
@@ -467,7 +474,8 @@ Free, autonomous merging rests on the agents following the policy.
 - A Claude Code cloud session reaches only its attached repositories (G1); work in
   another one needs it attached.
 - Codex's local sandbox has no network (G5): its permission profile needs the two
-  GitHub hosts.
+  GitHub hosts. GA10 adds them behind Codex's network proxy, which Codex still calls
+  experimental; without the proxy the profile would open every host.
 - No `/steward` or `/ship` in local Claude Code sessions (decision 8).
 - A terminal push from the Mac authenticates as the agent account, since git routes
   github.com credentials to `gh`. Accepted: PA does not push by hand.
@@ -644,6 +652,7 @@ Initial probes ran on 2026-12-14 by the #262 method, with the agent account `fol
 | GA1 | Claude Code cloud, rules committed on the starting branch | `.claude/settings.json` held one `ask` rule, `Bash(touch probe-ask*)`, and one `deny` rule, `Bash(touch probe-deny*)`. **Accept Edits**: `touch probe-ask-1` raised a prompt ("Claude wants to run a command", rule source `projectSettings`) on the Claude desktop app, the iPhone app, claude.ai on the web and Claude Duet at once; PA chose Allow once and the command ran; `touch probe-deny-1` was refused with no prompt ("Permission to use Bash with command touch probe-deny-1 has been denied"). **Default mode**: the same: `touch probe-ask-2` prompted on every surface (Allow once, ran) and `touch probe-deny-2` was refused with no prompt. The session's own message to another session also prompted on every surface. Not checked: whether a push notification was sent. Caveats: the sessions were created by a coordinating session with the start revision set to the probe branch, not from the phone's own picker; and an earlier run that copied the same rules into a running session (default mode, checked out after the session started) was enforced neither way, so the rules must be committed on the branch the session starts from |
 | G11 | Local Claude Code and local Codex, rules rendered by `github_policy.py` in the GA3 worktree (2026-12-19) and the workshop checkout (2026-12-21) | Each case was a fresh session started in the worktree and asked to run exactly `gh issue close --help` (prints help, changes no issue) through its shell tool. No other allow rule, in the project or in PA's settings, matches the command. **Claude Code 2.1.353, default** (`--permission-mode default`): prompt "Rule Bash(gh issue close *) from shared project settings says to ask", with only Yes and No; PA answered Yes and the help printed. **Accept Edits** (`acceptEdits`): the same prompt; PA answered, the command ran. **Auto** (`auto`): prompt "Rule Bash(gh issue close *) from shared project settings overrides auto mode"; the classifier did not answer it; PA answered Yes and the command ran. **Codex CLI 0.179.0, `-a on-request`, `approvals_reviewer = "user"`**: Terminal asked PA to approve `gh issue close --help` (prompt paraphrased). PA selected Yes and the command displayed help and exited 0. **`approvals_reviewer = "auto_review"`**: Terminal showed PA no approval prompt. The review log recorded the automatic reviewer’s allow decision, and the command displayed help and exited 0. The workshop’s `codex execpolicy check --rules .codex/rules/github.rules gh issue close --help` selected the rendered `prompt` rule. See #329. |
 | G10 | Phone | The pre-filled release and issue links (a 3,000-character body) opened with every field filled |
+| GA10 | Codex CLI 0.179.0 on the Mac, `codex exec` in a worktree of PR #389 (2026-12-23) | With no escalation, `git var GIT_AUTHOR_IDENT` and `gh api user` gave `folotp-agent`, `api.github.com` answered 200 and `example.com` was refused as not on the allowlist. `git commit` was refused, because the sandbox keeps `.git` read-only. PA's user config set `sandbox_mode`, so the run does not show that the profile's secret-file denials apply there; `codex sandbox` 0.180.0 on Linux, without that key, refused `.env` and `.pem` reads |
 | G2 | — | Not needed: D holds |
 | F333 | `folotp-agent` through `gh`, `folotp/test-repo` (2026-12-21, #333) | PA ran the probe in a `gh` session signed in as `folotp-agent`. A sealed-box encrypted throwaway value (random, never printed) went to `PUT repos/folotp/test-repo/actions/secrets/GA_PROBE`: **201 Created**. A read-back returned 200 with the name. `DELETE` returned **204**, and a second read-back returned 404. The secret names before and after were identical (`ANTHROPIC_API_KEY` only). GitHub therefore accepts a collaborator's secret write and delete, as its REST documentation says: `actions_secrets` stays a rendered `deny` without `enforced_by` |
 

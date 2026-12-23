@@ -13,9 +13,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from repo_fixtures import clone_local, copy_core
+from repo_fixtures import agent_identity, clone_local, copy_core
 
 ROOT = Path(__file__).resolve().parent.parent
+AGENT = agent_identity()  # who the pre-push hook lets push
 MINIMAL_PATH = "/usr/bin:/bin"
 MISE_LOCATIONS = ("/opt/homebrew/bin/mise", "/usr/local/bin/mise")
 
@@ -459,7 +460,7 @@ class HooksTest(unittest.TestCase):
 
     def git(self, cwd, *args, check=True):
         return subprocess.run(
-            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(cwd), *args],
+            ["git", "-c", f"user.name={AGENT[0]}", "-c", f"user.email={AGENT[1]}", "-C", str(cwd), *args],
             env=self.env, capture_output=True, text=True, timeout=120, check=check,
         )
 
@@ -540,7 +541,7 @@ class UpdateLocalRepoTest(unittest.TestCase):
 
     def git(self, cwd, *args, check=True):
         return subprocess.run(
-            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(cwd), *args],
+            ["git", "-c", f"user.name={AGENT[0]}", "-c", f"user.email={AGENT[1]}", "-C", str(cwd), *args],
             env=self.env, capture_output=True, text=True, timeout=120, check=check,
         )
 

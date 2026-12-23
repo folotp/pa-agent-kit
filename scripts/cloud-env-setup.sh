@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Claude Code cloud environment — setup script.
+# Cloud environment setup script, for Claude Code cloud and Codex Cloud.
 #
-# Purpose:   give cloud (claude.ai/code) sessions the tool versions CI uses, so a
+# Purpose:   give cloud sessions the tool versions CI uses, so a
 #            cloud session can catch red CI before pushing instead of after.
 # Usage:     run `bash scripts/cloud-env-setup.sh` once the repository is checked
 #            out. A pasted setup script can run the mise bootstrap before checkout:
@@ -14,6 +14,8 @@
 # Repository tools come from mise.lock via ./dev. Keep MISE_VERSION and MISE_SHA256
 # below in sync with .github/workflows/validate.yml, specs-bump.yml and mise-bump.yml
 # (a person moves them, the mise-bump job only reports a newer release).
+#
+# It reads no credential: each client connects GitHub itself.
 #
 # Failures are reported but never abort the script: a missing tool only degrades a
 # cloud session, whereas a failed setup script blocks the session from starting.
@@ -107,6 +109,25 @@ run_dev() {
   PATH="$HOME/.local/bin:$PATH" ./dev "$@"
 }
 
+check_agent_identity() {
+  # Reports names only, never values. A setup script cannot set variables for the session that
+  # follows it: they belong in the environment's own settings (docs/harness-core.md, 'Cloud
+  # environment of each client'). Without them the pre-push hook refuses the session's commits.
+  local name missing=()
+  for name in GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL; do
+    [ -n "${!name:-}" ] || missing+=("$name")
+  done
+  [ "${#missing[@]}" -eq 0 ] && return 0
+  printf 'not set in this environment: %s\n' "${missing[*]}" >&2
+  return 1
+}
+
+install_gh() {
+  # Every GitHub operation of the harness goes through gh, with the session's own credential.
+  command -v gh >/dev/null 2>&1 && return 0
+  install_apt_packages gh
+}
+
 prepare_organon_gates() {
   # Cloud sessions run the Organon spec and token gates offline: the network works here, in
   # setup, and not necessarily later. Build the locked environment and tokenizer data now.
@@ -132,7 +153,9 @@ else
 fi
 # The guard needs jq even when repository setup is deferred.
 step "guard jq" install_guard_jq
+step "GitHub CLI" install_gh
 step "LSP servers" install_lsp_servers
+step "agent commit identity" check_agent_identity
 
 if [ -n "${failures[*]:-}" ]; then
   printf '\nSetup finished with %d failed step(s): %s\n' \
