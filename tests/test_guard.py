@@ -1595,8 +1595,8 @@ class NestedCodeTest(GuardAssertions):
         ("git -C ${x:-/a b;c} config core.hooksPath y", "stored git config change"),
         # A gh api call after such a substitution.
         ("gh api -H \"$(echo \"a;b\"; echo)\" -X DELETE repos/folotp/x/git/refs/heads/f", ""),
-        ("gh api -H \"$(echo \"a;b\"; echo)\" -X PATCH repos/folotp/x/releases/5 -F 'draft=false'", "releases stay drafts"),
-        ("bash -c $'gh \\x61pi -X PATCH repos/folotp/x/releases/1 -F draft=false'", "harness guard"),
+        ("gh api -H \"$(echo \"a;b\"; echo)\" -X PATCH repos/folotp/x/releases/5 -F 'name=x'", "a release written through gh api needs"),
+        ("bash -c $'gh \\x61pi -X PATCH repos/folotp/x/releases/1 -F name=x'", "a release written through gh api needs"),
         ("bash -c \"cat <<-'E'\n\tdon't\n\tE\ngit -C '/a;b' push --force origin f\"", "force pushes"),
     ]
 
