@@ -828,6 +828,43 @@ class GuardTest(GuardAssertions):
                                   "args": {"CommandLine": command, "Cwd": root}}, "conversationId": "c"}),
                                   "only in this checkout's repository", agent="antigravity")
 
+    def test_a_long_comment_with_many_substitutions_is_judged_in_time(self):
+        root = self.checkout()
+        for piece in ("$(a) ", "`a` ", "\\`a\\` "):
+            for start in ("gh api -X POST repos/folotp/r/issues/5/comments -f body=\"repos/a/b/contents ",
+                          "gh issue comment 5 -R folotp/ha-config --body \"after the git push "):
+                command = start + piece * (90_000 // len(piece)) + "\""
+                with self.subTest(command[:90], piece=piece):
+                    self.judged_in_time(lambda: run_guard("claude", self.in_checkout(command, root)))
+                command = command[:-1] + "$(git push https://github.com/folotp/ha-config HEAD:refs/heads/x)\""
+                with self.subTest(command[:90], piece=piece, push=True):
+                    self.assertDenied(self.judged_in_time(lambda: run_guard("claude", self.in_checkout(command, root))),
+                                      "only in this checkout's repository")
+
+    def test_a_control_character_in_the_command_forges_no_mark(self):
+        # The views use \\001 to \\007, \\016 and \\017 as marks; the command's own are plain characters.
+        for command in ("gh api --method=DELETE repos/folotp/pa-agent-kit/git/refs/heads/foo",
+                        "gh api -XPATCH repos/folotp/pa-agent-kit/git/refs/heads/x -F force=true",
+                        "git config core.hooksPath x"):
+            for forged in ("\x02git", "\x02", "\x01", "\x04"):
+                for whole in (f"{command}\n{forged}\n", f"{forged}\n{command}"):
+                    with self.subTest(whole):
+                        self.assertDenied(run_guard("claude", claude(whole)))
+
+    def test_an_error_in_the_guard_denies(self):
+        # A client runs the call when its hook fails with another status than 2.
+        with tempfile.TemporaryDirectory() as folder:
+            broken = Path(folder) / "harness"
+            shutil.copytree(GUARD.parent, broken, symlinks=True)
+            guard = broken / "guard"
+            source = guard.read_text()
+            self.assertEqual(source.count("\napprovals_pending=1\n"), 1)
+            guard.write_text(source.replace("\napprovals_pending=1\n", '\n: "$no_such_variable"\n'))
+            for agent, payload in (("claude", claude("git status")), ("codex", claude("git status", tool="exec_command")),
+                                   ("antigravity", antigravity("git status"))):
+                with self.subTest(agent):
+                    self.assertDenied(run_guard(agent, payload, guard=guard), "stopped on an error", agent=agent)
+
     def test_the_cross_repository_refusal_names_the_issue_path(self):
         root = self.checkout()
         self.assertDenied(run_guard("claude", self.in_checkout(self.CROSS_REPO_WRITES[0], root)),
@@ -1408,6 +1445,9 @@ class StoredConfigTest(GuardAssertions):
             ("git -c a.b=" + "x" * 4200 + " config --unset core.hooksPath", "too many options"),
             ("git config --file 'a$(' core.hooksPath", "does not close"),
             ("git log --grep " + "config " * 20000, None),
+            ("git" + " " * 4200 + "config core.hooksPath x", "too many blanks"),
+            ("git" + " " * 150_000 + "config core.hooksPath x", "too many blanks"),
+            ("git -C x" + " " * 4200 + "config core.hooksPath x", "too many options"),
             ("cat > f.md <<'EOF'\n" + "Use `git config --get core.hooksPath` to read\n" * 1200 + "EOF\ngit add f.md", None),
             ("gh issue comment 1 --body \"" + "git config core.hooksPath /dev/null " * 4000 + "\"", None),
         ):
@@ -1504,6 +1544,12 @@ class ProseRulesTest(GuardAssertions):
         "eval >&git commit -m '; git push origin main'",
         "eval >|git commit -m '; git push origin main'",
         "eval >&gh issue comment 5 --body '; git push origin main'",
+        # A git function runs the message, however its name is spelled.
+        "git \\\n() { eval \"$3\"; }; git commit -m 'git push --force'",
+        "g\\it() { eval \"$3\"; }; git commit -m 'git push --force'",
+        "'git'() { eval \"$3\"; }; git commit -m 'git push --force'",
+        "$'g\\x69t'() { eval \"$3\"; }; git commit -m 'git push --force'",
+        "al''ias git=eval; git commit -m 'git push --force'",
         # An expansion before the flag can become such an option.
         "git commit $'--trailer' -m '--no-verify'",
         "git commit $\"--trailer\" -m '--no-verify'",
@@ -1629,6 +1675,21 @@ class ProseRulesTest(GuardAssertions):
     def test_the_examples_of_issue_365_pass(self):
         for command in self.EXAMPLES:
             self.assertAllowedEverywhere(command, batch=False)
+
+    # Options without a value before the prose flag.
+    AFTER_BOOLEAN = [
+        "gh pr review 5 -r -b 'git push --force'",
+        "gh pr review 5 -a -b 'git push --force'",
+        "gh pr review 5 -a -b \"git push --force\"",
+        "gh issue edit 5 --remove-milestone --body 'git push --force'",
+        "gh pr edit 5 --remove-milestone --body 'git push --force'",
+    ]
+
+    def test_prose_after_an_option_without_a_value_passes(self):
+        for command in self.AFTER_BOOLEAN:
+            self.assertAllowedEverywhere(command, batch=False)
+        # The same letter takes a value under another verb.
+        self.assertDeniedEverywhere("gh pr create --draft -a -b 'git push --force'")
 
     def test_markdown_that_names_a_command_in_backticks_passes(self):
         # In context-mode the policy's own patterns (#335) end a form at any backtick.

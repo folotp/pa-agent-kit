@@ -61,6 +61,7 @@ case "$core" in harness | .harness) ;; *) core=.harness ;; esac
 # Claude Code and Codex deny on exit 2 with the reason on stderr; Antigravity reads a decision on
 # stdout. Reasons hold no double quote or backslash, so they need no JSON escaping.
 deny() {
+  decided=1
   if [ "$agent" = antigravity ]; then
     if command -v jq >/dev/null 2>&1; then
       jq -cn --arg reason "harness guard: $1" '{decision:"deny",reason:$reason}'
@@ -72,6 +73,11 @@ deny() {
   printf 'blocked by the harness guard: %s\n' "$1" >&2
   exit 2
 }
+
+# A client runs the call when its hook ends with another status than 2 (an unbound variable, a bug),
+# so an exit that no decision made denies.
+decided=""
+trap '[ -n "$decided" ] || deny "the guard stopped on an error, so it judged nothing: split the command, or put its payload in a file; tell PA, who files it with the command"' EXIT
 
 IFS= read -r -d '' payload || true
 command -v jq >/dev/null 2>&1 || deny "jq is missing, so the guard cannot read the call: install jq (\`./dev setup\` checks the tools), then retry"
@@ -92,8 +98,8 @@ judge_agent_call() {
     local status=0 decision=""
     decision="$(printf '%s' "$payload" | "$guard_dir/agent-guard" "$agent" "$paths")" || status=$?
     case "$status" in
-      0) [ -z "$decision" ] || { printf '%s\n' "$decision"; exit 0; } ;;
-      2) exit 2 ;;
+      0) [ -z "$decision" ] || { printf '%s\n' "$decision"; decided=1; exit 0; } ;;
+      2) decided=1; exit 2 ;;
       *) deny "agent-guard did not run ($status): tell PA, who runs \`./dev check\`" ;;
     esac
   fi
@@ -111,6 +117,7 @@ ask_reason=""
 # Whether the guard's `ask` reaches PA: only in an attended Claude Code Bash call.
 can_ask() { [ "$agent" = claude ] && [ "$tool" = Bash ] && [ -z "$unattended" ]; }
 allow_or_ask() {
+  decided=1
   if [ -n "$ask_reason" ]; then
     jq -cn --arg reason "harness guard: $ask_reason" \
       '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$reason}}'
@@ -155,6 +162,12 @@ esac
 cmd="$(printf '%s' "$payload" | jq -r "$cmd_path"' | if . == null then "" elif type == "string" then . else error("not a string") end' 2>/dev/null)" ||
   deny "cannot read the hook payload: the command is not a string; send it as one command string, or tell PA if the client cannot (\`./dev check\` checks the hook bindings)"
 [[ "$cmd" = *[![:space:]]* ]] || deny "a shell call has no command: send a non-empty command string"
+
+# The views use these control characters as marks. In a command they are ordinary characters of a
+# word, so another one stands for each: a line of the command cannot pass for a mark.
+if [[ "$cmd" == *[$'\001\002\003\004\005\006\007\016\017']* ]]; then
+  cmd="$(printf '%s' "$cmd" | LC_ALL=C tr '\001-\007\016\017' '_')" || deny "cannot read the control characters in the command: remove them"
+fi
 
 # A hook that runs past its timeout lets the call through in the agents, so a command too long to
 # judge quickly denies instead (session 24b: about 0.3 s per 50 KB here; the bindings allow 10 s).
@@ -380,7 +393,7 @@ view_text="${view_defs}quoted_view"
 # shellcheck disable=SC2016 # jq program, not shell
 prose='
 def flags:
-  if . == "body" then ["--body", "--title", "-b", "-t"]
+  if . == "body" or . == "review" then ["--body", "--title", "-b", "-t"]
   elif . == "notes" then ["--notes", "--title", "-n", "-t"]
   elif $ext and . == "api" then ["-f", "-F", "--field", "--raw-field"]
   elif $ext and . == "commit" then ["-m", "--message"]
@@ -392,7 +405,7 @@ def advance($w):
   elif .st == "wrapper" then (if $w == "--" then "wrapped" else "wrapper" end)
   elif .st == "wrapped" then (if $w == "gh" then "gh" elif gitword($w) then "git" else "other" end)
   elif .st == "gh" then (if $w == "issue" or $w == "pr" then "issue" elif $w == "release" then "release" elif $w == "api" then "api" else "other" end)
-  elif .st == "issue" then (if ($w | IN("create", "new", "comment", "edit", "review")) then "body" else "other" end)
+  elif .st == "issue" then (if $w == "review" then "review" elif ($w | IN("create", "new", "comment", "edit")) then "body" else "other" end)
   elif .st == "release" then (if ($w | IN("create", "new", "edit")) then "notes" else "other" end)
   elif .st == "git" then
     (if ($w | IN("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source")) then "gitvalue"
@@ -407,12 +420,13 @@ def advance($w):
 # prose of issue #212 ($single) follows one, as in `gh issue comment "$n" --body \u0027…\u0027`.
 def option_ends($single):
   .st as $st | .prev2
-  | if test("[$`{*?\\[]") then $single and ($st == "body" or $st == "notes") else
+  | if test("[$`{*?\\[]") then $single and ($st | IN("body", "review", "notes")) else
     (startswith("-") | not) or test("^--[^=]+=")
     or test(if $st == "commit" then "^(-[asvqpeoi]+|-S.*|-[asvqpeoi]*m.+|--(all|signoff|no-signoff|verbose|quiet|patch|edit|no-edit|amend|allow-empty|allow-empty-message|no-gpg-sign|gpg-sign|dry-run|only|include|reset-author))$"
             elif $st == "api" then "^(-i+|--(include|paginate|slurp|silent|verbose)|-[XfFHqtp].+)$"
             elif $st == "notes" then "^(-[dp]|--(draft|prerelease|latest|generate-notes|verify-tag|fail-on-no-commits|notes-from-tag)|-R.+)$"
-            else "^(-[cdefw]|--(comment|approve|request-changes|web|editor|draft|fill|fill-first|fill-verbose|edit-last|create-if-none|yes|no-maintainer-edit|dry-run)|-R.+)$" end)
+            elif $st == "review" then "^(-[acr]|--(approve|comment|request-changes)|-R.+)$"
+            else "^(-[cdefw]|--(comment|approve|request-changes|web|editor|draft|fill|fill-first|fill-verbose|edit-last|create-if-none|yes|no-maintainer-edit|dry-run|remove-milestone)|-R.+)$" end)
     end;
 # Whether a quote here starts the whole value of a prose flag: the next word after the flag, or
 # the rest of `--flag=`; with $ext also an attached commit message (`-m'…'`, `-am '…'`) and the
@@ -1304,6 +1318,8 @@ refuse_config_write() {
     count=$((count + 1))
     [ "$count" -le 32 ] || deny_config long "too many git config calls in one command"
     head=${BASH_REMATCH[0]}
+    # Cutting a long head off takes seconds, and the text read below would hold no word.
+    [ "${#head}" -lt 1024 ] || deny_config long "too many blanks after git"
     call="${head#*git}${call#*"$head"}"
     [[ "$call" == *config* ]] || return 0
     [[ ${#call} -gt 4096 || "$call" =~ $config_risk_re ]] || continue
@@ -1525,8 +1541,26 @@ writes_contents() {
 }
 
 # Prints what the substitutions of TEXT, one simple command, hold, each on its own line: `$(…)`,
-# `<(…)`, `>(…)` and `…`. One without its end holds the rest.
+# `<(…)`, `>(…)` and `…`. One without its end holds the rest. A long text goes through jq, because
+# each step of the loop copies the rest; a short one does not, because jq costs a process.
+# shellcheck disable=SC2016 # jq program, not shell
+substituted_text_jq='
+  [foreach explode[] as $c ({open: 0, tick: false, p: 0, emit: []};
+     (if .tick then (if $c == 96 then .tick = false | .emit = [10] else .emit = [$c] end)
+      elif .open > 0 then
+        (if $c == 40 then .open += 1 elif $c == 41 then .open -= 1 else . end)
+        | .emit = (if .open == 0 then [10] else [$c] end)
+      elif $c == 96 then .tick = true | .emit = []
+      elif $c == 40 and (.p == 36 or .p == 60 or .p == 62) then .open = 1 | .emit = []
+      else .emit = [] end)
+     | .p = $c;
+     .emit[])] | implode'
 substituted_text() {
+  if [ "${#1}" -gt 2000 ]; then
+    # Without jq the whole text is judged.
+    printf '%s' "$1" | jq -Rrs "$substituted_text_jq" 2>/dev/null || printf '%s' "$1"
+    return
+  fi
   local rest=$1 head="" char="" open=0 body=""
   while [[ "$rest" =~ $substitution_re ]]; do
     rest=${rest#*"${BASH_REMATCH[0]}"}
@@ -1754,13 +1788,25 @@ redefined_re='alias|function|g(h|it)[[:space:]]*\('
 # Sets masked_text to the command with its prose masked, with (true) or without (false) the wider
 # mask. The \002 suffix shows that jq ran to the end (command substitution would also drop trailing
 # newlines); without it the guard denies rather than judge an empty text.
+# `redefined` is found on the first text, which the wider mask makes the shorter one.
+redefined=""
 mask_prose() {
+  local view=""
   masked_text="$cmd"
   [ "$shell_text" = shell ] && [[ "$cmd" == *[\'\"]* ]] || return 0
   masked_text="$(printf '%s' "$cmd" | jq -Rrsj --argjson ext "$1" "$prose" 2>/dev/null)"
   [[ "$masked_text" == *$'\002' ]] || deny "cannot read the prose in the command: run \`./dev setup\` (it checks jq), then retry, or put the text in a file (\`--body-file <file>\`, \`git commit -F <file>\`)"
   masked_text="${masked_text%$'\002'}"
-  [[ ! "$masked_text" =~ $redefined_re ]] || masked_text="$cmd"
+  if [ -z "$redefined" ]; then
+    # The quote-aware view shows the name of a function or alias as the shell reads it (`g\it()`).
+    redefined=no
+    if [[ "$masked_text" =~ $redefined_re ]]; then redefined=yes
+    elif [[ "$masked_text" == *[\'\"\\]* ]]; then
+      view=$(printf '%s' "$masked_text" | jq -Rrs "$view_text" 2>/dev/null) || redefined=yes
+      [[ ! "$view" =~ $redefined_re ]] || redefined=yes
+    fi
+  fi
+  [[ "$redefined" = no && ! "$masked_text" =~ $redefined_re ]] || masked_text="$cmd"
 }
 
 # Sets parts to the simple commands of TEXT, in the views that the jq program VIEWS prints, and
