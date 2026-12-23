@@ -393,7 +393,7 @@ class InitialPolicyTest(unittest.TestCase):
             "workflow_file": "ask", "close_or_delete": "ask", "triage_take_or_migrate": "ask",
             "merge_or_ready": "deny", "push_main": "deny", "force_push": "deny",
             "delete_remote_branch": "deny", "release_tag": "ask", "publish_release": "ask",
-            "change_release_tag": "deny",
+            "move_stable": "ask", "change_release_tag": "deny",
             "start_release_write": "deny",
             "upstream_post": "pa", "repository_administration": "deny", "actions_secrets": "deny",
             "actions_variables": "deny",
