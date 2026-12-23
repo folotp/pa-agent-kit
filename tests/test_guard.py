@@ -868,6 +868,16 @@ class GuardTest(GuardAssertions):
             with self.subTest(command.replace(blanks, " … ")):
                 self.assertDenied(self.judged_in_time(lambda: run_guard("claude", self.in_checkout(command, root))))
 
+    def test_blanks_before_a_repository_name_hide_no_later_name(self):
+        blanks = " " * 5000
+        root = self.checkout()
+        own = f"{blanks}folotp/pa-agent-kit"
+        for command in (f"gh issue comment 5 -R{own} -R vercel/next.js --body x",
+                        f"gh pr create --draft -R{own} -R folotp/ha-config --title t --body x",
+                        f"git push --repo{own} --repo folotp/ha-config HEAD:refs/heads/x"):
+            with self.subTest(command.replace(blanks, " … ")):
+                self.assertDenied(run_guard("claude", self.in_checkout(command, root)), "thousands of blanks")
+
     def test_an_answer_that_jq_cannot_write_still_denies(self):
         # The last jq run writes the answer; an empty one would let the call through.
         with tempfile.TemporaryDirectory() as folder:
@@ -1582,6 +1592,9 @@ class ProseRulesTest(GuardAssertions):
         "eval 'g\"i\"t() { eval \"$3\"; }'; git commit -m 'git push --force'",
         "git x() { eval \"$3\"; }; git commit -m 'git push --force'",
         "x git () { eval \"$3\"; }; git commit -m 'git push --force'",
+        # $'…' decodes the blank between the brackets.
+        "eval $'git x(\\x20) { eval \"$3\"; }'; git commit -m 'git push --force'",
+        "eval $'./harness/gh-token.sh(\\x20) { eval \"$6\"; }'; ./harness/gh-token.sh claude -- git commit -m 'git push --force'",
         "./harness/gh-token.sh() { eval \"$6\"; }; ./harness/gh-token.sh claude -- git commit -m 'git push --force'",
         "./harness/gh-token.sh() { eval \"$8\"; }; ./harness/gh-token.sh claude -- gh issue comment 5 --body 'git push --force'",
         # An expansion before the flag can become such an option.
@@ -1718,6 +1731,12 @@ class ProseRulesTest(GuardAssertions):
         "gh issue edit 5 --remove-milestone --body 'git push --force'",
         "gh pr edit 5 --remove-milestone --body 'git push --force'",
     ]
+
+    def test_brackets_in_another_argument_leave_the_prose_of_gh_masked(self):
+        # `deny()` may define a function, so a commit message is judged; a gh body stays text.
+        for other in ("grep -n 'deny()' harness/guard", "python3 -c 'main()'"):
+            self.assertAllowedEverywhere(f"{other}; gh issue comment 5 --body 'never git push --force'", batch=False)
+            self.assertDeniedEverywhere(f"{other}; git commit -m 'never git push --force'")
 
     def test_prose_after_an_option_without_a_value_passes(self):
         for command in self.AFTER_BOOLEAN:

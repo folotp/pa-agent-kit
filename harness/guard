@@ -1544,8 +1544,12 @@ repos_matching() {
   local rest=$3 found
   while [[ "$rest" =~ $1 ]]; do
     found=${BASH_REMATCH[$2]}
-    # Callers read this in a subshell, where a denial would be lost: the first name is enough.
-    if [ "${#BASH_REMATCH[0]}" -gt 4096 ]; then printf '%s\n' "${found%.git}"; return; fi
+    # Cutting a long match off takes seconds (`bound_match`), and callers read this in a subshell,
+    # where a denial would be lost. No repository has this name, so every caller refuses a write.
+    if [ "${#BASH_REMATCH[0]}" -gt 4096 ]; then
+      printf 'a repository named after thousands of blanks (write it with single blanks)\n'
+      return
+    fi
     rest=${rest#*"${BASH_REMATCH[0]}"}
     printf '%s\n' "${found%.git}"
   done
@@ -1804,15 +1808,17 @@ case "$tool" in
 esac
 # A gh or git that the command itself redefines may run its arguments. The definition stands outside
 # the masked literals, so prose that says `alias` or `function` keeps its mask.
-redefined_re='alias|function|g(h|it)[[:space:]]*\('
-# Any function definition: zsh defines several names at once (`git x() …`), and the token wrapper can
-# be redefined too. Read outside the masked prose only.
-definition_re="$redefined_re"'|\([[:space:]]*\)'
+redefined_re='alias|function|(g(h|it)|gh-token[.]sh)[[:space:]]*\('
+# Any function definition: zsh defines several names at once (`git x() …`). It is also what a search
+# for `deny()` looks like, so it only drops the wider mask: commit messages are judged, and the
+# single-quoted prose of gh stays masked. Read outside the masked prose only.
+definition_re='\([[:space:]]*\)'
 
 # Sets masked_text to the command with its prose masked, with (true) or without (false) the wider
 # mask. The \002 suffix shows that jq ran to the end (command substitution would also drop trailing
 # newlines); without it the guard denies rather than judge an empty text.
-# `redefined` is found on the first text, which the wider mask makes the shorter one.
+# `redefined` is found on the first text, which the wider mask makes the shorter one: `yes` for a git,
+# gh or wrapper that is redefined, `maybe` for another definition, else `no`.
 redefined=""
 mask_prose() {
   local view=""
@@ -1824,14 +1830,21 @@ mask_prose() {
   if [ -z "$redefined" ]; then
     # The quote-aware view shows the name of a function or alias as the shell reads it (`g\it()`), and
     # the flat view as a nested shell does (`eval 'g\it() …'`).
+    # The view's \001 is a quoted blank, which a nested shell reads as a blank.
     redefined=no
-    if [[ "$masked_text" =~ $definition_re ]]; then redefined=yes
+    [[ ! "$masked_text" =~ $definition_re ]] || redefined=maybe
+    if [[ "$masked_text" =~ $redefined_re ]]; then redefined=yes
     elif [[ "$masked_text" == *[\'\"\\]* ]]; then
-      view=$(printf '%s' "$masked_text" | jq -Rrs "$view_defs"'flat, quoted_view' 2>/dev/null) || redefined=yes
-      [[ ! "$view" =~ $definition_re ]] || redefined=yes
+      if view=$(printf '%s' "$masked_text" | jq -Rrs "$view_defs"'flat, quoted_view' 2>/dev/null | LC_ALL=C tr '\001' ' '); then
+        [[ ! "$view" =~ $definition_re ]] || redefined=maybe
+        [[ ! "$view" =~ $redefined_re ]] || redefined=yes
+      else
+        redefined=yes
+      fi
     fi
   fi
-  [[ "$redefined" = no && ! "$masked_text" =~ $redefined_re ]] || masked_text="$cmd"
+  if [ "$redefined" = maybe ] && [ "$1" = true ]; then mask_prose false; return; fi
+  [[ "$redefined" != yes && ! "$masked_text" =~ $redefined_re ]] || masked_text="$cmd"
 }
 
 # Sets parts to the simple commands of TEXT, in the views that the jq program VIEWS prints, and
