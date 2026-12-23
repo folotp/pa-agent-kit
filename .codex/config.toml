@@ -1,0 +1,40 @@
+# Codex settings of this repository. Codex reads them once PA trusts the project.
+# Omit sandbox_mode here and in every other loaded config, and start Codex without -s: either one makes
+# Codex ignore the permission profile, and with it the network rule below.
+default_permissions = "harness"
+
+[features]
+hooks = true
+# The proxy is what enforces the domain list. Without it `network.enabled` opens every host.
+network_proxy = true
+
+[permissions.harness]
+description = "Workspace writes without secret files, and the network for GitHub only."
+extends = ":workspace"
+
+# The layer below harness/agent-guard, which matches paths as text and so misses a glob, a variable or an
+# interpreter. It matters more here, since the profile lets data reach GitHub without an escalation.
+[permissions.harness.filesystem.":workspace_roots"]
+"**/.env" = "deny"
+"**/.env.*" = "deny"
+"**/*.pem" = "deny"
+"**/*.key" = "deny"
+"**/*.tfstate" = "deny"
+"**/*.tfstate.*" = "deny"
+"**/.claude/settings.local.json" = "deny"
+
+[permissions.harness.network]
+enabled = true
+
+# The two hosts that git and gh need (harness ADR 0007, G5). Any other host still needs an escalation.
+[permissions.harness.network.domains]
+"github.com" = "allow"
+"api.github.com" = "allow"
+
+# Every commit is the agent account's (harness ADR 0007, Identity). The values are those of the core's
+# agent-identity file; ./dev check compares them.
+[shell_environment_policy.set]
+GIT_AUTHOR_NAME = "folotp-agent"
+GIT_AUTHOR_EMAIL = "369080394+folotp-agent@users.noreply.github.com"
+GIT_COMMITTER_NAME = "folotp-agent"
+GIT_COMMITTER_EMAIL = "369080394+folotp-agent@users.noreply.github.com"

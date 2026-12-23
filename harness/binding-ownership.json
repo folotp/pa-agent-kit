@@ -6,7 +6,11 @@
         {"key": ["permissions", "allow"], "mode": "append"},
         {"key": ["sandbox", "excludedCommands"], "mode": "append"},
         {"key": ["permissions", "ask"], "mode": "entries"},
-        {"key": ["permissions", "deny"], "mode": "entries"}
+        {"key": ["permissions", "deny"], "mode": "entries"},
+        {"key": ["env", "GIT_AUTHOR_NAME"], "mode": "replace"},
+        {"key": ["env", "GIT_AUTHOR_EMAIL"], "mode": "replace"},
+        {"key": ["env", "GIT_COMMITTER_NAME"], "mode": "replace"},
+        {"key": ["env", "GIT_COMMITTER_EMAIL"], "mode": "replace"}
       ]
     },
     ".codex/rules/github.rules": {

@@ -93,7 +93,7 @@ fi
 printf '%s\n' "$tag" | grep -Eq "$TAG_RE" || refuse "'$tag' is not a core tag (harness-vX.Y)" "/dev-harness-sync (the newest core tag)" 2
 
 # Without the wrapper, git and gh could silently use the local user's credentials.
-if [ -z "${GH_TOKEN:-}" ] || [[ ${GIT_AUTHOR_NAME:-} != *'[bot]' ]]; then
+if [ -z "${GH_TOKEN:-}" ] || [[ ${HARNESS_BOT_LOGIN:-} != *'[bot]' ]]; then
   refuse "sync needs the GitHub App identity" "$(terminal_step "$top" ".harness/gh-token.sh <bot> -- .harness/harness-sync $tag")"
 fi
 branch="harness-sync/$tag"

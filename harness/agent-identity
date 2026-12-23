@@ -1,0 +1,7 @@
+# The agent account that authors and commits every agent commit, in every client (harness ADR 0007, Identity).
+# The one copy, in git's own config format: lib/github_policy.py renders it into the Claude Code settings and
+# checks the Codex ones; gh-token.sh, the core sync and githooks/pre-push read it. The email is GitHub's
+# public noreply address.
+[user]
+	name = folotp-agent
+	email = 369080394+folotp-agent@users.noreply.github.com

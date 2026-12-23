@@ -1,13 +1,15 @@
-"""Render the core's GitHub approval policy into committed client bindings.
+"""Render the core's GitHub approval policy and agent identity into committed client bindings.
 
 Run from the workshop with --write after editing the policy. The workshop's
 bindings and its active client files are both generated. A consumer receives
-them through core sync. --check is read-only in either layout.
+them through core sync. --check is read-only in either layout. The Codex settings
+file is the repository's own, so its identity is checked, never written.
 """
 
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -15,6 +17,9 @@ from pathlib import Path
 POLICY = "github-policy.json"
 CLAUDE = Path(".claude/settings.json")
 CODEX = Path(".codex/rules/github.rules")
+CODEX_CONFIG = Path(".codex/config.toml")
+CODEX_TEMPLATE = Path("templates/codex-config.toml")
+IDENTITY = "agent-identity"
 CLAUDE_KEYS = ("ask", "deny")
 DECISIONS = {"allow", "ask", "pa", "deny"}
 # Rendered decision per client: (Claude Code permissions key, Codex prefix_rule decision).
@@ -32,6 +37,26 @@ PLAIN_WORD = re.compile(r"[^\s'\"\\`$;&|<>()*]+")
 
 def nonempty(value):
     return isinstance(value, str) and bool(value.strip()) and "\n" not in value and "\r" not in value
+
+
+def identity_env(path):
+    """The four git variables that make the agent account author and committer of each commit."""
+    fields = {}
+    for field in ("name", "email"):
+        read = subprocess.run(["git", "config", "-f", str(path), f"user.{field}"], capture_output=True, text=True)
+        fields[field] = read.stdout.rstrip("\n")
+        # A quote, a backslash or an angle bracket would break the TOML line or git's own ident format.
+        if read.returncode or not re.fullmatch(r"[^\s\"\\<>]+", fields[field]):
+            raise ValueError(f"{path.name}: expected a plain user.name and user.email")
+    return {f"GIT_{role}_{field.upper()}": fields[field] for role in ("AUTHOR", "COMMITTER") for field in ("name", "email")}
+
+
+def codex_identity_gaps(text, identity):
+    """The identity lines that a Codex config.toml lacks. Python 3.9 has no TOML reader, so each line is
+    looked for as the template writes it, inside the one table that Codex reads it from."""
+    table = re.search(r"(?ms)^\[shell_environment_policy\.set\][ \t]*(?:#[^\n]*)?\n(.*?)(?=^[ \t]*\[|\Z)", text)
+    present = [line.strip() for line in table[1].splitlines()] if table else []
+    return [line for line in (f'{name} = "{value}"' for name, value in identity.items()) if line not in present]
 
 
 def policy_rows(path):
@@ -120,6 +145,13 @@ def claude_permissions(settings):
     return settings.get("permissions", {})
 
 
+def claude_env(settings):
+    env = settings.get("env", {})
+    if not isinstance(env, dict):
+        raise ValueError("env must be a JSON object")
+    return env
+
+
 def permission_rules(permissions, key):
     """The rules of one permissions list. Any other value is refused: Claude Code may reject the
     whole file for it, and with the file every rendered refusal."""
@@ -178,12 +210,14 @@ def read_claude(root, relative):
     path = safe_path(root, relative)
     settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     permissions = claude_permissions(settings)
+    claude_env(settings)
     return path, settings, {key: permission_rules(permissions, key) for key in CLAUDE_KEYS}
 
 
-def changes_to_bindings(core, claude, codex):
+def changes_to_bindings(core, claude, codex, identity):
     """Build every change before writing: {path: (new content, what drifted)}, in write order.
 
+    `identity` holds the git variables that both files set in `env`, beside the repository's own.
     The template under `bindings/` holds exactly the generated Claude lists. The active file may
     hold repository entries beside them, so only the generated entries are compared there. The
     template on disk is also the record of the previous rendering, which tells a retired entry from
@@ -207,16 +241,32 @@ def changes_to_bindings(core, claude, codex):
             except ValueError as exc:
                 raise ValueError(f"{base / CLAUDE}: {exc}") from exc
             wanted = {key: merge_entries(current[key], previous[key], claude[key]) for key in CLAUDE_KEYS}
-        if current != wanted:
+        env = claude_env(settings)
+        unset = [name for name, value in identity.items() if env.get(name) != value]
+        if current != wanted or unset:
             missing = [f"permissions.{key} lacks {rule}" for key in CLAUDE_KEYS
                        for rule in claude[key] if rule not in current[key]]
-            merged = {**settings, "permissions": {**claude_permissions(settings), **wanted}}
+            missing += [f"env.{name} is not the agent account's" for name in unset]
+            merged = {**settings, "env": {**env, **identity}, "permissions": {**claude_permissions(settings), **wanted}}
             changes[path] = (json.dumps(merged, ensure_ascii=False, indent=2) + "\n",
                              ", ".join(missing) or "its rules are not exactly the generated ones")
         codex_path = safe_path(root, base / CODEX)
         if not codex_path.exists() or codex_path.read_bytes() != codex.encode("utf-8"):
             changes[codex_path] = (codex, "not the generated file")
     return changes
+
+
+def codex_config_drift(core, identity):
+    """{file: message} for the Codex settings that do not carry the identity. The active file is the
+    repository's own (permission profile, features), so nothing writes it; a repository without one
+    adopts the core's template."""
+    drift = {}
+    for relative in (CODEX_CONFIG, core.relative_to(core.parent) / CODEX_TEMPLATE):
+        path = safe_path(core.parent, relative)
+        gaps = codex_identity_gaps(path.read_text(encoding="utf-8") if path.exists() else "", identity)
+        if gaps:
+            drift[relative] = f"[shell_environment_policy.set] lacks {', '.join(gaps)}"
+    return drift
 
 
 def main():
@@ -230,7 +280,8 @@ def main():
         if args.write and core.name != "harness":
             raise ValueError("regenerate in the workshop and sync the core to this consumer")
         rows = policy_rows(safe_path(core, Path(POLICY)))
-        changes = changes_to_bindings(core, *client_rules(rows))
+        identity = identity_env(safe_path(core, Path(IDENTITY)))
+        changes = changes_to_bindings(core, *client_rules(rows), identity)
         fix = ("regenerate with PA's approval: python3 -B harness/lib/github_policy.py --write"
                if core.name == "harness" else f"restore the generated rules from {core.name}/bindings/")
         for path, (content, drift) in changes.items():
@@ -241,7 +292,13 @@ def main():
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content, encoding="utf-8")
                 print(f"rendered {relative}")
-        return int(args.check and bool(changes))
+        by_hand = codex_config_drift(core, identity)
+        for relative, drift in by_hand.items():
+            print(f"{relative}: agent identity drift ({drift}); copy the table from "
+                  f"{core.name}/{CODEX_TEMPLATE.as_posix()} by hand", file=sys.stderr)
+        # In a consumer this is a warning: the sync runs this check and cannot edit the repository's TOML,
+        # so a failure would stop every sync there. githooks/pre-push still refuses the wrong identity.
+        return int((bool(by_hand) and core.name == "harness") or (args.check and bool(changes)))
     except (ValueError, OSError) as exc:
         print(f"github-policy: {exc}", file=sys.stderr)
         return 1

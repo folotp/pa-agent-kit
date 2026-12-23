@@ -1,7 +1,8 @@
 # gh-token.sh — agent GitHub identities and PA's prompted token
 
 Agents (Claude, Codex, Antigravity) act on GitHub as their own GitHub App, so
-their commits, PRs and comments show as `<slug>[bot]`. PA's own token (the
+their PRs and comments show as `<slug>[bot]`. Their commits carry the agent
+account `folotp-agent` instead (harness ADR 0007, Identity). PA's own token (the
 owner token) is not held by any agent shell: it is released through a Keychain
 prompt, for one command at a time. Design: harness report §2.3 item 6.
 
@@ -83,7 +84,6 @@ One command per call; a push and a PR creation are two calls.
 
 ```bash
 # Current repository (from the origin remote):
-.harness/gh-token.sh claude -- git commit -m "feat: ..."
 .harness/gh-token.sh claude -- git push origin HEAD:refs/heads/<branch>
 .harness/gh-token.sh claude -- gh pr create --draft --base main --head <branch> --fill
 
@@ -95,11 +95,12 @@ One command per call; a push and a PR creation are two calls.
 ```
 
 Push with the explicit refspec, not `git push -u`: `-u` writes the upstream
-into `.git/config`, which the agent sandbox refuses. Commit inside the wrapper,
-so that the commit carries the bot identity.
+into `.git/config`, which the agent sandbox refuses. A commit needs no wrapper:
+the session environment already names the agent account as author and committer.
 
-The wrapper mints a token for that one repository (`--repo`, default the current checkout), sets the bot as git author
-and committer, points git and `gh` at the token (no credential helper other
+The wrapper mints a token for that one repository (`--repo`, default the current checkout), sets the agent account of
+[`agent-identity`](agent-identity) as git author and committer (as every client's session does, harness ADR 0007), names the App's
+bot in `HARNESS_BOT_LOGIN`, points git and `gh` at the token (no credential helper other
 than the bot's runs for any URL, so a stored credential such as osxkeychain is
 neither read nor written, a sandbox proxy's own credential included;
 `git@github.com:` remotes are rewritten to HTTPS, and every Git

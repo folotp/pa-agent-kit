@@ -111,6 +111,12 @@
       "sessions": ["00", "35"]
     },
     {
+      "id": "agent_account",
+      "page": "Repository settings → Collaborators",
+      "value": "Invite the agent account folotp-agent, then accept the invitation signed in as that account.",
+      "sessions": ["GA10"]
+    },
+    {
       "id": "malware_alerts",
       "page": "Repository settings → Advanced Security",
       "value": "Enable Dependabot malware alerts where GitHub offers the option.",

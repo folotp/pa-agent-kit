@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from repo_fixtures import copy_core
+from repo_fixtures import agent_identity, copy_core
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,6 +20,10 @@ RENDERER = "lib/github_policy.py"
 POLICY = "github-policy.json"
 CLAUDE = ".claude/settings.json"
 CODEX = ".codex/rules/github.rules"
+CODEX_CONFIG = ".codex/config.toml"
+CODEX_TEMPLATE = "templates/codex-config.toml"
+IDENTITY = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER")
+            for key, value in zip(("NAME", "EMAIL"), agent_identity())}
 
 
 WRAPPERS = ["harness/gh-token.sh", "./harness/gh-token.sh", ".harness/gh-token.sh", "./.harness/gh-token.sh"]
@@ -45,6 +49,10 @@ class GitHubPolicyTest(unittest.TestCase):
         self.core = self.root / "harness"
         (self.core / "lib").mkdir(parents=True)
         shutil.copy2(ROOT / "harness" / RENDERER, self.core / RENDERER)
+        shutil.copy2(ROOT / "harness/agent-identity", self.core / "agent-identity")
+        for path in (self.root / CODEX_CONFIG, self.core / CODEX_TEMPLATE):
+            path.parent.mkdir(parents=True)
+            shutil.copy2(ROOT / "harness" / CODEX_TEMPLATE, path)
         for path in (self.root / CLAUDE, self.core / "bindings" / CLAUDE):
             path.parent.mkdir(parents=True)
             path.write_text(json.dumps({
@@ -86,7 +94,7 @@ class GitHubPolicyTest(unittest.TestCase):
         for path in [self.root / CLAUDE, self.core / "bindings" / CLAUDE]:
             with self.subTest(path=path):
                 self.assertEqual(json.loads(path.read_text()), {
-                    "env": {"OTHER": "keep"},
+                    "env": {"OTHER": "keep", **IDENTITY},
                     "hooks": {"PreToolUse": [{"matcher": "Bash"}]},
                     "permissions": {
                         "allow": ["Bash(gh pr view *)"],
@@ -174,6 +182,52 @@ class GitHubPolicyTest(unittest.TestCase):
         settings = json.loads(path.read_text())
         settings["permissions"].update(changes)
         path.write_text(json.dumps(settings))
+
+    def test_each_identity_variable_that_is_missing_or_changed_fails_the_check(self):
+        self.generate()
+        for path in (self.root / CLAUDE, self.core / "bindings" / CLAUDE):
+            original = path.read_bytes()
+            for name in IDENTITY:
+                for value in (None, "Claude"):
+                    with self.subTest(path=path, name=name, value=value):
+                        settings = json.loads(original)
+                        settings["env"].pop(name)
+                        if value:
+                            settings["env"][name] = value
+                        path.write_text(json.dumps(settings))
+                        result = self.run_generator("--check")
+                        self.assertEqual(result.returncode, 1)
+                        self.assertIn(f"env.{name}", result.stderr)
+            path.write_bytes(original)
+
+    def test_the_codex_settings_must_carry_the_identity_and_are_never_written(self):
+        self.generate()
+        config = self.root / CODEX_CONFIG
+        original = config.read_text()
+        line = f'GIT_AUTHOR_EMAIL = "{IDENTITY["GIT_AUTHOR_EMAIL"]}"'
+        elsewhere = original.replace(line, "") + f"\n[other]\n{line}\n"
+        for changed in (original.replace(line, ""), original.replace(line, "# " + line), elsewhere, None):
+            with self.subTest(changed=changed):
+                config.unlink() if changed is None else config.write_text(changed)
+                for mode in ("--check", "--write"):
+                    result = self.run_generator(mode)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(f"{CODEX_CONFIG}: agent identity drift", result.stderr)
+                self.assertEqual(config.read_text() if config.exists() else None, changed)
+        # A consumer's sync runs the check and cannot edit its TOML, so there it only warns.
+        self.core.rename(self.root / ".harness")
+        self.core = self.root / ".harness"
+        result = self.run_generator("--check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("agent identity drift", result.stderr)
+
+    def test_an_identity_that_could_break_a_client_file_is_refused(self):
+        for text in ("", "[user]\nname=a\n", "[user]\nname=a b\nemail=c\n", "[user]\nname=a\nemail=<c>\n", "[user\n"):
+            with self.subTest(text=text):
+                (self.core / "agent-identity").write_text(text)
+                result = self.run_generator("--write")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("agent-identity", result.stderr)
 
     def test_repository_entries_stay_beside_the_generated_ones(self):
         """Issue #342: the active file may hold the repository's own rules; the template may not."""
@@ -292,13 +346,14 @@ class RenderedRefusalTest(unittest.TestCase):
         self.renderer = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.renderer)
         self.rendered = self.renderer.client_rules(self.renderer.policy_rows(self.core / POLICY))
+        self.identity = self.renderer.identity_env(self.core / "agent-identity")
         self.active = self.root / CLAUDE
 
     def drift(self, permissions):
         """The bindings `--check` reports when the active file holds `permissions`."""
-        self.active.write_text(json.dumps({"permissions": permissions}))
+        self.active.write_text(json.dumps({"env": self.identity, "permissions": permissions}))
         return {path.relative_to(self.root).as_posix(): detail
-                for path, (_, detail) in self.renderer.changes_to_bindings(self.core, *self.rendered).items()}
+                for path, (_, detail) in self.renderer.changes_to_bindings(self.core, *self.rendered, self.identity).items()}
 
     def test_each_rendered_rule_holds_beside_repository_entries_and_its_loss_fails_the_check(self):
         claude = self.rendered[0]
@@ -314,6 +369,20 @@ class RenderedRefusalTest(unittest.TestCase):
                     self.assertIn(claude_decision(beside, command), ("deny", key))
                     lost = {**beside, key: [entry for entry in beside[key] if entry != rule]}
                     self.assertIn(rule, self.drift(lost).get(CLAUDE, ""), "the check names the lost rule")
+
+
+class CodexNetworkTest(unittest.TestCase):
+    def test_the_codex_settings_open_github_only_and_only_behind_the_proxy(self):
+        text = (ROOT / CODEX_CONFIG).read_text()
+        self.assertEqual(text, (ROOT / "harness" / CODEX_TEMPLATE).read_text())
+        settings = [line for line in text.splitlines() if line and not line.startswith("#")]
+        domains = settings[settings.index("[permissions.harness.network.domains]") + 1:]
+        self.assertEqual(domains[:domains.index("[shell_environment_policy.set]")],
+                         ['"github.com" = "allow"', '"api.github.com" = "allow"'])
+        for pattern in ("**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*.tfstate", "**/*.tfstate.*"):
+            self.assertIn(f'"{pattern}" = "deny"', settings)
+        self.assertIn("network_proxy = true", settings)  # without it `enabled` opens every host
+        self.assertFalse([line for line in settings if line.startswith("sandbox_mode")])
 
 
 class InitialPolicyTest(unittest.TestCase):

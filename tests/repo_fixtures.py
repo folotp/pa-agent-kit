@@ -51,6 +51,12 @@ sys.exit(subprocess.run([os.environ["REAL_JQ"], "-r", program], input=answer, te
 """
 
 
+def agent_identity():
+    """The name and the email that the core's agent-identity file gives every agent commit."""
+    return tuple(subprocess.check_output(["git", "config", "-f", str(ROOT / "harness/agent-identity"), f"user.{field}"],
+                                         text=True).strip() for field in ("name", "email"))
+
+
 def install_gh_graphql_stub(bin_dir):
     """Write the stub beside a test's `gh`, which hands it `api graphql`; return its environment."""
     script = bin_dir / "gh-graphql"
@@ -87,6 +93,10 @@ def copy_core(destination):
                 content = content.replace(b"/.harness/" + command, b"/harness/" + command)
             binding.write_bytes(content)
             shutil.copymode(target, binding)
+        elif name == "harness/templates/codex-config.toml":
+            config = destination / ".codex/config.toml"  # the workshop's own settings are this template
+            config.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(target, config)
         elif name == "harness/templates/dev":
             launcher = destination / "dev"
             launcher.write_bytes(target.read_bytes().replace(b".harness/dev", b"harness/dev"))

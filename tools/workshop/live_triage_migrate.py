@@ -21,7 +21,7 @@ def main():
     origin = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True)
     if origin.returncode or origin.stdout.strip() not in (f"https://github.com/{REPO}.git", f"git@github.com:{REPO}.git"):
         raise Refusal(f"run only from a checkout of {REPO}")
-    token, actor = os.environ.get("GH_TOKEN"), os.environ.get("GIT_AUTHOR_NAME")
+    token, actor = os.environ.get("GH_TOKEN"), os.environ.get("HARNESS_BOT_LOGIN")
     if not token or not actor or os.environ.get("HARNESS_BOT_REPO") != REPO:
         raise Refusal("use the App wrapper scoped to the disposable repository")
     if sys.argv[1:] != ["run"]:
