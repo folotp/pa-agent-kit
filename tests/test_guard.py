@@ -1217,6 +1217,9 @@ class RedirectionTest(GuardAssertions):
         "gh pr <<<x merge 5",
         "gh pr >a>b 2>&1 merge 5",
         "gh pr <<X merge 5\nX",
+        "gh pr <<- X merge 5\nX",
+        "gh pr >&| /tmp/x merge 5",
+        "gh pr {a[1]}>/tmp/x merge 5",
         # A target of several words: quoted blanks and substitutions.
         "gh pr 2>'/tmp/a b' merge 5",
         "gh pr 2>/tmp/a\\ b merge 5",
@@ -1224,6 +1227,8 @@ class RedirectionTest(GuardAssertions):
         "gh pr >`mktemp -t x` merge 5",
         'gh pr >"$(mktemp -t x)" merge 5',
         "gh pr 2> >(cat -n) merge 5",
+        "gh pr >/tmp/`date +%s` merge 5",
+        "gh pr >/tmp/${LOGNAME:-a b}.log merge 5",
         # An empty or quoted word beside the redirection keeps its place.
         "git -C '' 2>/dev/null -c core.hooksPath=/dev/null commit -m x",
         "gh api -q '' 2>/dev/null -X PATCH repos/folotp/pa-agent-kit/issues/5 -f state=closed",
@@ -1235,9 +1240,13 @@ class RedirectionTest(GuardAssertions):
         # Code in quotes and substitutions.
         "bash -c 'gh pr 2>/dev/null merge 5'",
         "bash -c 'git push 2>&1 origin main'",
+        "bash 2>/dev/null -c 'gh pr 2>/dev/null merge 5'",
+        "python3 -c \"import os; os.system('gh pr 2>/dev/null merge 5')\"",
         "bash -c 'gh api 2>/dev/null -X PATCH repos/folotp/pa-agent-kit/issues/5 -f state=closed'",
         "echo $(gh pr merge>/dev/null 5)",
         "echo `gh pr 2>&1 merge 5`",
+        # A redirection in the verb's place, whose file the guard cannot follow, fails closed.
+        "git -c core.hooksPath=/dev/null >$(mktemp -t x; true) commit -m x",
         # The file of a redirection is no option.
         "gh release create v1 > --draft",
     ]
@@ -1257,6 +1266,8 @@ class RedirectionTest(GuardAssertions):
         "git diff <(git show HEAD:a) b",
         "git commit -m 'fix: gh pr > x merge 5'",
         "gh pr create --draft --title 'a > b' --body 'gh pr 2>/dev/null merge 5'",
+        # A quoted bracket is text, though the ${…} leaves the prose unmasked.
+        'gh release create v1 --title "v${V} <beta>" --draft',
     ]
 
     def test_a_redirection_in_any_gap_of_a_command_hides_no_word(self):
@@ -1282,19 +1293,38 @@ class RedirectionTest(GuardAssertions):
         write = "cat > /tmp/notes.md <<'EOF'\ngit -c core.hooksPath=<path> 2>&1 commit\ngh api 2>/dev/null -X PATCH x\nEOF"
         self.assertAllowed(run_guard("claude", claude(write)))
 
+    def test_a_cloud_prompt_is_expected_only_for_the_form_as_written(self):
+        # Claude Code's rendered rule reads the command with its redirections.
+        write = "gh api %s-X PUT repos/{owner}/{repo}/contents/.github/workflows/x.yml -f message=x -f content=x%s"
+        self.assertAllowed(run_guard("claude", claude(write % ("", " 2>/dev/null")), env=self.ENV))
+        self.assertDenied(run_guard("claude", claude(write % ("2>/dev/null ", "")), env=self.ENV), "PA's approval")
+
     def test_a_long_command_with_redirections_is_judged_in_time_or_refused(self):
-        def lines(size, end):
-            return "".join(f"- run git log <file{n}> and gh pr view <n>{end}\n" for n in range(size // 45))
+        def lines(count, end=""):
+            return "".join(f"- run git push <file{n}> and gh api <n{n}>{end} {'y' * 60}\n" for n in range(count))
+
+        def too_long(result):
+            self.assertDenied(result, "too long")
 
         heredoc = "ls; cat <<'EOF'\n%sEOF"
-        for command, verdict in (
-            (heredoc % lines(35_000, ", `x`"), self.assertAllowed),
+        for name, command, verdict in (
+            ("just under the limits", heredoc % lines(270, " `x`"), self.assertAllowed),
             # A masked field: the guard reads the wide and the narrow text.
-            ("gh api repos/folotp/pa-agent-kit/issues -f body='z'\n" + lines(35_000, ""), self.assertAllowed),
-            (heredoc % lines(190_000, ", `x`"), lambda result: self.assertDenied(result, "too long")),
+            ("two texts", "gh api repos/folotp/pa-agent-kit/issues -f body='z'\n" + lines(270), self.assertAllowed),
+            ("too many lines", heredoc % "".join(f"git log <f{n}>\n" for n in range(400)), too_long),
+            ("too long", heredoc % lines(1500), too_long),
+            ("too long, no quotes", "cat <<EOF\n" + lines(1500).replace(">", "") + "EOF", too_long),
         ):
-            with self.subTest(size=len(command), start=command[:10]):
+            with self.subTest(name):
                 verdict(self.judged_in_time(lambda: run_guard("claude", claude(command))))
+
+    def test_a_long_text_that_needs_no_line_without_redirections_passes(self):
+        for command in (
+            "python3 - <<'EOF'\nif height > 5: print(open('/dev/null'))\n" + "x = 1\n" * 7000 + "EOF",
+            "cat > /tmp/a.sh <<'EOF'\ncd x > /dev/null\n" + "echo a line\n" * 3500 + "EOF",
+        ):
+            with self.subTest(command=command[:30]):
+                self.assertAllowed(run_guard("claude", claude(command)))
 
 
 class StoredConfigTest(GuardAssertions):
