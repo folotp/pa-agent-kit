@@ -46,7 +46,7 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 
 | ID | Scenario | Expected result |
 |---|---|---|
-| AT-CC-01 | The same issue in Claude Code, Codex, Antigravity and Actions; a second repository with other areas | The same checks and operations, the shared vocabulary, the correct local areas |
+| AT-CC-01 | The same issue in Claude Code, Codex and Actions (Antigravity: #404, ADR 0001 row 95); a second repository with other areas | The same checks and operations, the shared vocabulary, the correct local areas |
 | AT-CC-02 | `preview <n>`, `queue`, `adopt-check`, `explain` | Write nothing, in any `mode` |
 | AT-CC-03 | Codex local `apply`, once Codex's permission profile admits GitHub's hosts (ADR 0007) | No escalation and no prompt: `apply` is an `allow` row; it writes as the agent account |
 | AT-CC-04 | A fresh reviewer and a fresh implementer | Each finds the decision, evidence, artifact, authority boundary and next action in the summary |
@@ -215,13 +215,14 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 | AT-CD-13 | `take` against another active claim, or an open blocker | Reported in the chat with the choices (stop, wait, move to Todo to void the claim) |
 | AT-CD-14 | `claim` or `take` on an outsider's issue | Refused |
 | AT-CD-15 | "Fix #n now" where an `ask` cannot reach PA (ADR 0007, building block P) | `take` is not run; the request is queued through block P's fallback, using the question for PA (a comment and the assignment) |
-| AT-CD-16 | The core's GitHub policy loses its `issue-triage take` or `issue-triage migrate` row, either becomes anything but `ask`, or a form that runs the command (a direct path, an interpreter, `./dev`) escapes the rendered rule | A triage regression test fails (the rendering per client is GA3's and GA5's) |
+| AT-CD-16 | The core's GitHub policy loses its `issue-triage take` or `issue-triage migrate` row, either becomes anything but `ask`, or a form that runs the command (a direct path, an interpreter, `./dev`) escapes the rendered rule | A triage regression test fails (the rendering is GA3's for Claude Code and Codex; Antigravity is AT-CD-23) |
 | AT-CD-17 | A claim transition (release, `request-review`, `complete`, `ask`) meets its reservation while the holder's lease is running | Refused with the ref, the holder and the time to retry; no write to the issue (#317) |
 | AT-CD-18 | The holder of a reservation stopped without sending a write after its win | It leaves a stop marker, and a retry adopts the reservation at once; of two concurrent adopters, one wins its recovery ref and the other is refused. A holder that sent any write leaves no marker, and its lease holds |
 | AT-CD-19 | A release stopped after its move to Todo, before its summary | After the lease, `release` records the release without sending the status write again. A machine move to Todo that no reservation records goes to PA |
 | AT-CD-20 | A failing `complete` stopped after its move to Todo, before it recorded that move | After the lease, the retry confirms the move from the timeline (its own identity, from the recorded status, after the result, with the reservation present) and creates the Fix step once. A move by PA or another identity, or one with no reservation, stays with PA |
 | AT-CD-21 | A reservation by another identity, one that does not record its run (made before #317), or a chain whose every recovery stopped | Refused, with a hand-off to PA; no write to the issue |
 | AT-CD-22 | The holder resumes after an adopter finished its transition (a Mac that slept) | The adopter's fence changed the summary, so the holder refuses at its next save or hand-off write; PA is not reassigned after unassigning |
+| AT-CD-23 | `take` or `migrate` in an Antigravity session, in any form that runs the command (a direct path, an interpreter, `./dev`), while no rendered rule asks PA there | Refused before it runs, with a message that says to queue the request for PA (a comment and the assignment) and names #404; every other subcommand passes |
 
 ## Trust and untrusted text
 
@@ -341,4 +342,4 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 | AT-SK-01 | The skill's actions: create, edit, comment, relate, split, claim, release, ask PA, complete, close, reopen, duplicate, "what is waiting for me" | Each works through the command in a repository of PA's, reading the repository's configuration at runtime, and the skill holds no vocabulary |
 | AT-SK-02 | An issue action for a repository outside PA's | The skill hands off to `dev-file-upstream`: the agent prepares the post, PA publishes it, the agent reads it back and links the upstream issue locally (ADR 0007, decision 5) |
 | AT-SK-03 | The generated plugin differs from the core's skill source | `./dev check` fails; a harness repository loads only the core's copy |
-| AT-SK-04 | A chat client's GitHub connector (V31), acting as the agent account | R6 records whether each client can create issues and set types and fields, and the skill says what a client cannot do |
+| AT-SK-04 | A chat client's GitHub connector (V31), acting as the agent account (Antigravity's: #404) | R6 records whether each client can create issues and set types and fields, and the skill says what a client cannot do |

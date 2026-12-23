@@ -21,6 +21,10 @@ row 92; the impact assessment is on #166). R5 resumes without `take`'s approval,
 which R6 wires to its `ask` row; section 4 gives the order, with the ADR 0007
 sessions each one waits for.
 
+**Antigravity is an approved exception** (PA, 2026-12-23; ADR 0001 D11, Appendix A
+row 95). Triage is delivered without it: its checks moved from R6 to
+[#404](https://github.com/folotp/pa-agent-kit/issues/404), which is not a sub-issue of #166, and GA5 (#304) no longer blocks R6.
+
 **ADR 0001 stays a work in progress until the full implementation is complete**
 (PA, 2026-12-10). Until R10 moves it to Accepted, every change to a decision,
 from any session or finding, is an in-place update of ADR 0001: never a new ADR,
@@ -113,7 +117,7 @@ wrapper: each says "the session's GitHub access".
 
 **Local sessions only.** Triage's evidence reads and the claim are GraphQL, which a
 Claude Code cloud session cannot send (ADR 0007, G1). Every session runs in a local
-Claude Code, Codex or Antigravity session on PA's Mac.
+Claude Code or Codex session on PA's Mac.
 
 ### 2.2 Build
 
@@ -381,11 +385,14 @@ without it:
 **R6 (#240). `take`'s approval, the skill, the command, the generated plugin and the
 connector check.** Profile A, tier Sensitive. Local only, Claude Code only
 (profile A has no Codex mapping), with PA present to answer prompts. About 800 lines. Runs after R5, R7 (which builds
-`migrate`), GA5 (#304) and GA9 (#308), whose dependencies include GA3's policy.
+`migrate`) and GA9 (#308), whose dependencies include GA3's policy. Antigravity is
+out of scope (#404).
 
 - `take` and `migrate`: register their command entries; the `ask` rows for `take` and `migrate` are in
-  ADR 0007's policy and rendered by GA3 and GA5, so R6 adds only a regression test
-  that fails when either row is lost or changes (AT-CD-16). A closed issue reopens
+  ADR 0007's policy and rendered by GA3 for Claude Code and Codex, so R6 adds only a
+  regression test that fails when either row is lost or changes (AT-CD-16). No rule is
+  rendered for Antigravity, so the guard refuses both commands there, in every form
+  that runs them, with a message that names the queue and #404 (AT-CD-23). A closed issue reopens
   only when the approved command says so (AT-CD-11). Where an `ask` cannot reach PA,
   block P's fallback queues the request through R5's question for PA (AT-CD-15).
   Live: `take` on the disposable parent test-repo#107 prompts once, creates its two
@@ -404,12 +411,13 @@ connector check.** Profile A, tier Sensitive. Local only, Claude Code only
   `dev-file-upstream`, and the `./dev check` drift check; a harness repository loads
   only the core's copy.
 - The connector check (V31): whether each chat client's GitHub connector, acting as
-  the agent account, can create issues and set types and fields.
+  the agent account, can create issues and set types and fields (not Antigravity's,
+  #404).
 - ADR 0001 D6 and the guide (`harness/issue-triage.md`) describe the result.
 - Acceptance: the rows pending under R6 in `tests/triage_pending.py`.
 - Done when: the live `take` above; the skill runs each action on test-repo from a
-  local session, and PA runs "fix #n now" once from Antigravity (one prompt); the
-  drift check fails on an edited copy; V31 is recorded.
+  local session; Antigravity is refused `take` and `migrate`, proven offline by the
+  guard's tests; the drift check fails on an edited copy; V31 is recorded.
 
 **R7 (#241). Migration and templates.** Profile C, tier Normal. Local, any client.
 About 700 lines. Can run now, beside R5.
@@ -494,7 +502,6 @@ graph LR
   S1[S1.1, S1.2 built] --> R1 --> R2
   R2 --> R3 --> R4 --> R5 --> R6
   R7 --> R6
-  GA5 --> R6
   GA9 --> R6
   R4 --> R7 --> R8
   GA9 --> R8
@@ -506,7 +513,7 @@ graph LR
 |---|---|---|
 | R0 to R4 | Done | — |
 | R5 (#239) | R4 (resumes now) | R7 |
-| R6 (#240) | R5, R7, GA5 (#304), GA9 (#308) | R8, R9 |
+| R6 (#240) | R5, R7, GA9 (#308) | R8, R9 |
 | R7 (#241) | R4 | R5 |
 | R8 (#243) | R4, R7, GA9 (#308); related to GA8 (#307) | R6 |
 | R9 (#245) | R8 | R6 |
@@ -533,9 +540,9 @@ Resume session R5 (issue #239) of harness/docs/issue-triage-implementation-plan.
 Local only, Claude Code only, with PA present to answer prompts. Profile A.
 
 ```
-/goal Issue #240 is done per its "Done when" list: take is registered behind its ask row with a regression test for the take and migrate rows, take ran live on folotp/test-repo#107 with one prompt answered by PA and no duplicate on a second run, the github-issues skill runs each action on folotp/test-repo, the command refuses cleanly under the GraphQL limit, the plugin drift check fails on an edited copy, V31 is recorded, in a ready PR, and Codex is handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
+/goal Issue #240 is done per its "Done when" list: take is registered behind its ask row with a regression test for the take and migrate rows, take ran live on folotp/test-repo#107 with one prompt answered by PA and no duplicate on a second run, the github-issues skill runs each action on folotp/test-repo, take and migrate are refused in Antigravity by a tested guard rule, the command refuses cleanly under the GraphQL limit, the plugin drift check fails on an edited copy, V31 is recorded, in a ready PR, and Codex is handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Implement session R6 (issue #240) of harness/docs/issue-triage-implementation-plan.md (§1, §2, then §3 R6). Read ADR 0001 D6, D11 and row 92, harness ADR 0007's building block P, its initial policy and probe G11. The harness review guidelines in AGENTS.md apply: no refusal may be lost. Register the command entries of take and migrate and add the regression test that fails when the policy's take or migrate row is lost, is anything but ask, or misses a form that runs the command; add no binding of your own. Queue a take that cannot reach PA through R5's question for PA. Run take live on folotp/test-repo#107 with /verify (PA answers the client's prompt), then a second run. Write the core skill github-issues with /skill-creator's guidance for the description: every issue action through the issue-triage command on the session's own credential, the configuration read at runtime, no vocabulary, and the hand-off to dev-file-upstream in its ADR 0007 form. Add the command surface it needs, its refusal under ADR 0001's GraphQL limit, the build step that generates the PA Marketplace plugin with github-issues and dev-file-upstream, and the ./dev check drift check. Ask PA to run "fix #n now" once from Antigravity and to check each chat client's GitHub connector (V31); record both. Update ADR 0001 D6 and harness/issue-triage.md. No model runs locally. Finish with the plan's review policy (§2.3) at tier Sensitive, the ready PR and the handoff comment.
+Implement session R6 (issue #240) of harness/docs/issue-triage-implementation-plan.md (§1, §2, then §3 R6). Read ADR 0001 D6, D11 and rows 92 and 95, harness ADR 0007's building block P, its initial policy and probe G11. The harness review guidelines in AGENTS.md apply: no refusal may be lost. Register the command entries of take and migrate and add the regression test that fails when the policy's take or migrate row is lost, is anything but ask, or misses a form that runs the command; add no binding of your own. Antigravity is an approved exception (ADR 0001 D11, row 95): make the guard refuse take and migrate there, in every form that runs them, with its regression test (AT-CD-23), and run no live check in it (#404). Queue a take that cannot reach PA through R5's question for PA. Run take live on folotp/test-repo#107 with /verify (PA answers the client's prompt), then a second run. Write the core skill github-issues with /skill-creator's guidance for the description: every issue action through the issue-triage command on the session's own credential, the configuration read at runtime, no vocabulary, and the hand-off to dev-file-upstream in its ADR 0007 form. Add the command surface it needs, its refusal under ADR 0001's GraphQL limit, the build step that generates the PA Marketplace plugin with github-issues and dev-file-upstream, and the ./dev check drift check. Ask PA to check each chat client's GitHub connector (V31), except Antigravity's, and record it. Update ADR 0001 D6 and harness/issue-triage.md. No model runs locally. Finish with the plan's review policy (§2.3) at tier Sensitive, the ready PR and the handoff comment.
 ```
 
 ### R7 (#241)
@@ -588,7 +595,7 @@ the session before it prepares (a link, a PR to merge or the exact setting).
 | After every session | Read the PR, the review summary and Codex's review; merge | — |
 | Before R2 | Open one issue on test-repo from an account that is not a collaborator, for the outsider fixture | — (candidate) |
 | Before R2 | Create the Risk field (Low, Medium, High) and make it Public, next to Priority | — (candidate) |
-| R6 | Answer the live `take`'s prompt; run "fix #n now" once from Antigravity; check each chat client's connector (V31) | — (candidate) |
+| R6 | Answer the live `take`'s prompt; check each chat client's connector (V31), except Antigravity's | — (candidate) |
 | R8 | Merge the agent's workflow PR in test-repo; set `TRIAGE_AUTONOMY` there | — (candidate) |
 | Before R9 | The Incident type; status descriptions; the `folotp/.github` forms repository; the saved view; in pa-agent-kit, merge the workflow PR and set the variable | — (candidate) |
 | R9 | Review the ten live decisions | — |
