@@ -1298,10 +1298,7 @@ class RedirectionTest(GuardAssertions):
     ]
 
     ALLOWED = [
-        # The release stays a draft (decided in #378).
-        "gh release create v1 --draft>/dev/null",
         "gh release create v1 --draft --notes x 2>&1",
-        "git -c core.hooksPath=/dev/null log>/dev/null",
         "git 2>/dev/null -c core.hooksPath=/dev/null log",
         "git push origin HEAD:refs/heads/feat 2>&1",
         "git push origin feat>/dev/null",
@@ -1336,6 +1333,24 @@ class RedirectionTest(GuardAssertions):
         for command in ("harness/issue-triage 2>/dev/null take 5", "harness/issue-triage 2>/dev/null migrate"):
             with self.subTest(command=command):
                 self.assertDenied(run_guard("claude", context_mode("claude", "ctx_execute", {"language": "shell", "code": command})))
+
+    def test_a_word_with_a_redirection_attached_is_harmless_only_where_the_reader_decides(self):
+        # Decided in #378, for the shell tools.
+        for command in ("gh release create v1 --draft>/dev/null", "git -c core.hooksPath=/dev/null log>/dev/null"):
+            for agent, payload in (("claude", claude(command)), ("antigravity", antigravity(command)),
+                                   ("codex", claude(command, tool="exec_command"))):
+                with self.subTest(command=command, agent=agent):
+                    self.assertAllowed(run_guard(agent, payload))
+        # The reader does not read another language, where the word can be the file of a redirection
+        # (`--draft`) or the value of an option (`log`, a directory).
+        for command in ("gh release create v1 --notes x > --draft>/dev/null",
+                        "git -c core.hooksPath=/dev/null -C >x log>/dev/null commit"):
+            code = f"require(`child_process`).execSync(`{command}`)"
+            for agent in ("claude", "codex"):
+                with self.subTest(command=command, agent=agent):
+                    self.assertDenied(run_guard(agent, context_mode(agent, "ctx_execute", {"language": "javascript", "code": code})))
+            with self.subTest(command=command, agent="piped"):
+                self.assertDenied(run_guard("claude", claude(f"echo '{command}' | bash")))
 
     def test_every_form_of_a_redirection_is_read_in_every_client(self):
         for command in self.REFUSED:

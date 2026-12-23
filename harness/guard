@@ -1323,9 +1323,11 @@ refuse_hooks_skip() {
         -c?*) setting=${words[i]#-c} i=$((i + 1)) ;;
         -C | --git-dir | --work-tree | --namespace | --super-prefix | --attr-source) i=$((i + 2)); continue ;;
         -*) i=$((i + 1)); continue ;;
-        # A redirection attached to the verb is cut off. One in the verb's place counts as a verb
-        # that runs hooks (fail closed).
-        *) verb=${words[i]%%[\)\`]*}; [ -z "${verb%%[\<\>]*}" ] || verb=${verb%%[\<\>]*}; break ;;
+        # A redirection attached to the verb is cut off where the reader decides. Elsewhere, and in the
+        # verb's place, it counts as a verb that runs hooks (fail closed).
+        *) verb=${words[i]%%[\)\`]*}
+          if [ -n "${verb%%[\<\>]*}" ] && reader_decides; then verb=${verb%%[\<\>]*}; fi
+          break ;;
       esac
       key=${setting%%=*}
       case $key in
@@ -1944,6 +1946,12 @@ split_commands() {
   [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 }
 
+# Whether shell-code.awk follows every command of this request, so that a word a redirection is attached to
+# may be read as harmless: the line without redirections is judged too and has the last word. It does not
+# follow what quotes, backslashes and heredocs can hand to another program (`echo '…' | bash`), nor
+# context-mode's code, which can be in another language.
+reader_decides() { [[ -z "$context_mode" && "$cmd" != *[\'\"\\]* && "$cmd" != *"<<"* ]]; }
+
 # Sets nested_parts to the simple commands of TEXT that both views misread: the code a nested shell runs
 # and the commands in and around a substitution (issues #384 to #386), and each command that holds a
 # redirection, without it (issues #378, #381 and #394). shell-code.awk reads each with its own quotes, and
@@ -2163,9 +2171,8 @@ creates_draft() {
   while [[ "$text" =~ $value_re ]]; do text=${text/"${BASH_REMATCH[0]}"/ }; done
   [[ ! "$text" =~ $draft_re ]] || return 0
   # A flag with a redirection attached (`--draft>/dev/null`) could be the file of another redirection
-  # (`> --draft>x`) or prose. Without quotes and heredocs shell-code.awk follows the whole request, and
-  # its line without redirections decides; otherwise this spelling stays refused.
-  [[ "$cmd" != *[\'\"\\]* && "$cmd" != *"<<"* && "$text" =~ $draft_attached_re ]]
+  # (`> --draft>x`) or prose, so it counts only where the reader decides.
+  reader_decides && [[ "$text" =~ $draft_attached_re ]]
 }
 
 # Denies a git alias set on the command line of PART, one simple command of narrow_text.
