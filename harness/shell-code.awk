@@ -38,7 +38,7 @@ BEGIN {
   max_level = 8       # levels of code in quotes
   max_open = 40       # substitutions and ${…} open at once
   # Programs that run the shell code in their arguments, joined with blanks, and programs that run the
-  # program their arguments name.
+  # program their arguments name. One blank stands between two names.
   joins = " eval ssh watch parallel trap "
   wrappers = " env sudo doas command builtin exec nohup nice ionice time timeout stdbuf setsid flock xargs find docker podman kubectl mise busybox chronic unbuffer gh-token.sh "
   mark["("] = "\005"; mark[")"] = "\006"; mark["`"] = "\007"; mark["<"] = "\016"; mark[">"] = "\017"
@@ -52,8 +52,8 @@ $0 == "\002" { texts++; size[texts] = 0; level[texts] = 0; kind[texts] = "code";
   # Each character of the set becomes a token of its own, as the end of a line does.
   gsub(/[ \t\r\f\v\\'"$`#(){}<>;&|=]/, "\n&\n")
   count = split($0, tokens, "\n")
-  for (i = 1; i <= count; i++) if (tokens[i] != "") text[texts, ++size[texts]] = tokens[i]
-  text[texts, ++size[texts]] = "\n"
+  for (i = 1; i <= count; i++) if (tokens[i] != "") append(texts, tokens[i])
+  append(texts, "\n")
 }
 
 END {
@@ -61,7 +61,7 @@ END {
   for (current = 1; current <= texts; current++) {
     at = 1
     if (level[current] > max_level) too_long()
-    if (kind[current] == "code") commands("", 0)
+    if (kind[current] == "code") commands(0)
     else double_quoted(++frames, "", 0)
   }
   print "\002"
@@ -71,10 +71,11 @@ function too_long() { print "\002long"; exit }
 
 # The next token, without and with consuming it, and its first character alone.
 function peek() { return (at <= size[current]) ? text[current, at] : "" }
-function take() {
-  characters_read += length(text[current, at])
+function take(   token) {
+  token = text[current, at++]
+  characters_read += length(token)
   if (characters_read > max_read) too_long()
-  return text[current, at++]
+  return token
 }
 function take_character(   token) {
   token = text[current, at]
@@ -84,9 +85,6 @@ function take_character(   token) {
   return substr(token, 1, 1)
 }
 function more() { return at <= size[current] }
-
-# `astray` is set once a comment or a heredoc held a quote or a backslash: the guard's views read it as
-# an open quote and can misread every command after it.
 
 # --- a frame: the simple command being read in one list of commands (its number is `f`) ---
 
@@ -112,17 +110,20 @@ function joined(store, f, count,   i, piece, result) {
   return result piece
 }
 
+function append(t, token) { text[t, ++size[t]] = token }
 function new_text(type) { texts++; size[texts] = 0; level[texts] = level[current] + 1; kind[texts] = type; return texts }
 
 function word_to_text(f, t, from,   i) {
-  for (i = from; i <= word_size[f]; i++) text[t, ++size[t]] = word[f, i]
+  for (i = from; i <= word_size[f]; i++) append(t, word[f, i])
 }
 
 function end_word(f,   value, name, here, program) {
   if (word_size[f] == 0 && !word_quoted[f]) return
   if (word_size[f] == 0) show(f, "\003")
   # Only a short word can be a name, an option or a delimiter.
-  value = (word_size[f] <= 256) ? joined("word", f, word_size[f]) : ""
+  value = ""
+  # gawk 5.2 crashes when a size that was never set is passed on.
+  if (word_size[f] > 0 && word_size[f] <= 256) value = joined("word", f, word_size[f])
   here = redirection[f]
   redirection[f] = ""
   if (here == "<<" || here == "<<-") {
@@ -140,19 +141,18 @@ function end_word(f,   value, name, here, program) {
     program = (words[f] == 1 || wrapped[f])
     if (joining[f]) {
       word_to_text(f, joining[f], 1)
-      text[joining[f], ++size[joining[f]]] = " "
-    } else if (name != "" && program && index(joins, " " name " ")) joining[f] = new_text("code")
-    else if (name == "foreach" && calls_git[f]) joining[f] = new_text("code")
+      append(joining[f], " ")
+    } else if ((program && index(joins, " " name " ")) || (name == "foreach" && calls_git[f])) joining[f] = new_text("code")
     else if (reads_code[f] && word_blank[f]) word_to_text(f, new_text("code"), 1)
     else if (runs_shell[f] && value ~ /^([-+][A-Za-z]*c[A-Za-z]*|--command)$/) reads_code[f] = 1
-    else if (runs_shell[f] && word_blank[f] && joined("word", f, 2) == "--command=") word_to_text(f, new_text("code"), 3)
+    else if (runs_shell[f] && word_blank[f] && (word[f, 1] word[f, 2]) == "--command=") word_to_text(f, new_text("code"), 3)
     else if (name ~ /^((ba|z|k|mk|da|a|fi|c|tc|ya)?sh|su)$/ || (words[f] == 1 && value ~ /^[$]/)) {
       runs_shell[f] = 1
       if (program) feeds_shell[f] = 1
     }
     if (words[f] == 1) {
       if (name == "git") calls_git[f] = 1
-      if (name != "" && index(wrappers, " " name " ")) { wrapped[f] = 1; words[f] = 0 }
+      if (index(wrappers, " " name " ")) { wrapped[f] = 1; words[f] = 0 }
       else if (value ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/ || word_size[f] > 256) words[f] = 0
       else if (wrapped[f] && value ~ /^[-0-9]/) words[f] = 0
       else if (!word_quoted[f]) {
@@ -165,6 +165,8 @@ function end_word(f,   value, name, here, program) {
   word_size[f] = word_quoted[f] = word_blank[f] = 0
 }
 
+# `astray` is set once a comment or a heredoc held a quote or a backslash: the guard's views read it as
+# an open quote and can misread every command after it.
 function end_command(f,   result, i) {
   end_word(f)
   for (i = 1; i <= heredocs[f]; i++) if (feeds_shell[f] || joining[f]) delimiter_shell[f, i] = 1
@@ -183,19 +185,19 @@ function end_command(f,   result, i) {
 
 # --- the shell's grammar, as far as it decides where a command starts and ends ---
 
-# Reads a list of commands up to CLOSE (")", or "" for the end of the text), OPEN substitutions deep.
-function commands(close_at, open,   f, c, following, parens, arithmetic) {
+# Reads a list of commands, OPEN substitutions deep: up to the `)` of the innermost one, or to the end
+# of the text when OPEN is 0.
+function commands(open,   f, c, parens, arithmetic) {
   if (open > max_open) too_long()
   f = ++frames
-  top[f] = (level[current] == 0 && close_at == "")
+  top[f] = (level[current] == 0 && open == 0)
   parens = arithmetic = 0
   # `$((…))`: a << in it shifts, and starts no heredoc.
-  if (close_at != "" && peek() == "(") arithmetic = 1
+  if (open && peek() == "(") arithmetic = 1
   while (more()) {
     c = take()
-    following = peek()
     if (c == "\\") {
-      if (following == "\n") take()
+      if (peek() == "\n") take()
       else if (more()) { word_quoted[f] = 1; literal(f, take()) }
     } else if (c == "'") { word_quoted[f] = 1; single_quoted(f) }
     else if (c == "\"") { word_quoted[f] = 1; double_quoted(f, "\"", open) }
@@ -204,15 +206,15 @@ function commands(close_at, open,   f, c, following, parens, arithmetic) {
     else if (c == " " || c == "\t") { end_word(f); show(f, c) }
     else if (c == "#" && word_size[f] == 0 && !word_quoted[f]) {
       while (more() && peek() != "\n") if (take() ~ /^['"\\]$/) astray = 1
-    } else if (c == "&" && following == ">") { end_word(f); show(f, " ") }
+    } else if (c == "&" && peek() == ">") { end_word(f); show(f, " ") }
     else if (c == "\n") { end_command(f); read_heredocs(f) }
     else if (c == ";" || c == "&" || c == "|") end_command(f)
     else if (c == "<" || c == ">") {
-      if (following == "(") { take(); bare(f, c); substitution(f, open) }
+      if (peek() == "(") { take(); bare(f, c); substitution(f, open) }
       else redirect(f, c, arithmetic > 0)
     } else if (c == "(") {
       end_word(f); show(f, c); parens++; words[f] = 0
-      if (following == "(" && !arithmetic) arithmetic = parens
+      if (peek() == "(" && !arithmetic) arithmetic = parens
     } else if (c == ")") {
       end_word(f)
       if (parens > 0) {
@@ -220,7 +222,7 @@ function commands(close_at, open,   f, c, following, parens, arithmetic) {
         if (parens == arithmetic) arithmetic = 0
         parens--
       } else if (cases[f] > 0) end_command(f)
-      else if (close_at == ")") { end_command(f); return }
+      else if (open) { end_command(f); return }
       else show(f, c)
     } else bare(f, c)
   }
@@ -255,7 +257,7 @@ function read_heredocs(f,   i, first, start, found, name, body, candidate, c) {
       for (candidate = ""; more() && peek() != "\n" && length(candidate) <= length(name); at++) candidate = candidate peek()
       if (candidate == name && (!more() || peek() == "\n")) { at++; found = 1; break }
       at = start
-      do { c = take(); if (c ~ /^['"\\]$/) astray = 1; if (body) text[body, ++size[body]] = c } while (c != "\n" && more())
+      do { c = take(); if (c ~ /^['"\\]$/) astray = 1; if (body) append(body, c) } while (c != "\n" && more())
     }
     # Without its end the << was a shift (`a[1<<2]=x`): what follows is code.
     if (!found) { at = first; if (body) size[body] = 0 }
@@ -310,7 +312,7 @@ function parameter(f, quoted, open,   c) {
 function substitution(f, open,   start) {
   bare(f, "("); bare(f, ")")
   start = at
-  commands(")", open + 1)
+  commands(open + 1)
   if (at - start > 2) hidden[f] = 1
 }
 
@@ -319,7 +321,7 @@ function backquoted(f, quoted,   c, t) {
   t = new_text("code")
   while (more() && (c = take()) != "`") {
     if (c == "\\" && more() && index(quoted ? "$`\\\"" : "$`\\", peek())) c = take()
-    text[t, ++size[t]] = c
+    append(t, c)
   }
   bare(f, "$"); bare(f, "("); bare(f, ")")
   if (size[t] > 1) hidden[f] = 1
@@ -340,8 +342,8 @@ function ansi_quoted(f,   c, value, digits, base, most) {
       value = value * base + index("0123456789abcdef", tolower(take_character())) - 1
       digits++
     }
-    if (!digits) literal(f, c)
-    else if (base == 8) value %= 256
-    if (digits) literal(f, value > 0 && value < 128 ? sprintf("%c", value) : "?")
+    if (!digits) { literal(f, c); continue }
+    if (base == 8) value %= 256
+    literal(f, value > 0 && value < 128 ? sprintf("%c", value) : "?")
   }
 }

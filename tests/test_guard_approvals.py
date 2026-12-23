@@ -72,13 +72,6 @@ class ApprovalAssertions(GuardAssertions):
         return [(agent, payload) for agent, payload in shell_payloads(command, cwd=str(cwd or self.root), batch=False)
                 if "ctx_" not in payload.get("tool_name", "")]
 
-    def assertAsksPA(self, result, message=""):
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stderr, "")
-        decision = json.loads(result.stdout)["hookSpecificOutput"]
-        self.assertEqual(decision["permissionDecision"], "ask")
-        self.assertIn(message, decision["permissionDecisionReason"])
-
     def assertNeedsPA(self, command, message="", cwd=None):
         """PA is asked in an attended Claude Code Bash call; Codex and Antigravity are refused."""
         with self.subTest(command=command):

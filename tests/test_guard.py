@@ -226,6 +226,13 @@ class GuardAssertions(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertEqual(result.stderr, "")
 
+    def assertAsksPA(self, result, message=""):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        decision = json.loads(result.stdout)["hookSpecificOutput"]
+        self.assertEqual(decision["permissionDecision"], "ask")
+        self.assertIn(message, decision["permissionDecisionReason"])
+
     # The environment of the guard runs of the two helpers below.
     ENV = None
 
@@ -1503,8 +1510,9 @@ class StoredConfigTest(GuardAssertions):
 class NestedCodeTest(GuardAssertions):
     """Issues #384 to #386: a command in shell code inside quotes is read again with its own quotes.
 
-    Without harness/shell-code.awk each command of REFUSED passes, except the `eval git …` one, on the guard of PR #383: the flat view cuts it at the quoted
-    separator or takes the rest of a quoted value for the verb, and the quote-aware view sees one word.
+    Without harness/shell-code.awk each command of REFUSED passes on the guard of PR #383, except the
+    `eval git …` one: the flat view cuts it at the quoted separator or takes the rest of a quoted value
+    for the verb, and the quote-aware view sees one word.
     """
 
     REFUSED = [
@@ -1588,6 +1596,7 @@ class NestedCodeTest(GuardAssertions):
         # A gh api call after such a substitution.
         ("gh api -H \"$(echo \"a;b\"; echo)\" -X DELETE repos/folotp/x/git/refs/heads/f", ""),
         ("gh api -H \"$(echo \"a;b\"; echo)\" -X PATCH repos/folotp/x/releases/5 -F 'draft=false'", "releases stay drafts"),
+        ("bash -c $'gh \\x61pi -X PATCH repos/folotp/x/releases/1 -F draft=false'", "harness guard"),
         ("bash -c \"cat <<-'E'\n\tdon't\n\tE\ngit -C '/a;b' push --force origin f\"", "force pushes"),
     ]
 
@@ -1606,6 +1615,9 @@ class NestedCodeTest(GuardAssertions):
         "gh pr create --draft --title t --body \"$(cat <<'EOF'\nIt's a git push; main isn't\nEOF\n)\"",
         # 600 lines that name no git or gh command, only words that hold the letters.
         "bash <<'E'\n" + "\n".join(f"echo 'through git {i}'" for i in range(600)) + "\nE",
+        # An empty quoted first word.
+        "''",
+        "bash -c \"'' ''\"",
         # An unterminated quote or substitution, which no shell runs.
         "bash -c \"git -C '/a;b status\"",
         "echo \"$(git status",
@@ -1623,7 +1635,6 @@ class NestedCodeTest(GuardAssertions):
 
     def test_a_command_behind_a_quoted_separator_is_refused(self):
         for command, message in self.REFUSED:
-            # A batch entry is one line here; the reader takes the lines as written.
             self.assertDeniedEverywhere(command, message)
 
     def test_harmless_nested_code_passes(self):
@@ -1639,8 +1650,7 @@ class NestedCodeTest(GuardAssertions):
 
     def test_a_hidden_closure_reaches_pa(self):
         command = "gh api -H \"$(echo \"a;b\"; echo)\" -X PATCH repos/folotp/x/issues/5 -f 'state=closed' -f a=b$x"
-        asked = json.loads(run_guard("claude", claude(command)).stdout)["hookSpecificOutput"]
-        self.assertEqual(asked["permissionDecision"], "ask")
+        self.assertAsksPA(run_guard("claude", claude(command)))
         self.assertDenied(run_guard("codex", claude(command)))
 
     def test_batch_entries_are_read_one_by_one(self):

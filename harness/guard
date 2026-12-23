@@ -919,6 +919,15 @@ canonical_api_call() {
   api_canonical="${lead}gh api -X $method${options[*]+ ${options[*]}}${positional[*]+ ${positional[*]}}${fields[*]+ ${fields[*]}}${force:+ -F force=true}"
 }
 
+# The policy's spelling of the gh api call in PART, one simple command of the quote-aware view or of
+# shell-code.awk (issue #364).
+judge_api_call() {
+  [[ "$1" =~ $api_cmd_re ]] || return 0
+  canonical_api_call "$1"
+  refuse_policy_form "$api_canonical" "${context_mode:+context-}spelling"
+  judge_api_content "$1"
+}
+
 # Issue #364: judges TEXT, one simple command of the quote-aware view, by the policy's spelling of
 # each gh api call in it. A quoted argument that is shell code (after -c, `-lc` or eval, or holding `$(`
 # or a backtick) is split into simple commands by the same views, which keep its own quotes, and
@@ -926,11 +935,7 @@ canonical_api_call() {
 judge_api_spelling() {
   local part=$1 depth=${2:-0} word="" previous="" code="" inner="" IFS=$' \t'
   local -a words
-  if [[ "$part" =~ $api_cmd_re ]]; then
-    canonical_api_call "$part"
-    refuse_policy_form "$api_canonical" "${context_mode:+context-}spelling"
-    judge_api_content "$part"
-  fi
+  judge_api_call "$part"
   [[ "$part" == *$'\001'* && "$part" == *gh* ]] || return 0
   [ "$depth" -lt 2 ] || deny "cannot read shell code quoted three levels deep: run the inner command directly"
   set -f
@@ -2147,14 +2152,11 @@ refuse_command_line_alias() {
   deny "git -c alias.* is refused: an alias hides the verb; run the plain git command, and fix what a hook reports with /dev-run-ci-locally"
 }
 
-mask_prose true
-wide_text=$masked_text
-split_commands "$wide_text" "$views"
-# Bash 3.2 calls an empty array unbound under `set -u`.
-wide_parts=(${parts[@]+"${parts[@]}"})
-narrow_quoted_from=$quoted_from
-for part in ${wide_parts[@]+"${wide_parts[@]}"}; do
-  judge_command "$part"
+# Records what PART, one simple command, says about the whole request: a gh api call, a GH_REPO
+# assignment, a variable that names a program, a change of directory. The rules that need these run
+# after every part was read.
+note_request_facts() {
+  local part=$1 named=""
   [[ "$part" != *gh*api* || ! "$part" =~ ${gh}api ]] || api_seen=1
   if [[ "$part" == *GH_REPO=* ]]; then
     gh_repo_assigned=1
@@ -2163,6 +2165,17 @@ for part in ${wide_parts[@]+"${wide_parts[@]}"}; do
   fi
   [[ "$part" != *=* || ! "$part" =~ $hooks_env_re ]] || hooks_env_seen=1
   [[ "$part" != *cd* && "$part" != *pushd* ]] || [[ ! "$part" =~ $cd_re ]] || cd_seen=1
+}
+
+mask_prose true
+wide_text=$masked_text
+split_commands "$wide_text" "$views"
+# Bash 3.2 calls an empty array unbound under `set -u`.
+wide_parts=(${parts[@]+"${parts[@]}"})
+narrow_quoted_from=$quoted_from
+for part in ${wide_parts[@]+"${wide_parts[@]}"}; do
+  judge_command "$part"
+  note_request_facts "$part"
 done
 
 # The narrower text costs a second mask and split, so it is read only where a rule needs it: a gh
@@ -2200,16 +2213,20 @@ fi
 # another language quotes in its own way. Each entry of ctx_batch is shell code that runs on its own,
 # so a quote or a heredoc that one leaves open hides nothing in the next: \002 lines separate them.
 nested_text=""
-if [ -n "$literal_writes" ]; then :
-elif [[ "$tool" == mcp__*__ctx_batch ]]; then
-  nested_text="$(printf '%s' "$payload" | jq -r '.tool_input.commands
-    | map(explode | map(if (. > 0 and . < 8) or . == 14 or . == 15 then 95 else . end) | implode) | join("\n\u0002\n")' 2>/dev/null)" ||
-    deny "cannot read the commands of this batch: run them through the shell tool"
-elif [[ "$shell_text" =~ ^(.*/)?(|[sS][hH][eE][lL][lL]|[a-zA-Z]{0,3}[sS][hH])$ && "$shell_text" != [pP][wW][sS][hH] ]]; then
-  nested_text=$wide_text
+if [ -z "$literal_writes" ]; then
+  if [[ "$tool" == mcp__*__ctx_batch ]]; then
+    # The control characters that the views and the reader use as marks, as where `cmd` is read.
+    nested_text="$(printf '%s' "$payload" | jq -r '.tool_input.commands
+      | map(explode | map(if (. > 0 and . < 8) or . == 14 or . == 15 then 95 else . end) | implode) | join("\n\u0002\n")' 2>/dev/null)" ||
+      deny "cannot read the commands of this batch: run them through the shell tool"
+  elif [[ "$shell_text" =~ ^(.*/)?(|[sS][hH][eE][lL][lL]|[a-zA-Z]{0,3}[sS][hH])$ && "$shell_text" != [pP][wW][sS][hH] ]]; then
+    nested_text=$wide_text
+  fi
 fi
+# The rules of the loops above, in the same order: a rule added there belongs here too.
 if [ -n "$nested_text" ]; then
   read_nested_code "$nested_text"
+  for part in ${nested_parts[@]+"${nested_parts[@]}"}; do note_request_facts "$part"; done
   for part in ${nested_parts[@]+"${nested_parts[@]}"}; do
     judge_command "$part"
     refuse_command_line_alias "$part"
@@ -2217,11 +2234,14 @@ if [ -n "$nested_text" ]; then
   done
   # The rules of a gh api call read its field values, which only the narrower text shows.
   if [ -n "$api_seen" ]; then
-    [[ "$tool" == mcp__*__ctx_batch || "$narrow_text" = "$wide_text" ]] || read_nested_code "$narrow_text"
+    if [[ "$tool" != mcp__*__ctx_batch ]]; then
+      mask_prose false
+      [ "$masked_text" = "$wide_text" ] || read_nested_code "$masked_text"
+    fi
     for part in ${nested_parts[@]+"${nested_parts[@]}"}; do
       [[ "$part" =~ $api_cmd_re ]] || continue
       judge_field_values "$part"
-      judge_api_spelling "$part" 0
+      judge_api_call "$part"
     done
   fi
 fi
