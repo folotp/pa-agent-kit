@@ -20,6 +20,7 @@ from repo_fixtures import clone_local, install_gh_graphql_stub
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "harness" / "git-prune-merged.sh"
 CONF_AWK = ROOT / "harness" / "conf.awk"
+CLEANUP_LIB = ROOT / "harness" / "lib" / "branch-cleanup.sh"
 
 # Batched reads go to the GraphQL stub; the REST commit list is the fallback for a long PR.
 GH_STUB = """#!/usr/bin/env bash
@@ -701,14 +702,36 @@ exec /usr/bin/git "$@"
         self.assertTrue(self.has_branch("feature"))
 
     def test_missing_directory_is_found_with_relative_worktree_paths(self):
+        """Git 2.48 and later removes the leftovers; an older Git must refuse and delete nothing.
+
+        `worktree.useRelativePaths` came with Git 2.48, which marks such a repository with an
+        extension that an older Git (2.43 in the cloud containers, #388) refuses to open.
+        """
         self.merged("feature", 5, self.new_branch("feature", worktree=True))
         wt = self.wt("feature").resolve()
         record = self.repo.resolve() / ".git/worktrees" / wt.name
         (record / "gitdir").write_text(os.path.relpath(wt / ".git", record) + "\n")
         shutil.rmtree(wt)
-        self.assertEqual(self.prune("feature"), 0, self.out)
-        self.assertFalse(record.exists())
-        self.assertFalse(self.has_branch("feature"))
+        # The lookup is the core's own code: check it on every version, before the extension is set.
+        lookup = subprocess.run(["bash", "-c", 'source "$1" && worktree_git_dir "$2"', "lookup", str(CLEANUP_LIB), str(wt)],
+                                cwd=self.repo, env=self.env, capture_output=True, text=True)
+        self.assertEqual((lookup.returncode, lookup.stdout), (0, f"{record}\n"), lookup.stderr)
+
+        self.git(self.repo, "config", "core.repositoryFormatVersion", "1")
+        self.git(self.repo, "config", "extensions.relativeWorktrees", "true")
+        # Ask Git itself, not the code under test, whether it can open such a repository.
+        opened = subprocess.run(["git", "rev-parse", "--git-dir"], cwd=self.repo, env=self.env,
+                                capture_output=True, text=True)
+        if opened.returncode == 0:
+            self.assertEqual(self.prune("feature"), 0, self.out)
+            self.assertFalse(record.exists())
+            self.assertFalse(self.has_branch("feature"))
+        else:
+            self.assertIn("relativeworktrees", opened.stderr)
+            self.assertNotEqual(self.prune("feature"), 0, self.out)
+            self.assertTrue(record.exists())
+            # `has_branch` asks Git, which refuses here: look at the branch's file instead.
+            self.assertTrue((self.repo / ".git/refs/heads/feature").is_file())
 
     def test_history_of_another_merged_pr_goes_to_pa_without_failing_all(self):
         spare = self.detached()
