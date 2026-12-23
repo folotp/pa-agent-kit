@@ -153,6 +153,28 @@ class RepositoryRules(AbsentSettingsCase):
             self.permissions(deny=[rule])
             self.assertDenied(self.judge(write), "denies")
 
+    def test_heredoc_text_beside_other_commands_is_data_unless_a_shell_may_read_it(self):
+        self.permissions(deny=["Bash(make:*)"])
+        text = "\nmake test\ngh secret set X\nEOF\n"
+        for command in (
+            "cat > notes.md <<'EOF'" + text + "printf done", "mkdir -p x && cat >> x/a.md <<'EOF'" + text + "git add x",
+            "cat <<\"EOF\" > \"my notes.md\"" + text + "cat > b <<'EOF'" + text + "ls", "python3 - <<'EOF'" + text + "ls",
+            "git commit -F - <<'EOF'" + text + "git status", "echo \"it's\"\ncat > a <<'EOF'" + text,
+        ):
+            with self.subTest(allowed=command):
+                self.assertAllowed(self.judge(command))
+        for command in (
+            "bash <<'EOF'" + text, "cat <<'EOF' | bash" + text, "cat <<'EOF'" + text, "cat > a <<EOF\n$(make x)\nEOF",
+            "{\ncat > /dev/stdout <<'EOF'" + text + "} | bash", "cat > >(bash) <<'EOF'" + text,
+            "cat > a <<'EOF'" + text + "make x", "cat > a <<'EOF'\nx\nEOF\nbash -c 'make x'",
+            # The heredoc below does not start: a quote, a comment or another heredoc holds its first line.
+            "echo '\ncat > a <<'EOF'\n'; make x\nEOF", "# cat > a <<'EOF'\nmake x", "ls # cat > a <<'EOF'\nmake x",
+            "bash <<'A'\ncat > a <<'EOF'\nA\nmake x\nEOF", "echo \"\ncat > a <<'EOF'\n\"; make x\nEOF",
+            "cat() { bash; }\ncat > a <<'EOF'" + text, "echo \\\n# cat > a <<'EOF'\nmake x",
+        ):
+            with self.subTest(denied=command):
+                self.assertDenied(self.judge(command))
+
     def test_a_bare_bash_rule_means_every_command(self):
         self.permissions(deny=["Bash"])
         self.assertDenied(self.judge("ls"), "denies Bash")

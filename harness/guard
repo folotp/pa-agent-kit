@@ -1994,6 +1994,13 @@ load_policy_forms() {
 # of a long script in Bash takes seconds.
 judge_absent_rules() {
   local part="" line="" decision="" operation="" re=""
+  # Without the heredoc text there are fewer commands. A gh api call keeps them all: its GraphQL parts come
+  # from the narrower text.
+  if [ "$run_text" != "$wide_text" ] && [ -z "$api_seen" ]; then
+    split_commands "$run_text" "$views"
+    read_nested_code "$run_text"
+    absent_parts=(${parts[@]+"${parts[@]}"} ${nested_parts[@]+"${nested_parts[@]}"})
+  fi
   [ "${#absent_parts[@]}" -gt 0 ] || return 0
   [ -n "$policy_any" ] || load_policy_forms
   while IFS= read -r part; do
@@ -2017,8 +2024,8 @@ judge_absent_rules() {
 #     quoted bracket is text there (`echo '(make test)'`);
 #   - in a command that starts a nested shell or `eval`, a rule may match the code it runs;
 #   - with the prose, only from the start of a command, for a rule about a commit message.
-# The body of a literal file write is no command. A settings
-# file that cannot be read denies: its rules would be missing without a sign.
+# The text of a heredoc that no shell reads is no command (without_heredoc_data). A settings file that
+# cannot be read denies: its rules would be missing without a sign.
 judge_repository_rules() {
   local root="$guard_dir/.." own="" text="" line="" decision="" rule="" re="" any=""
   local -a rules=()
@@ -2032,16 +2039,13 @@ judge_repository_rules() {
     any="${any:+$any|}${line##*$'\t'}"
   done < <(printf '%s\n' "$text")
   [ -n "$any" ] || return 0
-  if [ -n "$literal_writes" ]; then
-    text="$(printf '%s\n' "$cmd" | awk -F "'" 'body == "" { print; body = $2; next } $0 == body { body = "" }')"
-    apply_repository_rules "$rule_start" "$text"
-  else
-    apply_repository_rules "$rule_syntax" "$wide_text" marked
-    # The blanks of a substitution inside double quotes count as quoted; its bracket carries no mark.
-    [[ "$wide_text" != *\"* || "$wide_text" != *[\(\`]* ]] || apply_repository_rules "$rule_bracket" "$wide_text" brackets
-    [[ ! "$wide_text" =~ (eval|sh[[:space:]]+-) ]] || apply_repository_rules "$rule_shell" "$wide_text" shell
-    apply_repository_rules "$rule_start" "$cmd"
-  fi
+  apply_repository_rules "$rule_syntax" "$run_text" marked
+  # The blanks of a substitution inside double quotes count as quoted; its bracket carries no mark.
+  [[ "$run_text" != *\"* || "$run_text" != *[\(\`]* ]] || apply_repository_rules "$rule_bracket" "$run_text" brackets
+  [[ ! "$run_text" =~ (eval|sh[[:space:]]+-) ]] || apply_repository_rules "$rule_shell" "$run_text" shell
+  text=$cmd
+  [ "$run_text" = "$wide_text" ] || text=$(without_heredoc_data "$cmd")
+  apply_repository_rules "$rule_start" "$text"
 }
 
 # Applies `rules` of judge_repository_rules to the simple commands of the text $2, after the lead $1.
@@ -2070,6 +2074,47 @@ apply_repository_rules() {
       need_approval "the .claude/settings.json of $name asks before $rule"
     done
   done < <(printf '%s\n' "$text" | matching_lines "$1($any)")
+}
+
+# Issue #390: prints the shell text $1 without the heredoc bodies that are certainly data: `cat > file` or a
+# program that is no shell reads them, and the delimiter is quoted (<<'EOF'), so nothing in them runs.
+# The heredoc must end its line, bar an output file, and start at the top level: from the first line that
+# leaves a quote open, or holds a backslash, another heredoc, a comment, a group, a substitution or a
+# definition, every line stays. A pipe or a group could hand the text to a shell.
+without_heredoc_data() {
+  # shellcheck disable=SC2016 # awk program, not shell
+  printf '%s\n' "$1" | LC_ALL=C awk -v q="'" '
+    # LINE with each whole quoted word as Q. What cannot be read so keeps a quote, which stops the reading.
+    function unquoted(line,    out, word) {
+      out = ""
+      while (match(line, "[" q "\"]")) {
+        out = out substr(line, 1, RSTART - 1)
+        line = substr(line, RSTART)
+        if (!match(line, "^(" q "[^" q "]*" q "|\"[^\"\\\\$`]*\")")) return out line
+        out = out "Q"
+        line = substr(line, RLENGTH + 1)
+      }
+      return out line
+    }
+    body != "" { if ($0 == body) body = ""; next }
+    { print }
+    unsafe { next }
+    {
+      head = $0; mark = ""; tail = ""
+      if (match(head, "<<[ \t]*(" q "[A-Za-z_][A-Za-z0-9_]*" q "|\"[A-Za-z_][A-Za-z0-9_]*\")")) {
+        mark = substr(head, RSTART, RLENGTH); tail = substr(head, RSTART + RLENGTH); head = substr(head, 1, RSTART - 1)
+        gsub("[^A-Za-z0-9_]", "", mark)
+      }
+      head = unquoted(head); tail = unquoted(tail)
+      if ((head " " tail) ~ ("[" q "\"\\\\#(){}`]|<<|(^|[^A-Za-z0-9_])(alias|function|eval|if|for|while|until|case|do|then)([^A-Za-z0-9_]|$)")) { unsafe = 1; next }
+      if (mark == "") next
+      command = head
+      sub(".*[;&]", "", command)
+      if (tail ~ "^[ \t]*(>>?[ \t]*[^ \t;&|<>]+)?[ \t]*$" && command !~ "[|<]$" && (command " " tail) !~ "[|]|/dev/" &&
+          (command ~ "^[ \t]*(python3?|node|git|gh)[ \t]" ||
+           ((command " " tail) ~ ">" && command ~ "^[ \t]*cat[ \t]*(>>?[ \t]*[^ \t;&|<>]+[ \t]*)?$"))) body = mark
+      else unsafe = 1
+    }'
 }
 
 # Prints each different line of stdin that the ERE $1 matches. When grep cannot tell, every line passes
@@ -2614,6 +2659,8 @@ fi
 
 # Issue #390: the permission rules of a session that loaded no repository settings.
 if [ -n "$settings_absent" ]; then
+  run_text=$wide_text # the commands that run: without the heredoc text that is data
+  if [[ "$wide_text" == *"<<"* && "$redefined" != yes ]]; then run_text=$(without_heredoc_data "$wide_text"); fi
   judge_absent_rules
   judge_repository_rules
 fi
