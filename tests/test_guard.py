@@ -1292,6 +1292,9 @@ class RedirectionTest(GuardAssertions):
         "gh release create v1 > --draft>/dev/null",
         "echo 'gh release create v1 --notes x > --draft>/dev/null' | bash",
         "echo 'gh release create v1 --notes > x --draft>/dev/null' | bash",
+        "echo 'gh release create v1 --notes --draft> --draft>/dev/null' | bash",
+        "echo 'gh release create v1 --notes --draft>/dev/null' | bash",
+        "echo \"gh release create v1 --notes 'a --draft>x'\" | bash",
     ]
 
     ALLOWED = [
