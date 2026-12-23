@@ -1929,7 +1929,9 @@ split_commands() {
 read_nested_code() {
   local part="" complete=""
   nested_parts=()
-  [[ "$1" == *[\'\"\\\`\(]* ]] || return 0
+  [[ "$1" == *[\'\"\\\`\(]* || "$1" == *"\${"* ]] || return 0
+  # Past the hook's timeout a client lets the call through, and other checks still follow this one.
+  [ "$SECONDS" -lt 8 ] || deny "the command takes too long to judge: split it, or put its payload in a file"
   while IFS= read -r part; do
     case $part in
       $'\002') complete=1 ;;
@@ -2195,14 +2197,33 @@ if [ -z "$literal_writes" ] && [ -n "$api_seen" ]; then
 fi
 
 # Last, so that the time it takes on a long request comes after every other refusal. Shell code only:
-# another language quotes in its own way. ctx_batch has no language and runs shell commands.
-if [ -z "$literal_writes" ] && { [ "$shell_text" = shell ] || [[ "$tool" == mcp__*__ctx_batch ]]; }; then
-  read_nested_code "$wide_text"
+# another language quotes in its own way. Each entry of ctx_batch is shell code that runs on its own,
+# so a quote or a heredoc that one leaves open hides nothing in the next: \002 lines separate them.
+nested_text=""
+if [ -n "$literal_writes" ]; then :
+elif [[ "$tool" == mcp__*__ctx_batch ]]; then
+  nested_text="$(printf '%s' "$payload" | jq -r '.tool_input.commands
+    | map(explode | map(if (. > 0 and . < 8) or . == 14 or . == 15 then 95 else . end) | implode) | join("\n\u0002\n")' 2>/dev/null)" ||
+    deny "cannot read the commands of this batch: run them through the shell tool"
+elif [[ "$shell_text" =~ ^(.*/)?(|[sS][hH][eE][lL][lL]|[a-zA-Z]{0,3}[sS][hH])$ && "$shell_text" != [pP][wW][sS][hH] ]]; then
+  nested_text=$wide_text
+fi
+if [ -n "$nested_text" ]; then
+  read_nested_code "$nested_text"
   for part in ${nested_parts[@]+"${nested_parts[@]}"}; do
     judge_command "$part"
     refuse_command_line_alias "$part"
     judge_prose_free_part "$part"
   done
+  # The rules of a gh api call read its field values, which only the narrower text shows.
+  if [ -n "$api_seen" ]; then
+    [[ "$tool" == mcp__*__ctx_batch || "$narrow_text" = "$wide_text" ]] || read_nested_code "$narrow_text"
+    for part in ${nested_parts[@]+"${nested_parts[@]}"}; do
+      [[ "$part" =~ $api_cmd_re ]] || continue
+      judge_field_values "$part"
+      judge_api_spelling "$part" 0
+    done
+  fi
 fi
 
 approvals_pending=1

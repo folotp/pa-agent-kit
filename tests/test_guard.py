@@ -1570,6 +1570,24 @@ class NestedCodeTest(GuardAssertions):
         ("gh issue comment 5 -R folotp/x --body \"$(git -c x.y='a)' push https://github.com/folotp/x HEAD:refs/heads/x)\"", "not in folotp/x"),
         ("gh issue comment 5 -R folotp/x --body \"$(git -c 'x.y=(a) b)' push https://github.com/folotp/x HEAD:refs/heads/x)\"", "not in folotp/x"),
         ("gh issue comment 5 -R folotp/x --body \"$(case x in x) git push https://github.com/folotp/x HEAD:refs/heads/x ;; esac)\"", "not in folotp/x"),
+        # At the top level, after an apostrophe in a comment or a heredoc.
+        ("ls # don't\ngit -C '/a;b' push --force origin f", "force pushes"),
+        ("cat <<'E'\ndon't\nE\ngit -C '/a;b' push --force origin f", "force pushes"),
+        ("((cd /; pwd) && bash <<< \"git -C '/a;b' push --force origin f\")", "force pushes"),
+        ("a[1<<2]=x\nbash -c \"git -C '/a;b' push --force origin f\"", "force pushes"),
+        ("x=$[1<<2]\nbash -c \"git -C '/a;b' push --force origin f\"", "force pushes"),
+        # A redirection attached with an &, and a quoted word that starts with a digit.
+        ("bash -c \"git -C '/a;b' push origin main&>x\"", "pushes to main"),
+        ("bash -c \"git -C '/a;b' push origin f --force&>x\"", "force pushes"),
+        ("bash -c \"git -C '/a;b' push 2>&1 --force origin f\"", "force pushes"),
+        ("gh issue comment 5 --body \"$(echo \"a;b\"; id)\" -R '3org/x'", "/dev-file-upstream"),
+        # An unquoted `${…}` that holds a separator.
+        ("git -C ${x//;/_} push --force origin f", "force pushes"),
+        ("git -C ${x//|/_} push origin main", "pushes to main"),
+        ("git -C ${x:-/a b;c} config core.hooksPath y", "stored git config change"),
+        # A gh api call after such a substitution.
+        ("gh api -H \"$(echo \"a;b\"; echo)\" -X DELETE repos/folotp/x/git/refs/heads/f", ""),
+        ("gh api -H \"$(echo \"a;b\"; echo)\" -X PATCH repos/folotp/x/releases/5 -F 'draft=false'", "releases stay drafts"),
         ("bash -c \"cat <<-'E'\n\tdon't\n\tE\ngit -C '/a;b' push --force origin f\"", "force pushes"),
     ]
 
@@ -1586,6 +1604,8 @@ class NestedCodeTest(GuardAssertions):
         # Text of a heredoc whose apostrophe and quote open nothing.
         "git commit -m \"$(cat <<'EOF'\nfix: don't cut a command; git reads \"it\nto the end, on main; push follows\nEOF\n)\" && git push origin HEAD:refs/heads/f",
         "gh pr create --draft --title t --body \"$(cat <<'EOF'\nIt's a git push; main isn't\nEOF\n)\"",
+        # 600 lines that name no git or gh command, only words that hold the letters.
+        "bash <<'E'\n" + "\n".join(f"echo 'through git {i}'" for i in range(600)) + "\nE",
         # An unterminated quote or substitution, which no shell runs.
         "bash -c \"git -C '/a;b status\"",
         "echo \"$(git status",
@@ -1594,6 +1614,11 @@ class NestedCodeTest(GuardAssertions):
     # Markdown in backticks that no shell runs, beside a backtick that one runs.
     MARKDOWN = [
         "cat > n.md <<'EOF'\nPA runs `gh pr merge` later\nEOF\necho `date`",
+        # A variable or a shell's name as an argument makes no shell of the program.
+        "gh pr comment \"$PR\" --body-file - <<'EOF'\nPA runs `gh pr merge` later\nEOF",
+        "git -C \"$WT\" commit -F - <<'EOF'\nPA runs `gh pr merge` later\nEOF",
+        "timeout 5 tee \"$FILE\" <<'EOF'\nPA runs `gh pr merge` later\nEOF",
+        "grep -rn ssh 'run `gh pr merge` x' docs",
     ]
 
     def test_a_command_behind_a_quoted_separator_is_refused(self):
@@ -1611,6 +1636,27 @@ class NestedCodeTest(GuardAssertions):
             for agent, payload in list(shell_payloads(command, batch=False))[:3]:
                 with self.subTest(command=command, agent=agent):
                     self.assertAllowed(run_guard(agent, payload))
+
+    def test_a_hidden_closure_reaches_pa(self):
+        command = "gh api -H \"$(echo \"a;b\"; echo)\" -X PATCH repos/folotp/x/issues/5 -f 'state=closed' -f a=b$x"
+        asked = json.loads(run_guard("claude", claude(command)).stdout)["hookSpecificOutput"]
+        self.assertEqual(asked["permissionDecision"], "ask")
+        self.assertDenied(run_guard("codex", claude(command)))
+
+    def test_batch_entries_are_read_one_by_one(self):
+        hidden = "bash -c \"git -C '/a;b' push --force origin f\""
+        for first in ("ls", "cat <<E", "echo it's", 'echo "', "echo $(", "echo a\n\x02"):
+            for agent in CONTEXT_MODE_AGENTS:
+                with self.subTest(first=first, agent=agent):
+                    payload = context_mode(agent, "ctx_batch", {"commands": [first, hidden], "queries": ["q"]})
+                    self.assertDenied(run_guard(agent, payload), "force pushes")
+
+    def test_every_name_of_a_shell_is_read_as_shell(self):
+        code = "bash -c \"git -C '/a;b' push --force origin f\""
+        for language in ("shell", "bash", "sh", "zsh", "/bin/dash", "BASH"):
+            with self.subTest(language):
+                self.assertDenied(run_guard("claude", context_mode("claude", "ctx_execute", {"language": language, "code": code})), "force pushes")
+        self.assertDenied(run_guard("claude", context_mode("claude", "ctx_execute", {"code": code})), "force pushes")
 
     def test_other_languages_are_not_read_as_shell(self):
         code = "x = \"$(git -C \" + '\"/a;b\" push --force origin f)'"
