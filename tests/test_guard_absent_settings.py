@@ -119,6 +119,17 @@ class RepositoryRules(AbsentSettingsCase):
             with self.subTest(command=command):
                 self.assertDenied(self.judge(command))
 
+    def test_quoted_punctuation_starts_no_command(self):
+        self.permissions(deny=["Bash(make:*)"])
+        for command in ("echo '(make test)'", 'echo "see (make test)"', "echo '{ make test; }'", "echo 'then make test'",
+                        "echo '`make test`'", r"echo \(make test\)", "grep -E '(make x|make y)' notes.md"):
+            with self.subTest(allowed=command):
+                self.assertAllowed(self.judge(command))
+        for command in ("(make test)", 'echo "$(make test)"', 'echo "`make test`"', "bash -c '(make test)'", "eval 'make test'",
+                        "sh -c \"cd x && make test\""):
+            with self.subTest(denied=command):
+                self.assertDenied(self.judge(command), "denies Bash(make:*)")
+
     def test_a_rule_about_a_message_reads_the_prose(self):
         self.permissions(deny=["Bash(git commit *WIP*)", "Bash(deploy *)"])
         for command in ("git commit -m WIP", "git commit -am 'WIP x'"):

@@ -1926,9 +1926,14 @@ def pattern: if . == "Bash" then "*" else ltrimstr("Bash(") | rtrimstr(")") | if
 # Claude Code compares a rule with the start of each simple command. rule_start allows before it what the
 # client leaves out too: assignments, redirections and a wrapper such as `timeout -s KILL 5` (an option
 # may take the next word), and a path to the program. rule_lead also finds a command that the views leave inside another one: after a bracket, a
-# shell keyword or a shell's `-c`. An unanchored rule would refuse a search for its own words.
+# shell keyword (rule_syntax) or a shell's `-c` (rule_shell). An unanchored rule would refuse a search
+# for its own words.
 rule_start='([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+|[0-9&]*[<>]+&?[[:space:]]*[^[:space:]]+[[:space:]]+|(timeout|time|nice|nohup|stdbuf|env|command|exec|sudo|xargs)([[:space:]]+(-[^[:space:]]*([[:space:]]+[^-[:space:]][^[:space:]]*)?|[0-9.]+[smhd]?))*[[:space:]]+)*([^[:space:]]*/)?'
-rule_lead="(^|[(\`{!]|(^|[[:space:]])((if|then|elif|else|while|until|do|eval)[[:space:]]|[a-z]*sh[[:space:]]+-[a-z]*c[[:space:]](.*[;&|])?))[[:space:]]*$rule_start"
+rule_syntax="[(\`{!]|(^|[[:space:]])(if|then|elif|else|while|until|do)[[:space:]]"
+rule_shell="(^|[[:space:]/])(eval|[a-z]*sh[[:space:]]+-[a-z]*c)[[:space:]](.*[;&|(\`{!])?"
+rule_lead="(^|$rule_syntax|$rule_shell)[[:space:]]*$rule_start"
+rule_bracket="[(\`][[:space:]]*$rule_start"
+rule_syntax="(^|$rule_syntax)[[:space:]]*$rule_start" rule_shell="($rule_shell)[[:space:]]*$rule_start"
 rule_start="^[[:space:]]*$rule_start"
 # The token wrapper, behind which every rendered rule applies too.
 rule_wrapper='([^[:space:]]*gh-token[.]sh[[:space:]].*--[[:space:]]+)?'
@@ -2003,9 +2008,12 @@ judge_absent_rules() {
 
 # Issue #390: applies the repository's own `ask` and `deny` rules for Bash, which this session did not
 # load either, to each simple command of the request. They can concern any program, and the views above
-# keep only the lines that the guard's own rules read, so this reads the whole quote-aware view, twice:
-# with prose left out, a rule may match a command inside another one; with it, only from the start of a
-# command, for a rule about a commit message. The body of a literal file write is no command. A settings
+# keep only the lines that the guard's own rules read, so this reads the whole quote-aware view:
+#   - with prose left out and quoted text marked, a rule may match a command inside another one. A
+#     quoted bracket is text there (`echo '(make test)'`);
+#   - without the marks, a rule may match the code that a nested shell or `eval` runs;
+#   - with the prose, only from the start of a command, for a rule about a commit message.
+# The body of a literal file write is no command. A settings
 # file that cannot be read denies: its rules would be missing without a sign.
 judge_repository_rules() {
   local root="$guard_dir/.." own="" text="" line="" decision="" rule="" re="" any=""
@@ -2024,18 +2032,24 @@ judge_repository_rules() {
     text="$(printf '%s\n' "$cmd" | awk -F "'" 'body == "" { print; body = $2; next } $0 == body { body = "" }')"
     apply_repository_rules "$rule_start" "$text"
   else
-    apply_repository_rules "$rule_lead" "$wide_text"
-    [ "$cmd" = "$wide_text" ] || apply_repository_rules "$rule_start" "$cmd"
+    apply_repository_rules "$rule_syntax" "$wide_text" marked
+    # The blanks of a substitution inside double quotes count as quoted; its bracket carries no mark.
+    [[ "$wide_text" != *\"* || "$wide_text" != *[\(\`]* ]] || apply_repository_rules "$rule_bracket" "$wide_text" brackets
+    [[ ! "$wide_text" =~ (eval|sh[[:space:]]+-) ]] || apply_repository_rules "$rule_shell" "$wide_text"
+    apply_repository_rules "$rule_start" "$cmd"
   fi
 }
 
 # Applies `rules` of judge_repository_rules to the simple commands of the text $2, after the lead $1.
+# With $3, quoted brackets and redirections keep the marks that tell them from shell syntax, and with
+# $3 `marked` quoted blanks do too.
 apply_repository_rules() {
-  local text="" part="" name=""
-  text="$(printf '%s' "$2" | jq -Rrs "$view_text" 2>/dev/null)" ||
+  local text="" part="" name="" view=quoted_view
+  [ -z "${3:-}" ] || view='if has_view_syntax then marked | quoted else . end'
+  text="$(printf '%s' "$2" | jq -Rrs "$view_defs$view" 2>/dev/null)" ||
     deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
-  # \001 is a quoted blank. It keeps `A='b c' cmd` one assignment, and a nested shell reads it as a blank.
-  [[ "$text" != *$'\001'* ]] || text="$text"$'\n'"$(printf '%s' "$text" | LC_ALL=C tr '\001' ' ')"
+  text="$(printf '%s' "$text" | LC_ALL=C tr -d '\003\004')" # marks for the redirection rules only
+  [ "${3:-}" = marked ] || text="$(printf '%s' "$text" | LC_ALL=C tr '\001' ' ')"
   name="$(cd "$guard_dir/.." && pwd -P)" && name=${name##*/}
   while IFS= read -r part; do
     for line in "${rules[@]}"; do
