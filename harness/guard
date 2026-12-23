@@ -177,7 +177,8 @@ fi
 # judge quickly denies instead (session 24b: about 0.3 s per 50 KB here; the bindings allow 10 s).
 [ "${#cmd}" -le 200000 ] || deny "the command is too long for the guard to judge in time: split it, or put its payload in a file (\`git commit -F <file>\`, \`gh pr create --body-file <file>\`)"
 
-# The command is judged in two views; a denial in either denies. jq builds both, one character at
+# The command is judged in two views; a denial in either denies. `read_nested_code` adds the commands
+# that quotes inside quotes hide from both. jq builds both, one character at
 # a time with foreach, which is linear. Measured in session 24b: bash 3.2's ${var//…} is
 # quadratic (8 s for 6 KB in a UTF-8 locale) and so are jq's regex functions on a long string
 # (gsub, scan, splits: 31 s for 190 KB), either of which runs past the hook timeout.
@@ -334,20 +335,24 @@ def config_text:
   test("[\u0005-\u0007\u000e\u000f]") and test("git[\\s0-9<>\u0004]") and test("config.*(core|alias|edit|\\s-\\S*e)"; "i");
 def lines_with(marks): split("\n") | map(select(marks and counts_words)) | join("\n");
 # The flat view, a line that tells split_commands where the quote-aware view starts, and that view,
-# each with its marked lines.
+# each with its marked lines. Every rule judges both views, so a line that both hold (most lines of a
+# text) is printed in the quote-aware one alone: judging it twice doubles the time of a long command.
+def lines_not_in($other):
+  (reduce ($other | split("\n"))[] as $line ({}; .[$line] = true)) as $seen
+  | split("\n") | map(select($seen[.] | not)) | join("\n");
 def both_views:
   "\u0002git" as $boundary
   | if has_view_syntax then
     flat as $flat | quoted as $quoted
     | (if needs_marks and ([$flat, $quoted] | any(counts_words)) then marked else null end) as $marked
-    | $flat,
+    | ($flat | lines_not_in($quoted)),
       (if $marked then $marked | unmark | flat | lines_with(test("[\u0003\u0004]")) else empty end),
       $boundary, $quoted,
       (if $marked then
          $marked | (quoted | split("\n") | map(if test("config"; "i") then . else unmark end) | join("\n")
                    | lines_with(test("[\u0003\u0004]") or config_text))
        else empty end)
-  else (., $boundary, .) end;
+  else $boundary, . end;
 def quoted_view: if has_view_syntax then quoted else . end;
 def quoted_views:
   if has_view_syntax then
@@ -918,6 +923,15 @@ canonical_api_call() {
   api_canonical="${lead}gh api -X $method${options[*]+ ${options[*]}}${positional[*]+ ${positional[*]}}${fields[*]+ ${fields[*]}}${force:+ -F force=true}"
 }
 
+# The policy's spelling of the gh api call in PART, one simple command of the quote-aware view or of
+# shell-code.awk (issue #364).
+judge_api_call() {
+  [[ "$1" =~ $api_cmd_re ]] || return 0
+  canonical_api_call "$1"
+  refuse_policy_form "$api_canonical" "${context_mode:+context-}spelling"
+  judge_api_content "$1"
+}
+
 # Issue #364: judges TEXT, one simple command of the quote-aware view, by the policy's spelling of
 # each gh api call in it. A quoted argument that is shell code (after -c, `-lc` or eval, or holding `$(`
 # or a backtick) is split into simple commands by the same views, which keep its own quotes, and
@@ -925,11 +939,7 @@ canonical_api_call() {
 judge_api_spelling() {
   local part=$1 depth=${2:-0} word="" previous="" code="" inner="" IFS=$' \t'
   local -a words
-  if [[ "$part" =~ $api_cmd_re ]]; then
-    canonical_api_call "$part"
-    refuse_policy_form "$api_canonical" "${context_mode:+context-}spelling"
-    judge_api_content "$part"
-  fi
+  judge_api_call "$part"
   [[ "$part" == *$'\001'* && "$part" == *gh* ]] || return 0
   [ "$depth" -lt 2 ] || deny "cannot read shell code quoted three levels deep: run the inner command directly"
   set -f
@@ -1354,8 +1364,9 @@ refuse_hooks_skip() {
 # flat view is the only reading, and a quoted value is several words there: then the key may stand
 # anywhere after the options, and a # may be text.
 #
-# The guard reads 4,096 characters of each call, at most 32 calls in one simple command and 30,000
-# words in a request, counting both views and only calls that name one of these keys or an editor.
+# The guard reads 4,096 characters of each call, at most 32 calls in one simple command and 15,000
+# words in a request, counting a line that both views hold once, and only calls that name one of
+# these keys or an editor.
 # It denies past any of these limits, except that a read may be longer.
 deny_config() {
   case $1 in
@@ -1388,7 +1399,7 @@ refuse_config_write() {
     set +f
     # Splitting a word costs about a sixteenth of judging it.
     config_words=$((config_words + ${#words[@]} / 16))
-    [ "$config_words" -le 30000 ] || deny_config long "too many git config calls in one request"
+    [ "$config_words" -le 15000 ] || deny_config long "too many git config calls in one request"
     all=${words[*]}
     i=0 verb="" skip="" skip_file="" open=0 backtick="" ticks="" last=""
     while [ "$i" -lt "${#words[@]}" ] && [ "$i" -lt 64 ] && [ -z "$last" ]; do
@@ -1921,6 +1932,26 @@ split_commands() {
   [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 }
 
+# Sets nested_parts to the simple commands of TEXT that quotes hide from both views (issues #384 to #386): the
+# code a nested shell runs, and the commands in and around a substitution, each read with its own
+# quotes by shell-code.awk, which says what it reads. They are judged beside the views' parts by the
+# rules that judge a command, never instead of them.
+read_nested_code() {
+  local part="" complete=""
+  nested_parts=()
+  [[ "$1" == *[\'\"\\\`\(]* || "$1" == *"\${"* ]] || return 0
+  # Past the hook's timeout a client lets the call through, and other checks still follow this one.
+  [ "$SECONDS" -lt 9 ] || deny "the command takes too long to judge: split it, or put its payload in a file"
+  while IFS= read -r part; do
+    case $part in
+      $'\002') complete=1 ;;
+      $'\002long') deny "cannot read the shell code inside quotes in time (too long, or nested too deep): run the inner command directly, or put it in a script file" ;;
+      *) nested_parts+=("$part") ;;
+    esac
+  done < <(printf '%s\n' "$1" | LC_ALL=C awk -f "$guard_dir/shell-code.awk" 2>/dev/null)
+  [ -n "$complete" ] || deny "cannot read the shell code inside quotes ($core/shell-code.awk): run \`./dev setup\`, then retry, or run the inner command directly"
+}
+
 gh_repo_assigned="" gh_repo_values="" hooks_env_seen="" default_target_read="" default_target=""
 closure_seen="" closure_target="" named_repo="" config_words=0 nested_code="" split_value="" quoted_bracket=""
 api_summary="" api_method="" api_endpoint="" api_file_input="" cd_seen="" api_seen=""
@@ -2126,14 +2157,11 @@ refuse_command_line_alias() {
   deny "git -c alias.* is refused: an alias hides the verb; run the plain git command, and fix what a hook reports with /dev-run-ci-locally"
 }
 
-mask_prose true
-wide_text=$masked_text
-split_commands "$wide_text" "$views"
-# Bash 3.2 calls an empty array unbound under `set -u`.
-wide_parts=(${parts[@]+"${parts[@]}"})
-narrow_quoted_from=$quoted_from
-for part in ${wide_parts[@]+"${wide_parts[@]}"}; do
-  judge_command "$part"
+# Records what PART, one simple command, says about the whole request: a gh api call, a GH_REPO
+# assignment, a variable that names a program, a change of directory. The rules that need these run
+# after every part was read.
+note_request_facts() {
+  local part=$1 named=""
   [[ "$part" != *gh*api* || ! "$part" =~ ${gh}api ]] || api_seen=1
   if [[ "$part" == *GH_REPO=* ]]; then
     gh_repo_assigned=1
@@ -2142,6 +2170,17 @@ for part in ${wide_parts[@]+"${wide_parts[@]}"}; do
   fi
   [[ "$part" != *=* || ! "$part" =~ $hooks_env_re ]] || hooks_env_seen=1
   [[ "$part" != *cd* && "$part" != *pushd* ]] || [[ ! "$part" =~ $cd_re ]] || cd_seen=1
+}
+
+mask_prose true
+wide_text=$masked_text
+split_commands "$wide_text" "$views"
+# Bash 3.2 calls an empty array unbound under `set -u`.
+wide_parts=(${parts[@]+"${parts[@]}"})
+narrow_quoted_from=$quoted_from
+for part in ${wide_parts[@]+"${wide_parts[@]}"}; do
+  judge_command "$part"
+  note_request_facts "$part"
 done
 
 # The narrower text costs a second mask and split, so it is read only where a rule needs it: a gh
@@ -2173,6 +2212,46 @@ fi
 # The views drop quotes, so `\gh api`, `"gh" api` and `gh 'api'` read as gh api (`api_seen`).
 if [ -z "$literal_writes" ] && [ -n "$api_seen" ]; then
   for part in ${narrow_parts[@]+"${narrow_parts[@]:narrow_quoted_from}"}; do judge_api_spelling "$part" 0; done
+fi
+
+# Last, so that the time it takes on a long request comes after every other refusal. Shell code only:
+# another language quotes in its own way. Each entry of ctx_batch is shell code that runs on its own,
+# so a quote or a heredoc that one leaves open hides nothing in the next: \002 lines separate them.
+nested_text=""
+if [ -z "$literal_writes" ]; then
+  if [[ "$tool" == mcp__*__ctx_batch ]]; then
+    # The control characters that the views and the reader use as marks, as where `cmd` is read.
+    nested_text="$(printf '%s' "$payload" | jq -r '.tool_input.commands
+      | map(explode | map(if (. > 0 and . < 8) or . == 14 or . == 15 then 95 else . end) | implode) | join("\n\u0002\n")' 2>/dev/null)" ||
+      deny "cannot read the commands of this batch: run them through the shell tool"
+  elif [[ "$shell_text" =~ ^(.*/)?(|[sS][hH][eE][lL][lL]|[a-zA-Z]{0,3}[sS][hH])$ && "$shell_text" != [pP][wW][sS][hH] ]]; then
+    nested_text=$wide_text
+  fi
+fi
+# The rules of the loops above, in the same order: a rule added there belongs here too.
+if [ -n "$nested_text" ]; then
+  read_nested_code "$nested_text"
+  for part in ${nested_parts[@]+"${nested_parts[@]}"}; do note_request_facts "$part"; done
+  nested_api=""
+  for part in ${nested_parts[@]+"${nested_parts[@]}"}; do
+    [[ ! "$part" =~ $api_cmd_re ]] || nested_api=1
+    judge_command "$part"
+    refuse_command_line_alias "$part"
+    judge_prose_free_part "$part"
+  done
+  # The rules of a gh api call read its field values, which only the narrower text shows. Reading that
+  # text again takes over a second when it holds a long body, so only a call found above asks for it.
+  if [ -n "$nested_api" ]; then
+    if [[ "$tool" != mcp__*__ctx_batch ]]; then
+      mask_prose false
+      [ "$masked_text" = "$wide_text" ] || read_nested_code "$masked_text"
+    fi
+    for part in ${nested_parts[@]+"${nested_parts[@]}"}; do
+      [[ "$part" =~ $api_cmd_re ]] || continue
+      judge_field_values "$part"
+      judge_api_call "$part"
+    done
+  fi
 fi
 
 approvals_pending=1
