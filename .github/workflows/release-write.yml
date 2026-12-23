@@ -1,0 +1,83 @@
+name: Release write
+# Creates a release tag or publishes a checked draft, for an agent whose client asked PA first
+# (harness ADR 0007, decision 6; issue #398). scripts/tag-release.py and scripts/publish-release.py
+# start it: a Claude Code cloud session may start a workflow, but may not write a tag or a release.
+# Nothing here checks that PA said yes. The approval is the client's prompt on those two scripts, and
+# the guard refuses a direct start of this workflow. The scripts check everything again here.
+run-name: ${{ inputs.operation }} ${{ inputs.target }} (${{ inputs.request }})
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: What to do
+        type: choice
+        options: [tag, publish]
+        required: true
+      target:
+        description: Plugin name or harness-vX.Y for a tag; the release tag for a publication
+        required: true
+      commit:
+        description: Full SHA of the commit PA approved
+        required: true
+      release_id:
+        description: ID of the checked draft (publication only)
+        default: ''
+      make_latest:
+        description: true or false, whether GitHub shows the release as Latest (publication only)
+        default: ''
+      request:
+        description: Random word by which the script finds its run
+        default: manual
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-write
+  cancel-in-progress: false
+
+jobs:
+  # The deploy key exists only in this environment, which admits only `main`, so a workflow file
+  # changed on a branch cannot read it. The `release-tags` ruleset admits deploy keys and no agent.
+  # A tag pushed with the job's own token would start no Release run.
+  tag:
+    if: inputs.operation == 'tag' && github.ref == 'refs/heads/main'
+    environment: release-tags
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ssh-key: ${{ secrets.RELEASE_TAGS_DEPLOY_KEY }}
+      - name: Create the tag
+        env:
+          TARGET: ${{ inputs.target }}
+          COMMIT: ${{ inputs.commit }}
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: python3 -B scripts/tag-release.py "$TARGET" --expect-commit "$COMMIT" --in-workflow
+
+  publish:
+    if: inputs.operation == 'publish' && github.ref == 'refs/heads/main'
+    environment: main-only
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Publish the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ inputs.target }}
+          COMMIT: ${{ inputs.commit }}
+          RELEASE_ID: ${{ inputs.release_id }}
+          MAKE_LATEST: ${{ inputs.make_latest }}
+        run: |
+          set -euo pipefail
+          options=()
+          [ -z "$MAKE_LATEST" ] || options=(--make-latest "$MAKE_LATEST")
+          python3 -B scripts/publish-release.py "$TARGET" --release-id "$RELEASE_ID" --expect-commit "$COMMIT" "${options[@]}" --in-workflow

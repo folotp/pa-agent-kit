@@ -723,6 +723,34 @@ class ReleaseTest(ApprovalAssertions):
                 for agent, payload in self.payloads(command):
                     self.assertDenied(self.judge(agent, payload), "", agent)
 
+    def test_the_release_write_workflow_is_started_by_the_scripts_only(self):
+        """Issue #398: a direct start would skip PA's prompt, and the workflow cannot tell."""
+        for command in (
+            "gh workflow run release-write.yml -f operation=tag",
+            "gh workflow run -f operation=tag --ref main release-write.yml",
+            "gh -R folotp/pa-agent-kit workflow run .github/workflows/release-write.yml",
+            "gh workflow run 'Release write'",
+            "gh workflow run 123456 -f operation=publish",
+            'gh workflow run "$w"',
+            "gh api repos/{owner}/{repo}/actions/workflows/release-write.yml/dispatches -f ref=main",
+            "gh api -X POST repos/{owner}/{repo}/actions/workflows/release%2Dwrite.yml/dispatches --input b.json",
+            "gh api -X POST repos/{owner}/{repo}/actions/workflows/123456/dispatches -f ref=main",
+            'gh api -X POST "repos/{owner}/{repo}/actions/workflows/$id/dispatches" -f ref=main',
+            "harness/gh-token.sh claude -- gh workflow run release-write.yml",
+        ):
+            with self.subTest(command=command):
+                for agent, payload in self.payloads(command):
+                    self.assertDenied(self.judge(agent, payload), "Release write workflow", agent)
+        for command in (
+            "gh workflow run validate.yml -f x=release-write",
+            "gh workflow run release.yml -f base=$sha",
+            "gh api -X POST repos/{owner}/{repo}/actions/workflows/validate.yml/dispatches -f ref=main",
+            "gh api 'repos/{owner}/{repo}/actions/workflows/release-write.yml/runs?per_page=5'",
+            "gh run list --workflow release-write.yml",
+        ):
+            with self.subTest(command=command):
+                self.assertPasses(command)
+
     def test_a_file_that_mentions_a_release_script_can_be_written(self):
         self.assertPasses("cat > notes.md <<'EOF'\nRun python3 -B scripts/publish-release.py next.\nEOF")
 

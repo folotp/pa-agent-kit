@@ -687,6 +687,7 @@ tag_push_re="[[:space:]](--ta[gs]*|--fol[a-z-]*|tag)${end}|[pP][uU][sS][hH][.][f
 release_reader_re="^[[:space:]]*(cat|head|tail|less|wc|ls|sed|grep|rg|diff|cp|mv|chmod|echo|printf|test|gh|git[[:space:]]+(-C[[:space:]]+[^[:space:]]+[[:space:]]+)?(add|blame|checkout|commit|diff|grep|log|ls-files|mv|restore|rm|show|status))${end}"
 release_dry_re="^[[:space:]]*(python[0-9.]*[[:space:]]+(-B[[:space:]]+)?)?([^[:space:]]*/)?(tag|publish)-release[.]py[[:space:]]+([^[:space:]]+[[:space:]]+)*(--dry-run|--help|-h)${end}"
 # `gh release delete --cleanup-tag` deletes the tag too.
+workflow_run_re="${gh}workflow${flags}[[:space:]]+run${end}"
 cleanup_tag_re="${gh}release${flags}[[:space:]]+delete[[:space:]].*--cleanup-tag"
 # Draft flags as gh parses booleans (true: 1 t T true TRUE True; false: 0 f F false FALSE False).
 # A backtick after the flag does not count: a release created inside backticks stays refused.
@@ -1007,6 +1008,37 @@ need_publish_approval() { ask_unless_rule "$1" "this publishes a release, which 
 # closes an issue or a PR, or that creates a ref other than a branch. A path, a state or a tree entry
 # that holds an expansion may be any of these, so it counts. canonical_api_call reads a quoted
 # endpoint with blanks (`"…/$(cat n)"`) as `_`: the whole call then stands for it.
+# Whether NAME, a workflow's file, name or ID, may be the Release write workflow. The views drop quotes,
+# so its display name ("Release write") may arrive as its first word.
+release_write_named() {
+  local found=1
+  shopt -s nocasematch
+  [[ "$1" != *release?write* && ! "$1" =~ ^(release|[0-9]+)$ && ! "$1" =~ $expansion_re ]] || found=0
+  shopt -u nocasematch
+  return "$found"
+}
+deny_release_write() {
+  deny "only scripts/tag-release.py and scripts/publish-release.py start the Release write workflow, after PA's approval: run the exact command that /dev-plugin-release or /dev-harness-release prints. For another workflow, name its file"
+}
+# Issue #398: `gh workflow run` on the Release write workflow.
+judge_workflow_run() {
+  [[ "$1" == *workflow* && "$1" =~ $workflow_run_re ]] || return 0
+  local rest="" word="" skip=""
+  local -a words
+  rest=${1#*"${BASH_REMATCH[0]}"}
+  set -f
+  # shellcheck disable=SC2206 # word splitting on blanks is the point; globbing is off
+  words=(${rest:0:4096})
+  set +f
+  for word in ${words[@]+"${words[@]}"}; do
+    if [ -n "$skip" ]; then skip=""; continue; fi
+    case $word in
+      -f | -F | -r | -R | --field | --raw-field | --ref | --repo) skip=1 ;;
+      -*) ;;
+      *) ! release_write_named "$word" || deny_release_write; return 0 ;;
+    esac
+  done
+}
 judge_api_content() {
   local path=$api_endpoint end="/?$" writes="" states="" refs=""
   case $api_method in GET | HEAD) return 0 ;; esac
@@ -1029,6 +1061,11 @@ judge_api_content() {
     fi
   fi
   shopt -u nocasematch
+  # The Release write workflow is started by the release scripts, which PA approves (issue #398). Its ID
+  # names it too, and only GitHub knows which one that is.
+  if [[ "$api_method" != GET && "$path" =~ /actions/workflows/([^/[:space:]]+)/+dispatches$end ]] && release_write_named "${BASH_REMATCH[1]}"; then
+    deny_release_write
+  fi
   # A PATCH or DELETE of a ref whose name the guard cannot read may move or delete a release tag.
   if [[ "$api_method" == PATCH || "$api_method" == DELETE ]] && [[ "$path" =~ /git/[^[:space:]]*$expansion_re && "$path" != */git/refs/heads/* ]]; then
     deny "this gh api call changes a ref whose name is an expansion, which may be a release tag, and an agent never moves or deletes one: write the ref out"
@@ -2066,6 +2103,7 @@ judge_prose_free_part() {
   if [[ "$part" == *push* && "$part" =~ $push_re && "$part" =~ $tag_push_re ]]; then need_tag_approval "$part"; fi
   if [[ "$part" == *release* && "$part" =~ $release_edit_re && ("$part" =~ $undraft_re || "$part" =~ --draft=[^[:space:]]*$expansion_re) ]]; then need_publish_approval "$part"; fi
   [[ "$part" != *-release.py* ]] || judge_release_script "$part"
+  judge_workflow_run "$part"
   refuse_hooks_skip "$part"
   refuse_config_write "$part"
 }

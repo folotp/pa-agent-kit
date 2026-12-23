@@ -14,8 +14,9 @@ checked is checked again here, on what GitHub holds now. It refuses unless:
     release published without its tag would create one, on whatever GitHub picks;
   - for a plugin, the version matches the plugin's manifest at that commit, and the draft holds
     every expected archive, uploaded and not empty, and nothing else.
-Then it publishes by ID, naming the tag again so that GitHub keeps the draft on it, and reads the
-release back. It never creates a release. `--dry-run` stops before the publication.
+Then it starts `.github/workflows/release-write.yml`, because a Claude Code cloud session may not
+write a release (issue #398). The workflow runs this script again with `--in-workflow`, which
+publishes by ID, naming the tag again so that GitHub keeps the draft on it. Both read the release back. It never creates a release. `--dry-run` stops before the publication.
 
 It uses the session's own `gh` credential. Exit status: 0 published (or dry run ok), 1 refused or
 failed. Stdlib only.
@@ -67,9 +68,17 @@ def check_draft(repo: Path, tag: str, commit: str, release: dict) -> list[str]:
     return asset_differences(repo, tag, commit, release)
 
 
+def read_published(repo: Path, tag: str, release_id: int, failure: Exception | None = None) -> dict:
+    """The release as GitHub shows it now, which decides whether it is published."""
+    release = tag_release.api(repo, "GET", f"releases/{release_id}")
+    if release["draft"] or release["tag_name"] != tag:
+        raise RuntimeError(f"release {release_id} was not published: {failure or 'GitHub still shows the draft'}")
+    return release
+
+
 def publish(repo: Path, tag: str, release_id: int, make_latest: str | None) -> dict:
-    """Publish the draft and return the release as GitHub then shows it, which decides: an unclear
-    answer may hide a write that took effect."""
+    """Publish the draft with the workflow's token and read it back: an unclear answer may hide a
+    write that took effect."""
     body = {"tag_name": tag, "draft": False}
     if make_latest:
         body["make_latest"] = make_latest
@@ -78,10 +87,7 @@ def publish(repo: Path, tag: str, release_id: int, make_latest: str | None) -> d
         tag_release.api(repo, "PATCH", f"releases/{release_id}", body)
     except (RuntimeError, ValueError) as exc:
         failure = exc
-    release = tag_release.api(repo, "GET", f"releases/{release_id}")
-    if release["draft"] or release["tag_name"] != tag:
-        raise RuntimeError(f"release {release_id} was not published: {failure or 'GitHub still shows the draft'}")
-    return release
+    return read_published(repo, tag, release_id, failure)
 
 
 def main(argv: list[str] | None = None, repo: Path = REPO_ROOT) -> int:
@@ -91,6 +97,7 @@ def main(argv: list[str] | None = None, repo: Path = REPO_ROOT) -> int:
     parser.add_argument("--expect-commit", required=True, help="full SHA the tag must stand for")
     parser.add_argument("--make-latest", choices=("true", "false"), help="whether GitHub shows it as Latest (default: GitHub's)")
     parser.add_argument("--dry-run", action="store_true", help="check the draft; publish nothing")
+    parser.add_argument("--in-workflow", action="store_true", help="publish from here; only the Release write workflow passes it")
     args = parser.parse_args(argv)
     try:
         tag_release.fetch_branches(repo)
@@ -101,7 +108,13 @@ def main(argv: list[str] | None = None, repo: Path = REPO_ROOT) -> int:
         print(f"publish-release: {'would publish' if args.dry_run else 'publishing'} {args.tag}, "
               f"release {args.release_id} at {args.expect_commit[:12]}")
         if not args.dry_run:
-            release = publish(repo, args.tag, args.release_id, args.make_latest)
+            if args.in_workflow:
+                tag_release.require_workflow()
+                release = publish(repo, args.tag, args.release_id, args.make_latest)
+            else:
+                tag_release.run_workflow(repo, operation="publish", target=args.tag, commit=args.expect_commit,
+                                         release_id=str(args.release_id), make_latest=args.make_latest or "")
+                release = read_published(repo, args.tag, args.release_id)
             print(f"publish-release: published {release['html_url']}")
             if not release.get("immutable"):
                 print("publish-release: WARNING: GitHub does not report it immutable; tell PA to check the "
