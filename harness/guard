@@ -687,6 +687,9 @@ cleanup_tag_re="${gh}release${flags}[[:space:]]+delete[[:space:]].*--cleanup-tag
 # Draft flags as gh parses booleans (true: 1 t T true TRUE True; false: 0 f F false FALSE False).
 # A backtick after the flag does not count: a release created inside backticks stays refused.
 draft_re="[[:space:]](--draft(=([tT]([rR][uU][eE])?|1))?|-d)([[:space:];&|)]|$)"
+# An option of `gh release create` that takes a value, alone or after the bundled flags -d and -p, and
+# the word after it when that word reads as a draft flag.
+draft_value_re="[[:space:]](--(notes|title|notes-file|notes-start-tag|target|discussion-category|repo)|-[dp]*[ntFR])[[:space:]]+(--draft[^[:space:]]*|-d)${end}"
 undraft_re="draft=([fF]([aA][lL][sS][eE])?|0)${end}"
 # gh api writes with -X/--method POST|PATCH|PUT, or by default as soon as it sends a field.
 api_write_re="[[:space:]](-X|--method)[[:space:]=]*([pP][oO][sS][tT]|[pP][aA][tT][cC][hH]|[pP][uU][tT])|[[:space:]](-f|-F|--field|--raw-field|--input)([[:space:]=]|$)|[[:space:]]-[fF][^[:space:]]"
@@ -1999,7 +2002,7 @@ judge_command() {
   if [[ "$part" == *gh* && "$part" =~ $merge_re ]] && { [ -z "$owner_recipe_write" ] || [[ ! "$part" =~ $owner_merge_re ]]; }; then
     deny "PA merges PRs and marks them ready: tell PA the PR number; /dev-status lists it"
   fi
-  if [[ "$part" == *release* && "$part" =~ $release_create_re ]] && [[ ! "$part" =~ $draft_re || "$part" =~ $undraft_re ]]; then
+  if [[ "$part" == *release* && "$part" =~ $release_create_re ]] && { [[ "$part" =~ $undraft_re ]] || ! creates_draft "$part"; }; then
     deny_release "create it with --draft"
   fi
   if [[ "$part" == *--cleanup-tag* && "$part" =~ $cleanup_tag_re ]]; then
@@ -2100,7 +2103,18 @@ judge_field_values() {
     need_publish_approval "$part"
     return 0
   fi
-  [[ ! "$part" =~ $api_write_re || "$part" == *draft=true* ]] || deny_release "a release written through gh api needs draft=true"
+  [[ "$part" =~ $api_write_re ]] || return 0
+  canonical_api_call "$part"
+  [[ "$api_canonical " == *" -f draft=true "* ]] || deny_release "a release written through gh api needs draft=true"
+}
+
+# Issue #379: whether PART, a `gh release create`, holds a draft flag that gh reads as one: not the
+# value of the option before it, nor a file name after `--`.
+creates_draft() {
+  local text=${1#*release}
+  text=${text%%[[:space:]]--[[:space:]]*}
+  while [[ "$text" =~ $draft_value_re ]]; do text=${text/"${BASH_REMATCH[0]}"/ }; done
+  [[ "$text" =~ $draft_re ]]
 }
 
 # Denies a git alias set on the command line of PART, one simple command of narrow_text.

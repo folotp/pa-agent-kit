@@ -711,6 +711,21 @@ class ReleaseTest(ApprovalAssertions):
                 for agent, payload in self.payloads(command):
                     self.assertDenied(self.judge(agent, payload), "created as drafts", agent)
 
+    def test_a_draft_flag_that_gh_reads_as_a_value_does_not_count(self):
+        """Issue #379: gh creates each of the first commands' releases as published."""
+        for command in ("gh release create v1 --notes --draft", "gh release create v1 --title --draft",
+                        "gh release create v1 -n -d", "gh release create v1 -pt --draft x.zip",
+                        "gh release create v1 --notes --draft --title --draft", "gh release create v1 -- --draft",
+                        "gh api -X POST repos/{owner}/{repo}/releases -f tag_name=v1 -f body=draft=true"):
+            with self.subTest(command=command):
+                for agent, payload in self.payloads(command):
+                    self.assertDenied(self.judge(agent, payload), "created as drafts", agent)
+        for command in ("gh release create v1 --notes --draft --draft", "gh release create v1 -n x -d",
+                        "gh release create v1 --title=x --draft", "gh release create v1 --verify-tag --draft x.zip",
+                        "harness/gh-token.sh claude -- gh release create v1 --draft",
+                        "gh api -X POST repos/{owner}/{repo}/releases -f tag_name=v1 -F draft=true"):
+            self.assertPasses(command)
+
     def test_the_workshops_two_commands_are_left_to_the_rendered_rule_where_it_asks(self):
         cloud = {"CLAUDE_CODE_REMOTE": "true"}
         prompts = [rule["pattern"] for rule in codex_rules(ROOT / ".codex/rules/github.rules") if rule["decision"] == "prompt"]
