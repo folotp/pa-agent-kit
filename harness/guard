@@ -318,7 +318,7 @@ def marked:
          if .q == 0 and (.up | length) > 0 and .up[-1] >= 1000 then .q = .up[-1] - 1000 | .up = .up[:-1]
          else .up += [.q + 1000] | .q = 0 end
        else . end
-     | .emit = $held + .emit | .p = (if $escaped and $c == 36 then 0 elif .emit == [4] then 62 else $c // 0 end) end;
+     | .emit = $held + .emit | .p = (if $escaped and ($c == 36 or $c == 60 or $c == 62) then 0 elif .emit == [4] then 62 else $c // 0 end) end;
      .emit[])] | implode;
 # explode and implode, because gsub takes seconds on a long text.
 def unmark:
@@ -359,12 +359,10 @@ def operator($c): .at = "operator" | .op = (if $c == 4 then null else $c end) | 
 def decimal: . >= 48 and . <= 57;
 def extends_descriptor($c):
   if .hold == [] then $c == 123 or ($c | decimal)
-  elif .hold[0] == 123 then
-    .hold[-1] != 125 and (($c | IN(91, 93, 95, 125)) or ($c | decimal) or ($c >= 65 and $c <= 90) or ($c >= 97 and $c <= 122))
+  elif .hold[0] == 123 then .hold[-1] != 125
   else $c | decimal end;
-def unredirected:
-  split("\n") | map(select(test("[<>]") and program)) | unique | join("\n")
-  | [foreach (explode[], null) as $c ({at: "start", hold: [], op: null, gap: false, here: false, open: 0, brace: 0, tick: false, outer: false, p: 0, emit: []};
+def without_targets($follow; $keep_options):
+  [foreach (explode[], null) as $c ({at: "start", hold: [], op: null, gap: false, here: false, open: 0, brace: 0, tick: false, outer: false, p: 0, emit: []};
      if .at == "word" and $c != null and $c > 96 and $c < 123 then .emit = [$c]
      elif $c == null or $c == 10 then
        .emit = (if .at == "start" then .hold else [] end) + (if $c == null then [] else [10] end)
@@ -372,10 +370,10 @@ def unredirected:
      elif .at == "target" then
        .emit = [] | .p as $before | .p = $c
        | if .tick then .tick = ($c != 96)
-         elif $before == 36 and ($c == 123 or $c == 91) then .brace += 1
+         elif ($c == 123 or $c == 91) and $follow and (.brace > 0 or $before == 36) then .brace += 1
          elif .brace > 0 then (if $c == 125 or $c == 93 then .brace -= 1 else . end)
-         elif $c == 96 and (.outer | not) then .tick = true
-         elif $c == 40 then .open += 1
+         elif $c == 96 and $follow and (.outer | not) then .tick = true
+         elif $c == 40 and $follow then .open += 1
          elif .open > 0 then (if $c == 41 then .open -= 1 else . end)
          elif ($c | blank) then .at = "start" | .emit = [$c]
          elif $c == 41 or $c == 96 then .at = "word" | .emit = [$c] | (if $c == 96 then .outer = false else . end)
@@ -385,10 +383,11 @@ def unredirected:
        if $c == 40 and .op then
          .emit = .hold + [.op, 40] | .hold = [] | .at = "word"
        elif ($c | blank) then .emit = [] | .op = null | .here = false | .gap = true
-       elif (.gap | not) and ($c | IN(60, 62, 4, 33)) then .emit = [] | .here = ($c == 60 and .op == 60) | .op = null
-       elif .here and $c == 45 then .emit = [] | .here = false
+       elif .gap and $c == 45 and $keep_options then .emit = [$c] | .hold = [] | .at = "word"
+       elif (.gap | not) and (($c | IN(60, 62, 4)) or $c == 33 and $follow) then .emit = [] | .here = ($c == 60 and .op == 60) | .op = null
+       elif .here and $c == 45 and $follow then .emit = [] | .here = false
        elif $c == 41 then .emit = [$c] | .hold = [] | .at = "word"
-       else .emit = [] | .hold = [] | .at = "target" | .p = $c | .brace = 0 | .tick = ($c == 96) | .open = (if $c == 40 then 1 else 0 end) end
+       else .emit = [] | .hold = [] | .at = "target" | .p = $c | .brace = 0 | .tick = ($follow and $c == 96) | .open = (if $follow and $c == 40 then 1 else 0 end) end
      elif $c == 60 or $c == 62 or $c == 4 then
        (if $c == 4 or (.hold[0] == 123 and .hold[-1] != 125) then .emit = .hold | .hold = [] else .emit = [] end)
        | operator($c)
@@ -397,19 +396,24 @@ def unredirected:
        .emit = [] | .hold += [$c]
      else .emit = .hold + [$c] | .hold = [] | .at = "word" | (if $c == 96 then .outer |= not else . end) end;
      .emit[])] | implode;
+# Where the end of a target is in doubt, a line has two readings and both are judged: `!` after `>` and
+# - after `<<` belong to the operator or are the file, and a substitution or an expansion belongs to
+# the target whole or up to its first blank (the views do not tell a quoted `${` from a live one).
+def unredirected($keep_options):
+  split("\n") | map(select(test("[<>]") and program)) | unique
+  | map(select(test("[<>]\\S*[`({\\[]|[<>]\\s*[-!$`(]"))) as $doubtful
+  | (join("\n") | without_targets(true; $keep_options))
+    + (if $doubtful == [] then "" else "\n" + ($doubtful | join("\n") | without_targets(false; $keep_options)) end);
 # A quoted bracket is a character again, except in a git config call, whose rule tells the two apart.
 def unmark_lines: split("\n") | map(if test("config"; "i") then . else unmark end) | join("\n");
 # The lines of the quote-aware view of a marked text without their redirections.
-def bare_lines: unredirected | unmark_lines;
+def bare_lines: unredirected(false) | unmark_lines;
 # The flat view, a line that tells split_commands where the quote-aware view starts, and that view,
 # each with its marked lines and, when $cut is true, its lines without their redirections. Those cost
 # up to 2 ms each, so a text of over 30,000 characters or 300 such lines that needs them is not read.
-# A quoted bracket is text, unless the quotes may hold code: $code says so of the whole request, and a
-# program that runs its argument of the command at hand.
-def runs_its_argument: test("(^|[^A-Za-z0-9_])((ba|z|da|k|fi|s)?sh|eval|watch|parallel|xargs|su|sudo|env|python[0-9.]*|perl|ruby|node|osascript)[\\s<>]");
 def too_long: length > 30000;
 def too_many: (split("\n") | length) > 300;
-def both_views($cut; $code):
+def both_views($cut):
   "\u0002git" as $boundary
   | if has_view_syntax then
     . as $text | flat as $flat | quoted as $quoted
@@ -421,20 +425,23 @@ def both_views($cut; $code):
     | (if $marked == $text then $quoted elif $marked then $marked | quoted else null end) as $marked_quoted
     | (if $cut then $marked_quoted | bare_lines else null end) as $bare
     | if $bare and ($bare | too_many) then "\u0002long" else
-      (if $cut and $marked != $text and ($code or ($text | runs_its_argument) | not) then $marked | flat else null end) as $text_brackets
-    | (if $marked == $text then $flat elif $marked then $marked | unmark | flat else null end) as $marked_flat
-    | $flat,
-      (if $count then $marked_flat | lines_with(test("[\u0003\u0004]")) else empty end),
-      # Most lines are the same in both views; the quote-aware one is enough for those.
-      (if $cut then
+    (if $marked == $text then $flat elif $marked then $marked | unmark | flat else null end) as $marked_flat
+    # Most lines are the same in both views; the quote-aware one is enough for those. The flat view
+    # reads a quoted bracket as a redirection, as nested code needs, so it keeps an option after one
+    # (`--title "v${V} <beta>" --draft`).
+    | (if $cut then
          (reduce ($bare | split("\n"))[] as $line ({}; .[$line] = true)) as $seen
-         | $text_brackets // $marked_flat | unredirected | unmark | split("\n") | map(select($seen[.] | not)) | join("\n")
-       else empty end),
+         | $marked_flat | unredirected(true) | split("\n") | map(select($seen[.] | not)) | join("\n")
+       else null end) as $flat_bare
+    | if $flat_bare and ($flat_bare | too_many) then "\u0002long" else
+      $flat,
+      (if $count then $marked_flat | lines_with(test("[\u0003\u0004]")) else empty end),
+      ($flat_bare // empty),
       $boundary, $quoted,
       (if $count then $marked_quoted | unmark_lines | lines_with(test("[\u0003\u0004]") or config_text) else empty end),
-      ($bare // empty) end end
+      ($bare // empty) end end end
   elif $cut and redirected then
-    if too_long then "\u0002long" else unredirected as $bare | if $bare | too_many then "\u0002long" else ., $bare, $boundary, ., $bare end end
+    if too_long then "\u0002long" else unredirected(false) as $bare | if $bare | too_many then "\u0002long" else ., $bare, $boundary, ., $bare end end
   else ., $boundary, . end;
 def quoted_view: if has_view_syntax then quoted else . end;
 def quoted_views:
@@ -443,14 +450,12 @@ def quoted_views:
     | $plain,
       (if needs_marks and ($plain | counts_words) then marked | unmark | quoted | lines_with(test("[\u0003\u0004]")) else empty end),
       (if needs_bare([$plain]) then marked | quoted | bare_lines else empty end)
-  else ., (if redirected then unredirected else empty end) end;
+  else ., (if redirected then unredirected(false) else empty end) end;
 '
 view_lines=' | split("\n")[] | select(named or . == "\u0002long")), ([2] | implode)'
-views="$view_defs(both_views(true; false)$view_lines"
+views="$view_defs(both_views(true)$view_lines"
 # For a request of literal file writes, whose text holds no redirection: `<core>/…` in it is prose.
-literal_views="$view_defs(both_views(false; false)$view_lines"
-# For code that is no shell command, or several: quotes may hold a command anywhere.
-code_views="$view_defs(both_views(true; true)$view_lines"
+literal_views="$view_defs(both_views(false)$view_lines"
 # The quote-aware view alone, for the #364 rewrite.
 views_quoted="$view_defs(quoted_views$view_lines"
 # The whole text in that view, one line per simple command, for `read_closure_target`.
@@ -1042,8 +1047,9 @@ need_approval() { approvals+=("$1"$'\t'"${2:-}"); }
 cloud_rule_asks() {
   [ "$agent" = claude ] && [ "$tool" = Bash ] && [ "${CLAUDE_CODE_REMOTE:-}" = true ] || return 1
   case $mode in default | acceptEdits) ;; *) return 1 ;; esac
-  # The rule reads the command as written, where a redirection inside the form hides it.
-  [[ "$cmd" =~ $policy_lead($policy_claude_ask) ]] || return 1
+  # The rule reads the command as written, where a redirection inside the form hides it. A comment
+  # could repeat the form.
+  [[ "$cmd" != *"#"* && "$cmd" =~ $policy_lead($policy_claude_ask) ]] || return 1
   [[ "$cmd" != *[\'\"\\]* && "$1" =~ ^[[:space:]]*([^[:space:]]*gh-token[.]sh[[:space:]]+(claude|codex|antigravity)[[:space:]](.*[[:space:]])?--[[:space:]]+)?($policy_claude_ask) ]]
 }
 
@@ -1876,8 +1882,6 @@ literal_file_writes() {
 # verified skill.
 # Past the line budget a request that names a release or the owner skill denies; any other is
 # judged by every rule.
-mentions_hookspath=""
-[[ "$cmd" != *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* ]] || mentions_hookspath=1
 literal_writes=""
 owner_recipe_write=""
 # ctx_batch runs each entry on its own, so entries that read as one heredoc once joined are no
@@ -1885,13 +1889,11 @@ owner_recipe_write=""
 if [[ "$cmd" == *"<<"* ]] && [[ "$tool" != mcp__*__ctx_batch ]] && [ -z "$control_characters" ]; then
   release_write=""
   [[ "$cmd" != *releases* && "$cmd" != *"$owner_skill"* ]] || release_write=1
-  if [ -n "$release_write" ] || [[ "$cmd" == *gh* || "$cmd" == *git* ]] || [ -n "$mentions_hookspath" ] || [ "${#cmd}" -gt 30000 ]; then
-    literal_file_writes
-    case $? in
-      0) literal_writes=1 ;;
-      2) [ -z "$release_write" ] || deny "too many lines to verify a literal file write in time: split the write into smaller requests" ;;
-    esac
-  fi
+  literal_file_writes
+  case $? in
+    0) literal_writes=1 ;;
+    2) [ -z "$release_write" ] || deny "too many lines to verify a literal file write in time: split the write into smaller requests" ;;
+  esac
 fi
 
 # The two texts the rules read (issue #365), each the command as written where the tool or the
@@ -2121,7 +2123,7 @@ refuse_command_line_alias() {
   deny "git -c alias.* is refused: an alias hides the verb; run the plain git command, and fix what a hook reports with /dev-run-ci-locally"
 }
 
-if [ -n "$literal_writes" ]; then views=$literal_views; elif [ "$shell_text" != shell ]; then views=$code_views; fi
+[ -z "$literal_writes" ] || views=$literal_views
 mask_prose true
 wide_text=$masked_text
 split_commands "$wide_text" "$views"
