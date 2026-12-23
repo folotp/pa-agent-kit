@@ -379,6 +379,8 @@ class CodexNetworkTest(unittest.TestCase):
         domains = settings[settings.index("[permissions.harness.network.domains]") + 1:]
         self.assertEqual(domains[:domains.index("[shell_environment_policy.set]")],
                          ['"github.com" = "allow"', '"api.github.com" = "allow"'])
+        for pattern in ("**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*.tfstate", "**/*.tfstate.*"):
+            self.assertIn(f'"{pattern}" = "deny"', settings)
         self.assertIn("network_proxy = true", settings)  # without it `enabled` opens every host
         self.assertFalse([line for line in settings if line.startswith("sandbox_mode")])
 

@@ -100,6 +100,8 @@ class InitTest(unittest.TestCase):
         self.assertEqual(os.readlink(self.root / ".claude/skills"), "../.agents/skills")
         self.assertEqual((self.root / ".github/workflows/ci.yml").read_bytes(),
                          (self.root / ".harness/templates/ci.yml").read_bytes())
+        self.assertEqual((self.root / ".codex/config.toml").read_bytes(),
+                         (self.root / ".harness/templates/codex-config.toml").read_bytes())
         self.assertNotIn('gh = ', (self.root / "mise.toml").read_text())
         before = file_state(self.root)
         second = self.provision(*args)

@@ -151,6 +151,9 @@ class SyncTest(unittest.TestCase):
         rows["operations"].append({"id": "fixture_refusal", "operation": "Archive a repository",
                                    "decision": "deny", "prefixes": [["gh", "repo", "archive"]]})
         policy.write_text(json.dumps(rows))
+        config = self.workshop / ".codex/config.toml"  # the renderer checks the workshop's own settings too
+        config.parent.mkdir(exist_ok=True)
+        shutil.copyfile(self.workshop / "harness/templates/codex-config.toml", config)
         rendered = subprocess.run(["python3", "-B", str(self.workshop / "harness/lib/github_policy.py"), "--write"],
                                   capture_output=True, text=True)
         self.assertEqual(rendered.returncode, 0, rendered.stderr)

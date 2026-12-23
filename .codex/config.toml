@@ -9,8 +9,19 @@ hooks = true
 network_proxy = true
 
 [permissions.harness]
-description = "Workspace writes, and the network for GitHub only."
+description = "Workspace writes without secret files, and the network for GitHub only."
 extends = ":workspace"
+
+# The layer below harness/agent-guard, which matches paths as text and so misses a glob, a variable or an
+# interpreter. It matters more here, since the profile lets data reach GitHub without an escalation.
+[permissions.harness.filesystem.":workspace_roots"]
+"**/.env" = "deny"
+"**/.env.*" = "deny"
+"**/*.pem" = "deny"
+"**/*.key" = "deny"
+"**/*.tfstate" = "deny"
+"**/*.tfstate.*" = "deny"
+"**/.claude/settings.local.json" = "deny"
 
 [permissions.harness.network]
 enabled = true
