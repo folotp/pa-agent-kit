@@ -15,6 +15,8 @@ import time
 import unittest
 from pathlib import Path
 
+from repo_fixtures import agent_identity
+
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "harness" / "gh-token.sh"
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
@@ -184,7 +186,6 @@ api() {
     "GET /repos/"*) echo '{"id":1,"permissions":{"contents":"write"}}' ;;
     "POST "*) echo '{"token":"tok","expires_at":"2099-01-01T00:00:00Z","repositories":[{"full_name":"o/r"}],"permissions":{"contents":"write"},"repository_selection":"selected"}' ;;
     "GET /app") echo '{"slug":"bot"}' ;;
-    "GET /users/"*) echo '{"id":5}' ;;
   esac
 }
 """
@@ -247,6 +248,14 @@ class RevocationTest(unittest.TestCase):
         process.communicate(timeout=30)
         self.assertEqual(process.returncode, 7)
         self.assertEqual(self.calls().count("DELETE /installation/token"), 1)
+
+    def test_the_command_commits_as_the_agent_account_and_knows_its_bot(self):
+        name, email = agent_identity()
+        process = self.start("codex -- sh -c 'git var GIT_AUTHOR_IDENT; git var GIT_COMMITTER_IDENT; echo $HARNESS_BOT_LOGIN'")
+        author, committer, bot = process.communicate(timeout=30)[0].splitlines()
+        self.assertTrue(author.startswith(f"{name} <{email}> "), author)
+        self.assertTrue(committer.startswith(f"{name} <{email}> "), committer)
+        self.assertEqual(bot, "bot[bot]")
 
     def test_info_revokes_and_prints_no_token(self):
         process = self.start("claude --info")

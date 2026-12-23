@@ -12,6 +12,7 @@ check-bindings
 check-shell
 gh-token.sh
 gh-token.md
+agent-identity
 github-policy.json
 github-policy.md
 binding-ownership.json

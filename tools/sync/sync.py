@@ -884,6 +884,19 @@ def checkpoint(target, value):
     return path
 
 
+def commit_env(target):
+    """The environment of a sync commit: the agent account of the core just installed in `target` as
+    author and committer, because that core's pre-push hook refuses any other. The wrapper that runs
+    the sync is the previous core's and may still set a bot. A core without the file sets nothing."""
+    env = verification_env()
+    path = target / ".harness" / "agent-identity"
+    if path.is_file():
+        for field in ("name", "email"):
+            value = git(target, "config", "-f", str(path), f"user.{field}").stdout.strip()
+            env.update({f"GIT_{role}_{field.upper()}": value for role in ("AUTHOR", "COMMITTER")})
+    return env
+
+
 def commit_checked(target, rev, message):
     tree = git(target, "write-tree").stdout
     head = git(target, "rev-parse", "HEAD").stdout.strip()
@@ -893,7 +906,7 @@ def commit_checked(target, rev, message):
             or git(target, "ls-files", "--others", "--exclude-standard").stdout
             or tree != git(target, "write-tree").stdout):
         raise SyncError("consumer check changed the candidate; review the worktree")
-    git(target, "commit", "-q", "-m", f"chore: sync harness core {rev}", "-m", message.read_text(), env=verification_env())
+    git(target, "commit", "-q", "-m", f"chore: sync harness core {rev}", "-m", message.read_text(), env=commit_env(target))
     message.unlink()
 
 
@@ -1049,7 +1062,7 @@ def main(argv):
                 print(f"Terminal: cd {shlex.quote(str(target))} && {shlex.join(command)}", file=sys.stderr)
             raise
     else:
-        git(target, "commit", "-q", "-m", f"chore: sync harness core {args.rev}", "-m", body)
+        git(target, "commit", "-q", "-m", f"chore: sync harness core {args.rev}", "-m", body, env=commit_env(target))
     print(git(target, "show", "--stat", "--format=", "HEAD").stdout)
     if args.pr:
         return 0

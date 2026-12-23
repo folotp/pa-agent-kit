@@ -451,5 +451,11 @@
     "excludedCommands": [
       "./.harness/github-read"
     ]
+  },
+  "env": {
+    "GIT_AUTHOR_NAME": "folotp-agent",
+    "GIT_AUTHOR_EMAIL": "369080394+folotp-agent@users.noreply.github.com",
+    "GIT_COMMITTER_NAME": "folotp-agent",
+    "GIT_COMMITTER_EMAIL": "369080394+folotp-agent@users.noreply.github.com"
   }
 }

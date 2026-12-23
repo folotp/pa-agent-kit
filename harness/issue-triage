@@ -328,7 +328,7 @@ def work_command(command, args):
     if not 0 < number < 2**31:
         parser.error("use a positive GitHub issue number")
     token = os.environ.get("GH_TOKEN")
-    identity = os.environ.get("GIT_AUTHOR_NAME")
+    identity = os.environ.get("HARNESS_BOT_LOGIN")
     bot = os.environ.get("HARNESS_BOT")
     scoped = os.environ.get("HARNESS_BOT_REPO")
     if not (token and identity and bot and scoped):

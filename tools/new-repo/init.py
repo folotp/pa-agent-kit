@@ -109,6 +109,11 @@ def stage_tree(stage, tag, commit, profile, owner, baseline):
     files = sync.core_files(commit)
     sync.install(stage, tag, commit, files)
     (stage / ".claude/skills").symlink_to("../.agents/skills")
+    # The commit identity and the GitHub network of local Codex sessions. A sync never writes this file,
+    # which belongs to the repository, so the scaffold does. A core older than the template has none.
+    codex = files.get("templates/codex-config.toml")
+    if codex:
+        (stage / ".codex/config.toml").write_bytes(codex[1])
     dependabot = stage / ".github/dependabot.yml"
     if not dependabot.is_file():
         raise InitError("The release lacks the Dependabot starter required by the baseline.")
