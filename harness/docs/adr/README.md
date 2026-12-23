@@ -21,3 +21,4 @@ records by path (`harness/docs/adr/0002-…`), never as a bare "ADR-0002".
 | [0005](0005-chat-approval-before-an-unsandboxed-handoff.md) | PA's chat approval before an unsandboxed handoff | Accepted |
 | [0006](0006-cross-repository-issue-work-and-reads.md) | Cross-repository reads and issue work across PA's repositories | Proposed |
 | [0007](0007-github-access-identities-and-approvals.md) | GitHub access, identities and approvals in every client and session kind | Proposed (edited in place until production) |
+| [0008](0008-guard-plugin-where-repository-hooks-do-not-load.md) | A plugin runs the guard where Claude Code does not load the repository's hooks | Accepted |

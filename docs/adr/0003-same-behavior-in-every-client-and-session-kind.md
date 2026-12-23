@@ -98,3 +98,4 @@ later record approves it. The issues hold the current state.
 | X6 | Worktree rules are written for the Mac; cloud behavior is unspecified | Cloud | #227 |
 | X8 | The cloud toolchain comes from a hand-pasted copy of the setup script, which drifts | Cloud | #259 |
 | X11 | The workshop's three review agents exist for Claude Code only | Codex, Antigravity | #266 |
+| X15 | The `ask` and `deny` permission rules and the repository's own hook scripts of `.claude/settings.json` do not load in a project's cloud threads, nor in a session with several repositories. The guard runs there through the `harness-guard` plugin ([harness ADR 0008](../../harness/docs/adr/0008-guard-plugin-where-repository-hooks-do-not-load.md)) | Claude Code cloud | #390 |

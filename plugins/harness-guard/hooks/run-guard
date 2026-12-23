@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+# run-guard: the PreToolUse hook of the harness-guard plugin (Claude Code only).
+#
+# Why: Claude Code does not load a repository's .claude/settings.json in a project's cloud threads,
+# nor in a cloud session with several repositories, so the committed hook that runs the harness guard
+# is absent there (folotp/pa-agent-kit#390). A plugin enabled on the account does load. This script
+# holds no rule: it finds the session's checkouts and runs the guard each of them commits.
+#
+# Input: the hook payload on stdin, and CLAUDE_PROJECT_DIR, the directory the session started in.
+# Output: the answer of a PreToolUse hook. Exit 2 with the reason on stderr refuses the call; a JSON
+# `ask` on stdout is a guard's own; exit 0 with no output leaves the call to Claude Code. A refusal
+# wins over an `ask`.
+#
+# Trust: a guard is code of the checkout, and this hook runs without the workspace trust that Claude
+# Code asks for before it loads a repository's own hooks. So only a checkout whose `origin` is a
+# repository of OWNER on GitHub counts. A cloned repository cannot set its own `origin`. A directory
+# that arrives with a ready-made `.git` (an unpacked archive) can, and git itself runs programs that
+# such a directory's configuration names: do not unpack one below a session's start directory.
+#
+# Failure: a guard that ends with another status than 0 or 2 refuses the call, and hooks.json sets
+# `onFailure: block` for this script, a timeout included. Without such a checkout it does nothing.
+# Works with macOS /bin/bash 3.2, and writes no temporary file.
+set -uo pipefail
+
+OWNER=folotp
+
+IFS= read -r -d '' payload || true
+start="${CLAUDE_PROJECT_DIR:-$PWD}"
+cloud=""
+[ "${CLAUDE_CODE_REMOTE:-}" != true ] || cloud=1
+
+# Prints the root of the checkout that holds the directory $1. `.git` is a file in a linked worktree.
+checkout_of() {
+  local dir
+  dir="$(cd "$1" 2>/dev/null && pwd -P)" || return 0
+  while [ -n "$dir" ]; do
+    if [ -e "$dir/.git" ]; then
+      printf '%s\n' "$dir"
+      return 0
+    fi
+    dir="${dir%/*}"
+  done
+}
+
+# Prints the checkouts directly below the directory $1.
+checkouts_below() {
+  local git_dir
+  for git_dir in "$1"/*/.git; do
+    [ ! -e "$git_dir" ] || checkout_of "${git_dir%/.git}"
+  done
+}
+
+start_checkout="$(checkout_of "$start")"
+# Where a cloud session clones its repositories: below its start directory, or, when it started in its
+# only repository and another was added later, next to it.
+clones=""
+if [ -z "$start_checkout" ]; then
+  clones="$(checkouts_below "$start")"
+elif [ -n "$cloud" ]; then
+  clones="$(checkouts_below "${start_checkout%/*}")"
+fi
+
+# Whether $clones holds another repository than the start checkout's: a linked worktree is the same one.
+other_repository() {
+  local clone own
+  own="$(git -C "$start_checkout" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+  while IFS= read -r clone; do
+    [ "$(git -C "$clone" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" = "$own" ] || return 0
+  done < <(printf '%s\n' "$clones")
+  return 1
+}
+
+# Claude Code has loaded the committed hook, which has judged the call, when the session started in a
+# directory that commits it; in a cloud session, only while that repository is the only one. The
+# committed `ask` rules then work too, which a second run here would turn into a refusal. A project's
+# thread, which loads no hook, starts above its clones even when it has one (seen 2026-12-23).
+if grep -Eq 'harness/guard[\\" ]+claude' "$start/.claude/settings.json" 2>/dev/null &&
+  { [ -z "$cloud" ] || ! other_repository; }; then
+  exit 0
+fi
+
+# The call's directory. A command that starts with `cd DIR &&` runs in DIR, and the guard reads the
+# repository from the payload's directory: from a project thread's start directory, above the clones,
+# it would refuse a PR in the very checkout the command enters. Only a literal DIR in a command that
+# changes directory once is read, so that the directory is right for every word after it.
+# Without jq both stay empty, and the guard refuses every call.
+# shellcheck disable=SC2016 # jq's variables, not the shell's
+reader='
+  (.cwd // "" | strings),
+  ((if .tool_name == "Bash" then .tool_input.command else "" end) // "" | strings
+    | if [scan("(?:^|[^[:alnum:]_./-])(?:cd|pushd|popd)(?:[[:space:]]|$)")] | length == 1
+      then (capture("^[[:space:]]*cd[[:space:]]+(?:\"(?<a>[^\"$`\\\\\n]+)\"|\u0027(?<b>[^\u0027\n]+)\u0027|(?<c>[^-~\"\u0027$`\\\\;&|<>()*?\\[{[:space:]][^\"\u0027$`\\\\;&|<>()*?\\[{[:space:]]*))[[:space:]]*(?:&&|\n)")
+        | .a // .b // .c) // ""
+      else "" end),
+  (.tool_input // {} | (.file_path // .notebook_path // .path // .file // "") | strings)'
+cwd="" entered="" target=""
+{
+  IFS= read -r cwd
+  IFS= read -r entered
+  IFS= read -r target
+} < <(printf '%s' "$payload" | jq -r "$reader" 2>/dev/null)
+[ -d "$cwd" ] || cwd="$PWD"
+if [ -n "$entered" ]; then
+  case "$entered" in /*) ;; *) entered="$cwd/$entered" ;; esac
+  [ ! -d "$entered" ] || cwd="$(cd "$entered" && pwd -P)"
+fi
+
+# Rewrites the payload for the guards: the directory above, and in a cloud session a mode in which
+# the guard refuses what needs PA's approval. In the other modes it would leave such a call to the
+# committed `ask` rules, which are not loaded either.
+# shellcheck disable=SC2016 # jq's variables, not the shell's
+if rewritten="$(printf '%s' "$payload" |
+  jq -c --arg cwd "$cwd" --arg cloud "$cloud" '.cwd = $cwd | if $cloud == "" then . else .permission_mode = "auto" end' 2>/dev/null)" &&
+  [ -n "$rewritten" ]; then
+  payload="$rewritten"
+fi
+
+# The checkouts whose guards judge the call: every clone of the session, because a command can reach
+# any of them (`cd ..`, a glob), then the checkout it runs in and the one that holds the file it names,
+# which may be elsewhere. A clone's protected paths therefore apply to the relative paths of a call in
+# another clone too: a needless refusal is possible, a missed one is not.
+candidates() {
+  local directory="$target"
+  [ -z "$clones" ] || printf '%s\n' "$clones"
+  checkout_of "$cwd"
+  if [ -n "$directory" ]; then
+    case "$directory" in /*) ;; *) directory="$cwd/$directory" ;; esac
+    # The file may not exist yet, nor its directory: take the nearest one that does.
+    while [ ! -d "$directory" ] && [ "${directory%/*}" != "$directory" ]; do directory="${directory%/*}"; done
+    checkout_of "${directory:-/}"
+  fi
+}
+
+refuse() {
+  printf 'blocked by the harness-guard plugin: %s, so nothing judged the call: tell PA\n' "$1" >&2
+  exit 2
+}
+
+# git ignores the configuration of a checkout that another user owns. It must not look like one
+# without an origin, whose guard is left out: that session would have no guard and no sign of it.
+is_owned() {
+  local origin
+  git -C "$1" rev-parse --git-dir >/dev/null 2>&1 || refuse "git cannot read the checkout ${1##*/}"
+  origin="$(git -C "$1" config --get remote.origin.url 2>/dev/null)" || return 1
+  printf '%s\n' "$origin" |
+    grep -Eiq "^(https://([^/@]*@)?|ssh://([^/@]*@)?|[^/@:]+@)github[.]com[:/]/*$OWNER/"
+}
+
+answer="" seen=$'\n'
+while IFS= read -r root; do
+  case "$seen" in *$'\n'"$root"$'\n'*) continue ;; esac
+  seen="$seen$root"$'\n'
+  # `.harness` in a consumer, `harness` in the workshop.
+  guard=""
+  for core in .harness harness; do
+    if [ -f "$root/$core/guard" ]; then
+      guard="$root/$core/guard"
+      break
+    fi
+  done
+  if [ -z "$guard" ] || ! is_owned "$root"; then continue; fi
+
+  status=0
+  # The committed hook gives the guard its own checkout as CLAUDE_PROJECT_DIR; so does this one.
+  output="$(printf '%s' "$payload" | CLAUDE_PROJECT_DIR="$root" bash "$guard" claude)" || status=$?
+  case "$status" in
+    0) [ -n "$answer" ] || answer="$output" ;;
+    2) exit 2 ;; # the guard has printed its reason on stderr
+    *) refuse "the guard of ${root##*/} stopped with status $status" ;;
+  esac
+done < <(candidates)
+
+[ -z "$answer" ] || printf '%s\n' "$answer"
+exit 0
