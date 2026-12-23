@@ -270,7 +270,8 @@ App). Profile C. Tier Sensitive.
   refusal could leave the guard, in part because Antigravity had no rendered rule.
 - Add the Antigravity adapter to GA3's generator, its drift check and tests; render
   and commit its rules; verify one `ask` and one `deny` in a live Antigravity
-  session.
+  session. Then make one commit and check that it carries `folotp-agent`, GA10's
+  identity check for this client (section 4).
 - Done when: G9 is a row of ADR 0007's probe table; the Antigravity rules render
   from the policy and refuse or prompt as rendered; or, if Antigravity cannot load a
   committed rule, a finding records the gap and the guard keeps that refusal for
@@ -429,11 +430,11 @@ graph LR
   GA2 --> GA10
   GA3 --> GA10
   GA4 --> GA11
-  GA5 --> GA11
   GA8 --> GA11
   GA9 --> GA11
   GA10 --> GA11
   GA11 --> GA12 --> GA13
+  GA5 --> GA13
 ```
 
 | Session | Client | Profile | Depends on | Can run beside |
@@ -448,9 +449,19 @@ graph LR
 | GA8 | any | C | — | every session before GA11 |
 | GA9 | Claude Code | A | GA2, GA6, GA7 | GA4, GA5, GA10 |
 | GA10 | any | C | GA2, GA3 | GA4 to GA9 |
-| GA11 | any | C | GA4, GA5, GA8, GA9, GA10 | — |
+| GA11 | any | C | GA4, GA8, GA9, GA10 | — |
 | GA12 | each, in turn | D | GA11 | — |
-| GA13 | any | C | GA12, every finding | — |
+| GA13 | any | C | GA5, GA12, every finding | — |
+
+**Antigravity is postponed** (PA, 2026-12-23: no Antigravity subscription for now; it
+must not block the rest). Until PA can run it:
+
+- GA5 stays open and blocks GA13 only. GA11 goes ahead without it and lists the
+  missing Antigravity rules as a difference tracked in #304, not as an approved exception.
+- GA10 prepares and documents Antigravity's part. Its live commit check moves to GA5.
+- GA12 does its four other runs. Its Antigravity run stays unticked on #311.
+- GA13 still needs both, because #298 and ADR 0007 cover the three clients. Only PA can
+  change that, by approving an exception.
 
 Parallel sessions that touch the same file (the generator for GA5 and GA10, the
 skills for GA6, GA7 and GA9) rebase on `main` before their PR; the later one
