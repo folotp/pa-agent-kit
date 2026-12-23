@@ -44,7 +44,7 @@ Those two prompts are the only ones. Never publish from GitHub's new-release for
 
 **Which session can tag.** Only one that acts as `folotp-agent` (`gh api user --jq .login`), which a cloud session does. Until harness session GA9 (#308) gives local sessions the same credential, the skill prints the same two commands behind the owner wrapper there, and PA runs them in the terminal with `/dev-run-with-owner-token`.
 
-**Why a workflow.** A Claude Code cloud session can write neither a tag nor a release: its GitHub proxy answers 403. It can start a workflow, so every client uses that path (issue #398). The workflow does not know whether PA approved. The approval is the client's prompt on the two scripts, and the guard refuses a direct start of the workflow (`start_release_write`).
+**Why a workflow.** A Claude Code cloud session can write neither a tag nor a release: its GitHub proxy answers 403. It can start a workflow, so every client uses that path (issue #398). The workflow does not know whether PA approved. The approval is the client's prompt on the tag and publish scripts, and the guard refuses a direct start of the workflow (`start_release_write`).
 
 **The deploy key.** The workflow pushes tags with a deploy key, because GitHub does not accept the GitHub Actions App as a bypass actor on a personal repository, and because a tag pushed with the job's own token starts no Release run. PA sets it up once:
 
@@ -55,6 +55,8 @@ Those two prompts are the only ones. Never publish from GitHub's new-release for
 5. Delete both key files.
 
 The bypass admits every deploy key of the repository with write access, so add no other one. The [settings baseline](../tools/new-repo/baseline.json) for new repositories leaves the entry out, because only this repository makes releases this way. To replace the key, repeat steps 1 to 3 and 5 and delete the old one.
+
+The harness core has no Release run, so [its draft](../scripts/draft-release.py) goes through the same workflow. `/dev-harness-release` prints that command between the two approvals, and it raises no prompt, because a draft is not public.
 
 **When a run fails.** The script prints the run's link. Read its log, then run the inspection again: the tag or the release on GitHub decides, not the run. If a tag stands without a draft, start the Release workflow on that tag.
 

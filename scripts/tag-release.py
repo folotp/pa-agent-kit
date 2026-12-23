@@ -46,7 +46,7 @@ import secrets
 import subprocess
 import sys
 import time
-from collections.abc import Container
+from collections.abc import Callable, Container
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -63,6 +63,7 @@ version_at = release_plugins.version_at
 HARNESS_TAG = re.compile(r"harness-v[0-9]+\.[0-9]+")
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 WRITE_WORKFLOW = "release-write.yml"
+REFUSED = re.compile(r"HTTP 4\d\d")  # GitHub or the cloud's proxy refused, so nothing started
 WAIT_SECONDS = 100  # a client's shell call often ends at 120 s
 POLL_SECONDS = 5
 # The same URL forms as ORIGIN of tools/new-repo/init.py.
@@ -135,13 +136,17 @@ def plan_tag(repo: Path, plugin: str, rev: str, existing: Container[str]) -> tup
     return tag, commit
 
 
+def require_merge_on(repo: Path, commit: str, rev: str) -> None:
+    if commit not in git("rev-list", "--first-parent", rev, repo=repo).split():
+        raise ValueError(f"{commit} is not a merge commit on {rev}")
+
+
 def check_harness_tag(repo: Path, tag: str, commit: str | None, rev: str, existing: Container[str]) -> None:
     """Raise ValueError unless a harness core tag may be created on `commit`. No workflow checks this
     tag afterwards, so the commit PA approved must be named and must be one that a merge put on `rev`."""
     if not commit:
         raise ValueError(f"{tag} needs --expect-commit <full merge commit SHA>")
-    if commit not in git("rev-list", "--first-parent", rev, repo=repo).split():
-        raise ValueError(f"{commit} is not a merge commit on {rev}")
+    require_merge_on(repo, commit, rev)
     require_free_tag(repo, tag, commit, existing)
 
 
@@ -164,24 +169,33 @@ def remote_tags(repo: Path) -> dict[str, str]:
     return tags
 
 
-def run_workflow(repo: Path, **inputs: str) -> None:
-    """Start the Release write workflow on `main` and wait until it succeeds. The request word in the
-    run's title tells this run from any other."""
+def run_workflow(repo: Path, **inputs: str) -> str | None:
+    """Start the Release write workflow on `main`, wait for its end and return None, or what went wrong.
+    An answer other than success can hide a write that took effect, so the caller reads GitHub back
+    and only then reports it. The request word in the run's title tells this run from any other."""
     request = secrets.token_hex(8)
-    api(repo, "POST", f"actions/workflows/{WRITE_WORKFLOW}/dispatches",
-        {"ref": "main", "inputs": {**inputs, "request": request}})
-    print(f"started the {WRITE_WORKFLOW} workflow, request {request}")
+    problem = None
+    try:
+        api(repo, "POST", f"actions/workflows/{WRITE_WORKFLOW}/dispatches",
+            {"ref": "main", "inputs": {**inputs, "request": request}})
+        print(f"started the {WRITE_WORKFLOW} workflow, request {request}")
+    except RuntimeError as exc:
+        problem = str(exc)
+        if REFUSED.search(problem):
+            return problem
     run, deadline = None, time.monotonic() + WAIT_SECONDS
     while time.monotonic() < deadline:
-        runs = api(repo, "GET", f"actions/workflows/{WRITE_WORKFLOW}/runs?event=workflow_dispatch&per_page=30")
-        run = next((item for item in runs["workflow_runs"] if request in item["display_title"]), None)
-        if run and run["status"] == "completed":
-            if run["conclusion"] == "success":
-                return
-            raise RuntimeError(f"the workflow ended with {run['conclusion']}: read {run['html_url']}")
         time.sleep(POLL_SECONDS)
-    raise RuntimeError(f"no result after {WAIT_SECONDS} s, and the workflow may still finish: "
-                       f"{run['html_url'] if run else 'its run is not listed yet'}. Run the inspection again, not this command")
+        try:
+            runs = api(repo, "GET", f"actions/workflows/{WRITE_WORKFLOW}/runs?event=workflow_dispatch&per_page=30")
+        except (RuntimeError, ValueError) as exc:
+            problem = str(exc)
+        else:
+            run = next((item for item in runs["workflow_runs"] if request in item["display_title"]), None)
+            if run and run["status"] == "completed":
+                return None if run["conclusion"] == "success" else f"the workflow ended with {run['conclusion']}: read {run['html_url']}"
+    where = run["html_url"] if run else problem or "its run is not listed yet"
+    return f"no result after {WAIT_SECONDS} s, and the workflow may still finish ({where}). Run the inspection again, not this command"
 
 
 def require_workflow() -> None:
@@ -190,24 +204,40 @@ def require_workflow() -> None:
         raise ValueError("--in-workflow is for the Release write workflow only")
 
 
+def write(repo: Path, in_workflow: bool, action: Callable[[], object], **inputs: str) -> str | None:
+    """Run `action` in the workflow, or start the workflow that does. Return None, or what went
+    wrong; the caller then reads GitHub back, which decides."""
+    if not in_workflow:
+        return run_workflow(repo, **inputs)
+    require_workflow()
+    try:
+        action()
+    except (RuntimeError, ValueError) as exc:
+        return str(exc)
+    return None
+
+
 def create_tag(repo: Path, tag: str, commit: str, annotated: bool) -> None:
     """Push the tag with the workflow's deploy key, without a local tag."""
     target = commit
     if annotated:
         tagger = git("var", "GIT_COMMITTER_IDENT", repo=repo).strip()
-        target = subprocess.run(["git", "mktag"], cwd=repo, text=True, capture_output=True, check=True, input=(
-            f"object {commit}\ntype commit\ntag {tag}\ntagger {tagger}\n\n{tag}\n")).stdout.strip()
-    result = subprocess.run(["git", "push", "origin", f"{target}:refs/tags/{tag}"], cwd=repo, text=True, capture_output=True, check=False)
-    if result.returncode:
-        raise RuntimeError(f"{tag} was not created: {result.stderr.strip()}. If a ruleset refused it, PA adds "
-                           "'Deploy keys' to the bypass list of release-tags (docs/releases.md)")
+        target = git("mktag", repo=repo, stdin=(
+            f"object {commit}\ntype commit\ntag {tag}\ntagger {tagger}\n\n{tag}\n")).strip()
+    try:
+        git("push", "origin", f"{target}:refs/tags/{tag}", repo=repo)
+    except RuntimeError as exc:
+        raise RuntimeError(f"{exc}. If a ruleset refused it, PA adds 'Deploy keys' to the bypass list of "
+                           "release-tags (docs/releases.md)") from None
 
 
-def check_tag(repo: Path, tag: str, commit: str) -> None:
-    """Read the tag back from `origin`, which decides."""
+def check_tag(repo: Path, tag: str, commit: str, problem: str | None = None) -> None:
+    """Read the tag back from `origin`, which decides, whatever `problem` the write reported."""
     found = remote_tags(repo).get(tag)
-    if found != commit:
-        raise RuntimeError(f"origin shows {tag} at {found or 'no commit'}, not at {commit}: tell PA")
+    if found and found != commit:
+        raise RuntimeError(f"origin shows {tag} at {found}, not at {commit}: tell PA")
+    if not found:
+        raise RuntimeError(f"{tag} is not on origin: {problem or 'tell PA'}")
 
 
 def main(argv: list[str] | None = None, repo: Path = REPO_ROOT) -> int:
@@ -233,12 +263,9 @@ def main(argv: list[str] | None = None, repo: Path = REPO_ROOT) -> int:
         print(f"tag-release: {'would create' if args.dry_run else 'creating'} {tag} on {commit[:12]}: "
               f"{git('log', '-1', '--format=%s', commit, repo=repo).strip()}")
         if not args.dry_run:
-            if args.in_workflow:
-                require_workflow()
-                create_tag(repo, tag, commit, annotated=bool(harness))
-            else:
-                run_workflow(repo, operation="tag", target=args.target, commit=commit)
-            check_tag(repo, tag, commit)
+            problem = write(repo, args.in_workflow, lambda: create_tag(repo, tag, commit, annotated=bool(harness)),
+                            operation="tag", target=args.target, commit=commit)
+            check_tag(repo, tag, commit, problem)
             print(f"tag-release: created {tag}" + ("" if harness else "; the Release workflow now drafts it"))
     except (ValueError, RuntimeError) as exc:
         print(f"tag-release: FAIL: {exc}")

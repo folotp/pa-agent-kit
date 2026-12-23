@@ -55,8 +55,8 @@ the current workflows read is `CLAUDE_CODE_OAUTH_TOKEN`.
 | `.github/workflows/mise-bump.yml` | `publish` | Same triggers as `prepare`, after it succeeds and finds changes | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the bump branch and PR, runner artifact credential for downloading the patch |
 | `.github/workflows/release.yml` | `preview` | Manual dispatch from `main` | Read-only `GITHUB_TOKEN` for checkout |
 | `.github/workflows/release.yml` | `release` | Push of a `*/v*` tag or manual dispatch on a tag. Requires the tagged commit on `main`. | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the draft and assets |
-| `.github/workflows/release-write.yml` | `tag` | Dispatch on `main` by `scripts/tag-release.py`, after PA's yes in the client | `RELEASE_TAGS_DEPLOY_KEY`, from the `release-tags` environment, for checkout and the tag push |
-| `.github/workflows/release-write.yml` | `publish` | Dispatch on `main` by `scripts/publish-release.py`, after PA's yes in the client | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the publication |
+| `.github/workflows/release-write.yml` | `tag` | Dispatch on `main` by the tag script of `/dev-plugin-release` or `/dev-harness-release`, after PA's yes in the client | `RELEASE_TAGS_DEPLOY_KEY`, from the `release-tags` environment, for checkout and the tag push |
+| `.github/workflows/release-write.yml` | `release` | Dispatch on `main` by the draft script of `/dev-harness-release`, without approval, or by the publish script of `/dev-plugin-release` or `/dev-harness-release`, after PA's yes in the client | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the draft or the publication |
 | `.github/workflows/specs-bump.yml` | `bump` | Schedule or manual dispatch from `main` | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the bump branch and PR |
 | `.github/workflows/validate.yml` | `validate` | `pull_request`, schedule or manual dispatch | `GITHUB_TOKEN` for checkout, tool setup and `./dev ci` |
 | `.github/workflows/validate.yml` | `version-bump` | `pull_request` | `GITHUB_TOKEN` for checkout |
@@ -69,7 +69,7 @@ the current workflows read is `CLAUDE_CODE_OAUTH_TOKEN`.
 | `harness/templates/mise-bump.yml` | `publish` | Same triggers as `prepare`, after it succeeds and finds changes | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the bump branch and PR, runner artifact credential for downloading the patch |
 
 In the workshop, `main-only` covers `claude`, `open-issue`, both mise
-bump jobs, the release preview, the publication of a release and the specs bump.
+bump jobs, the release preview, the draft of a core release, the publication of a release and the specs bump.
 The `release-tags` environment, also restricted to `main`, holds the deploy key
 that creates release tags ([setup](releases.md#how-a-release-happens)). The tag
 release keeps its tag ref and ancestry check. Validation and Claude PR review still run on PR

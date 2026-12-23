@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from repo_fixtures import clone_local
 from release_fixtures import FakeGitHub, disposable_checkout, git, workflow_arguments
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +45,7 @@ class ReleaseFixture(unittest.TestCase):
     def workflow(self, inputs):
         """What the Release write job does: the same script, in its own full checkout of main."""
         checkout = Path(tempfile.mkdtemp(dir=self.repo.parent))
-        git(self.repo.parent, "clone", "-q", str(self.remote), str(checkout))
+        clone_local(git, self.repo.parent, self.remote, checkout)
         script, *argv = workflow_arguments(self.repo.parent, inputs)
         self.assertEqual(script, "scripts/tag-release.py")
         return tr.main(argv, repo=checkout)
@@ -212,7 +213,7 @@ class TagReleaseTests(ReleaseFixture):
         self.github.workflow, self.github.conclusion = lambda inputs: 1, "failure"
         status, out = self.run_main("alpha", "--expect-commit", bump)
         self.assertEqual(status, 1)
-        self.assertIn("ended with failure: read https://example.invalid/run", out)
+        self.assertIn("is not on origin: the workflow ended with failure: read https://example.invalid/run", out)
         with mock.patch.object(self.github, "dispatch"), mock.patch.object(tr, "WAIT_SECONDS", 0.05), \
                 mock.patch.object(tr, "POLL_SECONDS", 0.01):
             status, out = self.run_main("alpha", "--expect-commit", bump)
@@ -226,7 +227,27 @@ class TagReleaseTests(ReleaseFixture):
         self.github.workflow = lambda inputs: 0
         status, out = self.run_main("alpha", "--expect-commit", bump)
         self.assertEqual(status, 1)
-        self.assertIn("origin shows alpha/v1.1.0 at no commit", out)
+        self.assertIn("alpha/v1.1.0 is not on origin", out)
+
+    def test_origin_decides_after_an_unclear_answer(self):
+        """The tag stands, but the run ended badly, or an answer of the API was lost."""
+        for number, setting in enumerate(({"conclusion": "failure"}, {"unclear_dispatch": "gh api failed: HTTP 502"}), 1):
+            with self.subTest(setting=setting), mock.patch.multiple(self.github, **setting), \
+                    mock.patch.multiple(tr, WAIT_SECONDS=0.05, POLL_SECONDS=0.01):
+                self.write("alpha", f"1.{number}.0")
+                bump = self.merge("bump alpha")
+                status, out = self.run_main("alpha", "--expect-commit", bump)
+                self.assertEqual(status, 0, out)
+                self.assertIn(f"alpha/v1.{number}.0", self.remote_tags())
+
+    def test_a_refused_start_is_reported_at_once(self):
+        self.write("alpha", "1.1.0")
+        bump = self.merge("bump alpha")
+        refusal = mock.patch.object(self.github, "dispatch", side_effect=RuntimeError("gh api failed: HTTP 403"))
+        with refusal, mock.patch.object(tr.time, "sleep", side_effect=AssertionError("it waited")):
+            status, out = self.run_main("alpha", "--expect-commit", bump)
+        self.assertEqual(status, 1)
+        self.assertIn("HTTP 403", out)
 
     def test_the_workflow_mode_is_refused_outside_github_actions(self):
         self.write("alpha", "1.1.0")

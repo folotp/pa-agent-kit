@@ -330,7 +330,8 @@ Why, beyond the [scores](#scoring):
    drafts the release and uploads the archives, the skill checks the assets, then
    publication. After PA's yes to `scripts/tag-release.py`, and after a second yes to
    `scripts/publish-release.py`, the script starts the `release-write.yml` workflow on
-   `main`, which creates the tag or publishes the checked draft. This is the same in
+   `main`, which creates the tag or publishes the checked draft. The core's draft goes the same
+   way, without approval (`scripts/draft-release.py`). This is the same in
    every client. PA chose it on 2026-12-23 (#398): the rehearsal of #305 showed that
    Claude Code cloud's proxy refuses every tag write, by `git push` and by REST, and
    every release write, but lets a session start a workflow. The workflow does not

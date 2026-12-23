@@ -74,8 +74,8 @@ class CoreReleaseTest(unittest.TestCase):
         notes = self.notes / f"folotp-harness-core-release-notes-{self.tag}.md"
         notes.write_text("Changes reviewed for release.")
         recovery = self.plan()
-        self.assertIn("draft: gh api -X POST repos/folotp/pa-agent-kit/releases -F draft=true", recovery)
-        self.assertIn("draft: harness/gh-token.sh owner -- gh api", self.plan(owner=True))
+        self.assertIn(f"draft: python3 -B scripts/draft-release.py {self.tag} --expect-commit {self.sha} --notes ", recovery)
+        self.assertIn("draft: harness/gh-token.sh owner -- python3 -B scripts/draft-release.py", self.plan(owner=True))
         self.assertIn(str(notes), recovery)
         self.assertIn("/new?tag=" + self.tag, recovery)
         self.releases.append(dict(tag_name=self.tag, draft=True, id=42, name=self.tag))

@@ -729,7 +729,7 @@ class ReleaseTest(ApprovalAssertions):
             "gh workflow run release-write.yml -f operation=tag",
             "gh workflow run -f operation=tag --ref main release-write.yml",
             "gh -R folotp/pa-agent-kit workflow run .github/workflows/release-write.yml",
-            "gh workflow run 'Release write'",
+            "gh workflow run 'release-write'",
             "gh workflow run 123456 -f operation=publish",
             'gh workflow run "$w"',
             "gh api repos/{owner}/{repo}/actions/workflows/release-write.yml/dispatches -f ref=main",
@@ -737,6 +737,15 @@ class ReleaseTest(ApprovalAssertions):
             "gh api -X POST repos/{owner}/{repo}/actions/workflows/123456/dispatches -f ref=main",
             'gh api -X POST "repos/{owner}/{repo}/actions/workflows/$id/dispatches" -f ref=main',
             "harness/gh-token.sh claude -- gh workflow run release-write.yml",
+            "gh workflow run 2>/dev/null release-write.yml",
+            "gh workflow run > /dev/null release-write.yml",
+            "echo release-write.yml | xargs gh workflow run",
+            "gh workflow run release-writ?.yml",
+            "gh workflow run {release-write,x}.yml",
+            "gh api -X POST $E -f ref=main",
+            'gh api "repos/{owner}/{repo}/$p" -f ref=main -f "inputs[operation]=tag"',
+            "gh api -X POST repos/{owner}/{repo}/actions/workflows/release-write.yml/$D -f ref=main",
+            "gh api -X POST repos/$R/actions/workflows/release-write.yml/dispatches --input b.json",
         ):
             with self.subTest(command=command):
                 for agent, payload in self.payloads(command):
@@ -747,6 +756,10 @@ class ReleaseTest(ApprovalAssertions):
             "gh api -X POST repos/{owner}/{repo}/actions/workflows/validate.yml/dispatches -f ref=main",
             "gh api 'repos/{owner}/{repo}/actions/workflows/release-write.yml/runs?per_page=5'",
             "gh run list --workflow release-write.yml",
+            "gh workflow run --help",
+            "gh workflow run validate.yml 2>&1",
+            'gh api -X POST "repos/$R/issues/$n/comments" --input body.json',
+            'gh api -X POST "repos/{owner}/{repo}/issues/$n" --input body.json',
         ):
             with self.subTest(command=command):
                 self.assertPasses(command)

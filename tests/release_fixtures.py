@@ -3,7 +3,6 @@ import os
 import re
 import subprocess
 import tempfile
-import textwrap
 from pathlib import Path
 from unittest import mock
 
@@ -32,17 +31,19 @@ RUNS = "actions/workflows/release-write.yml/runs?event=workflow_dispatch&per_pag
 
 
 def workflow_arguments(directory, inputs):
-    """The script and arguments that the Release write job for `inputs` runs, by running the step of
+    """The script and arguments that the release-write job for `inputs` runs, by running the step of
     release-write.yml with a `python3` that only prints them."""
-    names = {"tag": "Create the tag", "publish": "Publish the draft"}
+    names = {"tag": "Create the tag", "draft": "Draft the release", "publish": "Publish the draft"}
     text = WORKFLOW.read_text()
-    step = re.search(rf"- name: {names[inputs['operation']]}\n +env:\n((?: {{10}}.*\n)+) +run: (?:\|\n((?: {{10}}.*\n?)+)|(.*\n))", text)
+    step = re.search(rf"- name: {names[inputs['operation']]}\n(?: +if: .*\n)? +env:\n((?: {{10}}.*\n)+) +run: (.*\n)", text)
+    if not step:
+        raise AssertionError(f"release-write.yml has no one-line step for {inputs['operation']}")
     env = {name: inputs.get(key, "") for name, key in re.findall(r"(\w+): \$\{\{ inputs\.(\w+) \}\}", step[1])}
     tools = Path(directory) / "workflow-bin"
     tools.mkdir(exist_ok=True)
     (tools / "python3").write_text("#!/bin/sh\nprintf '%s\\0' \"$@\"\n")
     (tools / "python3").chmod(0o755)
-    out = subprocess.check_output(["bash", "-e", "-c", textwrap.dedent(step[2] or step[3])], text=True,
+    out = subprocess.check_output(["bash", "-e", "-c", step[2]], text=True,
                                   env={"PATH": f"{tools}{os.pathsep}{os.environ['PATH']}", **env})
     return out.split("\0")[1:-1]
 
@@ -50,7 +51,8 @@ def workflow_arguments(directory, inputs):
 class FakeGitHub:
     """Replaces tag-release.py's `api`. `calls` records each request; `failure` is raised once by the
     next release write, after it took effect when `applied` is true (GitHub's unclear answers).
-    A workflow dispatch runs `workflow(inputs)`, which returns an exit status; `conclusion` overrides it."""
+    A workflow dispatch runs `workflow(inputs)`, which returns an exit status; `conclusion` overrides it,
+    and `unclear_dispatch` is raised after the run did its work."""
 
     def __init__(self, remote, workflow=None):
         self.remote = remote
@@ -59,6 +61,7 @@ class FakeGitHub:
         self.calls = []
         self.runs = []
         self.conclusion = None
+        self.unclear_dispatch = None
         self.failure = None
         self.applied = False
 
@@ -66,13 +69,17 @@ class FakeGitHub:
         self.calls.append((method, path, body))
         if path == RUNS:
             return {"workflow_runs": self.runs}
+        if path == "releases?per_page=100":
+            return [dict(item) for item in self.releases.values()]
         if method == "GET":
             return dict(self.releases[path])
         if path == "actions/workflows/release-write.yml/dispatches":
             return self.dispatch(body)
         failure, self.failure = self.failure, None
+        if path == "releases":
+            path = "releases/99"
         if not failure or self.applied:
-            self.releases[path].update(body)
+            self.releases.setdefault(path, {"id": 99}).update(body)
         if failure:
             raise RuntimeError(failure)
         return dict(self.releases[path])
@@ -82,6 +89,8 @@ class FakeGitHub:
         inputs = body["inputs"]
         with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
             status = self.workflow(inputs)
+        if self.unclear_dispatch:
+            raise RuntimeError(self.unclear_dispatch)
         self.runs.insert(0, {
             "display_title": f"{inputs['operation']} {inputs['target']} ({inputs['request']})", "status": "completed",
             "conclusion": self.conclusion or ("failure" if status else "success"), "html_url": "https://example.invalid/run"})
