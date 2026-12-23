@@ -17,6 +17,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -259,7 +260,9 @@ class GuardAssertions(unittest.TestCase):
         The budget is CPU time of the guard and every process it waited for (jq, git), which the
         machine's load does not change: the suite runs its shards in parallel, and wall time then
         grew past 5 s for a run that takes 1.5 s alone, on main as on this branch. Wall time is
-        bounded by the hook timeout itself, past which a client lets the call through.
+        bounded by the hook timeout itself, past which a client lets the call through. The deadline
+        of the guard (issue #382) denies before that and hides the CPU time of the judge it stops, so
+        a verdict of the deadline fails here: a rule must decide.
         """
         before = resource.getrusage(resource.RUSAGE_CHILDREN)
         start = time.monotonic()
@@ -267,6 +270,7 @@ class GuardAssertions(unittest.TestCase):
         wall = time.monotonic() - start
         after = resource.getrusage(resource.RUSAGE_CHILDREN)
         cpu = after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime
+        self.assertNotIn("takes too long to judge", result.stdout + result.stderr)
         self.assertLess(cpu, budget, "CPU seconds of the guard and its children")
         self.assertLess(wall, HOOK_TIMEOUT, "wall seconds, against the hook timeout")
         return result
@@ -890,14 +894,77 @@ class GuardTest(GuardAssertions):
 
     def test_an_answer_that_jq_cannot_write_still_denies(self):
         # The last jq run writes the answer; an empty one would let the call through.
+        path = self.with_program("jq", 'case "$*" in *--arg\\ reason*) exit 1 ;; esac\nexec "$REAL_JQ" "$@"\n')
+        env = {"REAL_JQ": shutil.which("jq", path=SYSTEM_PATH)}
+        self.assertDenied(run_guard("claude", claude("gh issue close 5"), env=env, path=path))
+        self.assertDenied(run_guard("antigravity", antigravity("git push --force"), env=env, path=path), agent="antigravity")
+
+    def with_program(self, name, script):
+        """A PATH whose NAME is SCRIPT, a shell program, in front of the system's."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        program = Path(folder.name) / name
+        program.write_text("#!/bin/sh\n" + script)
+        program.chmod(0o755)
+        return f"{folder.name}:{SYSTEM_PATH}"
+
+    def denied_before_the_timeout(self, agent, payload, reason="takes too long to judge", **options):
+        start = time.monotonic()
+        result = run_guard(agent, payload, **options)
+        self.assertLess(time.monotonic() - start, HOOK_TIMEOUT)
+        self.assertDenied(result, reason, agent)
+
+    def test_a_judge_that_hangs_is_given_up_before_the_hook_timeout(self):
+        # Issue #382: a client lets the call through past the timeout. The hanging program outlives
+        # the judge with the judge's outputs open, and the client reads them to their end.
+        path = self.with_program("jq", "exec sleep 25\n")
+        calls = [("claude", claude("git status")), ("codex", claude("git status", tool="exec_command")),
+                 ("antigravity", antigravity("git status"))]
+        with ThreadPoolExecutor(len(calls)) as pool:
+            for run in [pool.submit(self.denied_before_the_timeout, agent, payload, path=path) for agent, payload in calls]:
+                run.result()
+
+    def test_a_judge_that_never_starts_is_given_up_before_the_hook_timeout(self):
+        # The guard starts its judge with the shell it runs in: a copy that hangs instead.
         with tempfile.TemporaryDirectory() as folder:
-            fake = Path(folder) / "jq"
-            fake.write_text('#!/bin/sh\ncase "$*" in *--arg\\ reason*) exit 1 ;; esac\nexec "$REAL_JQ" "$@"\n')
-            fake.chmod(0o755)
-            env = {"REAL_JQ": shutil.which("jq", path=SYSTEM_PATH)}
-            path = f"{folder}:{SYSTEM_PATH}"
-            self.assertDenied(run_guard("claude", claude("gh issue close 5"), env=env, path=path))
-            self.assertDenied(run_guard("antigravity", antigravity("git push --force"), env=env, path=path), agent="antigravity")
+            broken = Path(folder) / "guard"
+            source = GUARD.read_text()
+            self.assertEqual(source.count('"$BASH" "$0" "$agent" judge'), 1)
+            broken.write_text(source.replace('"$BASH" "$0" "$agent" judge', "sleep 25"))
+            self.denied_before_the_timeout("claude", claude("git status"), guard=broken)
+
+    def test_a_payload_that_never_ends_is_given_up_before_the_hook_timeout(self):
+        guard = subprocess.Popen(["/bin/bash", str(GUARD), "claude"], env={"PATH": SYSTEM_PATH}, text=True,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(guard.communicate)
+        self.addCleanup(guard.kill)
+        self.assertEqual(guard.wait(timeout=HOOK_TIMEOUT), 2)
+
+    def test_many_gh_api_calls_never_outlast_the_hook_timeout(self):
+        # Each call is read several times. The forced ref update at the end was judged after 24 s.
+        command = 'gh api "" x\n' * 5000 + "gh api repos/folotp/pa-agent-kit/git/refs/heads/x --method=patch -f force=true"
+        self.denied_before_the_timeout("claude", claude(command), reason="")
+
+    def test_a_judge_that_is_killed_denies(self):
+        # The parent of jq is a subshell of the judge.
+        path = self.with_program("jq", 'kill -9 "$(ps -o ppid= -p "$PPID" | tr -d " ")"\n')
+        self.assertDenied(run_guard("claude", claude("git status"), path=path), "stopped on an error")
+
+    def test_a_long_text_before_a_call_is_cut_in_time(self):
+        # Issue #382: cutting the text before a match took 10 to 30 s for each of these. The reason
+        # shows that the rule itself decided, not the deadline.
+        root = self.checkout()
+        words = "word " * 30_000
+        for command, reason in (
+            ("X=" + "a" * 100_000 + " gh api -X DELETE repos/folotp/pa-agent-kit/git/refs/heads/x", "branch deletion"),
+            (f'gh pr create --draft --title t --body "$(cat f) {words}" -R vercel/next.js', "vercel/next.js"),
+            (words + "git -c core.hooksPath=/dev/null commit", "core.hooksPath"),
+            (words + "git config core.hooksPath /dev/null", "core.hooksPath"),
+            (words + "gh release create v1 --notes x", "releases are created as drafts"),
+        ):
+            with self.subTest(command[-60:]):
+                result = self.judged_in_time(lambda: run_guard("claude", self.in_checkout(command, root)))
+                self.assertDenied(result, reason)
 
     def test_an_error_in_the_guard_denies(self):
         # A client runs the call when its hook fails with another status than 2.
@@ -2055,6 +2122,11 @@ class ProseRulesTest(GuardAssertions):
         # A definition outside the prose.
         "git() { eval \"$*\"; }; git commit -m '; git push origin main'",
         "alias git='sh -c'; git commit -m 'git push origin main'",
+        "al\\ias git='sh -c'; git commit -m 'git push origin main'",
+        "ali\\\nas git='sh -c'; git commit -m 'git push origin main'",
+        "'ali'as git='sh -c'; git commit -m 'git push origin main'",
+        "eval $'al\\x69as git=\"sh -c\"'; git commit -m 'git push origin main'",
+        "func\"tion\" git { eval \"$*\"; }; git commit -m '; git push origin main'",
         "function gh { eval \"$*\"; }; gh issue comment 5 --body \"; git push origin main\"",
         # Another program runs the text.
         "ssh host git commit -m 'x; git push origin main'",
