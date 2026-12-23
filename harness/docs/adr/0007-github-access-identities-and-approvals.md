@@ -342,7 +342,11 @@ Why, beyond the [scores](#scoring):
    `main`; the `release-tags` ruleset admits deploy keys. A deploy key reaches one
    repository, where a token of `folotp-agent` would reach them all. The agent account
    needs no bypass, so GitHub itself refuses its tag writes. The policy still denies
-   moving and deleting a tag, and the guard still asks for the spellings of a tag's
+   moving and deleting a tag, with one exception. PA chose on 2026-12-23 (#392) that the
+   agent moves `stable` with `scripts/pin-release.py`, behind its own `ask` each time:
+   only to the commit of a published immutable plugin release, and only if `stable` has
+   not changed since the plan PA saw. It uses the same workflow, whose push compares and
+   writes in one step. The guard still asks for the spellings of a tag's
    creation that the rendered rules miss. Never the new-release form: publishing from it skips the
    draft and its archives, and the release job then refuses the tag as already
    published.
@@ -435,7 +439,8 @@ repositories, and the guard's refusal of contents writes to another repository
 | Run `issue-triage take` (every form) or `issue-triage migrate` (harness [ADR 0001](0001-issue-triage-and-state-machine.md), D6 and D11) | ask |
 | Merge, mark ready, push to `main`, force push, delete a remote branch | deny, until #268's merge policy |
 | Create a release tag; publish a checked release draft | ask (decision 6; built in GA6, #305) |
-| Move or delete a release tag | deny (GA6, #305) |
+| Move `stable` to a published immutable release, through the workshop's script | ask, each time (decision 6; #392) |
+| Any other move of a release tag, or its deletion | deny (GA6, #305) |
 | Start the Release write workflow directly | deny: it cannot tell whether PA approved (#398) |
 | Post or comment in a repository PA does not own | pa; the guard refuses the agent's posts there, and every GraphQL post mutation, whose target it cannot resolve (#340) |
 | Settings, rulesets, secrets, Actions variables, Apps, collaborators, repository deletion | deny; the collaborator level already refuses most, and PA does them. Actions variables and Actions secrets are the exceptions: GitHub's REST documentation lets a collaborator write both, so both `deny` rows are rendered. For variables, the rendered `deny` is the only warning before an agent lifts triage's pause (ADR 0001, D13). For secrets, a live probe confirmed it: `folotp-agent` set and deleted a repository secret on `test-repo` (row F333, tested on `test-repo` through `gh api` only), so the rendered `deny` stays the barrier, with no `enforced_by` |

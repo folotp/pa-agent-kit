@@ -190,7 +190,11 @@
       "Bash(python3 -B scripts/publish-release.py *)",
       "Bash(*gh-token.sh claude*-- python3 -B scripts/publish-release.py *)",
       "Bash(*gh-token.sh codex*-- python3 -B scripts/publish-release.py *)",
-      "Bash(*gh-token.sh antigravity*-- python3 -B scripts/publish-release.py *)"
+      "Bash(*gh-token.sh antigravity*-- python3 -B scripts/publish-release.py *)",
+      "Bash(python3 -B scripts/pin-release.py *)",
+      "Bash(*gh-token.sh claude*-- python3 -B scripts/pin-release.py *)",
+      "Bash(*gh-token.sh codex*-- python3 -B scripts/pin-release.py *)",
+      "Bash(*gh-token.sh antigravity*-- python3 -B scripts/pin-release.py *)"
     ],
     "deny": [
       "Bash(gh pr merge *)",

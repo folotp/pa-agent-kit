@@ -150,6 +150,22 @@ def check_harness_tag(repo: Path, tag: str, commit: str | None, rev: str, existi
     require_free_tag(repo, tag, commit, existing)
 
 
+def is_ancestor(repo: Path, older: str, newer: str) -> bool:
+    """Whether `newer` contains `older`. A commit this checkout does not have counts as not contained."""
+    try:
+        git("merge-base", "--is-ancestor", older, newer, repo=repo)
+    except RuntimeError:
+        return False
+    return True
+
+
+def check_approved_commit(repo: Path, tag: str, commit: str) -> None:
+    """Raise unless `tag` stands on `origin` for the commit PA approved, and that commit is on origin/main."""
+    check_tag(repo, tag, commit)
+    if not is_ancestor(repo, commit, "origin/main"):
+        raise ValueError(f"{commit} is not on origin/main")
+
+
 def fetch_branches(repo: Path) -> None:
     """Fetch `origin`'s branches with their whole history: in a shallow clone, which cloud sessions use, the
     oldest commit looks like the one that changed every file. Not --tags: git refuses to replace a

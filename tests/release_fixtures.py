@@ -33,7 +33,7 @@ RUNS = "actions/workflows/release-write.yml/runs?event=workflow_dispatch&per_pag
 def workflow_arguments(directory, inputs):
     """The script and arguments that the release-write job for `inputs` runs, by running the step of
     release-write.yml with a `python3` that only prints them."""
-    names = {"tag": "Create the tag", "draft": "Draft the release", "publish": "Publish the draft"}
+    names = {"tag": "Create the tag", "draft": "Draft the release", "publish": "Publish the draft", "pin": "Move stable"}
     text = WORKFLOW.read_text()
     step = re.search(rf"- name: {names[inputs['operation']]}\n(?: +if: .*\n)? +env:\n((?: {{10}}.*\n)+) +run: (.*\n)", text)
     if not step:
@@ -87,7 +87,7 @@ class FakeGitHub:
     def dispatch(self, body):
         assert body["ref"] == "main"
         inputs = body["inputs"]
-        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ATTEMPT": "1"}):
             status = self.workflow(inputs)
         if self.unclear_dispatch:
             raise RuntimeError(self.unclear_dispatch)
