@@ -15,8 +15,11 @@
 - **Date:** 2026-12-07, simplified in place on 2026-12-12 (Appendix A, rows
   62 to 88), aligned in place with harness
   [ADR 0007](0007-github-access-identities-and-approvals.md) on 2026-12-14
-  (row 92)
+  (row 92); the Antigravity exception added on 2026-12-23 (row 95)
 - **Deciders:** PA (repository owner)
+- **Amends, once accepted:** root
+  [ADR 0003](../../../docs/adr/0003-same-behavior-in-every-client-and-session-kind.md),
+  by adding one approved exception ([D11](#d11-execution), "Antigravity")
 - **Consulted:** Codex, author of the first design; Claude, author of the
   revised designs, the spikes #177 and #187, the field probes and this record;
   a review panel of agents over three rounds (see "Review")
@@ -166,7 +169,8 @@ Facts that shaped it:
   - Native features first, deterministic code second, AI only for judgment.
   - The cheapest suitable model, a bounded and scripted call, and no tools.
 - **The same behaviour in every client and session kind.** Model judgment is
-  not local, so no client has a different path (AGENTS.md).
+  not local, so no client has a different path (AGENTS.md). One approved
+  exception: Antigravity (D11, row 95).
 - **No credentials of its own** (PA, 2026-12-08; row 92). Triage creates and
   stores no credential. GitHub access uses only:
   - in sessions, local and cloud, in every client: the **agent account**
@@ -752,7 +756,9 @@ warnings (ADR 0007), as the terminal prompt was, and the rendered rule covers
 every form that runs the command (a direct path, an interpreter, `./dev`).
 Where an `ask` cannot reach PA, block P's fallback applies: the session
 comments the request on the issue and assigns PA. `migrate` follows the same
-rule, and neither command is registered before its `ask` row is rendered.
+rule, and neither command is registered before its `ask` row is rendered in
+Claude Code and Codex. Antigravity has no rendered rule yet, so both are refused
+there (D11, "Antigravity").
 
 `take` runs no model of its own. When the issue is not triaged for its
 revision, the session reads it and asks PA in the chat instead. Then, in one
@@ -1047,7 +1053,7 @@ a comment plus the assignment (D3). The writer posts no notification comment.
   `gh-token.sh <bot> -- issue-triage apply …`, with `apply` allowlisted
   exactly.
   - **`take` and `migrate` are `ask` rows** of ADR 0007's policy, rendered
-    into each client.
+    into each client (Antigravity: see the exception below).
   - Every other subcommand (`apply`, `claim`, `release`, `request-review`,
     `complete`, `split`, the read-only ones) is `allow`.
 - **No model runs locally.** A session runs the deterministic command and the
@@ -1093,7 +1099,21 @@ PA, complete, close, reopen, duplicate, and "what is waiting for me"
   repository does not load a second copy.
 - A chat client's GitHub connector, which acts as the agent account
   (ADR 0007), may create issues and set types and fields (V31). R6 checks
-  each client; where it cannot, the skill says so.
+  each client but Antigravity; where it cannot, the skill says so.
+
+**Antigravity: an approved exception** (PA, 2026-12-23; row 95). Triage ships
+without its Antigravity checks, because PA has no Antigravity subscription for
+now.
+
+| | |
+|---|---|
+| Difference | `take` and `migrate` are refused in Antigravity, since no rendered rule asks PA there (GA5, #304; #401). The skill, "fix #n now" and the connector (V31) are not checked live there |
+| Affects | Antigravity sessions only. The Actions jobs, and so all model judgment, are the same for every client |
+| What an agent does there instead | It does not run `take` or `migrate`. It queues PA's request (D6: a comment and the assignment), and PA can say "fix #n now" in Claude Code or Codex. Every other subcommand is `allow`, as elsewhere |
+| Exit condition | [#404](https://github.com/folotp/pa-agent-kit/issues/404) passes: an `ask` reaches PA in Antigravity through GA5's carrier, and the live checks are done |
+
+The refusal is code, not only an instruction: R6 adds it when it registers the
+two commands (AT-CD-23), so that Antigravity never runs them without PA's yes.
 
 **Actions.** The starter `issue-triage.yml` passes actionlint and
 `check-pins`. The agent installs it through a PR, since a workflow change is
@@ -1566,7 +1586,7 @@ Probe numbers are never reused; a number that is missing was retired.
 | V28 | **A bot's assignment notifies PA:** the assignment of the owner by an App or by `GITHUB_TOKEN` reaches the owner's notifications | PA reads the assignee queue; a notification channel is a new decision for PA |
 | V29 | **App bots cannot be assignees:** assigning an App identity is refused or dropped | The branch and the summary stay the claim's record |
 | V30 | **A cross-repository `blocked_by` to a repository outside PA's account:** the link can be written and read back | A local tracking issue is the `blocked_by` target |
-| V31 | **A chat client's GitHub connector can create issues and set types and fields:** in each client PA uses, acting as the agent account | The skill says what the client cannot do, and hands the creation to a session |
+| V31 | **A chat client's GitHub connector can create issues and set types and fields:** in each client PA uses, acting as the agent account (Antigravity: #404) | The skill says what the client cannot do, and hands the creation to a session |
 
 ### How the sub-issues' findings were used
 
@@ -1788,6 +1808,7 @@ what holds now.
 | 92 | 2026-12-14 | Aligned in place with harness ADR 0007 (#298; PA's decisions of 2026-12-14): the agent account in every session, no credential of PA's, PA's acts prepared by the agent, `take` and `migrate` as `ask` rows with no prompt in the command (replacing the owner-Keychain option pending on #239), one identity for every client, the new emergency stop, chat-connector issues as agent-created, the GraphQL limit. Triage's Actions writer stays `GITHUB_TOKEN` (PA, #307; ADR 0007 decision 11). Applied by the impact assessment on #166; approved by PA on 2026-12-14 (PR #315): `take`'s approval, chat-connector issues, the emergency stop, the pause risk and machine acceptance |
 | 93 | 2026-12-20 | D5, D6 refined by the R5 finding #317: a claim transition's reservation records its run in an intent commit with a 10-minute lease and a stop marker, a stopped holder's identity adopts it through one-winner recovery refs, a resumer sends only the writes the issue does not show, and the adopter's summary save fences the holder. Pending PA's approval in the PR |
 | 94 | 2026-12-20 | D5, D6 refined by the R5 findings #318 and #319: one record shape, a checkpoint in the issue's summary. `generated` names a source's steps and the finished step reservations its lookup covered, by commit, so steps are found without a repository-wide scan, and a scan back to the oldest unsettled reservation finds an unrecorded or unconfirmed create. A stopped split is adopted. The claim's `checked` bounds the reset and reopen evidence and keeps the newest status change. Pending PA's approval in the PR |
+| 95 | 2026-12-23 | D6, D11: **triage is delivered without Antigravity**, an approved exception to the same behaviour in every client. Its checks move from R6 (#240) to #404, outside #166, and GA5 (#304) no longer blocks R6. How it holds, proposed by the session that recorded it, for PA's review in the PR: `take` and `migrate` are refused in Antigravity until #404 |
 
 ## Links
 
@@ -1806,7 +1827,8 @@ what holds now.
   [#222](https://github.com/folotp/pa-agent-kit/issues/222),
   [#224](https://github.com/folotp/pa-agent-kit/issues/224),
   [#268](https://github.com/folotp/pa-agent-kit/issues/268),
-  [#298](https://github.com/folotp/pa-agent-kit/issues/298) and
+  [#298](https://github.com/folotp/pa-agent-kit/issues/298),
+  [#404](https://github.com/folotp/pa-agent-kit/issues/404) and
   [harness ADR 0007](0007-github-access-identities-and-approvals.md)
 - [`harness/issue-triage.md`](../../issue-triage.md),
   [`harness/docs/issue-triage-acceptance.md`](../issue-triage-acceptance.md),
