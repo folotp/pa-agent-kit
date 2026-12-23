@@ -211,6 +211,8 @@ if [[ "$cmd" == *"$"\'* ]]; then
        .num |= (.v = .v * .base + ($c | digit) | .n += 1 | .left -= 1) | .emit = []
      else (.num | decoded) as $char | .num = null | step | .emit = $char + .emit end'
 fi
+# A simple command that names none of these meets no rule.
+named_words="git|gh|dev|gate|PullRequest|security|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED"
 # shellcheck disable=SC2016 # jq program, not shell
 view_defs='
 def blank: . == 32 or . == 9 or . == 10 or . == 11 or . == 12 or . == 13;
@@ -281,12 +283,13 @@ def quoted:
 # puts \004 there. A quoted or escaped ( ) ` < > becomes \005 \006 \007 \016 \017: it is text, not
 # syntax. The lines that hold a mark are judged beside the plain ones, never instead: in nested shell
 # code (the flat view, where `unmark` restores the characters) the plain reading is the right one.
-# Only the rules that count words need them (git config, core.hooksPath, gh api).
+# Only the rules that count words need them (git config, core.hooksPath, gh api), and `unredirected`.
 # n counts the quotes of a word that holds nothing else but $ or backslashes (nested quoting), and is
 # -1 for any other word; p is the character before; amp holds back an &. q is the open quote (97 is
 # the $-quote form), and up the quotes around each open substitution (1000 more for a backtick).
 def marked:
   [foreach (explode[], null) as $c ({n: 0, p: 0, amp: false, q: 0, esc: false, up: [], emit: []};
+     if .n < 0 and $c != null and $c > 96 and $c < 123 and (.amp or .esc | not) then .emit = [$c] | .p = $c else
      (if .amp then (if $c == 62 then [4] else [38] end) else [] end) as $held
      | .amp = false
      | .esc as $escaped
@@ -315,7 +318,7 @@ def marked:
          if .q == 0 and (.up | length) > 0 and .up[-1] >= 1000 then .q = .up[-1] - 1000 | .up = .up[:-1]
          else .up += [.q + 1000] | .q = 0 end
        else . end
-     | .emit = $held + .emit | .p = (if $escaped and $c == 36 then 0 else $c // 0 end);
+     | .emit = $held + .emit | .p = (if $escaped and $c == 36 then 0 else $c // 0 end) end;
      .emit[])] | implode;
 # explode and implode, because gsub takes seconds on a long text.
 def unmark:
@@ -330,31 +333,108 @@ def needs_marks:
 def config_text:
   test("[\u0005-\u0007\u000e\u000f]") and test("git[\\s0-9<>\u0004]") and test("config.*(core|alias|edit|\\s-\\S*e)"; "i");
 def lines_with(marks): split("\n") | map(select(marks and counts_words)) | join("\n");
+def named: test("'"$named_words"'");
+def redirected: split("\n") | any(test("[<>]") and named);
+# Whether a text needs its lines without redirections, by its plain views. They cut a command at the &
+# of `&>file`, so the text shows that one.
+def needs_bare($plain_views): test("&>") or ($plain_views | any(redirected));
+# Issues #378 and #381: the lines that name a program of the rules and hold a redirection, without it.
+# The shell takes a redirection out of the words, wherever it stands (`gh pr 2>/dev/null merge 5`,
+# `git push origin main>/dev/null`), so the rules must read the words that are left. These lines too
+# are judged beside the plain ones, never instead, so a rule that a word excuses (`--draft`) or that
+# counts words must still bear a redirection in the plain line. The input is a view of the marked text, where \004
+# is the & or | of a redirection. A redirection is its descriptor (`2`, `{name}`), its operator (`!` is
+# one of zsh) and its target: the next word, with any substitution in it. `<(` and `>(` start a word.
+# Equal lines are kept once: a long text repeats them, and each line costs the rules time.
+# `redirection_re` and `next_word` read the redirections of the plain lines of a git config call.
+#
+# at is where a character stands: at the start of a word, in a word, after an operator or in a target.
+# hold keeps what may be a descriptor, op the bracket that a ( would make a word, gap says that a blank
+# follows the operator, and open and tick follow the substitutions of a target.
+def operator($c): .at = "operator" | .op = (if $c == 4 then null else $c end) | .gap = false;
+def decimal: . >= 48 and . <= 57;
+def extends_descriptor($c):
+  if .hold == [] then $c == 123 or ($c | decimal)
+  elif .hold[0] == 123 then
+    .hold[-1] != 125 and ($c == 95 or $c == 125 or ($c | decimal) or ($c >= 65 and $c <= 90) or ($c >= 97 and $c <= 122))
+  else $c | decimal end;
+def unredirected:
+  split("\n") | map(select(test("[<>]") and named)) | unique | join("\n")
+  | [foreach (explode[], null) as $c ({at: "start", hold: [], op: null, gap: false, open: 0, tick: false, emit: []};
+     if .at == "word" and $c != null and $c > 96 and $c < 123 then .emit = [$c]
+     elif $c == null or $c == 10 then
+       .emit = (if .at == "start" then .hold else [] end) + (if $c == null then [] else [10] end)
+       | .at = "start" | .hold = []
+     elif .at == "target" then
+       .emit = []
+       | if .tick then .tick = ($c != 96)
+         elif $c == 40 then .open += 1
+         elif .open > 0 then (if $c == 41 then .open -= 1 else . end)
+         elif ($c | blank) then .at = "start" | .emit = [$c]
+         elif $c == 41 or $c == 96 then .at = "word" | .emit = [$c]
+         elif $c == 60 or $c == 62 then operator($c)
+         else . end
+     elif .at == "operator" then
+       if $c == 40 and .op then
+         .emit = .hold + [.op, 40] | .hold = [] | .at = "word"
+       elif ($c | blank) then .emit = [] | .op = null | .gap = true
+       elif (.gap | not) and ($c | IN(60, 62, 4, 33)) then .emit = [] | .op = null
+       elif $c == 41 then .emit = [$c] | .hold = [] | .at = "word"
+       else .emit = [] | .hold = [] | .at = "target" | .tick = ($c == 96) | .open = (if $c == 40 then 1 else 0 end) end
+     elif $c == 60 or $c == 62 or $c == 4 then
+       (if $c == 4 or (.hold[0] == 123 and .hold[-1] != 125) then .emit = .hold | .hold = [] else .emit = [] end)
+       | operator($c)
+     elif ($c | blank) then .emit = .hold + [$c] | .hold = [] | .at = "start"
+     elif .at == "start" and (.hold | length) < 64 and extends_descriptor($c) then
+       .emit = [] | .hold += [$c]
+     else .emit = .hold + [$c] | .hold = [] | .at = "word" end;
+     .emit[])] | implode;
+# A quoted bracket is a character again, except in a git config call, whose rule tells the two apart.
+def unmark_lines: split("\n") | map(if test("config"; "i") then . else unmark end) | join("\n");
+# The lines of the quote-aware view of a marked text without their redirections.
+def bare_lines: unredirected | unmark_lines;
 # The flat view, a line that tells split_commands where the quote-aware view starts, and that view,
-# each with its marked lines.
-def both_views:
+# each with its marked lines and, when $cut is true, its lines without their redirections. Those cost
+# about as much again as the views, so a text over 40,000 characters that needs them is not read.
+def both_views($cut):
   "\u0002git" as $boundary
   | if has_view_syntax then
-    flat as $flat | quoted as $quoted
-    | (if needs_marks and ([$flat, $quoted] | any(counts_words)) then marked else null end) as $marked
+    . as $text | flat as $flat | quoted as $quoted
+    | (needs_marks and ([$flat, $quoted] | any(counts_words))) as $count
+    | ($cut and needs_bare([$flat, $quoted])) as $cut
+    | if $cut and length > 40000 then "\u0002long" else
+      (if $count or $cut then marked else null end) as $marked
+    # A text without a mark has the plain views.
+    | (if $marked == $text then $quoted elif $marked then $marked | quoted else null end) as $marked_quoted
+    | (if $cut then $marked_quoted | bare_lines else null end) as $bare
+    | (if $marked == $text then $flat elif $marked then $marked | unmark | flat else null end) as $marked_flat
     | $flat,
-      (if $marked then $marked | unmark | flat | lines_with(test("[\u0003\u0004]")) else empty end),
+      (if $count then $marked_flat | lines_with(test("[\u0003\u0004]")) else empty end),
+      # Most lines are the same in both views; the quote-aware one is enough for those.
+      (if $cut then
+         (reduce ($bare | split("\n"))[] as $line ({}; .[$line] = true)) as $seen
+         | $marked_flat | unredirected | split("\n") | map(select($seen[.] | not)) | join("\n")
+       else empty end),
       $boundary, $quoted,
-      (if $marked then
-         $marked | (quoted | split("\n") | map(if test("config"; "i") then . else unmark end) | join("\n")
-                   | lines_with(test("[\u0003\u0004]") or config_text))
-       else empty end)
-  else (., $boundary, .) end;
+      (if $count then $marked_quoted | unmark_lines | lines_with(test("[\u0003\u0004]") or config_text) else empty end),
+      ($bare // empty) end
+  else
+    (if $cut and redirected then unredirected else null end) as $bare
+    | ., ($bare // empty), $boundary, ., ($bare // empty)
+  end;
 def quoted_view: if has_view_syntax then quoted else . end;
 def quoted_views:
   if has_view_syntax then
     quoted as $plain
     | $plain,
-      (if needs_marks and ($plain | counts_words) then marked | unmark | quoted | lines_with(test("[\u0003\u0004]")) else empty end)
-  else . end;
+      (if needs_marks and ($plain | counts_words) then marked | unmark | quoted | lines_with(test("[\u0003\u0004]")) else empty end),
+      (if needs_bare([$plain]) then marked | quoted | bare_lines else empty end)
+  else ., (if redirected then unredirected else empty end) end;
 '
-view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED"))), ([2] | implode)'
-views="$view_defs(both_views$view_lines"
+view_lines=' | split("\n")[] | select(named or . == "\u0002long")), ([2] | implode)'
+views="$view_defs(both_views(true)$view_lines"
+# For a request of literal file writes, whose text holds no redirection: `<core>/…` in it is prose.
+literal_views="$view_defs(both_views(false)$view_lines"
 # The quote-aware view alone, for the #364 rewrite.
 views_quoted="$view_defs(quoted_views$view_lines"
 # The whole text in that view, one line per simple command, for `read_closure_target`.
@@ -528,7 +608,8 @@ if [[ "$cmd" == *'`'* && ! "$cmd" =~ $nested_shell_re ]]; then
     tick=""
   fi
 fi
-end="([[:space:];&|)$tick]|$)"
+# A redirection ends the word it is attached to (issue #378).
+end="([[:space:];&|)<>$tick]|$)"
 
 # The release verbs, through a path, a wrapper or `mise exec`, and the gate's own release entry
 # points.
@@ -671,7 +752,7 @@ release_edit_re="${gh}release${flags}[[:space:]]+edit${end}"
 api_release_re="${gh}api[[:space:]].*releases"
 # Draft flags as gh parses booleans (true: 1 t T true TRUE True; false: 0 f F false FALSE False).
 # A backtick after the flag does not count: a release created inside backticks stays refused.
-draft_re="[[:space:]](--draft(=([tT]([rR][uU][eE])?|1))?|-d)([[:space:];&|)]|$)"
+draft_re="[[:space:]](--draft(=([tT]([rR][uU][eE])?|1))?|-d)([[:space:];&|)<>]|$)"
 undraft_re="draft=([fF]([aA][lL][sS][eE])?|0)${end}"
 # gh api writes with -X/--method POST|PATCH|PUT, or by default as soon as it sends a field.
 api_write_re="[[:space:]](-X|--method)[[:space:]=]*([pP][oO][sS][tT]|[pP][aA][tT][cC][hH]|[pP][uU][tT])|[[:space:]](-f|-F|--field|--raw-field|--input)([[:space:]=]|$)|[[:space:]]-[fF][^[:space:]]"
@@ -1250,7 +1331,8 @@ refuse_hooks_skip() {
         -c?*) setting=${words[i]#-c} i=$((i + 1)) ;;
         -C | --git-dir | --work-tree | --namespace | --super-prefix | --attr-source) i=$((i + 2)); continue ;;
         -*) i=$((i + 1)); continue ;;
-        *) verb=${words[i]%%[\)\`]*}; break ;;
+        # A redirection here leaves no verb: the line without it (`unredirected`) shows the verb.
+        *) verb=${words[i]%%[\)\`\<\>]*}; break ;;
       esac
       key=${setting%%=*}
       case $key in
@@ -1858,6 +1940,7 @@ split_commands() {
     case $part in
       $'\002') complete=1 ;;
       $'\002git') quoted_from=${#parts[@]} ;;
+      $'\002long') deny "the command is too long for the guard to judge its redirections in time: split it, or put its payload in a file (\`git commit -F <file>\`, \`gh pr create --body-file <file>\`)" ;;
       *) parts+=("$part") ;;
     esac
   done < <(printf '%s' "$1" | jq -Rrs "$2" 2>/dev/null)
@@ -2019,6 +2102,7 @@ refuse_command_line_alias() {
   deny "git -c alias.* is refused: an alias hides the verb; run the plain git command, and fix what a hook reports with /dev-run-ci-locally"
 }
 
+[ -z "$literal_writes" ] || views=$literal_views
 mask_prose true
 wide_text=$masked_text
 split_commands "$wide_text" "$views"
