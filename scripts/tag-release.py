@@ -156,6 +156,30 @@ def remote_tags(repo: Path) -> dict[str, str]:
     return tags
 
 
+def is_ancestor(repo: Path, older: str, newer: str) -> bool:
+    """Whether `newer` contains `older`. A commit this checkout does not have counts as not contained."""
+    try:
+        git("merge-base", "--is-ancestor", older, newer, repo=repo)
+    except RuntimeError:
+        return False
+    return True
+
+
+def check_approved_commit(repo: Path, tag: str, commit: str, tags: dict[str, str]) -> None:
+    """Raise ValueError unless `tag` stands on `origin` (`tags`) for the commit PA approved, on origin/main."""
+    if tags.get(tag) != commit:
+        raise ValueError(f"{tag} stands for {tags.get(tag) or 'nothing'} on origin, not for the approved commit {commit}")
+    if not is_ancestor(repo, commit, "origin/main"):
+        raise ValueError(f"{commit} is not on origin/main")
+
+
+def ruleset_hint(failure: object) -> str:
+    """What PA fixes when GitHub refused a tag write by a ruleset; empty for any other failure."""
+    if "rule violation" not in str(failure).lower():
+        return ""
+    return ". The release-tags ruleset does not admit this account: PA adds it to the bypass list (docs/releases.md)"
+
+
 def create_tag(repo: Path, tag: str, commit: str, annotated: bool) -> None:
     """Create the tag on GitHub and read it back. An unclear answer (HTTP 500, an empty response) may
     hide a write that took effect, so the remote's state decides, not the response."""
@@ -172,10 +196,7 @@ def create_tag(repo: Path, tag: str, commit: str, annotated: bool) -> None:
         return
     if found:
         raise RuntimeError(f"{tag} exists on origin at {found}, not at {commit}: tell PA")
-    hint = ""
-    if "rule violation" in str(failure).lower():
-        hint = ". The release-tags ruleset does not admit this account: PA adds it to the bypass list (docs/releases.md)"
-    raise RuntimeError(f"{tag} was not created: {failure or 'origin does not show it yet, run the inspection again'}{hint}")
+    raise RuntimeError(f"{tag} was not created: {failure or 'origin does not show it yet, run the inspection again'}{ruleset_hint(failure)}")
 
 
 def main(argv: list[str] | None = None, repo: Path = REPO_ROOT) -> int:

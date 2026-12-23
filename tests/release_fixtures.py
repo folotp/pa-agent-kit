@@ -54,5 +54,12 @@ class FakeGitHub:
         if path == "git/refs":
             git(self.remote, "update-ref", body["ref"], body["sha"], "")
             return {}
+        if path.startswith("git/refs/tags/"):
+            ref = path.removeprefix("git/")
+            old = git(self.remote, "rev-parse", f"{ref}^{{commit}}")
+            if not body["force"] and git(self.remote, "merge-base", old, body["sha"]) != old:
+                raise RuntimeError("Update is not a fast forward (HTTP 422)")
+            git(self.remote, "update-ref", ref, body["sha"])
+            return {}
         self.releases[path].update(body)
         return dict(self.releases[path])

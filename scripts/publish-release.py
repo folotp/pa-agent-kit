@@ -36,7 +36,6 @@ sys.modules[_SPEC.name] = tag_release
 _SPEC.loader.exec_module(tag_release)
 release_plugins = tag_release.release_plugins
 plugin_zip = release_plugins.plugin_zip
-git = tag_release.git
 
 
 def asset_differences(repo: Path, tag: str, commit: str, release: dict) -> list[str]:
@@ -54,13 +53,7 @@ def check_draft(repo: Path, tag: str, commit: str, release: dict) -> list[str]:
         raise ValueError(f"release {release['id']} is already published")
     if release["tag_name"] != tag:
         raise ValueError(f"release {release['id']} is a draft of {release['tag_name']}, not of {tag}")
-    found = tag_release.remote_tags(repo).get(tag)
-    if found != commit:
-        raise ValueError(f"{tag} stands for {found or 'nothing'} on origin, not for the approved commit {commit}")
-    try:
-        git("merge-base", "--is-ancestor", commit, "origin/main", repo=repo)
-    except RuntimeError:
-        raise ValueError(f"{commit} is not on origin/main") from None
+    tag_release.check_approved_commit(repo, tag, commit, tag_release.remote_tags(repo))
     if tag_release.HARNESS_TAG.fullmatch(tag):
         return []
     release_plugins.release_for_tag(repo, tag, commit)

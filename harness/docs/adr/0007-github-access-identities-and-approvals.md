@@ -335,10 +335,15 @@ Why, beyond the [scores](#scoring):
    `release-tags` ruleset to admit the agent account. PA checked it on 2026-12-22
    (#305): a personal repository's ruleset accepts the collaborator `folotp-agent` as
    bypass actor. That bypass also covers moving and deleting a tag, so the policy
-   denies both, and the guard asks for the spellings of a tag's creation that the
-   rendered rules miss. Never the new-release form: publishing from it skips the
-   draft and its archives, and the release job then refuses the tag as already
-   published.
+   denies both, with one exception. PA chose on 2026-12-23 (#392) that the agent
+   moves `stable` with a script, `scripts/pin-release.py`, behind its own `ask` each
+   time: only to the commit of a published immutable plugin release, and only if
+   `stable` has not changed since the plan PA saw. The REST API cannot compare and
+   write in one step, so the script reads `stable` just before the write and a change
+   in that moment is an accepted risk. The guard asks for the spellings
+   of these commands that the rendered rules miss. Never the new-release form:
+   publishing from it skips the draft and its archives, and the release job then
+   refuses the tag as already published.
 7. **#268's merge path** (approved, recorded on #268): an agent PR's approval
    becomes a required check from a trusted App, not a review; see
    [Autonomy](#autonomy-268).
@@ -428,7 +433,8 @@ repositories, and the guard's refusal of contents writes to another repository
 | Run `issue-triage take` (every form) or `issue-triage migrate` (harness [ADR 0001](0001-issue-triage-and-state-machine.md), D6 and D11) | ask |
 | Merge, mark ready, push to `main`, force push, delete a remote branch | deny, until #268's merge policy |
 | Create a release tag; publish a checked release draft | ask (decision 6; built in GA6, #305) |
-| Move or delete a release tag | deny: the ruleset's bypass admits these too, so the policy refuses them (GA6, #305) |
+| Move `stable` to a published immutable release, through the workshop's script | ask, each time (decision 6; #392) |
+| Any other move of a release tag, or its deletion | deny: the ruleset's bypass admits these too, so the policy refuses them (GA6, #305) |
 | Post or comment in a repository PA does not own | pa; the guard refuses the agent's posts there, and every GraphQL post mutation, whose target it cannot resolve (#340) |
 | Settings, rulesets, secrets, Actions variables, Apps, collaborators, repository deletion | deny; the collaborator level already refuses most, and PA does them. Actions variables and Actions secrets are the exceptions: GitHub's REST documentation lets a collaborator write both, so both `deny` rows are rendered. For variables, the rendered `deny` is the only warning before an agent lifts triage's pause (ADR 0001, D13). For secrets, a live probe confirmed it: `folotp-agent` set and deleted a repository secret on `test-repo` (row F333, tested on `test-repo` through `gh api` only), so the rendered `deny` stays the barrier, with no `enforced_by` |
 

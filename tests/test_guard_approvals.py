@@ -680,6 +680,13 @@ class ReleaseTest(ApprovalAssertions):
         "gh api --method PATCH repos/folotp/pa-agent-kit/releases/5 -F draft=false",
         "gh api -X PATCH repos/{owner}/{repo}/releases/$ID -f tag_name=v1 -F draft=false",
     ]
+    PINS = [
+        "python3 scripts/pin-release.py alpha/v1.0.0 --expect-commit a --expect-stable none",
+        "cd /tmp && python3 -B /x/scripts/pin-release.py alpha/v1.0.0",
+        "uv run scripts/pin-release.py alpha/v1.0.0",
+        "bash -c 'python3 -B scripts/pin-release.py alpha/v1.0.0'",
+        "python3 scripts/pin-release.py alpha/v1.0.0 # --dry-run",
+    ]
     CHANGES = [
         "gh api -X DELETE repos/{owner}/{repo}/git/refs/tags/alpha/v1.0.0",
         "gh api repos/{owner}/{repo}/git/refs/tags/stable --method=delete",
@@ -697,6 +704,8 @@ class ReleaseTest(ApprovalAssertions):
         "python3 -B -m unittest tests/test_tag_release.py",
         "python3 -B scripts/tag-release.py alpha --dry-run",
         "python3 -B scripts/publish-release.py --help",
+        "cat scripts/pin-release.py",
+        "python3 -B scripts/pin-release.py alpha/v1.0.0 --expect-commit a --expect-stable none --dry-run",
         "git push origin HEAD:refs/heads/feat/v2.0-tags",
         "git push -u origin claude/release-tagging",
         "git tag alpha/v1.0.0",
@@ -716,6 +725,10 @@ class ReleaseTest(ApprovalAssertions):
     def test_a_publication_needs_pa_in_each_client(self):
         for command in self.PUBLICATIONS:
             self.assertNeedsPA(command, "publishes a release")
+
+    def test_a_move_of_stable_needs_pa_in_each_client(self):
+        for command in self.PINS:
+            self.assertNeedsPA(command, "stable tag")
 
     def test_moving_or_deleting_a_release_tag_is_refused_in_each_client(self):
         for command in self.CHANGES:

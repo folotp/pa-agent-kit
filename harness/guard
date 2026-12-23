@@ -676,11 +676,11 @@ api_release_re="${gh}api[[:space:]].*releases"
 # it: every tag (git takes any unique prefix of an option), the push.followTags setting, git's
 # `tag <name>` form, a refs/tags/ ref, or a short name that reads as one.
 tag_push_re="[[:space:]](--ta[gs]*|--fol[a-z-]*|tag)${end}|[pP][uU][sS][hH][.][fF][oO][lL][lL][oO][wW][tT]|[[:space:]:+](refs/)?tags/|[[:space:]:+]([A-Za-z0-9._-]+/v[0-9]+[.][0-9]|harness-v[0-9]|v[0-9]+([.][0-9]+)*${end}|stable${end})"
-# The workshop's two release commands. Any program can run a script (`python3 -X utf8 …`, `uv run …`),
+# The workshop's three release commands. Any program can run a script (`python3 -X utf8 …`, `uv run …`),
 # so every simple command that names one counts, except a program that only reads or edits the file.
 # A plain dry run or --help changes nothing.
 release_reader_re="^[[:space:]]*(cat|head|tail|less|wc|ls|sed|grep|rg|diff|cp|mv|chmod|echo|printf|test|gh|git[[:space:]]+(-C[[:space:]]+[^[:space:]]+[[:space:]]+)?(add|blame|checkout|commit|diff|grep|log|ls-files|mv|restore|rm|show|status))${end}"
-release_dry_re="^[[:space:]]*(python[0-9.]*[[:space:]]+(-B[[:space:]]+)?)?([^[:space:]]*/)?(tag|publish)-release[.]py[[:space:]]+([^[:space:]]+[[:space:]]+)*(--dry-run|--help|-h)${end}"
+release_dry_re="^[[:space:]]*(python[0-9.]*[[:space:]]+(-B[[:space:]]+)?)?([^[:space:]]*/)?(tag|publish|pin)-release[.]py[[:space:]]+([^[:space:]]+[[:space:]]+)*(--dry-run|--help|-h)${end}"
 # `gh release delete --cleanup-tag` deletes the tag too.
 cleanup_tag_re="${gh}release${flags}[[:space:]]+delete[[:space:]].*--cleanup-tag"
 # Draft flags as gh parses booleans (true: 1 t T true TRUE True; false: 0 f F false FALSE False).
@@ -987,9 +987,10 @@ rule_asks() {
 # need_approval for the operation $2 of PART $1, unless a rendered rule already asks for it.
 ask_unless_rule() { rule_asks "$1" || need_approval "$2" "${3:-}"; }
 
-# Issue #305: what the guard says about the two release operations, wherever a rule finds one.
+# Issue #305: what the guard says about the three release operations, wherever a rule finds one.
 release_way="in the workshop, run the exact command that /dev-plugin-release or /dev-harness-release prints"
 need_tag_approval() { ask_unless_rule "$1" "this creates a release tag, or may" "$release_way; name a branch in full, HEAD:refs/heads/<branch>"; }
+need_pin_approval() { ask_unless_rule "$1" "this moves the marketplace-wide stable tag" "in the workshop, run the exact command that /dev-plugin-release <plugin> --move-stable prints"; }
 need_publish_approval() { ask_unless_rule "$1" "this publishes a release, which is permanent" "$release_way"; }
 
 # Issues #330, #331 and #305: judges by content the gh api call that canonical_api_call has just read
@@ -2007,9 +2008,8 @@ judge_command() {
 }
 
 # Issue #305: asks about PART, one simple command that names a file `…-release.py`, when it may run
-# one of the workshop's two release commands.
+# one of the workshop's three release commands; any other file passes.
 judge_release_script() {
-  [[ "$1" == *tag-release.py* || "$1" == *publish-release.py* ]] || return 0
   # A reader that holds a substitution can still run the script.
   # shellcheck disable=SC2016 # the literal characters $ and backtick, not expansions
   [[ ! "$1" =~ $release_reader_re || "$1" == *['$`(']* ]] || return 0
@@ -2017,7 +2017,10 @@ judge_release_script() {
   # shell can hold it where the script never sees it.
   # shellcheck disable=SC1003,SC2016 # the literal characters, not an escape or an expansion
   [[ ! "$1" =~ $release_dry_re || "$cmd" == *['"\#<>$`(']* || "$cmd" == *"'"* ]] || return 0
-  if [[ "$1" == *publish-release.py* ]]; then need_publish_approval "$1"; else need_tag_approval "$1"; fi
+  # A text that names several of them needs an approval for each.
+  [[ "$1" != *tag-release.py* ]] || need_tag_approval "$1"
+  [[ "$1" != *publish-release.py* ]] || need_publish_approval "$1"
+  [[ "$1" != *pin-release.py* ]] || need_pin_approval "$1"
 }
 
 # The rules that a request of literal file writes only skips, because it runs no command: the
