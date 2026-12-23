@@ -22,6 +22,7 @@ The workshop ships the shared dispatcher, checks, release gate, guard, Git hooks
 | `harness/skill-links` | Install or check skill discovery links. |
 | `harness/harness-sync` | Select a workshop tag and open a consumer sync PR as the bot. |
 | `harness/README.md`, `harness/templates/` | Consumer operating guide, starter files and CI skeleton. |
+| `harness/model-selection.md` | Session profiles, PA's lookup, and dated model and cost evidence. The shared agent instructions point to the installed copy. |
 | `harness/core.files` | Inventory read at the selected Git revision. |
 | `harness.toml`, `mise.toml`, `mise.lock` | Settings and pins, per repository. |
 
