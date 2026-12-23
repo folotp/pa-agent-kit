@@ -974,7 +974,7 @@ need_approval() { approvals+=("$1"$'\t'"${2:-}"); }
 #   - Codex's shell tool, whose rules prompt for the prefixes only (probe G11). Codex reads the
 #     argument vector of one plain command, so the whole request must be that command.
 rule_asks() {
-  local forms="" wrapper="" written=""
+  local forms="" wrapper="" form_re="" written=""
   [[ -z "$context_mode" && "$cmd" != *[\'\"\\]* ]] || return 1
   if [ "$agent" = claude ] && [ "$tool" = Bash ] && [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then
     case $mode in default | acceptEdits) ;; *) return 1 ;; esac
@@ -992,12 +992,13 @@ rule_asks() {
   else
     return 1
   fi
-  [[ "$1" =~ ^[[:space:]]*(${wrapper}[[:space:]]+)?($forms) ]] || return 1
+  form_re="^[[:space:]]*(${wrapper}[[:space:]]+)?($forms)"
+  [[ "$1" =~ $form_re ]] || return 1
   # The rule reads the commands as written, where a redirection inside the form hides it, so one of them
   # must have the form too. A comment and a heredoc's lines are no commands.
   [[ "$cmd" != *"#"* && "$cmd" != *"<<"* ]] || return 1
   while IFS= read -r written; do
-    [[ ! "$written" =~ ^[[:space:]]*(${wrapper}[[:space:]]+)?($forms) ]] || return 0
+    if [[ "$written" =~ $form_re ]]; then return 0; fi
   done < <(printf '%s\n' "$cmd" | tr ';&|' '[\n*]')
   return 1
 }

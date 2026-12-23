@@ -1337,9 +1337,7 @@ class RedirectionTest(GuardAssertions):
 
     def test_a_redirection_refuses_nothing_by_itself(self):
         for command in self.ALLOWED:
-            for agent, payload in (("claude", claude(command)), ("antigravity", antigravity(command))):
-                with self.subTest(command=command, agent=agent):
-                    self.assertAllowed(run_guard(agent, payload))
+            self.assertAllowedEverywhere(command)
 
     def test_a_literal_file_write_with_placeholders_passes(self):
         write = "cat > /tmp/notes.md <<'EOF'\ngit -c core.hooksPath=<path> 2>&1 commit\ngh api 2>/dev/null -X PATCH x\nEOF"
@@ -1369,6 +1367,7 @@ class RedirectionTest(GuardAssertions):
             # A masked field: the guard reads the wide and the narrow text.
             ("two texts", "gh api repos/folotp/pa-agent-kit/issues -f body='z'\n" + lines(480), None),
             ("one long command", "gh pr " + "2>/dev/null " * 8000 + "merge 5", "PA merges PRs"),
+            ("many brackets", "echo >x " + "$[" * 95_000 + "; " + last, "PA merges PRs"),
             # Neither text nor other programs count.
             ("long text", "ls; cat <<'EOF'\n" + lines(1500, "- run git log <file{0}> and gh pr view <n>") + "EOF", None),
             ("other programs", lines(4000, "echo a line >> /tmp/{0}"), None),

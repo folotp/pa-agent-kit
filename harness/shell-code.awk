@@ -41,7 +41,8 @@ BEGIN {
   max_read = 400000   # characters read, over all levels of nesting (the guard accepts 200,000)
   max_lines = 500     # lines printed, each of which costs the guard about a millisecond
   max_level = 8       # levels of code in quotes
-  # The programs whose words a rule of the guard reads.
+  # The programs whose words a rule of the guard reads (`view_lines` there also lists variables, which no
+  # redirection hides). A rule on a new program needs it in both, and in ONE_PER_RULE of the tests.
   programs = "(^|[^A-Za-z0-9_.-])(git|gh|gate|dev|security|(issue-)?triage|cd|pushd)([ \t<>]|$)|git-prune|-release[.]py"
   max_open = 40       # substitutions and ${…} open at once
   # Programs that run the shell code in their arguments, joined with blanks, and programs that run the
@@ -98,7 +99,10 @@ function more() { return at <= size[current] }
 # Adds a token to the line that is printed, and outside a redirection to the line without them (`rest`).
 function show(f, c) {
   line[f, ++line_size[f]] = c
-  if (redirection[f] == "") { rest[f, ++rest_size[f]] = c; clobbered[f, rest_size[f]] = after_bang[f] }
+  if (redirection[f] != "") return
+  rest[f, ++rest_size[f]] = c
+  if (after_bang[f]) clobbered[f, rest_size[f]] = 1
+  else if ((f, rest_size[f]) in clobbered) delete clobbered[f, rest_size[f]]
 }
 # Adds a token to the word as the shell reads it.
 function keep(f, c) { word[f, ++word_size[f]] = c; if (c ~ /[ \t\n]/) word_blank[f] = 1 }
@@ -116,7 +120,7 @@ function literal(f, c) {
 # `zsh`, which is `rest` without the files that zsh reads after `>!`.
 function joined(store, f, count,   i, piece, result) {
   for (i = 1; i <= count; i++) {
-    if (store == "zsh" && clobbered[f, i]) continue
+    if (store == "zsh" && (f, i) in clobbered) continue
     piece = piece (store == "word" ? word[f, i] : store == "line" ? line[f, i] : rest[f, i])
     if (i % 256 == 0) { result = result piece; piece = "" }
   }
@@ -185,9 +189,8 @@ function end_command(f,   i) {
   end_word(f)
   for (i = 1; i <= heredocs[f]; i++) if (feeds_shell[f] || joining[f]) delimiter_shell[f, i] = 1
   if (hidden[f] || astray || !top[f]) print_command(joined("line", f, line_size[f]))
-  # `+ 0`: a command that is only a redirection has no other token (gawk 5.2, as in end_word).
-  if (redirected[f]) print_command(joined("rest", f, rest_size[f] + 0))
-  if (banged[f]) print_command(joined("zsh", f, rest_size[f] + 0))
+  if (redirected[f]) print_command(joined("rest", f, rest_size[f]))
+  if (banged[f]) print_command(joined("zsh", f, rest_size[f]))
   line_size[f] = rest_size[f] = words[f] = hidden[f] = joining[f] = 0
   reads_code[f] = runs_shell[f] = feeds_shell[f] = wrapped[f] = calls_git[f] = 0
   redirected[f] = banged[f] = after_bang[f] = 0
@@ -212,6 +215,7 @@ function commands(open,   f, c, parens, arithmetic) {
   if (open > max_open) too_long()
   f = ++frames
   top[f] = (level[current] == 0 && open == 0)
+  rest_size[f] = 0   # a command can be only a redirection, and gawk 5.2 crashes on a size never set
   parens = arithmetic = 0
   # `$((…))`: a << in it shifts, and starts no heredoc.
   if (open && peek() == "(") arithmetic = 1
@@ -261,7 +265,7 @@ function redirect(f, c, arithmetic,   operator) {
   }
   end_word(f)
   redirected[f] = 1
-  redirection[f] = c
+  redirection[f] = c   # from here on, show() leaves the operator and its word out of `rest`
   show(f, c)
   operator = c
   while (peek() ~ /^[<>]$/ && length(operator) < 3) { operator = operator peek(); show(f, take()) }
@@ -275,7 +279,7 @@ function redirect(f, c, arithmetic,   operator) {
   redirection[f] = (arithmetic && operator ~ /^<<-?$/) ? "" : operator
   if (c == ">" && peek() == "!") {
     show(f, take())
-    if (peek() ~ /^[ \t]$/) { redirection[f] = ""; banged[f] = after_bang[f] = 1; show(f, " ") }
+    if (peek() ~ /^[ \t]$/) { redirection[f] = ""; banged[f] = after_bang[f] = 1 }
     else keep(f, "!")
   }
 }
@@ -323,22 +327,28 @@ function double_quoted(f, quote, open,   c) {
 function expansion(f, quoted, open,   c) {
   c = peek()
   if (c == "(") { take(); bare(f, "$"); substitution(f, open) }
-  else if (c == "{") { take(); bare(f, "$"); literal(f, "{"); parameter(f, quoted, open + 1, "}") }
-  else if (c == "[" && closes_bracket()) { take(); bare(f, "$"); literal(f, "["); parameter(f, quoted, open + 1, "]") }
+  else if (c == "{" || (c == "[" && closes_bracket())) {
+    take(); bare(f, "$"); literal(f, c); parameter(f, quoted, open + 1, c == "{" ? "}" : "]")
+  }
   else if (c == "'" && !quoted) { take(); word_quoted[f] = 1; ansi_quoted(f) }
   else if (c == "\"" && !quoted) { take(); word_quoted[f] = 1; double_quoted(f, "\"", open) }
   else bare(f, "$")
 }
 
 # Whether the `[` at hand is closed within its command: to dash, `$[` is text, and hides no separator.
-function closes_bracket(   i, depth, c) {
-  for (i = at; i <= size[current] && i < at + 200; i++) {
+function closes_bracket() {
+  if (bracketed != current) match_brackets()
+  return (current, at) in closed
+}
+# Fills `closed` for the rest of the text in one pass, so that a text of many `$[` takes linear time.
+function match_brackets(   i, depth, c, opened) {
+  bracketed = current
+  for (i = at; i <= size[current]; i++) {
     c = text[current, i]
-    if (c ~ /^[;&|\n]$/) return 0
-    if (c == "[") depth++
-    else if (c == "]" && --depth == 0) return 1
+    if (c == "[") opened[++depth] = i
+    else if (c == "]") { if (depth > 0) closed[current, opened[depth--]] = 1 }
+    else if (c == ";" || c == "&" || c == "|" || c == "\n") depth = 0
   }
-  return 0
 }
 
 # `${…}`, or the old arithmetic `$[…]`, up to LAST: quotes and substitutions in it are its own, which
