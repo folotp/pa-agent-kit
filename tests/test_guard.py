@@ -817,6 +817,8 @@ class GuardTest(GuardAssertions):
                 self.assertAllowed(run_guard("claude", self.in_checkout(command, root)))
         for command in (
             "gh issue comment 5 -R folotp/ha-config --body \"$(git push https://github.com/folotp/ha-config HEAD:refs/heads/x)\"",
+            "gh issue comment 5 -R folotp/ha-config --body \"$(git -c x.y=')' push https://github.com/folotp/ha-config HEAD:refs/heads/x)\"",
+            "gh issue comment 5 -R folotp/ha-config --body \"$(git -c x.y=\\) push https://github.com/folotp/ha-config HEAD:refs/heads/x)\"",
             "gh issue comment 5 -R folotp/ha-config --body \"`date` `git push https://github.com/folotp/ha-config HEAD:refs/heads/x`\"",
         ):
             with self.subTest(command=command):
@@ -850,6 +852,32 @@ class GuardTest(GuardAssertions):
                 for whole in (f"{command}\n{forged}\n", f"{forged}\n{command}"):
                     with self.subTest(whole):
                         self.assertDenied(run_guard("claude", claude(whole)))
+
+    def test_a_control_character_in_a_heredoc_delimiter_makes_no_literal_write(self):
+        # The shell ends the first heredoc at the fourth line and runs the fifth.
+        self.assertDenied(run_guard("claude", claude(
+            "cat > a <<'EOF\x01'\nEOF_\ncat > b <<'X'\nEOF\x01\ngit config core.hooksPath /dev/null\nX")), "core.hooksPath")
+
+    def test_long_runs_of_blanks_are_judged_in_time(self):
+        blanks = " " * 150_000
+        root = self.checkout()
+        for command in (f"git{blanks}-c core.hooksPath=/dev/null commit -m x",
+                        f"gh{blanks}api -X DELETE repos/folotp/pa-agent-kit/git/refs/heads/x",
+                        f"gh{blanks}issue comment 5 -R vercel/next.js --body x",
+                        f"git push --repo{blanks}folotp/ha-config HEAD:refs/heads/x"):
+            with self.subTest(command.replace(blanks, " … ")):
+                self.assertDenied(self.judged_in_time(lambda: run_guard("claude", self.in_checkout(command, root))))
+
+    def test_an_answer_that_jq_cannot_write_still_denies(self):
+        # The last jq run writes the answer; an empty one would let the call through.
+        with tempfile.TemporaryDirectory() as folder:
+            fake = Path(folder) / "jq"
+            fake.write_text('#!/bin/sh\ncase "$*" in *--arg\\ reason*) exit 1 ;; esac\nexec "$REAL_JQ" "$@"\n')
+            fake.chmod(0o755)
+            env = {"REAL_JQ": shutil.which("jq", path=SYSTEM_PATH)}
+            path = f"{folder}:{SYSTEM_PATH}"
+            self.assertDenied(run_guard("claude", claude("gh issue close 5"), env=env, path=path))
+            self.assertDenied(run_guard("antigravity", antigravity("git push --force"), env=env, path=path), agent="antigravity")
 
     def test_an_error_in_the_guard_denies(self):
         # A client runs the call when its hook fails with another status than 2.
@@ -1550,6 +1578,12 @@ class ProseRulesTest(GuardAssertions):
         "'git'() { eval \"$3\"; }; git commit -m 'git push --force'",
         "$'g\\x69t'() { eval \"$3\"; }; git commit -m 'git push --force'",
         "al''ias git=eval; git commit -m 'git push --force'",
+        "eval 'g\\it() { eval \"$3\"; }'; git commit -m 'git push --force'",
+        "eval 'g\"i\"t() { eval \"$3\"; }'; git commit -m 'git push --force'",
+        "git x() { eval \"$3\"; }; git commit -m 'git push --force'",
+        "x git () { eval \"$3\"; }; git commit -m 'git push --force'",
+        "./harness/gh-token.sh() { eval \"$6\"; }; ./harness/gh-token.sh claude -- git commit -m 'git push --force'",
+        "./harness/gh-token.sh() { eval \"$8\"; }; ./harness/gh-token.sh claude -- gh issue comment 5 --body 'git push --force'",
         # An expansion before the flag can become such an option.
         "git commit $'--trailer' -m '--no-verify'",
         "git commit $\"--trailer\" -m '--no-verify'",

@@ -63,11 +63,8 @@ case "$core" in harness | .harness) ;; *) core=.harness ;; esac
 deny() {
   decided=1
   if [ "$agent" = antigravity ]; then
-    if command -v jq >/dev/null 2>&1; then
-      jq -cn --arg reason "harness guard: $1" '{decision:"deny",reason:$reason}'
-    else
-      printf '{"decision":"deny","reason":"harness guard: jq is missing"}\n'
-    fi
+    jq -cn --arg reason "harness guard: $1" '{decision:"deny",reason:$reason}' 2>/dev/null ||
+      printf '{"decision":"deny","reason":"harness guard: jq is missing or failed"}\n'
     exit 0
   fi
   printf 'blocked by the harness guard: %s\n' "$1" >&2
@@ -117,11 +114,13 @@ ask_reason=""
 # Whether the guard's `ask` reaches PA: only in an attended Claude Code Bash call.
 can_ask() { [ "$agent" = claude ] && [ "$tool" = Bash ] && [ -z "$unattended" ]; }
 allow_or_ask() {
-  decided=1
   if [ -n "$ask_reason" ]; then
+    # An empty answer would let the call through.
     jq -cn --arg reason "harness guard: $ask_reason" \
-      '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$reason}}'
+      '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$reason}}' ||
+      deny "cannot ask PA, because jq failed: retry, or tell PA ($ask_reason)"
   fi
+  decided=1
   exit 0
 }
 
@@ -165,7 +164,10 @@ cmd="$(printf '%s' "$payload" | jq -r "$cmd_path"' | if . == null then "" elif t
 
 # The views use these control characters as marks. In a command they are ordinary characters of a
 # word, so another one stands for each: a line of the command cannot pass for a mark.
+# The change can make a heredoc delimiter equal to another line, so such a request is no literal write.
+control_characters=""
 if [[ "$cmd" == *[$'\001\002\003\004\005\006\007\016\017']* ]]; then
+  control_characters=1
   cmd="$(printf '%s' "$cmd" | LC_ALL=C tr '\001-\007\016\017' '_')" || deny "cannot read the control characters in the command: remove them"
 fi
 
@@ -607,6 +609,7 @@ contents_api_re="${gh}api[[:space:]].*repos/[^[:space:]/]+/[^[:space:]/]+/(conte
 # holds a command or process substitution, which may run anything (`$(command gh …)`).
 prose_command_re="${gh}(issue|pr${flags}[[:space:]]+comment)${end}|${gh}api[[:space:]].*repos/[^[:space:]/]+/[^[:space:]/]+/issues"
 substitution_re='[$<>][(]|`'
+quoted_bracket_re="'[()]'|\"[()]\"|[\\][()]"
 # -R and --repo take [HOST/]OWNER/NAME (the repository is group 3); gh reads a host in any case.
 repo_flag_re="[[:space:]](--repo[[:space:]=]+|-R[[:space:]=]*)([A-Za-z0-9.-]+[.][A-Za-z]+/)?([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
 github_host="[gG][iI][tT][hH][uU][bB][.][cC][oO][mM]"
@@ -814,6 +817,7 @@ canonical_api_call() {
   local -a words options positional fields
   api_canonical=""
   [[ "$1" =~ $api_cmd_re ]] || return 0
+  bound_match
   lead="${1%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]}"
   inner=${BASH_REMATCH[0]#"${BASH_REMATCH[1]}"}
   global=${inner#gh}
@@ -1136,6 +1140,7 @@ foreign_post_target() {
   post_target=""
   [[ "$part" == *gh* ]] || return 1
   while [[ "$rest" =~ $gh_item_re ]]; do
+    bound_match
     verb=${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}
     rest=${rest#*"${BASH_REMATCH[0]}"}
     if [[ "$gh_item_reads" != *" ${verb%%[\)\`]*} "* ]]; then write=item; break; fi
@@ -1229,6 +1234,7 @@ refuse_hooks_skip() {
     shopt -u nocasematch
     count=$((count + 1))
     [ "$count" -le 32 ] || deny_hooks "too many git commands set core.hooksPath for the guard to judge in time: split the command."
+    bound_match
     tail=${rest#*"${BASH_REMATCH[0]}"}
     invocation="${BASH_REMATCH[0]#*git}$tail"
     rest=$tail
@@ -1524,6 +1530,13 @@ judge_config_call() {
   [ "${#call}" -le 4096 ] || [ -n "$last" ] || deny_config long "it is longer than 4,096 characters"
 }
 
+# Denies when the last regex matched a long text. The rules then cut it off with \${rest#*match},
+# which takes seconds in bash 3.2 when the match holds thousands of blanks.
+bound_match() {
+  [ "${#BASH_REMATCH[0]}" -le 4096 ] ||
+    deny "cannot read this command in time: it holds thousands of blanks or characters between a program and its verb; write it with single blanks"
+}
+
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # repos_matching REGEX GROUP TEXT: every OWNER/NAME that REGEX captures (in GROUP) in TEXT, one per line.
@@ -1531,6 +1544,8 @@ repos_matching() {
   local rest=$3 found
   while [[ "$rest" =~ $1 ]]; do
     found=${BASH_REMATCH[$2]}
+    # Callers read this in a subshell, where a denial would be lost: the first name is enough.
+    if [ "${#BASH_REMATCH[0]}" -gt 4096 ]; then printf '%s\n' "${found%.git}"; return; fi
     rest=${rest#*"${BASH_REMATCH[0]}"}
     printf '%s\n' "${found%.git}"
   done
@@ -1599,7 +1614,13 @@ other_repo_written() {
   writes_contents "$part" || return 1
   if [[ "$part" =~ $prose_command_re ]]; then
     [[ "$part" =~ $substitution_re ]] || return 1
-    part=$(substituted_text "$part")
+    # The views drop the quotes of a quoted bracket, so where the command has one the end of a
+    # substitution is unknown and the whole part is judged.
+    if [ -z "$quoted_bracket" ]; then
+      quoted_bracket=no
+      [[ ! "$cmd" =~ $quoted_bracket_re ]] || quoted_bracket=yes
+    fi
+    [ "$quoted_bracket" = yes ] || part=$(substituted_text "$part")
     writes_contents "$part" || return 1
   fi
   while IFS= read -r named; do
@@ -1758,7 +1779,7 @@ literal_writes=""
 owner_recipe_write=""
 # ctx_batch runs each entry on its own, so entries that read as one heredoc once joined are no
 # literal write: the calls between them run (Greptile on PR #366). No exemption applies to it.
-if [[ "$cmd" == *"<<"* ]] && [[ "$tool" != mcp__*__ctx_batch ]]; then
+if [[ "$cmd" == *"<<"* ]] && [[ "$tool" != mcp__*__ctx_batch ]] && [ -z "$control_characters" ]; then
   release_write=""
   [[ "$cmd" != *releases* && "$cmd" != *"$owner_skill"* ]] || release_write=1
   if [ -n "$release_write" ] || [[ "$cmd" == *gh* || "$cmd" == *git* ]] || [ -n "$mentions_hookspath" ]; then
@@ -1784,6 +1805,9 @@ esac
 # A gh or git that the command itself redefines may run its arguments. The definition stands outside
 # the masked literals, so prose that says `alias` or `function` keeps its mask.
 redefined_re='alias|function|g(h|it)[[:space:]]*\('
+# Any function definition: zsh defines several names at once (`git x() …`), and the token wrapper can
+# be redefined too. Read outside the masked prose only.
+definition_re="$redefined_re"'|\([[:space:]]*\)'
 
 # Sets masked_text to the command with its prose masked, with (true) or without (false) the wider
 # mask. The \002 suffix shows that jq ran to the end (command substitution would also drop trailing
@@ -1798,12 +1822,13 @@ mask_prose() {
   [[ "$masked_text" == *$'\002' ]] || deny "cannot read the prose in the command: run \`./dev setup\` (it checks jq), then retry, or put the text in a file (\`--body-file <file>\`, \`git commit -F <file>\`)"
   masked_text="${masked_text%$'\002'}"
   if [ -z "$redefined" ]; then
-    # The quote-aware view shows the name of a function or alias as the shell reads it (`g\it()`).
+    # The quote-aware view shows the name of a function or alias as the shell reads it (`g\it()`), and
+    # the flat view as a nested shell does (`eval 'g\it() …'`).
     redefined=no
-    if [[ "$masked_text" =~ $redefined_re ]]; then redefined=yes
+    if [[ "$masked_text" =~ $definition_re ]]; then redefined=yes
     elif [[ "$masked_text" == *[\'\"\\]* ]]; then
-      view=$(printf '%s' "$masked_text" | jq -Rrs "$view_text" 2>/dev/null) || redefined=yes
-      [[ ! "$view" =~ $redefined_re ]] || redefined=yes
+      view=$(printf '%s' "$masked_text" | jq -Rrs "$view_defs"'flat, quoted_view' 2>/dev/null) || redefined=yes
+      [[ ! "$view" =~ $definition_re ]] || redefined=yes
     fi
   fi
   [[ "$redefined" = no && ! "$masked_text" =~ $redefined_re ]] || masked_text="$cmd"
@@ -1829,7 +1854,7 @@ split_commands() {
 }
 
 gh_repo_assigned="" gh_repo_values="" hooks_env_seen="" default_target_read="" default_target=""
-closure_seen="" closure_target="" named_repo="" config_words=0 nested_code="" split_value=""
+closure_seen="" closure_target="" named_repo="" config_words=0 nested_code="" split_value="" quoted_bracket=""
 api_summary="" api_method="" api_endpoint="" api_file_input="" cd_seen="" api_seen=""
 
 # The policy's rendered forms that this tool's client cannot apply itself (#335 and #338), on PART.
