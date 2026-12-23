@@ -61,7 +61,7 @@ and the release and tag rules. Verify that each token stays limited to one repos
 - Never set `version` in both `plugin.json` and the marketplace entry: `plugin.json` wins silently.
 - Never re-introduce the legacy `commit` field on github sources.
 - Portable plugins are also listed in `.agents/plugins/marketplace.json` for Codex (source local, same relative path); listing one is a manual review.
-- Use `/dev-plugin-create` to scaffold a listed plugin. Use `/dev-plugin-release` to plan a bump PR, prepare the owner-token tag push and prepare publication after the workflow uploads the assets. See `docs/releases.md`.
+- Use `/dev-plugin-create` to scaffold a listed plugin. Use `/dev-plugin-release` to plan a bump PR, create the tag after PA's yes and, once the workflow has uploaded the assets, publish the checked draft after PA's second yes. See `docs/releases.md`.
 - Do not run the bumper against actual manifests merely to test it: use disposable fixtures or an explicitly authorized pin update.
 
 ### Validation

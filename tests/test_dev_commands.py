@@ -67,8 +67,8 @@ class DevCommandsTest(unittest.TestCase):
             with self.subTest(result.stderr):
                 self.assertEqual(result.returncode, 2)
                 self.assertRegex(result.stderr, sanctioned)
-                # Session 25c supplies the workshop-only release command.
+                # The two release commands exist in the workshop only.
                 for name in re.findall(r"/(dev-[a-z-]+)", result.stderr):
                     self.assertTrue((CORE / "skills" / name / "SKILL.md").is_file()
-                                    or name == "dev-plugin-release", name)
+                                    or name in ("dev-plugin-release", "dev-harness-release"), name)
 

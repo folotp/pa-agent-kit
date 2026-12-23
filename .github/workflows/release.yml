@@ -1,9 +1,9 @@
 name: Release
-# A release is two steps (session 25). PA tags the merge commit of a version bump,
-# `<plugin>/v<version>`, with PA's own token: the tag ruleset lets only PA create `*/v*` tags,
-# and the GitHub Actions App cannot be a bypass actor on a personal repository. Pushing that
-# tag runs the `release` job, which opens a DRAFT release on it and attaches the zips.
-# Publishing stays manual, after the assets are checked (release immutability makes a
+# A release is two steps (session 25; harness ADR 0007, decision 6). After PA's yes the agent account
+# tags the merge commit of a version bump, `<plugin>/v<version>`: the tag ruleset lets only PA and
+# that account create `*/v*` tags, and the GitHub Actions App cannot be a bypass actor on a personal
+# repository. The new tag runs the `release` job, which opens a DRAFT release on it and attaches the
+# zips. Publishing waits for PA's second yes, after the assets are checked (release immutability makes a
 # published release and its tag permanent). docs/releases.md has the routine.
 on:
   push:

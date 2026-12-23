@@ -11,8 +11,8 @@
 #     push, a remote branch deletion, a git hook skipped (--no-verify, commit -n, -c
 #     core.hooksPath= on a verb that can run hooks, issue #345), a git alias defined on the command
 #     line, a stored `git config` change of core.hooksPath or alias.* and `git config edit` (issue
-#     #363), a PR merged, marked ready or set to auto-merge (PA's actions), a release created or
-#     edited other than as a draft, a local branch deleted by force (`git branch -D`, `-d -f`,
+#     #363), a PR merged, marked ready or set to auto-merge (PA's actions), a release created other
+#     than as a draft, a release tag moved or deleted (issue #305), a local branch deleted by force (`git branch -D`, `-d -f`,
 #     `--delete --force`: nothing checked that it was merged; the core's prune script deletes only
 #     what GitHub shows merged), and the deletion mode of git-prune-abandoned.sh (it removes commits
 #     that exist nowhere else, so PA runs it in a terminal after the preview; review C3), except
@@ -26,9 +26,11 @@
 #   - in ctx_execute and ctx_batch only, every command form that github-policy.json renders into
 #     the clients' shell rules (ask, pa, and a deny GitHub does not enforce), because those rules
 #     do not apply to an MCP tool (issue #335; see `policy_forms` below);
-#   - without PA's approval, a change of a workflow file that no other carrier stops, and the closure
-#     or deletion of an issue or PR that the agent did not open (`need_approval`, below): an
-#     attended Claude Code Bash call asks PA, every other call is denied (issues #330 and #331);
+#   - without PA's approval, a change of a workflow file that no other carrier stops, the closure
+#     or deletion of an issue or PR that the agent did not open, the creation of a release tag and
+#     the publication of a release draft (`need_approval`, below): an attended Claude Code Bash call
+#     asks PA, a call that a rendered rule asks about passes to that rule (`rule_asks`), and every
+#     other call is denied (issues #330, #331 and #305);
 #   - in the Codex shell tool, each `claude` pattern of a pa or deny row of github-policy.json, which
 #     Codex's literal prefix rules cannot express (issue #338);
 # The agent-guard helper checks protected paths and forwards repository hooks after these rules.
@@ -287,6 +289,7 @@ def quoted:
 # the $-quote form), and up the quotes around each open substitution (1000 more for a backtick).
 def marked:
   [foreach (explode[], null) as $c ({n: 0, p: 0, amp: false, q: 0, esc: false, up: [], emit: []};
+     if $c > 96 and $c < 123 and (.amp or .esc | not) then .emit = [$c] | .n = -1 | .p = $c else
      (if .amp then (if $c == 62 then [4] else [38] end) else [] end) as $held
      | .amp = false
      | .esc as $escaped
@@ -315,7 +318,7 @@ def marked:
          if .q == 0 and (.up | length) > 0 and .up[-1] >= 1000 then .q = .up[-1] - 1000 | .up = .up[:-1]
          else .up += [.q + 1000] | .q = 0 end
        else . end
-     | .emit = $held + .emit | .p = (if $escaped and $c == 36 then 0 else $c // 0 end);
+     | .emit = $held + .emit | .p = (if $escaped and $c == 36 then 0 else $c // 0 end) end;
      .emit[])] | implode;
 # explode and implode, because gsub takes seconds on a long text.
 def unmark:
@@ -353,7 +356,7 @@ def quoted_views:
       (if needs_marks and ($plain | counts_words) then marked | unmark | quoted | lines_with(test("[\u0003\u0004]")) else empty end)
   else . end;
 '
-view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED"))), ([2] | implode)'
+view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED|-release[.]py"))), ([2] | implode)'
 views="$view_defs(both_views$view_lines"
 # The quote-aware view alone, for the #364 rewrite.
 views_quoted="$view_defs(quoted_views$view_lines"
@@ -669,9 +672,23 @@ agent_logins=" folotp-agent folotp-claude[bot] folotp-codex[bot] folotp-antigrav
 release_create_re="${gh}release${flags}[[:space:]]+(create|new)${end}"
 release_edit_re="${gh}release${flags}[[:space:]]+edit${end}"
 api_release_re="${gh}api[[:space:]].*releases"
+# Issue #305: a release tag (`<plugin>/v1.2.0`, `harness-v1.8`, `v1.2.0`, `stable`) as git push names
+# it: every tag (git takes any unique prefix of an option), the push.followTags setting, git's
+# `tag <name>` form, a refs/tags/ ref, or a short name that reads as one.
+tag_push_re="[[:space:]](--ta[gs]*|--fol[a-z-]*|tag)${end}|[pP][uU][sS][hH][.][fF][oO][lL][lL][oO][wW][tT]|[[:space:]:+](refs/)?tags/|[[:space:]:+]([A-Za-z0-9._-]+/v[0-9]+[.][0-9]|harness-v[0-9]|v[0-9]+([.][0-9]+)*${end}|stable${end})"
+# The workshop's two release commands. Any program can run a script (`python3 -X utf8 …`, `uv run …`),
+# so every simple command that names one counts, except a program that only reads or edits the file.
+# A plain dry run or --help changes nothing.
+release_reader_re="^[[:space:]]*(cat|head|tail|less|wc|ls|sed|grep|rg|diff|cp|mv|chmod|echo|printf|test|gh|git[[:space:]]+(-C[[:space:]]+[^[:space:]]+[[:space:]]+)?(add|blame|checkout|commit|diff|grep|log|ls-files|mv|restore|rm|show|status))${end}"
+release_dry_re="^[[:space:]]*(python[0-9.]*[[:space:]]+(-B[[:space:]]+)?)?([^[:space:]]*/)?(tag|publish)-release[.]py[[:space:]]+([^[:space:]]+[[:space:]]+)*(--dry-run|--help|-h)${end}"
+# `gh release delete --cleanup-tag` deletes the tag too.
+cleanup_tag_re="${gh}release${flags}[[:space:]]+delete[[:space:]].*--cleanup-tag"
 # Draft flags as gh parses booleans (true: 1 t T true TRUE True; false: 0 f F false FALSE False).
 # A backtick after the flag does not count: a release created inside backticks stays refused.
 draft_re="[[:space:]](--draft(=([tT]([rR][uU][eE])?|1))?|-d)([[:space:];&|)]|$)"
+# An option of `gh release create` that takes a value, alone or after the bundled flags -d and -p.
+draft_value_re="[[:space:]](--(notes|title|notes-file|notes-start-tag|target|discussion-category|repo)|-[dp]*[ntFR])"
+empty_value_re="[[:space:]](--notes|--title|-n|-t)[[:space:]]+(\"\"|'')[[:space:]]"
 undraft_re="draft=([fF]([aA][lL][sS][eE])?|0)${end}"
 # gh api writes with -X/--method POST|PATCH|PUT, or by default as soon as it sends a field.
 api_write_re="[[:space:]](-X|--method)[[:space:]=]*([pP][oO][sS][tT]|[pP][aA][tT][cC][hH]|[pP][uU][tT])|[[:space:]](-f|-F|--field|--raw-field|--input)([[:space:]=]|$)|[[:space:]]-[fF][^[:space:]]"
@@ -940,21 +957,48 @@ judge_api_spelling() {
 approvals=()
 need_approval() { approvals+=("$1"$'\t'"${2:-}"); }
 
-# Whether PART is a form that a rendered `ask` rule stops in a Claude Code cloud session, where the
-# rule's prompt reaches PA in these two modes (probe GA1) and the guard's own ask is unproven.
-cloud_rule_asks() {
-  [ "$agent" = claude ] && [ "$tool" = Bash ] && [ "${CLAUDE_CODE_REMOTE:-}" = true ] || return 1
-  case $mode in default | acceptEdits) ;; *) return 1 ;; esac
-  [[ "$cmd" != *[\'\"\\]* && "$1" =~ ^[[:space:]]*([^[:space:]]*gh-token[.]sh[[:space:]]+(claude|codex|antigravity)[[:space:]](.*[[:space:]])?--[[:space:]]+)?($policy_claude_ask) ]]
+# Whether PART is a form that a rendered `ask` rule stops where the guard's own ask cannot reach PA:
+#   - a Claude Code cloud session, where the rule's prompt reaches PA in these two modes (probe GA1)
+#     and the guard's own ask is unproven: every `claude` pattern and prefix of an ask row;
+#   - Codex's shell tool, whose rules prompt for the prefixes only (probe G11). Codex reads the
+#     argument vector of one plain command, so the whole request must be that command.
+rule_asks() {
+  local forms="" wrapper=""
+  [[ -z "$context_mode" && "$cmd" != *[\'\"\\]* ]] || return 1
+  if [ "$agent" = claude ] && [ "$tool" = Bash ] && [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then
+    case $mode in default | acceptEdits) ;; *) return 1 ;; esac
+    # The guard's reading takes any blanks between two words, the rendered pattern one space.
+    [[ "$cmd" != *"  "* && "$cmd" != *$'\t'* ]] || return 1
+    [ -n "$policy_any" ] || load_policy_forms
+    forms="$policy_claude_ask|$policy_prefix_ask"
+    wrapper='[^[:space:]]*gh-token[.]sh[[:space:]]+(claude|codex|antigravity)[[:space:]](.*[[:space:]])?--'
+  elif [ "$agent" = codex ]; then
+    [[ "$cmd" != *$'\n'* && "$cmd" != *[\;\&\|\$\`\<\>\(\)\*\?\{\~]* ]] || return 1
+    [ -n "$policy_any" ] || load_policy_forms
+    forms=$policy_prefix_ask
+    # The renderer's WRAPPER_PATHS, with nothing between the bot and `--`.
+    wrapper='([.]/)?[.]?harness/gh-token[.]sh[[:space:]]+(claude|codex|antigravity)[[:space:]]+--'
+  else
+    return 1
+  fi
+  [[ "$1" =~ ^[[:space:]]*(${wrapper}[[:space:]]+)?($forms) ]]
 }
 
-# Issues #330 and #331: judges by content the gh api call that canonical_api_call has just read
-# from PART: a write that can put a file under .github/workflows/ on GitHub without a push, or that
-# closes an issue or a PR. A path, a state or a tree entry that holds an expansion may be any of
-# these, so it counts. canonical_api_call reads a quoted endpoint with blanks (`"…/$(cat n)"`) as
-# `_`: the whole call then stands for it.
+# need_approval for the operation $2 of PART $1, unless a rendered rule already asks for it.
+ask_unless_rule() { rule_asks "$1" || need_approval "$2" "${3:-}"; }
+
+# Issue #305: what the guard says about the two release operations, wherever a rule finds one.
+release_way="in the workshop, run the exact command that /dev-plugin-release or /dev-harness-release prints"
+need_tag_approval() { ask_unless_rule "$1" "this creates a release tag, or may" "$release_way; name a branch in full, HEAD:refs/heads/<branch>"; }
+need_publish_approval() { ask_unless_rule "$1" "this publishes a release, which is permanent" "$release_way"; }
+
+# Issues #330, #331 and #305: judges by content the gh api call that canonical_api_call has just read
+# from PART: a write that can put a file under .github/workflows/ on GitHub without a push, that
+# closes an issue or a PR, or that creates a ref other than a branch. A path, a state or a tree entry
+# that holds an expansion may be any of these, so it counts. canonical_api_call reads a quoted
+# endpoint with blanks (`"…/$(cat n)"`) as `_`: the whole call then stands for it.
 judge_api_content() {
-  local path=$api_endpoint end="/?$" writes="" states=""
+  local path=$api_endpoint end="/?$" writes="" states="" refs=""
   case $api_method in GET | HEAD) return 0 ;; esac
   if [ "$path" = _ ]; then path=$(printf '%s' "$1" | tr '\001' ' ') end=""; fi
   # Every spelling of the fields, and the query string; the last value of a field wins, so only
@@ -975,8 +1019,17 @@ judge_api_content() {
     fi
   fi
   shopt -u nocasematch
+  # A PATCH or DELETE of a ref whose name the guard cannot read may move or delete a release tag.
+  if [[ "$api_method" == PATCH || "$api_method" == DELETE ]] && [[ "$path" =~ /git/[^[:space:]]*$expansion_re && "$path" != */git/refs/heads/* ]]; then
+    deny "this gh api call changes a ref whose name is an expansion, which may be a release tag, and an agent never moves or deletes one: write the ref out"
+  fi
+  # A new ref is a branch only when every ref it names says so.
+  if [ "$api_method" = POST ] && [[ "$path" =~ /git/refs$end || ( "$path" =~ $expansion_re && "$api_canonical" == *"-f ref=refs/tags/"* ) ]]; then
+    refs=${api_canonical//-f ref=refs\/heads\//}
+    [[ -z "$api_file_input" && "$refs" != *"-f ref="* && "$refs" != "$api_canonical" ]] || need_tag_approval "$1"
+  fi
   case $writes in
-    contents) cloud_rule_asks "$1" || need_approval "this gh api call changes a file under .github/workflows/, or may" ;;
+    contents) ask_unless_rule "$1" "this gh api call changes a file under .github/workflows/, or may" ;;
     tree)
       need_approval "this Git tree changes .github/workflows/, or may: its content is in a file or an expansion the guard cannot read" \
         "commit the change with git and push it"
@@ -1668,8 +1721,10 @@ policy_any=""
 # or deny row (an ask row's patterns need a prompt the guard cannot give: GA4, #303). The
 # prefixes are Codex's own rendered rules.
 policy_codex_any=""
-# The `claude` patterns of the ask rows, which Claude Code's rendered rules ask PA about.
+# The `claude` patterns of the ask rows, which only Claude Code's rendered rules ask PA about, and
+# their prefixes, which Codex's rules prompt for too (`rule_asks`).
 policy_claude_ask=""
+policy_prefix_ask=""
 
 load_policy_forms() {
   local text="" decision="" kind="" operation="" re=""
@@ -1681,6 +1736,8 @@ load_policy_forms() {
     policy_any="${policy_any:+$policy_any|}$re"
     if [ "$kind" = claude ] && [ "$decision" = ask ]; then
       policy_claude_ask="${policy_claude_ask:+$policy_claude_ask|}$re"
+    elif [ "$kind" = prefix ] && [ "$decision" = ask ]; then
+      policy_prefix_ask="${policy_prefix_ask:+$policy_prefix_ask|}$re"
     elif [ "$kind" = claude ]; then
       codex_lines+=("$decision"$'\t'"$operation"$'\t'"$re")
       policy_codex_any="${policy_codex_any:+$policy_codex_any|}$re"
@@ -1784,7 +1841,7 @@ owner_recipe_write=""
 if [[ "$cmd" == *"<<"* ]] && [[ "$tool" != mcp__*__ctx_batch ]] && [ -z "$control_characters" ]; then
   release_write=""
   [[ "$cmd" != *releases* && "$cmd" != *"$owner_skill"* ]] || release_write=1
-  if [ -n "$release_write" ] || [[ "$cmd" == *gh* || "$cmd" == *git* ]] || [ -n "$mentions_hookspath" ]; then
+  if [ -n "$release_write" ] || [[ "$cmd" == *gh* || "$cmd" == *git* || "$cmd" == *-release.py* ]] || [ -n "$mentions_hookspath" ]; then
     literal_file_writes
     case $? in
       0) literal_writes=1 ;;
@@ -1877,9 +1934,9 @@ judge_policy_forms() {
   fi
 }
 
-# Denies a release that would not stay a draft; $1 says how to keep it one, where the call can.
+# Denies a release created as anything but a draft; $1 says how to make it one.
 deny_release() {
-  deny "releases stay drafts: ${1:+$1; }PA publishes them, with /dev-plugin-release in the workshop or /dev-run-with-owner-token elsewhere"
+  deny "releases are created as drafts: $1; the draft is published after its assets are checked and PA agrees, with /dev-plugin-release or /dev-harness-release in the workshop"
 }
 
 # The rules that judge a command, on PART, one simple command of wide_text. They apply to a request
@@ -1940,19 +1997,33 @@ judge_command() {
   if [[ "$part" == *gh* && "$part" =~ $merge_re ]] && { [ -z "$owner_recipe_write" ] || [[ ! "$part" =~ $owner_merge_re ]]; }; then
     deny "PA merges PRs and marks them ready: tell PA the PR number; /dev-status lists it"
   fi
-  if [[ "$part" == *release* ]] && [[ "$part" =~ $release_create_re || "$part" =~ $release_edit_re ]] && [[ "$part" =~ $undraft_re ]]; then
-    deny_release
+  if [[ "$part" == *release* && "$part" =~ $release_create_re ]] && { [[ "$part" =~ $undraft_re ]] || ! creates_draft "$part"; }; then
+    deny_release "create it with --draft"
   fi
-  if [[ "$part" == *release* && "$part" =~ $release_create_re ]] && [[ ! "$part" =~ $draft_re ]]; then
-    deny_release "create them with --draft"
+  if [[ "$part" == *--cleanup-tag* && "$part" =~ $cleanup_tag_re ]]; then
+    deny "a release tag is never moved or deleted by an agent: tell PA which tag is wrong and why"
   fi
   [[ "$part" == *graphql* && "$part" =~ $graphql_re ]] || judge_policy_forms "$part"
 }
 
+# Issue #305: asks about PART, one simple command that names a file `…-release.py`, when it may run
+# one of the workshop's two release commands.
+judge_release_script() {
+  [[ "$1" == *tag-release.py* || "$1" == *publish-release.py* ]] || return 0
+  # A reader that holds a substitution can still run the script.
+  # shellcheck disable=SC2016 # the literal characters $ and backtick, not expansions
+  [[ ! "$1" =~ $release_reader_re || "$1" == *['$`(']* ]] || return 0
+  # The flag counts only as the script's own argument: a comment, a quote, a redirection or an outer
+  # shell can hold it where the script never sees it.
+  # shellcheck disable=SC1003,SC2016 # the literal characters, not an escape or an expansion
+  [[ ! "$1" =~ $release_dry_re || "$cmd" == *['"\#<>$`(']* || "$cmd" == *"'"* ]] || return 0
+  if [[ "$1" == *publish-release.py* ]]; then need_publish_approval "$1"; else need_tag_approval "$1"; fi
+}
+
 # The rules that a request of literal file writes only skips, because it runs no command: the
-# repository-owner rule (#340), the closures (#331), the approval of a workflow push (#330), the
-# core.hooksPath rule (#345) and the git config rule (#363), on PART, one simple command of
-# wide_text. They need every simple command read first: a GH_REPO assignment, a `cd` or a
+# repository-owner rule (#340), the closures (#331), the approval of a workflow push (#330), of a
+# release tag and of a publication (#305), the core.hooksPath rule (#345) and the git config rule
+# (#363), on PART, one simple command of wide_text. They need every simple command read first: a GH_REPO assignment, a `cd` or a
 # program-naming variable anywhere in the request counts.
 judge_prose_free_part() {
   local part=$1
@@ -1961,6 +2032,9 @@ judge_prose_free_part() {
   if [[ "$part" == *HARNESS_APPROVED* && ! "$part" =~ $text_search_re ]]; then
     need_approval "HARNESS_APPROVED_WORKFLOW_PUSH lets a push change .github/workflows/ at the commit it names"
   fi
+  if [[ "$part" == *push* && "$part" =~ $push_re && "$part" =~ $tag_push_re ]]; then need_tag_approval "$part"; fi
+  if [[ "$part" == *release* && "$part" =~ $release_edit_re && ("$part" =~ $undraft_re || "$part" =~ --draft=[^[:space:]]*$expansion_re) ]]; then need_publish_approval "$part"; fi
+  [[ "$part" != *-release.py* ]] || judge_release_script "$part"
   refuse_hooks_skip "$part"
   refuse_config_write "$part"
 }
@@ -1991,6 +2065,14 @@ judge_graphql_document() {
       need_approval "a GraphQL closure names its target by node ID, so the guard cannot tell who opened it" \
         "use gh issue close <n> or gh pr close <n>"
     fi
+    # Issue #305: one document can create several refs, under names that sit in variables, and a moved
+    # or deleted ref is a node ID.
+    if [[ "$part" == *createRef* ]]; then
+      need_approval "this GraphQL call creates a ref that may be a release tag" "create a branch with git push"
+    fi
+    if [[ "$part" == *updateRef* || "$part" == *deleteRef* ]]; then
+      deny "a GraphQL ref change names its target by node ID, which may be a release tag, and an agent never moves or deletes one: push a branch with git"
+    fi
   fi
   # A commit made through GraphQL meets no pre-push hook; a \u escape can spell the path.
   if [[ "$part" == *graphql* && "$part" == *createCommitOnBranch* ]] && [[ "$part" == *.github/workflows* || "$cmd" == *\\u* ]]; then
@@ -2009,8 +2091,33 @@ judge_field_values() {
   [[ "$part" != *graphql* || ! "$part" =~ $graphql_re ]] || judge_policy_forms "$part"
   [ -z "$literal_writes" ] || return 0
   [[ "$part" == *releases* && "$part" =~ $api_release_re ]] || return 0
-  [[ ! "$part" =~ $undraft_re ]] || deny_release
-  [[ ! "$part" =~ $api_write_re || "$part" == *draft=true* ]] || deny_release "a release written through gh api needs draft=true"
+  # Clearing the draft flag of an existing release, which only a PATCH of its ID does, is a
+  # publication. Any other write needs draft=true.
+  if [[ "$part" =~ $undraft_re ]]; then
+    canonical_api_call "$part"
+    [[ "$api_method" == PATCH && "$api_endpoint" =~ (^|/)releases/[^/[:space:]]+/?$ ]] ||
+      deny_release "a release created through gh api needs draft=true"
+    need_publish_approval "$part"
+    return 0
+  fi
+  [[ "$part" =~ $api_write_re ]] || return 0
+  canonical_api_call "$part"
+  # With --input, gh sends the file as the body and moves the fields to the query string.
+  [[ "$api_canonical " == *" -f draft=true "* && ! "$part" =~ [[:space:]]--input([[:space:]=]|$) ]] || deny_release "a release written through gh api needs the field draft=true, without --input"
+}
+
+# Issue #379: whether PART, a `gh release create`, holds a draft flag that gh reads as one: not the
+# value of the option before it, nor a file name after `--`.
+creates_draft() {
+  local text="" blank="[[:space:]]+" value_re=""
+  [[ "$1" =~ $release_create_re ]] || return 1
+  text=" ${1#*"${BASH_REMATCH[0]}"}"
+  text=${text%%[[:space:]]--[[:space:]]*}
+  # The views drop quotes, so an empty value (`--notes ""`) leaves two blanks before the next option.
+  [[ ! "$cmd" =~ $empty_value_re ]] || blank="[[:space:]]"
+  value_re="${draft_value_re}${blank}(--draft[^[:space:]]*|-d)${end}"
+  while [[ "$text" =~ $value_re ]]; do text=${text/"${BASH_REMATCH[0]}"/ }; done
+  [[ "$text" =~ $draft_re ]]
 }
 
 # Denies a git alias set on the command line of PART, one simple command of narrow_text.
