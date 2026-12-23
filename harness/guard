@@ -1929,12 +1929,15 @@ def pattern: if . == "Bash" then "*" else ltrimstr("Bash(") | rtrimstr(")") | if
 # shell keyword (rule_syntax) or a shell's `-c` (rule_shell). An unanchored rule would refuse a search
 # for its own words.
 rule_start='([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+|[0-9&]*[<>]+&?[[:space:]]*[^[:space:]]+[[:space:]]+|(timeout|time|nice|nohup|stdbuf|env|command|exec|sudo|xargs)([[:space:]]+(-[^[:space:]]*([[:space:]]+[^-[:space:]][^[:space:]]*)?|[0-9.]+[smhd]?))*[[:space:]]+)*([^[:space:]]*/)?'
-rule_syntax="[(\`{!]|(^|[[:space:]])(if|then|elif|else|while|until|do)[[:space:]]"
-rule_shell="(^|[[:space:]/])(eval|[a-z]*sh[[:space:]]+-[a-z]*c)[[:space:]](.*[;&|(\`{!])?"
-rule_lead="(^|$rule_syntax|$rule_shell)[[:space:]]*$rule_start"
+# A closing bracket counts after a case pattern or a function's name, not after a substitution.
+rule_syntax="(^|[(\`]|^[^\$\`]*[)])[[:space:]]*((if|then|elif|else|while|until|do|!|[{])[[:space:]]+)*"
+rule_shell="(^|[[:space:]/(\`])(eval|[a-z]*sh[[:space:]]+-[a-z]*c)[[:space:]](.*[;&|(\`{!])?"
+rule_lead="($rule_syntax|$rule_shell)[[:space:]]*$rule_start"
 rule_bracket="[(\`][[:space:]]*$rule_start"
-rule_syntax="(^|$rule_syntax)[[:space:]]*$rule_start" rule_shell="($rule_shell)[[:space:]]*$rule_start"
+rule_syntax="$rule_syntax$rule_start" rule_shell="($rule_shell)[[:space:]]*$rule_start"
 rule_start="^[[:space:]]*$rule_start"
+# A nested shell that runs, in the marked view, where \001 is a quoted blank: `echo 'bash -c x'` runs none.
+rule_shell_call="($rule_syntax|$rule_bracket)(eval|[a-z]*sh[[:space:]"$'\001'"]+-[a-z]*c)[[:space:]"$'\001'"]"
 # The token wrapper, behind which every rendered rule applies too.
 rule_wrapper='([^[:space:]]*gh-token[.]sh[[:space:]].*--[[:space:]]+)?'
 policy_lead='(^|[[:space:];&|(`/])'
@@ -2011,7 +2014,7 @@ judge_absent_rules() {
 # keep only the lines that the guard's own rules read, so this reads the whole quote-aware view:
 #   - with prose left out and quoted text marked, a rule may match a command inside another one. A
 #     quoted bracket is text there (`echo '(make test)'`);
-#   - without the marks, a rule may match the code that a nested shell or `eval` runs;
+#   - in a command that starts a nested shell or `eval`, a rule may match the code it runs;
 #   - with the prose, only from the start of a command, for a rule about a commit message.
 # The body of a literal file write is no command. A settings
 # file that cannot be read denies: its rules would be missing without a sign.
@@ -2035,20 +2038,26 @@ judge_repository_rules() {
     apply_repository_rules "$rule_syntax" "$wide_text" marked
     # The blanks of a substitution inside double quotes count as quoted; its bracket carries no mark.
     [[ "$wide_text" != *\"* || "$wide_text" != *[\(\`]* ]] || apply_repository_rules "$rule_bracket" "$wide_text" brackets
-    [[ ! "$wide_text" =~ (eval|sh[[:space:]]+-) ]] || apply_repository_rules "$rule_shell" "$wide_text"
+    [[ ! "$wide_text" =~ (eval|sh[[:space:]]+-) ]] || apply_repository_rules "$rule_shell" "$wide_text" shell
     apply_repository_rules "$rule_start" "$cmd"
   fi
 }
 
 # Applies `rules` of judge_repository_rules to the simple commands of the text $2, after the lead $1.
 # With $3, quoted brackets and redirections keep the marks that tell them from shell syntax, and with
-# $3 `marked` quoted blanks do too.
+# $3 `marked` quoted blanks do too. With $3 `shell`, only the commands that start a nested shell count, and
+# their code loses the marks.
 apply_repository_rules() {
-  local text="" part="" name="" view=quoted_view
+  local text="$2" part="" name="" view=quoted_view
+  # The view shows a quoted newline as a blank, but a nested shell starts a command there.
+  [ "${3:-}" != shell ] || text=$(printf '%s' "$2" | tr '\n' ';')
   [ -z "${3:-}" ] || view='if has_view_syntax then marked | quoted else . end'
-  text="$(printf '%s' "$2" | jq -Rrs "$view_defs$view" 2>/dev/null)" ||
+  text="$(printf '%s' "$text" | jq -Rrs "$view_defs$view" 2>/dev/null)" ||
     deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
   text="$(printf '%s' "$text" | LC_ALL=C tr -d '\003\004')" # marks for the redirection rules only
+  if [ "${3:-}" = shell ]; then
+    text="$(printf '%s\n' "$text" | matching_lines "$rule_shell_call" | LC_ALL=C tr '\005\006\007' '()`' | tr -d "'\"")"
+  fi
   [ "${3:-}" = marked ] || text="$(printf '%s' "$text" | LC_ALL=C tr '\001' ' ')"
   name="$(cd "$guard_dir/.." && pwd -P)" && name=${name##*/}
   while IFS= read -r part; do

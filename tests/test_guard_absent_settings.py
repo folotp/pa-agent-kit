@@ -122,11 +122,15 @@ class RepositoryRules(AbsentSettingsCase):
     def test_quoted_punctuation_starts_no_command(self):
         self.permissions(deny=["Bash(make:*)"])
         for command in ("echo '(make test)'", 'echo "see (make test)"', "echo '{ make test; }'", "echo 'then make test'",
-                        "echo '`make test`'", r"echo \(make test\)", "grep -E '(make x|make y)' notes.md"):
+                        "echo '`make test`'", r"echo \(make test\)", "grep -E '(make x|make y)' notes.md",
+                        "echo 'bash -c make test'", "grep -rn 'eval make' docs", "echo \"sh -c 'make test'\"",
+                        "echo 'x; bash -c (make test)'", "echo what else make sense of", "echo a # make b", "echo $(date) make x"):
             with self.subTest(allowed=command):
                 self.assertAllowed(self.judge(command))
         for command in ("(make test)", 'echo "$(make test)"', 'echo "`make test`"', "bash -c '(make test)'", "eval 'make test'",
-                        "sh -c \"cd x && make test\""):
+                        "sh -c \"cd x && make test\"", "timeout 5 /bin/bash -lc 'make test'", "if true; then sh -c 'make x'; fi",
+                        "echo \"$(bash -c 'make test')\"", "bash -c 'cd x\nmake test'", "bash -c 'echo `make test`'",
+                        "f() { make x; }", "case a in a) make x;; esac", "while ! make x; do ls; done", "diff <(make x) f"):
             with self.subTest(denied=command):
                 self.assertDenied(self.judge(command), "denies Bash(make:*)")
 
