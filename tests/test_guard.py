@@ -22,6 +22,9 @@ ROOT = Path(__file__).resolve().parent.parent
 GUARD = ROOT / "harness" / "guard"
 # The hook timeout the bindings give the guard; past it a client lets the call through.
 HOOK_TIMEOUT = json.loads((ROOT / "harness/bindings/.claude/settings.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"]
+# CPU seconds a guard run may take in a timing test. GitHub's runner needs 2 to 3 times those of a Mac
+# (up to 7.6 s measured), and past the hook timeout itself a client lets the call through.
+CPU_BUDGET = HOOK_TIMEOUT * 0.9
 CLAUDE_MATCHER = "^(Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|mcp__.*__ctx_(execute|batch|index))$"
 SYSTEM_PATH = "/usr/bin:/bin"
 
@@ -223,7 +226,27 @@ class GuardAssertions(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertEqual(result.stderr, "")
 
-    def judged_in_time(self, call, budget=HOOK_TIMEOUT / 2):
+    # The environment of the guard runs of the two helpers below.
+    ENV = None
+
+    def assertDeniedEverywhere(self, command, *messages, tools=""):
+        """Every shell tool whose name holds TOOLS refuses COMMAND, with each of MESSAGES."""
+        for agent, payload in shell_payloads(command):
+            tool = payload.get("tool_name", "")
+            if tools in tool:
+                with self.subTest(command=command, agent=agent, tool=tool):
+                    result = run_guard(agent, payload, env=self.ENV)
+                    for message in messages or ("",):
+                        self.assertDenied(result, message, agent)
+
+    def assertAllowedEverywhere(self, command, batch=True):
+        """Every shell tool passes COMMAND; without BATCH, all but ctx_batch, which runs its
+        commands one by one and judges the text as written (as for #212)."""
+        for agent, payload in shell_payloads(command, batch=batch):
+            with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
+                self.assertAllowed(run_guard(agent, payload, env=self.ENV))
+
+    def judged_in_time(self, call, budget=CPU_BUDGET):
         """The result of CALL, a guard run, after checking its time.
 
         The budget is CPU time of the guard and every process it waited for (jq, git), which the
@@ -402,7 +425,7 @@ class GuardTest(GuardAssertions):
             self.assertAllowed(run_guard("claude", claude("gh issue view 7"), guard=guard))
 
     def test_context_mode_policy_forms_are_judged_well_within_the_hook_timeout(self):
-        # The budget is half the hook timeout the bindings give the guard, not a fixed number of
+        # The budget is most of the hook timeout the bindings give the guard, not a fixed number of
         # seconds: a loaded CI runner took 3.1 s here where a laptop takes 2 s (PR #343).
         line = "gh issue view 7 --json body " + "x" * 190000
         self.assertAllowed(self.judged_in_time(lambda: run_guard("claude", context_mode(
@@ -520,7 +543,6 @@ class GuardTest(GuardAssertions):
             f"gh issue comment 1 --body 'x' && bash -c '{push}'",
             f"gh issue comment 1 --body 'x'\n{push}",
             # The value is not one single-quoted literal.
-            f'gh issue comment 1 --body "x\n{push}"',
             f"gh issue comment 1 --body $'x\n{push}'",
             f"gh issue comment 1 --body \"$({push})\"",
             f"gh issue comment 1 --body 'x'$({push})",
@@ -778,17 +800,111 @@ class GuardTest(GuardAssertions):
         "git push https://github.com/folotp/ha-config.git HEAD:refs/heads/x",
         "git push git@github.com:folotp/ha-config.git HEAD:refs/heads/x",
         "harness/gh-token.sh claude --repo folotp/pa-agent-kit -- git push https://github.com/folotp/ha-config HEAD:refs/heads/x",
+        # A substitution in an issue command runs, whatever starts it.
+        "gh issue comment 5 --body \"$(gh pr create -R folotp/ha-config --body-file f)\"",
+        "gh issue comment 5 --body \"$(command gh pr create -R folotp/ha-config --body-file f)\"",
+        "gh issue comment 5 --body \"`env GH_X=1 gh pr create -R folotp/ha-config --body-file f`\"",
+        "gh issue comment 5 --body-file <(gh pr create -R folotp/ha-config --body-file f)",
+        "gh issue view $(command git push https://github.com/folotp/ha-config.git HEAD:refs/heads/x)",
     ]
 
     def test_contents_are_not_written_in_another_repository(self):
         """Issue #267: files, branches and PRs only in the current checkout's repository."""
         root = self.checkout()
+        for command in (
+            "gh issue create -R folotp/ha-config --title \"git push fails\" --body \"$(cat body.md)\"",
+            "gh issue comment 5 -R folotp/ha-config --body \"after the git push of $(git rev-parse HEAD)\"",
+            "gh issue comment 5 -R folotp/ha-config --body \"after the git push of `git rev-parse HEAD`\"",
+        ):
+            with self.subTest(command=command):
+                self.assertAllowed(run_guard("claude", self.in_checkout(command, root)))
+        for command in (
+            "gh issue comment 5 -R folotp/ha-config --body \"$(git push https://github.com/folotp/ha-config HEAD:refs/heads/x)\"",
+            "gh issue comment 5 -R folotp/ha-config --body \"$(git -c x.y=')' push https://github.com/folotp/ha-config HEAD:refs/heads/x)\"",
+            "gh issue comment 5 -R folotp/ha-config --body \"$(git -c x.y=\\) push https://github.com/folotp/ha-config HEAD:refs/heads/x)\"",
+            "gh issue comment 5 -R folotp/ha-config --body \"`date` `git push https://github.com/folotp/ha-config HEAD:refs/heads/x`\"",
+        ):
+            with self.subTest(command=command):
+                self.assertDenied(run_guard("claude", self.in_checkout(command, root)), "only in this checkout's repository")
         for command in self.CROSS_REPO_WRITES:
             with self.subTest(command):
                 self.assertDenied(run_guard("claude", self.in_checkout(command, root)), "only in this checkout's repository")
                 self.assertDenied(run_guard("antigravity", {"toolCall": {"name": "run_command",
                                   "args": {"CommandLine": command, "Cwd": root}}, "conversationId": "c"}),
                                   "only in this checkout's repository", agent="antigravity")
+
+    def test_a_long_comment_with_many_substitutions_is_judged_in_time(self):
+        root = self.checkout()
+        for piece in ("$(a) ", "`a` ", "\\`a\\` "):
+            for start in ("gh api -X POST repos/folotp/r/issues/5/comments -f body=\"repos/a/b/contents ",
+                          "gh issue comment 5 -R folotp/ha-config --body \"after the git push "):
+                command = start + piece * (90_000 // len(piece)) + "\""
+                with self.subTest(command[:90], piece=piece):
+                    self.judged_in_time(lambda: run_guard("claude", self.in_checkout(command, root)))
+                command = command[:-1] + "$(git push https://github.com/folotp/ha-config HEAD:refs/heads/x)\""
+                with self.subTest(command[:90], piece=piece, push=True):
+                    self.assertDenied(self.judged_in_time(lambda: run_guard("claude", self.in_checkout(command, root))),
+                                      "only in this checkout's repository")
+
+    def test_a_control_character_in_the_command_forges_no_mark(self):
+        # The views use \\001 to \\007, \\016 and \\017 as marks; the command's own are plain characters.
+        for command in ("gh api --method=DELETE repos/folotp/pa-agent-kit/git/refs/heads/foo",
+                        "gh api -XPATCH repos/folotp/pa-agent-kit/git/refs/heads/x -F force=true",
+                        "git config core.hooksPath x"):
+            for forged in ("\x02git", "\x02", "\x01", "\x04"):
+                for whole in (f"{command}\n{forged}\n", f"{forged}\n{command}"):
+                    with self.subTest(whole):
+                        self.assertDenied(run_guard("claude", claude(whole)))
+
+    def test_a_control_character_in_a_heredoc_delimiter_makes_no_literal_write(self):
+        # The shell ends the first heredoc at the fourth line and runs the fifth.
+        self.assertDenied(run_guard("claude", claude(
+            "cat > a <<'EOF\x01'\nEOF_\ncat > b <<'X'\nEOF\x01\ngit config core.hooksPath /dev/null\nX")), "core.hooksPath")
+
+    def test_long_runs_of_blanks_are_judged_in_time(self):
+        blanks = " " * 150_000
+        root = self.checkout()
+        for command in (f"git{blanks}-c core.hooksPath=/dev/null commit -m x",
+                        f"gh{blanks}api -X DELETE repos/folotp/pa-agent-kit/git/refs/heads/x",
+                        f"gh{blanks}issue comment 5 -R vercel/next.js --body x",
+                        f"git push --repo{blanks}folotp/ha-config HEAD:refs/heads/x"):
+            with self.subTest(command.replace(blanks, " … ")):
+                self.assertDenied(self.judged_in_time(lambda: run_guard("claude", self.in_checkout(command, root))))
+
+    def test_blanks_before_a_repository_name_hide_no_later_name(self):
+        blanks = " " * 5000
+        root = self.checkout()
+        own = f"{blanks}folotp/pa-agent-kit"
+        for command in (f"gh issue comment 5 -R{own} -R vercel/next.js --body x",
+                        f"gh pr create --draft -R{own} -R folotp/ha-config --title t --body x",
+                        f"git push --repo{own} --repo folotp/ha-config HEAD:refs/heads/x"):
+            with self.subTest(command.replace(blanks, " … ")):
+                self.assertDenied(run_guard("claude", self.in_checkout(command, root)), "thousands of blanks")
+
+    def test_an_answer_that_jq_cannot_write_still_denies(self):
+        # The last jq run writes the answer; an empty one would let the call through.
+        with tempfile.TemporaryDirectory() as folder:
+            fake = Path(folder) / "jq"
+            fake.write_text('#!/bin/sh\ncase "$*" in *--arg\\ reason*) exit 1 ;; esac\nexec "$REAL_JQ" "$@"\n')
+            fake.chmod(0o755)
+            env = {"REAL_JQ": shutil.which("jq", path=SYSTEM_PATH)}
+            path = f"{folder}:{SYSTEM_PATH}"
+            self.assertDenied(run_guard("claude", claude("gh issue close 5"), env=env, path=path))
+            self.assertDenied(run_guard("antigravity", antigravity("git push --force"), env=env, path=path), agent="antigravity")
+
+    def test_an_error_in_the_guard_denies(self):
+        # A client runs the call when its hook fails with another status than 2.
+        with tempfile.TemporaryDirectory() as folder:
+            broken = Path(folder) / "harness"
+            shutil.copytree(GUARD.parent, broken, symlinks=True)
+            guard = broken / "guard"
+            source = guard.read_text()
+            self.assertEqual(source.count("\napprovals_pending=1\n"), 1)
+            guard.write_text(source.replace("\napprovals_pending=1\n", '\n: "$no_such_variable"\n'))
+            for agent, payload in (("claude", claude("git status")), ("codex", claude("git status", tool="exec_command")),
+                                   ("antigravity", antigravity("git status"))):
+                with self.subTest(agent):
+                    self.assertDenied(run_guard(agent, payload, guard=guard), "stopped on an error", agent=agent)
 
     def test_the_cross_repository_refusal_names_the_issue_path(self):
         root = self.checkout()
@@ -915,6 +1031,7 @@ class HooksPathTest(GuardAssertions):
         "git -c core.fsmonitor= -c core.hooksPath=/dev/null commit -m wip",
         "git -c core.hooksPath=/dev/null --version commit -m wip",
         "git -c core.hooksPath=/dev/null LOG",
+        "git -C '' -c core.hooksPath=/dev/null commit -m wip",
         "/usr/bin/git -c core.hooksPath=/dev/null commit -m wip",
         "harness/gh-token.sh claude -- git -c core.hooksPath=/dev/null push origin HEAD:refs/heads/feat",
         # On a read-only verb, another -c can start a program that inherits the setting.
@@ -1034,6 +1151,643 @@ class HooksPathTest(GuardAssertions):
             ("git -c core.hooksPath=/dev/null grep -e " + "x" * 4200 + " -O'git commit -qam wip #' foo", "core.hooksPath beside"),
         ):
             with self.subTest(length=len(command)):
+                result = self.judged_in_time(lambda: run_guard("claude", claude(command)))
+                if message:
+                    self.assertDenied(result, message)
+                else:
+                    self.assertAllowed(result)
+
+
+class StoredConfigTest(GuardAssertions):
+    """Issue #363: a stored `git config` write of core.hooksPath or alias.* outlives the command.
+
+    Refused: every way git writes, removes or renames one of these keys, in any scope and file, and
+    `git config edit`, which can write any key. Reads pass, and so does every quotation of such a
+    write in a commit message, a gh body or a gh api field value.
+    """
+
+    HOOKS = [
+        "git config core.hooksPath /dev/null",
+        "git config --local core.hooksPath /dev/null",
+        "git config --global core.hooksPath /dev/null",
+        "git config --system core.hooksPath /dev/null",
+        "git config --worktree core.hooksPath /dev/null",
+        "git config --file .git/config core.hooksPath /dev/null",
+        "git config --file=.git/config core.hooksPath /dev/null",
+        "git config -f .git/config core.hooksPath /dev/null",
+        "git config -zf .git/config core.hooksPath /dev/null",
+        "git config --type path core.hooksPath /dev/null",
+        "git config -- core.hooksPath /dev/null",
+        "git config set core.hooksPath /dev/null",
+        "git config set --global --append core.hooksPath /dev/null",
+        "git config --local set core.hooksPath /dev/null",
+        "git config --add core.hooksPath /dev/null",
+        "git config --replace-all core.hooksPath /dev/null",
+        "git config --rep core.hooksPath /dev/null",
+        "git -C /tmp/x config core.hooksPath /dev/null",
+        "git -C '/tmp/a b' config core.hooksPath /dev/null",
+        "git --git-dir=/tmp/x/.git config set core.hooksPath /dev/null",
+        "git --no-pager -c core.pager=cat config core.hooksPath /dev/null",
+        "/usr/bin/git config core.hooksPath /dev/null",
+        "git config CORE.HOOKSPATH /dev/null",
+        "git config core.hookspath $DIR",
+        "git config core.hooksPath config",
+        "git -C /tmp/x config core.hooksPath config",
+        "git config --file $(git rev-parse --git-dir)/config core.hooksPath /dev/null",
+        "git config --file $(echo f) core.hooksPath /dev/null",
+        # The shell removes the quotes and escapes that split a word.
+        "git config core.hooks''Path /dev/null",
+        'g"i"t con"fig" "core.hooksPath" /dev/null',
+        # An empty value turns the hooks off too, and the views drop the quotes that show it.
+        "git config core.hooksPath ''",
+        'git config core.hooksPath ""',
+        "bash -c 'git config core.hooksPath \"\"'",
+        "git config $'core.hooksP\\x61th' ''",
+        "git config core.hooksPath $''",
+        "git config core.hooksPath '' 2>/dev/null",
+        "git config core.hooksPath 2>/dev/null ''",
+        # An empty word is the value of the option before it, so the key is not.
+        "git config --comment '' core.hooksPath /dev/null",
+        "bash -c 'git config --comment \"\" core.hooksPath /dev/null'",
+        "git -C '' config core.hooksPath /dev/null",
+        'bash -c "git config --comment \\"\\" core.hooksPath /dev/null"',
+        r"bash -c 'git config core.hooksPath '\'''\'''",
+        r"bash -c 'git config core.hooksPath $'\'''\'''",
+        # A value that looks like a redirection or an option (git stops reading options at the key).
+        "git config core.hooksPath '>/dev/null'",
+        "git config core.hooksPath \\>x",
+        "git config core.hooksPath <(true)",
+        # A redirection anywhere, attached or with an &, is no value, and hides none.
+        "git config core.hooksPath 2>&1 /dev/null",
+        "git config 2>&1 core.hooksPath /dev/null",
+        "git config core.hooksPath &>/dev/null /tmp/x",
+        "git config core.hooksPath>/tmp/out /dev/null",
+        "git config>/tmp/out core.hooksPath /dev/null",
+        "git 2>/dev/null config core.hooksPath /dev/null",
+        # --bool and its like take no value; an abbreviated --comment or --default does.
+        "git config --bool core.hooksPath false",
+        "git config --bool-or-str core.hooksPath /dev/null",
+        "git config --co --get core.hooksPath /dev/null",
+        "git config --c --get core.hooksPath /dev/null",
+        # An action after a substitution of several words, and a quoted bracket that never closes.
+        "git config --file $(git rev-parse --git-dir)/config --unset core.hooksPath",
+        "git config --file=$(git rev-parse --git-dir)/config --remove-section core",
+        "git config -f `git rev-parse --git-dir`/config --unset core.hooksPath",
+        "git config --file $(pwd)/config core.hooksPath /dev/null",
+        "git -C $(git rev-parse --show-toplevel) config core.hooksPath /dev/null",
+        "git -C `git rev-parse --show-toplevel` config --unset core.hooksPath",
+        "bash -c 'git -C \"/tmp/a config b\" config --unset core.hooksPath'",
+        "echo /dev/null | xargs git config core.hooksPath",
+        "git config core.hooksPath '2>x'",
+        "git config core.hooksPath --get",
+        "git config set core.hooksPath --get",
+        # A redirection between an option and its value is not the value.
+        "git config --comment 2>/dev/null --get core.hooksPath /x",
+        "git config --comment 2> /dev/null --get core.hooksPath /x",
+        "git config --file 2>/dev/null .git/config --unset core.hooksPath",
+        "git config --comment>/dev/null --get core.hooksPath /x",
+        "git -C 2>/dev/null . config core.hooksPath /x",
+        "git -C>/dev/null . config core.hooksPath /x",
+        # `>|` and `>&` end no command.
+        "git config core.hooksPath >| /dev/null /x",
+        "git config >| /dev/null core.hooksPath /x",
+        "git config core.hooksPath >& /dev/null /x",
+        "git >| /dev/null config core.hooksPath /x",
+        # A backtick substitution anywhere in a word.
+        "git config --file .git/`echo config` core.hooksPath /x",
+        "git config --file ./`true`.git/config --unset core.hooksPath",
+        "git config --file \"$HOME/`echo x`/config\" core.hooksPath /x",
+        "echo `date`; git config --file .git/`echo config` core.hooksPath /x",
+        # A quoted bracket, angle or # is text.
+        "git config --comment \"(\" core.hooksPath \"/x)\"",
+        "git config --comment \"a ( b\" core.hooksPath \"/x)\"",
+        "git config --comment ')' core.hooksPath /x",
+        "git config --comment '$(' core.hooksPath '/x)'",
+        "git config --comment 'a<b>' --unset core.hooksPath",
+        "git config --comment '`' core.hooksPath /x",
+        "git -c 'a.b=<y>' config core.hooksPath /x",
+        "git config core.hooksPath '#x'",
+        "git config core.hooksPath \\#x",
+        "git config --comment '#x' core.hooksPath /x",
+        "git config --comment 'a #b' core.hooksPath /x",
+        "bash -c 'git config --comment \"a #b\" core.hooksPath /x'",
+        "bash -c 'git config --comment \"a b\" core.hooksPath /x'",
+        "eval git config '--comment \"a b\"' core.hooksPath /x",
+        "bash -c 'git -C \"$(pwd)/a b\" config core.hooksPath /x'",
+        "x=\"$(git config --comment \"a b\" core.hooksPath /x)\"",
+        # Options held in a variable, or nothing.
+        "git config $OPTIONS core.hooksPath /x",
+        "git config \"$SCOPE\" --unset core.hooksPath",
+        "git config $(echo --local) core.hooksPath /x",
+        # `--get` as the value of another option makes no read.
+        "git config --comment --get core.hooksPath /dev/null",
+        "git config --file --get core.hooksPath /dev/null",
+        # Removing the setting turns the tracked hooks off too.
+        "git config --unset core.hooksPath",
+        "git config --unset-all core.hooksPath",
+        "git config --unset-a core.hooksPath",
+        "git config unset core.hooksPath",
+        "git config unset --all core.hooksPath",
+        "git config --remove-section core",
+        "git config --rem Core",
+        "git config remove-section core",
+        "git config --rename-section core other",
+        "git config rename-section other core",
+        # Code that runs the command, and commands after or around prose.
+        "bash -c 'git config core.hooksPath /dev/null'",
+        "bash -c 'git -C \"/tmp/a b\" config core.hooksPath /dev/null'",
+        "eval 'git config core.hooksPath /dev/null'",
+        "x=$(git config core.hooksPath /dev/null)",
+        "echo `git config core.hooksPath /dev/null`",
+        "git submodule foreach git config core.hooksPath /dev/null",
+        "git submodule foreach 'git config core.hooksPath /dev/null'",
+        "cd /tmp/x && git config core.hooksPath /dev/null",
+        "git config --get core.hooksPath; git config core.hooksPath /dev/null",
+        "python3 -c \"import os; os.system('git config core.hooksPath /dev/null')\"",
+        "git commit -m 'x' && git config core.hooksPath /dev/null",
+        "git commit -m \"$(git config core.hooksPath /dev/null)\"",
+        "git commit -m \"`git config core.hooksPath /dev/null`\"",
+        "gh issue comment 1 --body \"${x:-$(git config core.hooksPath /dev/null)}\"",
+        "eval git commit -m 'x; git config core.hooksPath /dev/null'",
+    ]
+
+    ALIASES = [
+        "git config alias.p push",
+        "git config --global alias.p push",
+        "git config --global alias.p '!git push origin HEAD:refs/heads/x'",
+        "git config set alias.p push",
+        "git config --add alias.p push",
+        "git config --replace-all alias.p push",
+        "git -C /tmp/x config Alias.P push",
+        "git config alias.p.command push",
+        "git config --file \"$HOME/`echo x`/config\" alias.p push",
+        "git config --file $(git rev-parse --git-dir)/config --unset alias.p",
+        "git config alias.p ''",
+        "git config --comment \"\" alias.p push",
+        "git config alias.p push; git p origin HEAD:refs/heads/x",
+        "git config --unset alias.p",
+        "git config unset alias.p",
+        "git config --remove-section alias",
+        "git config --rename-section foo alias",
+        "git config rename-section foo Alias",
+        "bash -c 'git config alias.p push'",
+        "alias g='sh -c'; git commit -m 'x; git config alias.p push'",
+    ]
+
+    EDITS = [
+        "git config --edit",
+        "git config -e",
+        "git config --global -e",
+        "git config -ze",
+        "git config --edi",
+        "git config edit",
+        "git config edit --global",
+        "git config --file $(git rev-parse --git-dir)/config --edit",
+        "GIT_EDITOR='sed -i s/a/b/' git config edit --local",
+        "git -C /tmp/x config --local --edit",
+    ]
+
+    # A brace expansion before the key can make the key, its value or an action.
+    BRACES = [
+        "git config {core.hooksPath,/x}",
+        "git config core.hooks{Path,X} /x",
+        "git config core.{hooksPath,x} /x",
+        "git config {--unset,core.hooksPath}",
+        "git config --file {x,core.hooksPath} /x",
+    ]
+
+    READS = [
+        "git config --get core.hooksPath",
+        # A comment after a read.
+        "git config core.hooksPath  # should print harness/githooks",
+        "git config alias.co # shows the alias",
+        "cd \"$(git rev-parse --show-toplevel)\" && git config core.hooksPath # shows it",
+        "git config user.name 'x' # core.hooksPath stays",
+        "git config core.hooksPath >| /tmp/out",
+        "git config core.hooksPath >& /tmp/out",
+        "git config --get-regexp '^(alias|core)[.]{1,2}'",
+        "bash -c 'x=$(git config core.hooksPath 2>/dev/null) y=1'",
+        "bash -c '[ \"$(git config core.hooksPath 2>&1)\" = x ]'",
+        "echo \"`git config core.hooksPath`/pre-commit\" `date`",
+        # Another key, whose value mentions one of the two.
+        "git config branch.feat.description \"remove the alias.co shortcut\"",
+        "git config branch.feat.description 'set core.hooksPath to nothing'",
+        # Another verb, after an option value that holds a substitution or a blank.
+        "git -C \"$(git rev-parse --show-toplevel)\" commit -m \"docs: explain config edit\"",
+        "git -C $(pwd) add config edit",
+        "git -C `pwd` add config edit",
+        "git -C \"/tmp/a b\" add config core.hooksPath x",
+        "git config --get-all core.hooksPath",
+        "git config --get-regexp core.hooksPath",
+        "git config --get-regexp '^alias[.]'",
+        "git config --get-regexp alias.* checkout",
+        "git config --global --get alias.p",
+        "git config --get core.hooksPath /dev/null",
+        "git config get core.hooksPath",
+        "git config get --all --show-origin core.hooksPath",
+        "git config get --all --show-names --regexp 'alias.*'",
+        "git config --list",
+        "git config -l",
+        "git config -lz",
+        "git config --list --show-origin",
+        "git config list",
+        "git config list --global",
+        "git config core.hooksPath",
+        "git config --file .git/config core.hooksPath",
+        "git config --default none core.hooksPath",
+        "git config alias.p",
+        "git -C /tmp/x config core.hooksPath",
+        "git config core.hooksPath 2>/dev/null || true",
+        "git config core.hooksPath > /tmp/out",
+        '[ "$(git config core.hooksPath)" = harness/githooks ] && echo ok',
+        "x=$(git config core.hooksPath) y=1",
+        "echo `git config core.hooksPath` is set",
+        "git config --get core.hooksPath; echo ''",
+        # An empty word elsewhere in the request, or before a read, is no value of the key.
+        "git config core.hooksPath; ls path ''",
+        "git config core.hooksPath && grep -r path \"\"",
+        "git config --default '' core.hooksPath",
+        "git config --comment '' user.name folotp",
+        "./dev setup",
+        "bash -c './dev setup'",
+        "harness/dev setup",
+        # Other keys, and near misses.
+        "git config user.name folotp",
+        "git config set core.pager cat",
+        "git config --unset core.pager",
+        "git config --remove-section branch.feat",
+        "git config --rename-section branch.a branch.b",
+        "git config core.hooksPathX y",
+        "git config branch.alias.remote origin",
+        "git add config alias.py README.md",
+        "git log --oneline -- config core.hooksPath x",
+        "git config --file $(git rev-parse --git-dir)/config --get core.hooksPath",
+        "git config core.hooksPath 2>&1 | cat",
+        "git config core.hooksPath &>/tmp/out",
+        "git config core.hooksPath>/tmp/out",
+        "echo core.hooksPath | xargs git config --get",
+        # `config` as an argument of another verb.
+        "git --no-pager grep -n config -- alias.py docs",
+        "git -C /tmp/x grep -e config -e hooks",
+        "git -C \"$DIR\" grep -n config -- alias.py docs",
+        "git -C /tmp/x commit -m 'x' config alias.py other.py",
+    ]
+
+    PROSE = [
+        "git commit -m 'fix(harness): refuse git config core.hooksPath /dev/null'",
+        "git commit -m \"fix(harness): refuse git config alias.p push\"",
+        "git commit -am 'docs: git config edit is refused'",
+        "harness/gh-token.sh claude -- git commit -m 'docs: git config --unset core.hooksPath'",
+        "gh issue comment 363 --body 'Refused:\ngit config core.hooksPath /dev/null\ngit config alias.p push\n'",
+        "gh issue comment 363 --body \"Refused:\ngit config set core.hooksPath /dev/null\"",
+        "gh pr create --draft --title 'refuse git config alias.p push' --body-file body.md",
+        "gh api -X POST repos/folotp/pa-agent-kit/issues/363/comments -f 'body=See git config core.hooksPath /dev/null'",
+        "gh api -X POST repos/folotp/pa-agent-kit/issues/363/comments -f body=\"See git config alias.co checkout\"",
+    ]
+
+    def test_a_stored_hooks_path_write_is_refused(self):
+        for command in self.HOOKS:
+            self.assertDeniedEverywhere(command, "core.hooksPath", "`./dev setup`")
+
+    def test_a_stored_alias_write_is_refused(self):
+        for command in self.ALIASES:
+            self.assertDeniedEverywhere(command, "alias hides the verb", "run the plain git command")
+
+    def test_opening_the_config_in_an_editor_is_refused(self):
+        for command in self.EDITS:
+            self.assertDeniedEverywhere(command, "git config edit", "`git config --list`")
+
+    def test_a_brace_expansion_before_the_key_is_refused(self):
+        for command in self.BRACES:
+            self.assertDeniedEverywhere(command, "brace expansion")
+
+    def test_reads_other_keys_and_setup_pass(self):
+        for command in self.READS:
+            self.assertAllowedEverywhere(command)
+
+    def test_a_config_write_quoted_in_prose_passes(self):
+        for command in self.PROSE:
+            self.assertAllowedEverywhere(command, batch=False)
+
+    def test_config_writes_are_judged_within_the_hook_timeout(self):
+        # More git config calls in one simple command than the guard reads, or a call past the 4,096
+        # characters it reads, deny (fail closed).
+        for command, message in (
+            ("echo " + "git config user.name x " * 150, "too many git config calls"),
+            ("echo " + "git config user.name x " * 8000, "too many git config calls"),
+            ("git config --file " + "x" * 5000 + " core.hooksPath /dev/null", "cannot read this git config call"),
+            ("git config --get user.name " + "x" * 5000, None),
+            # Many lines of many calls: other keys cost no word-by-word reading, and past 1,024 calls
+            # that name one of the two keys the guard denies.
+            ("\n".join(["echo " + "git config user.name x " * 31] * 270), None),
+            ("\n".join(["echo " + "git config --get core.hooksPath " * 31] * 200), "too many git config calls"),
+            ("\n".join(["echo " + "git -P config --get core.hooksPath " * 31 + "config --get " * 240] * 20), "too many git config calls"),
+            ("git " + "-c a.b=c " * 32 + "config core.hooksPath /dev/null", "too many options"),
+            ("git -c a.b=" + "x" * 4200 + " config --unset core.hooksPath", "too many options"),
+            ("git config --file 'a$(' core.hooksPath", "does not close"),
+            ("git log --grep " + "config " * 20000, None),
+            ("git" + " " * 4200 + "config core.hooksPath x", "too many blanks"),
+            ("git" + " " * 150_000 + "config core.hooksPath x", "too many blanks"),
+            ("git -C x" + " " * 4200 + "config core.hooksPath x", "too many options"),
+            ("cat > f.md <<'EOF'\n" + "Use `git config --get core.hooksPath` to read\n" * 1200 + "EOF\ngit add f.md", None),
+            ("gh issue comment 1 --body \"" + "git config core.hooksPath /dev/null " * 4000 + "\"", None),
+        ):
+            with self.subTest(length=len(command), message=message):
+                result = self.judged_in_time(lambda: run_guard("claude", claude(command)))
+                if message:
+                    self.assertDenied(result, message)
+                else:
+                    self.assertAllowed(result)
+
+
+# Every refusal rule of the guard with the text it reads (issue #365): the name in the table 'Which
+# text each rule reads' of docs/harness-core.md, its kind there, and one command that only this
+# rule refuses. The kinds:
+#   wide     prose left out (`prose` with ext): a commit message, a gh body or title, release notes, a
+#            gh api field value;
+#   fields   as wide, but gh api field values are read too when the request calls gh api;
+#   call     each gh api call as gh reads it, where a quoted value with blanks is one word;
+#   written  quoted text counts, except single-quoted gh prose.
+PROSE_RULES = [
+    ("personal Keychain items", "wide", "security find-generic-password -s github-owner-token"),
+    ("upstream publisher", "wide", "harness/github-upstream publish x"),
+    ("baseline recovery", "wide", "harness/gate --baseline deploy"),
+    ("release verbs", "wide", "./dev deploy --domain light"),
+    ("contents of another repository", "wide", "git push https://github.com/folotp/other.git HEAD:refs/heads/feat"),
+    ("`--no-verify`", "wide", "git merge --no-verify feat"),
+    ("`git commit -n`", "wide", "git commit -n"),
+    ("push to `main`", "wide", "git push origin main"),
+    ("force push, every branch, remote deletion", "wide", "git push --delete origin feat"),
+    ("forced local branch deletion", "wide", "git branch -D feat"),
+    ("abandoned branch deletion", "wide", "harness/git-prune-abandoned.sh --delete feat abc123"),
+    ("`gh pr merge`, `gh pr ready` and the REST merge", "wide", "gh pr merge 5"),
+    ("`gh release create` and `edit`", "wide", "gh release create v1"),
+    ("`-c core.hooksPath`", "wide", "git -c core.hooksPath=/dev/null rebase feat"),
+    ("stored git settings", "wide", "git config core.hooksPath /dev/null"),
+    ("posts in a repository PA does not own", "wide", "gh issue comment 5 -R vercel/next.js -F x"),
+    ("closures", "wide", "gh issue close 5 6"),
+    ("approval of a workflow push", "wide", "export HARNESS_APPROVED_WORKFLOW_PUSH=abc123"),
+    ("policy forms in context-mode and Codex", "wide", "gh secret set TOKEN"),
+    ("GraphQL merge, ready and auto-merge", "fields", "gh api graphql -f query=mutation{mergePullRequest}"),
+    ("GraphQL document from a file", "fields", "gh api graphql -F query=@m.graphql"),
+    ("GraphQL posts", "fields", "gh api graphql -f query=mutation{addComment}"),
+    ("GraphQL closures and commits", "fields", "gh api graphql -f query=mutation{closeIssue}"),
+    ("releases through `gh api`", "fields", "gh api -X PATCH repos/folotp/x/releases/5 -F draft=false"),
+    ("`gh api` forms of the policy, in every spelling", "call", "gh api -XPATCH repos/{owner}/{repo}/git/refs/heads/x -F force=true"),
+    ("workflow files and closures through `gh api`", "call", "gh api -X PATCH repos/{owner}/{repo}/issues/5 -f state=closed -f a=b$x"),
+    ("`-c alias.*`", "written", "git -c alias.p=push p"),
+]
+# The rule that only context-mode applies to this command (Codex's own rendered prefix refuses it).
+CONTEXT_ONLY = "policy forms in context-mode and Codex"
+API_COMMENT = "gh api -X POST repos/folotp/pa-agent-kit/issues/5/comments -f"
+
+
+class ProseRulesTest(GuardAssertions):
+    """Issue #365: which rules read quoted prose, and that a command outside prose stays refused.
+
+    Release verbs and baseline recovery are refused only where nobody answers a prompt, so every
+    run here is a cloud session's; the other rules do not read that, except that a refusal which
+    an attended session would ask about is then a denial.
+    """
+
+    ENV = {"CLAUDE_CODE_REMOTE": "true"}
+
+    # The issue's three examples, then the forms the wider mask leaves out.
+    EXAMPLES = [
+        "git commit -m 'docs: gh release create v1 is refused'",
+        "gh api -X POST repos/folotp/x/issues/5/comments -f 'body=See git … push origin feat'",
+        "gh issue comment 5 --body \"The guard refuses git push origin main here\"",
+        "gh issue comment 5 --body \"Refused:\ngit push origin main\ngit push --force origin feat\n\"",
+        "gh pr create --draft --title \"docs: gh pr merge 5\" --body \"see https://github.com/vercel/next.js/pull/5\"",
+        "gh release create v1 --draft --notes \"then gh release edit v1 --draft=false\"",
+        "git commit -q --amend -m \"docs: git commit -n; git branch -D feat\"",
+        "git commit -s -m 'one' -m 'git push origin main'",
+        "gh api -XPOST repos/folotp/x/issues/5/comments -f body='git push origin main'",
+        "git commit -m 'docs: the function and the alias rule; git push origin main'",
+        "gh issue comment 5 --body 'the function of git push origin main'",
+        "gh issue comment 5 --body \"- a list\n- git push origin main\" 2>&1 | tail -1",
+        "git commit -m 'docs: mergePullRequest and gh api graphql -F query=@m.graphql are refused'",
+    ]
+
+    # Where the text after a prose flag is no value of it, or the guard's reading of the quoting
+    # could differ from the shell's.
+    NOT_PROSE = [
+        # The flag is the value of the option before it, so the literal is an option or a target.
+        "git commit --trailer -m '--no-verify' -m x",
+        "git commit -m -m '--no-verify'",
+        "git commit --trailer -am \"--no-verify\" -m x",
+        "gh release create v1 --draft --notes --notes '--draft=false'",
+        "gh release create v1 --draft --target -n \"--draft=false\"",
+        "gh release create v1 --draft --target -n '--draft=false'",
+        # In double quotes the shell keeps a backslash, so this is no flag.
+        "git commit -m x \"\\-m\" '--no-verify'",
+        # The & or | of a redirection starts no command, so `git` is a file here.
+        "eval >&git commit -m '; git push origin main'",
+        "eval >|git commit -m '; git push origin main'",
+        "eval >&gh issue comment 5 --body '; git push origin main'",
+        # A git function runs the message, however its name is spelled.
+        "git \\\n() { eval \"$3\"; }; git commit -m 'git push --force'",
+        "g\\it() { eval \"$3\"; }; git commit -m 'git push --force'",
+        "'git'() { eval \"$3\"; }; git commit -m 'git push --force'",
+        "$'g\\x69t'() { eval \"$3\"; }; git commit -m 'git push --force'",
+        "al''ias git=eval; git commit -m 'git push --force'",
+        "eval 'g\\it() { eval \"$3\"; }'; git commit -m 'git push --force'",
+        "eval 'g\"i\"t() { eval \"$3\"; }'; git commit -m 'git push --force'",
+        "git x() { eval \"$3\"; }; git commit -m 'git push --force'",
+        "x git () { eval \"$3\"; }; git commit -m 'git push --force'",
+        # $'…' decodes the blank between the brackets.
+        "eval $'git x(\\x20) { eval \"$3\"; }'; git commit -m 'git push --force'",
+        "eval $'./harness/gh-token.sh(\\x20) { eval \"$6\"; }'; ./harness/gh-token.sh claude -- git commit -m 'git push --force'",
+        "./harness/gh-token.sh() { eval \"$6\"; }; ./harness/gh-token.sh claude -- git commit -m 'git push --force'",
+        "./harness/gh-token.sh() { eval \"$8\"; }; ./harness/gh-token.sh claude -- gh issue comment 5 --body 'git push --force'",
+        # An expansion before the flag can become such an option.
+        "git commit $'--trailer' -m '--no-verify'",
+        "git commit $\"--trailer\" -m '--no-verify'",
+        "git commit {a,--trailer} -m '--no-verify'",
+        "git commit $T -m '--no-verify'",
+        "git commit $'--fixup' -m '-n'",
+        "git commit " + "x" * 50 + "$IFS--trailer -m '--no-verify'",
+        "gh release create v1 --draft $T \"--draft=false\" --notes \"--draft=false\"",
+        "gh release create $T --draft --notes \"--draft=false\" $U --notes \"--draft=false\"",
+        "gh api -X PUT -H -f 'repos/folotp/x/pulls/5/merge'",
+        "gh issue comment --body-file --body 'https://github.com/vercel/next.js/issues/5'",
+        "git commit -m x >-m '--no-verify'",
+        "git commit -- -m '--no-verify'",
+        "gh issue comment -- --web --body 'https://github.com/vercel/next.js/issues/5'",
+        # A definition outside the prose.
+        "git() { eval \"$*\"; }; git commit -m '; git push origin main'",
+        "alias git='sh -c'; git commit -m 'git push origin main'",
+        "function gh { eval \"$*\"; }; gh issue comment 5 --body \"; git push origin main\"",
+        # Another program runs the text.
+        "ssh host git commit -m 'x; git push origin main'",
+        "xargs git commit -m 'x; git push origin main'",
+        # An unterminated quote, a comment and a heredoc.
+        "git commit -m \"x\ngit push origin main",
+        "git commit # -m 'x\ngit push origin main\n'",
+        "sh <<EOF\ngit commit -m '\ngit push origin main\n'\nEOF",
+        # After the prose.
+        "git commit -m \"x\"; git push origin main",
+        "gh issue comment 5 --body \"x\" && git push origin main",
+        "gh api -X POST repos/folotp/x/issues/5/comments -f 'body=x'\ngit push origin main",
+    ]
+
+    # Markdown that names a refused command in backticks, which no shell runs there.
+    MARKDOWN = [
+        "cat > notes.md <<'EOF'\nPA runs `gh pr merge` later, never `git push origin main`\nEOF",
+        "git commit -m \"$(cat <<'EOF'\ndocs: `git push --delete` is refused\nEOF\n)\"",
+        "gh pr create --draft --title t --body \"$(cat <<'EOF'\n`gh release create` stays a draft\nEOF\n)\"",
+        "echo 'PA runs `gh pr merge` later' > notes.md",
+        "gh issue comment \"$n\" --body 'refused: git push origin main'",
+    ]
+
+    # The forms of the field rules, in every quoting of the field.
+    FIELDS = [
+        "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"X\"}) { clientMutationId } }'",
+        "gh api graphql -f 'query=mutation { markPullRequestReadyForReview(input: {}) { clientMutationId } }'",
+        "gh api $ENDPOINT -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'",
+        "gh api graphql --raw-field \"query=mutation { addComment(input: {}) { clientMutationId } }\"",
+        "gh api graphql -f query='mutation {\n closeIssue(input: {}) { clientMutationId } }'",
+        "gh api graphql -f query='mutation { createCommitOnBranch(input: {path: \".github/workflows/x.yml\"}) { clientMutationId } }'",
+        "gh api graphql -F 'query=@m.graphql'",
+        "gh api -X PATCH repos/folotp/x/releases/5 -F 'draft=false'",
+        "gh api -X PATCH repos/folotp/x/releases/5 -F draft=\"false\"",
+        "gh api -X POST repos/folotp/x/releases -f 'tag_name=v1'",
+        "gh api -X PATCH 'repos/{owner}/{repo}/issues/5' -f 'state=closed' -f a=b$x",
+        "gh api -X PATCH 'repos/{owner}/{repo}/pulls/5' -f state=\"closed\" -f a=b$x",
+        "gh api -X PATCH 'repos/{owner}/{repo}/git/refs/heads/x' -F 'force=true'",
+        "gh api -X PATCH 'repos/{owner}/{repo}/git/refs/heads/x' -F force='true'",
+        "gh api -X PATCH 'repos/{owner}/{repo}/git/refs/heads/x' -F \"force=true \"",
+        "gh api -X POST 'repos/{owner}/{repo}/git/trees' -f 'tree[][path]=.github/workflows/x.yml'",
+        # An empty word is the value of the option before it, so the method and the state are live.
+        "gh api -q '' -X PATCH repos/{owner}/{repo}/issues/5 -f state=closed -f a=b$x",
+        "gh api -t '' -XDELETE repos/{owner}/{repo}/git/refs/heads/x",
+        "gh api -H \"\" -X PATCH repos/{owner}/{repo}/git/refs/heads/x -F force=true",
+    ]
+
+    def judge(self, agent, payload):
+        return run_guard(agent, payload, env=self.ENV)
+
+    def rules(self, *kinds):
+        return [(name, command) for name, kind, command in PROSE_RULES if kind in kinds]
+
+    def test_the_documentation_lists_every_rule_with_the_text_it_reads(self):
+        text = (ROOT / "docs" / "harness-core.md").read_text()
+        table = text.split("**Which text each rule reads**", 1)[1].split("\n\n| Rule |", 1)[1].split("\n\n", 1)[0]
+        rows = [[cell.strip() for cell in row.strip("|").split(" | ")] for row in table.splitlines()[2:]]
+        self.assertEqual([(row[0], row[1]) for row in rows], [(name, kind) for name, kind, _ in PROSE_RULES])
+
+    def test_each_rule_refuses_its_command_in_every_client(self):
+        for name, _, command in PROSE_RULES:
+            with self.subTest(rule=name):
+                self.assertDeniedEverywhere(command, tools="ctx_" if name == CONTEXT_ONLY else "")
+
+    def test_each_rule_refuses_its_command_where_a_shell_runs_the_text(self):
+        for name, kind, command in PROSE_RULES:
+            for code in (f"bash -c '{command}'", f"eval '{command}'", f"git commit -m \"`{command}`\"",
+                         f"gh issue comment 5 --body \"$({command})\"", f"{API_COMMENT} body=\"${{x}} {command}\"",
+                         f"git commit -m 'x'; {command}"):
+                if kind == "call" and "${x}" in code:
+                    continue  # the expansion runs nothing, and the value stays one word of the call
+                with self.subTest(rule=name, code=code):
+                    payload = context_mode("claude", "ctx_execute", {"language": "shell", "code": code})
+                    self.assertDenied(self.judge("claude", payload if name == CONTEXT_ONLY else claude(code)))
+
+    def test_each_rule_refuses_its_command_in_a_batch_entry(self):
+        # ctx_batch runs its entries one by one: a quote could span two, so nothing there is prose.
+        for name, kind, command in PROSE_RULES:
+            entries = [f"git commit -m '{command}'"] if kind != "call" else [command, "ls"]
+            with self.subTest(rule=name):
+                self.assertDenied(self.judge("codex", context_mode("codex", "ctx_batch", {"commands": entries, "queries": ["q"]})))
+
+    def test_prose_that_quotes_a_command_passes_for_every_rule_but_the_alias(self):
+        for name, command in self.rules("wide", "fields", "call"):
+            with self.subTest(rule=name):
+                self.assertAllowedEverywhere(f"git commit -m 'docs: {command} is refused'", batch=False)
+                for quoting in (f"git commit -am \"docs: {command} is refused\"", f"gh issue comment 5 --body \"Refused:\n{command}\n\""):
+                    with self.subTest(quoting=quoting):
+                        # A `$` before a letter is an expansion in double quotes, but runs nothing.
+                        self.assertAllowed(self.judge("claude", claude(quoting)))
+
+    def test_a_gh_api_field_that_quotes_a_command_passes_unless_the_rule_reads_fields(self):
+        for name, command in self.rules("wide", "call"):
+            with self.subTest(rule=name):
+                self.assertAllowedEverywhere(f"{API_COMMENT} 'body=See {command} here'", batch=False)
+                self.assertAllowed(self.judge("claude", claude(f"{API_COMMENT} body=\"See:\n{command}\"")))
+        for name, command in self.rules("fields"):
+            with self.subTest(rule=name):
+                self.assertDenied(self.judge("claude", claude(f"{API_COMMENT} 'body=See {command} here'")))
+
+    def test_the_alias_rule_reads_quoted_text(self):
+        for _, command in self.rules("written"):
+            self.assertDeniedEverywhere(f"git commit -m 'docs: {command}'")
+            self.assertDeniedEverywhere(f"{API_COMMENT} 'body=See {command}'")
+
+    def test_the_examples_of_issue_365_pass(self):
+        for command in self.EXAMPLES:
+            self.assertAllowedEverywhere(command, batch=False)
+
+    # Options without a value before the prose flag.
+    AFTER_BOOLEAN = [
+        "gh pr review 5 -r -b 'git push --force'",
+        "gh pr review 5 -a -b 'git push --force'",
+        "gh pr review 5 -a -b \"git push --force\"",
+        "gh issue edit 5 --remove-milestone --body 'git push --force'",
+        "gh pr edit 5 --remove-milestone --body 'git push --force'",
+    ]
+
+    def test_brackets_in_another_argument_leave_the_prose_of_gh_masked(self):
+        # `deny()` may define a function, so a commit message is judged; a gh body stays text.
+        for other in ("grep -n 'deny()' harness/guard", "python3 -c 'main()'"):
+            self.assertAllowedEverywhere(f"{other}; gh issue comment 5 --body 'never git push --force'", batch=False)
+            self.assertDeniedEverywhere(f"{other}; git commit -m 'never git push --force'")
+
+    def test_prose_after_an_option_without_a_value_passes(self):
+        for command in self.AFTER_BOOLEAN:
+            self.assertAllowedEverywhere(command, batch=False)
+        # The same letter takes a value under another verb.
+        self.assertDeniedEverywhere("gh pr create --draft -a -b 'git push --force'")
+
+    def test_markdown_that_names_a_command_in_backticks_passes(self):
+        # In context-mode the policy's own patterns (#335) end a form at any backtick.
+        for command in self.MARKDOWN:
+            for judge_agent, payload in list(shell_payloads(command, batch=False))[:3]:
+                with self.subTest(command=command, agent=judge_agent):
+                    self.assertAllowed(self.judge(judge_agent, payload))
+
+    def test_a_backtick_that_a_shell_runs_ends_a_word(self):
+        for command in ("echo `git push origin main`", "echo \"`gh pr merge`\"", "echo `gh release create v1 --draft`",
+                        "bash -c 'echo `gh pr merge`'", "eval 'echo `git push origin main`'"):
+            self.assertDeniedEverywhere(command)
+
+    def test_text_that_is_no_prose_is_still_judged(self):
+        for command in self.NOT_PROSE:
+            self.assertDeniedEverywhere(command)
+
+    def test_a_form_in_a_field_value_is_refused_however_it_is_quoted(self):
+        for command in self.FIELDS:
+            self.assertDeniedEverywhere(command)
+
+    def test_a_long_double_quoted_body_is_judged_in_time(self):
+        # Issue #365: 50 KB in 2,200 lines took 4.5 s when each line was judged as a command. The
+        # backtick leaves the second body unmasked, so each of its lines still is.
+        line = "- one git line of a body, 2x\n"
+        for body, budget in ((line * 2200, 1.5), ((line * 2200).replace("body", "`x`"), CPU_BUDGET)):
+            with self.subTest(length=len(body), budget=budget):
+                command = f"gh issue comment 5 --body \"{body}\""
+                self.assertAllowed(self.judged_in_time(lambda: run_guard("claude", claude(command)), budget))
+                result = self.judged_in_time(lambda: run_guard("claude", claude(command + "; git push origin main")), budget)
+                self.assertDenied(result, "pushes to main")
+
+
+    def test_a_long_gh_api_body_is_judged_in_time(self):
+        # The spelling rule runs last: a body that took it past the hook timeout lost its refusals.
+        body = "\n".join(f"- line {i} about git, gh and api {i}" for i in range(4800))
+        for command, message in (
+            (f"gh api -X POST repos/folotp/x/issues/5/comments -f body='{body}'", None),
+            (f"gh api -XPATCH repos/{{owner}}/{{repo}}/git/refs/heads/x -f body='{body}' -F force=true", "PA does it"),
+            (f"gh api -XPATCH repos/{{owner}}/{{repo}}/git/refs/heads/x -f \"body=x{' ' * 100_000}\" -F force=true", "PA does it"),
+        ):
+            with self.subTest(length=len(command), message=message):
                 result = self.judged_in_time(lambda: run_guard("claude", claude(command)))
                 if message:
                     self.assertDenied(result, message)
@@ -1409,9 +2163,8 @@ SPELLING_PASSES = [
     "gh api -X POST repos/folotp/pa-agent-kit/issues -f title=x --input body.json",
 ]
 
-# Prose in a quoted body is one word for the #364 rewrite, not the call (/code-review high). The
-# Codex projection (#338) and context-mode's forms (#335) read field values, where the GraphQL
-# forms sit, so they still refuse such prose: folotp/pa-agent-kit#365 records that.
+# Prose in a quoted body is one word for the #364 rewrite, not the call (/code-review high), and the
+# Codex projection (#338) and context-mode's forms (#335) read the text without it (#365).
 SPELLING_PROSE_PASSES = [
     "gh api -X POST repos/folotp/pa-agent-kit/issues/5/comments -f body='never run gh api -X DELETE repos/o/r/git/refs/heads/x'",
     "gh api repos/folotp/pa-agent-kit/issues/5/comments -f body='see repos/o/r/actions/variables here'",
@@ -1594,6 +2347,9 @@ class NewRefusalBindingTest(GuardAssertions):
     # machine with it, so the full lists run only above.
     HOOKS = [c for c in HooksPathTest.REFUSED if c.startswith(("git -c core.hooksPath=/dev/null push", "git --config-env",
                                                                "git -c core.fsmonitor=/tmp", "bash -c", "x=$("))]
+    CONFIG = [c for c in StoredConfigTest.HOOKS if c.startswith((
+        "git config core.hooksPath /dev", "git config set core", "git config --unset core",
+        "git -C /tmp/x config core.hooksPath /dev", "bash -c 'git config core.hooksPath /dev"))]
     POSTS = [c for c in UpstreamPostTest.POSTS if c.startswith(("gh issue create -R", "gh issue comment https:",
                                                                 "gh api -X POST repos/", "gh api -X POST /repos/",
                                                                 "GH_REPO=", "gh pr comment 5 -R"))]
@@ -1605,8 +2361,11 @@ class NewRefusalBindingTest(GuardAssertions):
                  if c.startswith(("gh api -XPATCH", "gh api --method=DELETE", "gh api repos/"))]
 
     def test_each_new_refusal_holds_in_each_client_binding(self):
-        self.assertEqual((len(self.HOOKS), len(self.POSTS), len(self.GRAPHQL), len(self.SPELLINGS)), (6, 11, 6, 5))
-        cases = [(command, "core.hooksPath", ("claude", "codex", "antigravity")) for command in self.HOOKS]
+        self.assertEqual((len(self.HOOKS), len(self.CONFIG), len(self.POSTS), len(self.GRAPHQL), len(self.SPELLINGS)),
+                         (6, 6, 11, 6, 5))
+        cases = [(command, "core.hooksPath", ("claude", "codex", "antigravity")) for command in self.HOOKS + self.CONFIG]
+        cases += [(StoredConfigTest.ALIASES[0], "alias hides the verb", ("claude", "codex", "antigravity")),
+                  (StoredConfigTest.EDITS[0], "git config edit", ("claude", "codex", "antigravity"))]
         cases += [(command, "/dev-file-upstream", ("claude", "codex", "antigravity")) for command in self.POSTS + self.GRAPHQL]
         cases += [(command, "PA does it", ("codex",)) for command in self.CODEX]
         cases += [(command, "folotp/pa-agent-kit#364", ("claude", "codex", "antigravity")) for command in self.SPELLINGS]
@@ -1621,7 +2380,8 @@ class NewRefusalBindingTest(GuardAssertions):
                     self.assertDenied(result, message, agent)
 
     def test_narrowed_forms_pass_in_each_client_binding(self):
-        for command in HooksPathTest.READ_ONLY[:2] + HooksPathTest.PROSE[:2] + HooksPathTest.PROSE[5:6]:
+        for command in (ProseRulesTest.EXAMPLES[:4] + HooksPathTest.READ_ONLY[:2] + HooksPathTest.PROSE[:2] + HooksPathTest.PROSE[5:6]
+                        + StoredConfigTest.PROSE[:2] + ["git config --get core.hooksPath", "git config core.hooksPath", "./dev setup"]):
             with self.subTest(command=command):
                 self.assertAllowed(self.run_binding(".claude/settings.json", {**claude(command), "cwd": str(ROOT)}))
                 self.assertAllowed(self.run_binding(".codex/hooks.json", {**claude(command), "cwd": str(ROOT)}))
