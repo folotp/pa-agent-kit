@@ -1289,6 +1289,9 @@ class RedirectionTest(GuardAssertions):
         "gh release create v1 --title \"\" --notes 2>/dev/null --draft",
         # The file of a redirection is no option.
         "gh release create v1 > --draft",
+        "gh release create v1 > --draft>/dev/null",
+        "echo 'gh release create v1 --notes x > --draft>/dev/null' | bash",
+        "echo 'gh release create v1 --notes > x --draft>/dev/null' | bash",
     ]
 
     ALLOWED = [

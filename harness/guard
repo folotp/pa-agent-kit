@@ -691,7 +691,7 @@ release_dry_re="^[[:space:]]*(python[0-9.]*[[:space:]]+(-B[[:space:]]+)?)?([^[:s
 cleanup_tag_re="${gh}release${flags}[[:space:]]+delete[[:space:]].*--cleanup-tag"
 # Draft flags as gh parses booleans (true: 1 t T true TRUE True; false: 0 f F false FALSE False).
 # A backtick after the flag does not count: a release created inside backticks stays refused.
-draft_re="[[:space:]](--draft(=([tT]([rR][uU][eE])?|1))?|-d)([[:space:];&|)<>]|$)"
+draft_re="[[:space:]](--draft(=([tT]([rR][uU][eE])?|1))?|-d)([[:space:];&|)]|$)"
 # An option of `gh release create` that takes a value, alone or after the bundled flags -d and -p.
 draft_value_re="[[:space:]](--(notes|title|notes-file|notes-start-tag|target|discussion-category|repo)|-[dp]*[ntFR])"
 empty_value_re="[[:space:]](--notes|--title|-n|-t)[[:space:]]+(\"\"|'')[[:space:]]"
@@ -2160,7 +2160,10 @@ creates_draft() {
   [[ ! "$cmd" =~ $empty_value_re ]] || blank="[[:space:]]"
   value_re="${draft_value_re}${blank}(--draft[^[:space:]]*|-d)${end}"
   while [[ "$text" =~ $value_re ]]; do text=${text/"${BASH_REMATCH[0]}"/ }; done
-  [[ "$text" =~ $draft_re ]]
+  # A flag that a redirection is attached to (`--draft>/dev/null`) counts only before every other one:
+  # after another, it could be that one's file, and in code that shell-code.awk does not follow (text
+  # piped to a shell) no other line would show it.
+  [[ "$text" =~ $draft_re || "${text%%[<>]*}" =~ $draft_re ]]
 }
 
 # Denies a git alias set on the command line of PART, one simple command of narrow_text.
