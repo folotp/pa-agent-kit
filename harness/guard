@@ -335,20 +335,24 @@ def config_text:
   test("[\u0005-\u0007\u000e\u000f]") and test("git[\\s0-9<>\u0004]") and test("config.*(core|alias|edit|\\s-\\S*e)"; "i");
 def lines_with(marks): split("\n") | map(select(marks and counts_words)) | join("\n");
 # The flat view, a line that tells split_commands where the quote-aware view starts, and that view,
-# each with its marked lines.
+# each with its marked lines. Every rule judges both views, so a line that both hold (most lines of a
+# text) is printed in the quote-aware one alone: judging it twice doubles the time of a long command.
+def lines_not_in($other):
+  (reduce ($other | split("\n"))[] as $line ({}; .[$line] = true)) as $seen
+  | split("\n") | map(select($seen[.] | not)) | join("\n");
 def both_views:
   "\u0002git" as $boundary
   | if has_view_syntax then
     flat as $flat | quoted as $quoted
     | (if needs_marks and ([$flat, $quoted] | any(counts_words)) then marked else null end) as $marked
-    | $flat,
+    | ($flat | lines_not_in($quoted)),
       (if $marked then $marked | unmark | flat | lines_with(test("[\u0003\u0004]")) else empty end),
       $boundary, $quoted,
       (if $marked then
          $marked | (quoted | split("\n") | map(if test("config"; "i") then . else unmark end) | join("\n")
                    | lines_with(test("[\u0003\u0004]") or config_text))
        else empty end)
-  else (., $boundary, .) end;
+  else $boundary, . end;
 def quoted_view: if has_view_syntax then quoted else . end;
 def quoted_views:
   if has_view_syntax then
@@ -1360,8 +1364,9 @@ refuse_hooks_skip() {
 # flat view is the only reading, and a quoted value is several words there: then the key may stand
 # anywhere after the options, and a # may be text.
 #
-# The guard reads 4,096 characters of each call, at most 32 calls in one simple command and 30,000
-# words in a request, counting both views and only calls that name one of these keys or an editor.
+# The guard reads 4,096 characters of each call, at most 32 calls in one simple command and 15,000
+# words in a request, counting a line that both views hold once, and only calls that name one of
+# these keys or an editor.
 # It denies past any of these limits, except that a read may be longer.
 deny_config() {
   case $1 in
@@ -1394,7 +1399,7 @@ refuse_config_write() {
     set +f
     # Splitting a word costs about a sixteenth of judging it.
     config_words=$((config_words + ${#words[@]} / 16))
-    [ "$config_words" -le 30000 ] || deny_config long "too many git config calls in one request"
+    [ "$config_words" -le 15000 ] || deny_config long "too many git config calls in one request"
     all=${words[*]}
     i=0 verb="" skip="" skip_file="" open=0 backtick="" ticks="" last=""
     while [ "$i" -lt "${#words[@]}" ] && [ "$i" -lt 64 ] && [ -z "$last" ]; do
