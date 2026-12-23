@@ -3,6 +3,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -182,8 +183,14 @@ class PinReleaseTests(unittest.TestCase):
                 status, out = self.run_main(tag=tag, commit=commit, stable=planned)
                 self.assertEqual((status, self.stable()), (1, other), out)
 
+    def test_a_re_run_of_an_old_approved_move_is_refused(self):
+        """PA approved old to new, then went back to old: the first run's inputs fit again."""
+        self.set_stable(self.old)
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ATTEMPT": "2"}):
+            self.assert_refused("re-run", stable=self.old, extra=("--in-workflow",))
+
     def test_the_direct_write_works_only_inside_github_actions(self):
-        with mock.patch.dict(pin.tag_release.os.environ, {"GITHUB_ACTIONS": ""}):
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "", "GITHUB_RUN_ATTEMPT": "1"}):
             self.assert_refused("workflow only", extra=("--in-workflow",))
 
 

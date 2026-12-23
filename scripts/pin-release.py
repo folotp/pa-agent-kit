@@ -17,6 +17,8 @@ prints it:
 Then it starts the release-write.yml workflow on `main`, waits for it, and reads `stable` back, which
 decides. The workflow runs this script again with `--in-workflow`: every check happens twice, and the
 push names the `stable` that was checked, so git refuses it if someone moves the tag in between.
+A re-run of that workflow run is refused: once `stable` is back where it was, it would move it again
+without a new yes.
 A session cannot push it itself: a Claude Code cloud session's proxy refuses every tag write (#398).
 
 `--dry-run` stops before the write. Exit status: 0 moved, already there, or dry run ok; 1 refused or
@@ -27,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -88,6 +91,8 @@ def main(argv: list[str] | None = None, repo: Path = REPO_ROOT) -> int:
     parser.add_argument("--in-workflow", action="store_true", help="move stable from here; only the release-write workflow passes it")
     args = parser.parse_args(argv)
     try:
+        if args.in_workflow and os.environ.get("GITHUB_RUN_ATTEMPT") != "1":
+            raise ValueError("a re-run would repeat a move that PA approved once: inspect again and ask PA anew")
         if not tag_release.FULL_SHA.fullmatch(args.expect_commit):
             raise ValueError("--expect-commit needs the full SHA of the commit PA approved")
         if args.expect_stable != ABSENT and not tag_release.FULL_SHA.fullmatch(args.expect_stable):

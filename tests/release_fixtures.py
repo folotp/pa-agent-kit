@@ -87,7 +87,7 @@ class FakeGitHub:
     def dispatch(self, body):
         assert body["ref"] == "main"
         inputs = body["inputs"]
-        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "GITHUB_RUN_ATTEMPT": "1"}):
             status = self.workflow(inputs)
         if self.unclear_dispatch:
             raise RuntimeError(self.unclear_dispatch)
