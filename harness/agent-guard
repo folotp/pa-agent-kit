@@ -475,6 +475,11 @@ def is_elsewhere(args, cwd):
     if not isinstance(command, str):
         return common_git_dir(call_place(args, cwd)) not in (None, here)
     targets = [os.path.join(cwd, literal_word(word)) for word in CHANGED_DIR.findall(command)]
+    # The harness-guard plugin has already moved cwd to the directory of a leading `cd DIR &&`.
+    if targets and not os.path.isdir(targets[0]):
+        entered = os.path.normpath(literal_word(CHANGED_DIR.findall(command)[0]))
+        if os.path.normpath(cwd).endswith(os.sep + entered):
+            targets[0] = cwd
     places = [common_git_dir(target) if os.path.isdir(target) else None for target in targets]
     # Above every checkout only the directories that the command names count.
     if not places or common_git_dir(cwd) is not None:

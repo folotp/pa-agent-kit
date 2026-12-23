@@ -113,10 +113,11 @@ class RepositoryRules(AbsentSettingsCase):
             "for i in 1; do deploy $i; done", "! deploy x", "{ deploy x; }", "(deploy x)",
             "2>/dev/null deploy x", ">/dev/null deploy x", "ls /srv 2>&1", "ls /srv > out", "(ls /srv)",
             "timeout -k 5 10 deploy x", "timeout --signal=KILL 5 deploy x", "nice -n 5 deploy x", "time -p deploy x",
-            "stdbuf -oL deploy x", "A='b c' deploy x", "env A=1 deploy x",
+            "stdbuf -oL deploy x", "timeout -s KILL 5 deploy x", "stdbuf -o L deploy x", "env -u A deploy x",
+            "xargs -I {} deploy x", "timeout -s KILL 5 gh secret set x", "A='b c' deploy x", "env A=1 deploy x",
         ):
             with self.subTest(command=command):
-                self.assertDenied(self.judge(command), "denies")
+                self.assertDenied(self.judge(command))
 
     def test_a_rule_about_a_message_reads_the_prose(self):
         self.permissions(deny=["Bash(git commit *WIP*)", "Bash(deploy *)"])
@@ -193,6 +194,7 @@ class HookScripts(AbsentSettingsCase):
         for payload in (
             {**self.payload("ls *.py"), "cwd": str(other)}, self.edit(other / "new/file", cwd=self.root),
             {**self.payload(f"cd {other} && git commit"), "cwd": str(other)}, {**self.payload("git -C sub commit"), "cwd": str(other)},
+            {**self.payload(f"cd {other.name} && touch a"), "cwd": str(other)},  # cwd as the plugin rewrites it
             {**self.payload(f"git -C {other} commit"), "cwd": "/"}, {**self.payload(f"ls {name}-web x{name}"), "cwd": str(other)},
             {"tool_name": "Edit", "cwd": str(other), "permission_mode": "auto",
              "tool_input": {"file_path": "f", "new_string": f"about {name}"}},

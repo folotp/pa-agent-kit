@@ -1855,10 +1855,10 @@ def pattern: if . == "Bash" then "*" else ltrimstr("Bash(") | rtrimstr(")") | if
 | [.[0], .[1], (.[1] | pattern | gsub("[\"\u0027]"; "") | (if endswith(" *") then "" else "[[:space:]]*([0-9&]*[<>)`;}].*)?$" end) as $end
   | ere | gsub("(?<c>[\\^\\\\])"; "\\\(.c)") + $end)] | join("\t")'
 # Claude Code compares a rule with the start of each simple command. rule_start allows before it what the
-# client leaves out too: assignments, redirections and a wrapper such as `timeout 5`, and a path to the
-# program. rule_lead also finds a command that the views leave inside another one: after a bracket, a
+# client leaves out too: assignments, redirections and a wrapper such as `timeout -s KILL 5` (an option
+# may take the next word), and a path to the program. rule_lead also finds a command that the views leave inside another one: after a bracket, a
 # shell keyword or a shell's `-c`. An unanchored rule would refuse a search for its own words.
-rule_start='([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+|[0-9&]*[<>]+&?[[:space:]]*[^[:space:]]+[[:space:]]+|(timeout|time|nice|nohup|stdbuf|env|command|exec|sudo|xargs)([[:space:]]+(-[^[:space:]]*|[0-9.]+[smhd]?))*[[:space:]]+)*([^[:space:]]*/)?'
+rule_start='([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+|[0-9&]*[<>]+&?[[:space:]]*[^[:space:]]+[[:space:]]+|(timeout|time|nice|nohup|stdbuf|env|command|exec|sudo|xargs)([[:space:]]+(-[^[:space:]]*([[:space:]]+[^-[:space:]][^[:space:]]*)?|[0-9.]+[smhd]?))*[[:space:]]+)*([^[:space:]]*/)?'
 rule_lead="(^|[(\`{!]|(^|[[:space:]])((if|then|elif|else|while|until|do|eval)[[:space:]]|[a-z]*sh[[:space:]]+-[a-z]*c[[:space:]](.*[;&|])?))[[:space:]]*$rule_start"
 rule_start="^[[:space:]]*$rule_start"
 # The token wrapper, behind which every rendered rule applies too.
