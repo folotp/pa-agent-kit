@@ -125,6 +125,19 @@ ALWAYS_DENIED = [
     # The path of a merge in a variable, which no pattern of the policy names.
     'gh api -X PUT "$BASE/pulls/5/merge-async"',
     'gh api --method put "agents/$BASE/pulls/5/agent-merge" --input body.json',
+    # Issue #418: a stored gh alias hides the verb of every later command, whatever it expands to.
+    "gh alias set m 'pr merge'",
+    "gh alias set m 'stack merge'",
+    "gh alias set --clobber m 'pr view'",
+    "gh alias --clobber set m 'pr merge'",
+    "gh alias set --shell m 'gh pr merge \"$1\"'",
+    "gh -R owner/repo alias set m 'pr merge'",
+    "/usr/local/bin/gh alias set m -",
+    "gh alias import aliases.yml",
+    "gh alias import - --clobber",
+    "echo 'm: pr merge' | gh alias import",
+    "bash -c 'gh alias set m \"pr merge\"'",
+    "harness/gh-token.sh claude -- gh alias set m 'pr merge'",
 ]
 
 ALWAYS_ALLOWED = [
@@ -181,6 +194,11 @@ ALWAYS_ALLOWED = [
     "gh api -X POST repos/{owner}/{repo}/stacks/415/unstack",
     "gh extension list",
     "git stash push -m 'gh stack'",
+    # Issue #418: reading and removing gh aliases.
+    "gh alias list",
+    "gh alias delete m",
+    "gh alias delete --all",
+    "gh alias delete set",
 ]
 
 # Commands the guard passes in a shell tool, where a rendered rule asks PA about them (here the
@@ -2075,6 +2093,7 @@ PROSE_RULES = [
     ("`gh release create` and `edit`", "wide", "gh release create v1"),
     ("`-c core.hooksPath`", "wide", "git -c core.hooksPath=/dev/null rebase feat"),
     ("stored git settings", "wide", "git config core.hooksPath /dev/null"),
+    ("stored `gh` aliases", "wide", "gh alias set m issue"),
     ("posts in a repository PA does not own", "wide", "gh issue comment 5 -R vercel/next.js -F x"),
     ("closures", "wide", "gh issue close 5 6"),
     ("approval of a workflow push", "wide", "export HARNESS_APPROVED_WORKFLOW_PUSH=abc123"),
@@ -2573,7 +2592,8 @@ class UpstreamPostTest(GuardAssertions):
         literal = "cat > notes.md <<'END'\ngh api graphql -F query=@m.graphql\ngh api graphql -f query='mutation { addComment(input: {}) { clientMutationId } }'\nEND"
         for command in ("gh issue comment 5 --body 'Steps:\ncd /tmp\nRun the check.'",
                         "gh issue comment 5 --body 'set EDITOR=vim first'; git -c core.hooksPath=/dev/null log",
-                        literal):
+                        "gh issue comment 5 --body 'gh alias set hides a verb'",
+                        literal, "cat > notes.md <<'END'\ngh alias set m 'pr merge'\nEND"):
             for agent, payload in shell_payloads(command, cwd=pa):
                 # ctx_batch joins its commands and is read as written, with no prose mask (#212
                 # masks shell text only), so prose there is judged as commands by every rule.

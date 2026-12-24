@@ -884,7 +884,7 @@ class CarrierTest(unittest.TestCase):
         def pick(*words):
             return [command for command in ALWAYS_DENIED if any(word in command for word in words)]
 
-        hooks = pick("--no-verify", "commit -n", "commit -anm", "hooksPath", "hookspath", "alias.")
+        hooks = pick("--no-verify", "commit -n", "commit -anm", "hooksPath", "hookspath", "alias.", "gh alias", "owner/repo alias")
         families = {
             "push to main": [c for c in pick("main", "ma\"\"in", "master") if c not in hooks],
             "force push, every branch, remote deletion": [c for c in pick(

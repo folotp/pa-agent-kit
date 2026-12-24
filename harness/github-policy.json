@@ -109,6 +109,7 @@
         "gh api -X PUT 'repos/{owner}/{repo}/pulls/<number>/merge'",
         "gh api -X PUT 'agents/repos/{owner}/{repo}/pulls/<number>/agent-merge': Agent Merge, which hands the PR to Copilot. Reading it (GET) and turning it off (DELETE) pass (folotp/pa-agent-kit#416)",
         "gh stack merge, gh stack alias (it installs a script that hides the command) or gh stack link --open, also through gh extension exec stack or the gh-stack binary (folotp/pa-agent-kit#416)",
+        "gh alias set or gh alias import, whatever the alias expands to: an alias hides the verb of every later command (folotp/pa-agent-kit#418)",
         "gh api graphql with mergePullRequest, markPullRequestReadyForReview or enablePullRequestAutoMerge"
       ]
     },
