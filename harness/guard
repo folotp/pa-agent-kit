@@ -1266,16 +1266,15 @@ read_closure_target() {
 # Prints the login that opened issue or PR $2 of repository $1 (one number series, so one read
 # serves both), or nothing when GitHub does not say in time: 6 seconds, or what is left of the
 # hook's first 8. The bindings give the hook 10, past which a client lets the call through, and
-# the helper that ran before may have used 8 (SECONDS counts from the judge's start). The core's read-only reader comes first; where it
-# has no credential (a cloud session), plain gh reads with the session's own.
+# the helper that ran before may have used 8 (SECONDS counts from the judge's start).
 opened_by() {
   local login="" limit=$((8 - SECONDS))
   [ "$limit" -le 6 ] || limit=6
   [ "$limit" -gt 0 ] || return 0
   IFS= read -r -t "$limit" login < <(
     exec 2>/dev/null </dev/null
-    { "$guard_dir/github-read" "$agent" "{\"operation\":\"issue\",\"repo\":\"$1\",\"number\":$2}" || gh api "repos/$1/issues/$2"; } |
-      jq -r --argjson number "$2" '(.items // .) | select(.number == $number) | .user.login | strings'
+    gh api "repos/$1/issues/$2" |
+      jq -r --argjson number "$2" 'select(.number == $number) | .user.login | strings'
   )
   printf '%s' "$login"
 }

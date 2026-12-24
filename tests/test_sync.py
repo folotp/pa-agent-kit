@@ -19,6 +19,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from gh_stub import SIGNED_IN, write_gh
+
 from repo_fixtures import agent_identity
 from unittest import mock
 
@@ -347,10 +349,12 @@ class SyncTest(unittest.TestCase):
         remote = self.tmp / "origin.git"
         git(self.tmp, "init", "-q", "--bare", str(remote))
         git(self.consumer, "remote", "add", "origin", str(remote))
-        stub = self.tmp / "gh"
-        stub.write_text("#!/bin/sh\n[ \"$1 $2 $3\" = 'api -X POST' ]\n")
-        stub.chmod(0o755)
-        result = self.sync("--pr", rev="HEAD", env={**GIT_ENV, "PATH": str(self.tmp) + os.pathsep + os.environ["PATH"]})
+        write_gh(self.tmp, SIGNED_IN + "[ \"$1 $2 $3\" = 'api -X POST' ]\n")
+        env = {**GIT_ENV, "PATH": str(self.tmp) + os.pathsep + os.environ["PATH"]}
+        refused = self.sync("--pr", rev="HEAD", env={**env, "GH_LOGIN": "someone"})
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("gh acts as someone, and only the agent account folotp-agent opens a sync PR", refused.stderr)
+        result = self.sync("--pr", rev="HEAD", env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         workflow = self.consumer / ".github/workflows/mise-bump.yml"
         self.assertFalse(workflow.exists())

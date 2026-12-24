@@ -9,7 +9,7 @@
 # stdin, one line per ref: <local ref> <local sha> <remote ref> <remote sha>
 # Git transport uses the session's GitHub login. Sync verification hooks need only local files.
 if [ "${HARNESS_SYNC_PUSH:-}" = 1 ]; then
-  unset GH_TOKEN GITHUB_TOKEN DEV_UNDER_MISE
+  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN DEV_UNDER_MISE
   export GH_CONFIG_DIR=/var/empty # as in the gate, hide_github_login
 fi
 refs="$(cat)"

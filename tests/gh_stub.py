@@ -4,6 +4,14 @@ import os
 from pathlib import Path
 
 
+# The account check's two spellings: the shell's `gh api user --jq .login` and the API client's `gh api --include … /user`.
+SIGNED_IN = """case " $* " in
+  " api user --jq .login ") echo "${GH_LOGIN-folotp-agent}"; [ -n "${GH_LOGIN-x}" ]; exit ;;
+  *" --include "*" /user "*) printf 'HTTP/2.0 200 OK\\r\\n\\r\\n{"login":"%s"}' "${GH_LOGIN-folotp-agent}"; exit ;;
+esac
+"""
+
+
 def write_gh(directory, script):
     """Put an executable `gh` with the shell `script` in `directory`; returns that directory as a string."""
     directory = Path(directory)

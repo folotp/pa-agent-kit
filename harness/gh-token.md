@@ -33,15 +33,15 @@ session holds PA's credential.
 
 ## What writes as the agent account
 
-Triage's `apply` and work commands, the core sync, the releasers and the clean-up scripts check the
-login first and refuse any other account. In Actions the job's token writes instead.
+Triage's `apply` and work commands, a core sync that opens a PR and the releasers check the login
+first and refuse any other account. In Actions the job's token writes instead.
 
 ## Failures
 
 | Message | Cause and next step |
 |---|---|
 | GitHub has no credential in this session | No login. Locally, PA runs `gh auth login` as above; in a cloud session, PA connects GitHub |
-| The account is not the agent account | `gh` is signed in as someone else. PA switches it with `gh auth switch --user folotp-agent` |
+| gh acts as someone, and only the agent account … | `gh` is signed in as someone else. PA switches it with `gh auth switch --user folotp-agent` |
 | This operation needs GitHub's GraphQL API | A Claude Code cloud session: its proxy refuses GraphQL (the exception in root ADR 0003). Use a REST operation, or a local session |
 | This cloud session has no access to that repository | Attach the repository to the session |
 | A Claude Code cloud session cannot read this | Its proxy refuses the API path: anything outside a repository, and most of Actions. Use a local session |

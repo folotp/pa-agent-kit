@@ -1,6 +1,6 @@
 # The harness core in this repository
 
-`.harness/` is the harness core, copied byte for byte from the workshop (`folotp/pa-agent-kit`, its `harness/` folder) at the tag named in `.harness/VERSION`. Never edit a file here: `./dev check` compares every file with `.harness/CHECKSUMS` and refuses any change. To update it, run `/dev-harness-sync` (it opens a sync PR as the bot); PA merges. Read the `commit` line in `.harness/VERSION`. In the workshop, run `git show <commit>:docs/harness-core.md` with that SHA to read the installed contract.
+`.harness/` is the harness core, copied byte for byte from the workshop (`folotp/pa-agent-kit`, its `harness/` folder) at the tag named in `.harness/VERSION`. Never edit a file here: `./dev check` compares every file with `.harness/CHECKSUMS` and refuses any change. To update it, run `/dev-harness-sync` (it opens a sync PR as the agent account); PA merges. Read the `commit` line in `.harness/VERSION`. In the workshop, run `git show <commit>:docs/harness-core.md` with that SHA to read the installed contract.
 
 `/dev-help` lists every command for PA and for agents. Its waiting items come from local checks. The index also lists repository agent workflows and documented manual steps. `/dev-status` also asks GitHub. Each one ends with `done:`, `left for PA:` and `next:` lines.
 

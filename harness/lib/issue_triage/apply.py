@@ -638,7 +638,7 @@ class Writer:
         subject, other = (self.canonical(plan_module.parse_ref(operation[end], self.repo)) for end in ("subject", "other"))
         verb = "Blocked by" if operation["op"] == "add_blocked_by" else "Relates to"
         text = "%s#%d: %s %s#%d. To apply: issue sidebar › Relationships" % (subject + (verb,) + other)
-        if not made or subject[0].casefold() != self.repo.casefold():  # the token writes only this repository
+        if not made or subject[0].casefold() != self.repo.casefold():  # a run writes only in its own (D9)
             report.proposed.append(text)
             return []
         ends = [self.end(*subject), self.end(*other)]

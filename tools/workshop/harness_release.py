@@ -94,7 +94,7 @@ def main():
     parser.add_argument("--expected-latest", help="Latest tag (or none) recorded before publication")
     args = parser.parse_args()
     try:
-        require_agent_account(ROOT)
+        require_agent_account()
         values = [json.loads((args.evidence / f"{name}.json").read_text())
                   for name in ("pr", "runs", "releases", "latest")]
         # Release notes wait in PA's checkouts folder; a cloud session has none and uses the evidence directory.

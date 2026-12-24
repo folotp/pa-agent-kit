@@ -17,8 +17,7 @@ BODY = "Disposable R7 migration fixture. Migrate its Bug type and Low priority w
 
 
 def main():
-    origin = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True)
-    if origin.returncode or origin.stdout.strip() not in (f"https://github.com/{REPO}.git", f"git@github.com:{REPO}.git"):
+    if evidence.checkout_repository().casefold() != REPO:
         raise Refusal(f"run only from a checkout of {REPO}")
     if sys.argv[1:] != ["run"]:
         raise Refusal("usage: live_triage_migrate.py run")

@@ -437,7 +437,7 @@ class Reader:
             try:
                 self.public[key] = self.api.request("/repos/" + repo)[0].get("private") is False
             except RequestFailed as exc:
-                if exc.status not in {403, 404} or exc.rate_limited:
+                if not exc.hidden:
                     raise
                 self.public[key] = False
         return self.public[key]
@@ -526,7 +526,7 @@ class Reader:
             try:
                 shaped["parent"] = self.target(self.rest(path + "/parent", repo)[0], repo)
             except RequestFailed as exc:
-                if exc.status not in {403, 404} or exc.rate_limited:
+                if not exc.hidden:
                     raise
                 shaped["parent"] = dict(UNREADABLE)
         shaped["truncated"].sort()

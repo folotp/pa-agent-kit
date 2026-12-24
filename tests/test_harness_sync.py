@@ -15,11 +15,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from gh_stub import SIGNED_IN, write_gh
+
 ROOT = Path(__file__).resolve().parent.parent
 TAGS = ("harness-v0.1", "harness-v0.2", "harness-v0.9", "harness-v0.10")
-GH_STUB = """#!/usr/bin/env bash
-if [ "$*" = "api user --jq .login" ]; then echo "${GH_LOGIN-folotp-agent}"; [ -n "${GH_LOGIN-x}" ]; exit; fi
-printf '%s\\n' "$*" >> "$GH_LOG"
+GH_STUB = "#!/usr/bin/env bash\n" + SIGNED_IN + """printf '%s\\n' "$*" >> "$GH_LOG"
 [ "${GH_FAIL:-0}" = 1 ] && { echo "gh: stub failure" >&2; exit 1; }
 echo "https://github.com/example/consumer/pull/7"
 """
@@ -342,9 +342,7 @@ class HarnessSyncTest(unittest.TestCase):
         args = shlex.split(result.stderr.split(" --resume ")[-1])
         head = self.git(self.origin, "rev-parse", "refs/heads/harness-sync/harness-v0.2").strip()
         existing = [{"head": {"sha": head}, "state": "open", "merged_at": None, "html_url": "fixture/pr/7"}]
-        (self.tmp / "bin/gh").write_text(
-            "#!/bin/sh\n" + "[ \"$2\" = user ] && { echo folotp-agent; exit; }\n"
-            + f"[ \"$3\" = GET ] || exit 2\necho '{json.dumps(existing)}'\n")
+        write_gh(self.tmp / "bin", SIGNED_IN + f"[ \"$3\" = GET ] || exit 2\necho '{json.dumps(existing)}'\n")
         resumed = self.run_sync("--resume", *args)
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assertIn("fixture/pr/7", resumed.stdout)
@@ -356,8 +354,7 @@ class HarnessSyncTest(unittest.TestCase):
         self.assertIn("opening the PR failed", result.stderr)
         next_step = self.assert_ending(result, "the sync to core harness-v0.2 failed")
         args = shlex.split(next_step.split(" --resume ", 1)[1])
-        gh = self.tmp / "bin/gh"
-        gh.write_text('#!/bin/sh\ncase "$2 $3" in "user "*) echo folotp-agent ;; "-X GET") echo "[]" ;; *) echo created ;; esac\n')
+        write_gh(self.tmp / "bin", SIGNED_IN + 'case "$2 $3" in "-X GET") echo "[]" ;; *) echo created ;; esac\n')
         resumed = self.run_sync("--resume", *args)
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assert_no_leftovers()

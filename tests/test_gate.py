@@ -18,6 +18,8 @@ import time
 import unittest
 from pathlib import Path
 
+from gh_stub import write_gh
+
 from repo_fixtures import clone_local, copy_core
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -304,6 +306,17 @@ class TipTest(GateTestCase):
         self.assertEqual(trace.read_text().splitlines(), ["read"])
 
 
+class HiddenLoginTest(unittest.TestCase):
+    """Repository code runs without the GitHub login in three places, one per language and shell."""
+
+    def test_the_three_places_drop_the_same_variables(self):
+        for path in ("harness/gate", "harness/githooks/pre-push", "tools/sync/sync.py"):
+            with self.subTest(path=path):
+                text = (ROOT / path).read_text()
+                self.assertRegex(text, r"GH_TOKEN\W+GITHUB_TOKEN\W+GH_ENTERPRISE_TOKEN\W+GITHUB_ENTERPRISE_TOKEN")
+                self.assertRegex(text, r"GH_CONFIG_DIR\W+/var/empty")
+
+
 class CredentialHelperTest(unittest.TestCase):
     """Issue #160: when the gate reads main from GitHub, the only credential helper is gh's.
 
@@ -322,9 +335,7 @@ class CredentialHelperTest(unittest.TestCase):
         for name in ("system", "global"):
             (directory / name).write_text(f'[credential]\n\thelper = {logger}\n'
                                           f'[credential "http://127.0.0.1:8080"]\n\thelper = {logger}\n')
-        gh = directory / "gh"
-        gh.write_text('#!/bin/sh\n[ "$*" = "auth git-credential get" ] && printf "username=u\\npassword=from-gh\\n"\nexit 0\n')
-        gh.chmod(0o755)
+        write_gh(directory, '[ "$*" = "auth git-credential get" ] && printf "username=u\\npassword=from-gh\\n"\nexit 0\n')
         # git stands in for `git ls-remote`: with the gate's own options, it fills and stores credentials.
         script = r"""source "$GATE"
 git() {

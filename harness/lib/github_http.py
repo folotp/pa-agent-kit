@@ -12,6 +12,7 @@ import os
 import re
 import ssl
 import subprocess
+from pathlib import Path
 import urllib.parse
 
 API = "api.github.com"
@@ -63,6 +64,8 @@ class RequestFailed(Refusal):
             reason = f"GitHub returned HTTP {status}."
         else:
             reason = "GitHub's response was unavailable or unreadable."
+        # An answer that says "not for this account", which GitHub also gives for what does not exist.
+        self.hidden = status in (403, 404) and not self.rate_limited
         super().__init__(reason)
 
 
@@ -293,9 +296,23 @@ class GitHub:
             stream.close()
 
 
+# The account that agents act as, from the core's one copy of its name.
+AGENT_ACCOUNT = re.search(r"^\s*name\s*=\s*(\S+)", (Path(__file__).resolve().parents[1] / "agent-identity").read_text(),
+                          re.MULTILINE)[1]
+
+
 def session_login(api=None):
     """The login of the account this session acts as."""
     login = (api or GitHub()).request("/user")[0].get("login")
     if not is_login(login):
         raise Refusal("GitHub did not name the account of this session.")
+    return login
+
+
+def require_agent_account(does):
+    """The session's login, refused unless it is the agent account's. `does` completes "only the agent account …"."""
+    login = session_login()
+    if login.casefold() != AGENT_ACCOUNT.casefold():
+        raise Refusal(f"gh acts as {login}, and only the agent account {AGENT_ACCOUNT} {does}: PA signs it in with "
+                      "`gh auth login`.")
     return login

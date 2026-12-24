@@ -74,6 +74,8 @@ import tempfile
 from pathlib import Path
 
 WORKSHOP = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(WORKSHOP / "harness" / "lib"))
+import github_http  # noqa: E402
 
 BEGIN, END = "<!-- harness:shared:begin -->", "<!-- harness:shared:end -->"
 MISE_STARTER = ".github/workflows/mise-bump.yml"
@@ -861,7 +863,7 @@ def runs_dev_ci(target):
 def verification_env():
     """Consumer verification runs without the publishing login or workshop mise context."""
     env = os.environ.copy()
-    for name in ("GH_TOKEN", "GITHUB_TOKEN", "DEV_UNDER_MISE"):
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "DEV_UNDER_MISE"):
         env.pop(name, None)
     env["GH_CONFIG_DIR"] = "/var/empty"  # as in harness/gate, hide_github_login
     return env
@@ -963,6 +965,11 @@ def main(argv):
         return 0
     args = parser.parse_args(argv)
 
+    if args.pr:
+        try:
+            github_http.require_agent_account("opens a sync PR")
+        except github_http.Refusal as exc:
+            raise SyncError(str(exc)) from exc
     target = Path(args.target).resolve()
     top = git(target, "rev-parse", "--show-toplevel", check=False)
     if top.returncode != 0 or Path(top.stdout.strip()).resolve() != target:

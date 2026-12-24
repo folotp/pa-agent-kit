@@ -9,12 +9,10 @@
   only once every client's rendered rule carries it.
 
 "Needs PA's approval" is a permission prompt in an attended Claude Code Bash call and a refusal in
-every other call. No test reads GitHub: the guard runs from a copy of the core whose `github-read`
-is a stand-in.
+every other call. No test reads GitHub: the guard finds a stand-in for `gh` first on its PATH.
 """
 
 import json
-import os
 import re
 import shlex
 import shutil
@@ -24,6 +22,7 @@ import unittest
 from pathlib import Path
 
 import test_guard  # its test classes by module name only: an imported class would run here a second time
+from gh_stub import first_on_path, write_gh
 from repo_fixtures import agent_identity
 from test_github_policy import RENDERER, codex_rules
 from test_guard import (
@@ -34,11 +33,10 @@ from test_guard import (
 IDENTITY = agent_identity()  # who the pre-push hook lets push
 QUEUE = "When an ask cannot reach PA"
 RENDERED_ASK = json.loads((ROOT / ".claude/settings.json").read_text())["permissions"]["ask"]
-# Issue numbers of the stand-in reader, by who opened them.
+# Issue numbers of the stand-in `gh`, by who opened them.
 APP, PA, FAILS, HANGS, AGENT, OTHER_NUMBER, STRANGER = 1, 2, 3, 4, 5, 6, 7
-READER = """#!/bin/sh
-echo "$1 $2" >> "$(dirname "$0")/reads"
-number="${2##*:}"; number="${number%\\}}"
+GH = """echo "$*" >> "$(dirname "$0")/reads"
+number="${2##*/}"
 case "$number" in
   1) login='folotp-claude[bot]' ;;
   3) echo unreadable >&2; exit 1 ;;
@@ -48,24 +46,23 @@ case "$number" in
   7) login='folotp-stranger[bot]' ;;
   *) login=folotp ;;
 esac
-printf '{"items":{"number":%s,"user":{"login":"%s"}},"next":null}\\n' "$number" "$login"
+printf '{"number":%s,"user":{"login":"%s"}}\\n' "$number" "$login"
 """
 
 
 class ApprovalAssertions(GuardAssertions):
     def setUp(self):
-        """A checkout of folotp/pa-agent-kit that holds a copy of the core with the stand-in reader."""
+        """A checkout of folotp/pa-agent-kit that holds a copy of the core."""
         self.root = Path(checkout(self))
         self.core = self.root / "harness"
         self.core.mkdir()
         for name in ("guard", "shell-code.awk", "conf.awk", "agent-guard", "github-policy.json"):
             shutil.copy2(ROOT / "harness" / name, self.core / name)
-        (self.core / "github-read").write_text(READER)
-        (self.core / "github-read").chmod(0o755)
+        self.bin = Path(write_gh(self.root / "bin", GH))
         self.guard = self.core / "guard"
 
     def judge(self, agent, payload, **options):
-        return run_guard(agent, payload, guard=self.guard, **options)
+        return run_guard(agent, payload, guard=self.guard, path=f"{self.bin}:{SYSTEM_PATH}", **options)
 
     def payloads(self, command, cwd=None):
         """Every shell tool but context-mode's, which refuses each form of the policy (#335)."""
@@ -89,7 +86,7 @@ class ApprovalAssertions(GuardAssertions):
                 self.assertAllowed(self.judge(agent, payload))
 
     def reads(self):
-        path = self.core / "reads"
+        path = self.bin / "reads"
         return path.read_text().splitlines() if path.exists() else []
 
 
@@ -201,7 +198,7 @@ class ClosureAuthorTest(ApprovalAssertions):
             self.assertNeedsPA(command, "which folotp opened")
 
     def test_the_agents_logins_are_those_the_core_declares(self):
-        account = re.search(r'^AGENT_ACCOUNT = "(.+)"$', (ROOT / "harness/lib/issue_triage/config.py").read_text(), re.M)[1]
+        account = IDENTITY[0]
         logins = re.search(r'^agent_logins="(.+)"$', self.guard.read_text(), re.M)[1].split()
         self.assertEqual(logins, [account] + [f"folotp-{bot}[bot]" for bot in ("claude", "codex", "antigravity")])
 
@@ -216,15 +213,13 @@ class ClosureAuthorTest(ApprovalAssertions):
                     self.assertDenied(self.judge("codex", {**claude(command), "cwd": str(self.root)}), "only in this checkout's")
                     continue
                 self.assertAllowed(self.judge("codex", {**claude(command), "cwd": str(self.root)}))
-                agent, request = self.reads()[-1].split(" ", 1)
-                self.assertEqual(agent, "codex")
-                self.assertEqual(json.loads(request), {"operation": "issue", "repo": repo, "number": 1})
+                self.assertEqual(self.reads()[-1], f"api repos/{repo}/issues/1")
 
     def test_an_unreadable_author_needs_pa(self):
         for number in (FAILS, OTHER_NUMBER):
             self.assertNeedsPA(f"gh issue close {number}", "GitHub did not say who opened it")
 
-    def test_a_reader_that_hangs_is_given_up_within_the_hook_timeout(self):
+    def test_a_lookup_that_hangs_is_given_up_within_the_hook_timeout(self):
         payload = {**claude(f"gh issue close {HANGS}"), "cwd": str(self.root)}
         # Wall time is what counts against the client's timeout; the CPU budget only bounds the guard.
         self.assertAsksPA(self.judged_in_time(lambda: self.judge("claude", payload), budget=HOOK_TIMEOUT),
@@ -277,17 +272,6 @@ class ClosureAuthorTest(ApprovalAssertions):
         command = "gh issue close 2; git push origin HEAD:main"
         for agent, payload in self.payloads(command):
             self.assertDenied(self.judge(agent, payload), "pushes to main", agent)
-
-    def test_plain_gh_reads_where_the_reader_has_no_credential(self):
-        # A Claude Code cloud session has no Keychain; its own gh acts as the agent account (G1).
-        bin_dir = self.root / "bin"
-        bin_dir.mkdir()
-        gh = bin_dir / "gh"
-        gh.write_text('#!/bin/sh\n[ "$*" = "api repos/folotp/pa-agent-kit/issues/3" ] || exit 1\n'
-                      'echo \'{"number":3,"user":{"login":"folotp-agent"}}\'\n')
-        gh.chmod(0o755)
-        payload = {**claude(f"gh issue close {FAILS}"), "cwd": str(self.root)}
-        self.assertAllowed(self.judge("claude", payload, env={"CLAUDE_CODE_REMOTE": "true"}, path=f"{bin_dir}:{SYSTEM_PATH}"))
 
 
 class WorkflowFileFormsTest(ApprovalAssertions):
@@ -384,7 +368,7 @@ class ApprovalBindingTest(ApprovalAssertions):
         if agent == "antigravity":
             payload["toolCall"]["args"]["Cwd"] = str(self.root)
         return subprocess.run(["/bin/sh", "-c", hook], input=json.dumps(payload), cwd=self.root, capture_output=True, text=True,
-                              env={**os.environ, "CLAUDE_PROJECT_DIR": str(self.root), "CLAUDE_CODE_REMOTE": ""}, timeout=30)
+                              env={**first_on_path(self.bin), "CLAUDE_PROJECT_DIR": str(self.root), "CLAUDE_CODE_REMOTE": ""}, timeout=30)
 
     def test_each_decision_holds_in_each_client_binding(self):
         cases = [

@@ -13,7 +13,8 @@ import sys
 from pathlib import Path
 import threading
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "harness" / "lib"))
-from github_http import GitHub
+from github_http import GitHub, require_agent_account
+from issue_triage import evidence
 
 repo = "folotp/test-repo"
 
@@ -163,12 +164,10 @@ def recover(record=None):
 
 
 if __name__ == "__main__":
-    import subprocess
-
-    origin = subprocess.check_output(["git", "remote", "get-url", "origin"], text=True).strip()
-    if origin not in (f"https://github.com/{repo}.git", f"git@github.com:{repo}.git"):
+    if evidence.checkout_repository().casefold() != repo:
         sys.exit("Run only from a checkout of folotp/test-repo.")
     action = {"v27": probe, "prepare": prepare, "recover": recover}.get(sys.argv[1] if len(sys.argv) in (2, 3) else "")
     if action is None or (len(sys.argv) == 3 and action is not recover):
         sys.exit("Usage: live_triage_work.py v27|prepare|recover [fixture.json]")
+    require_agent_account("runs this recipe")
     action(*sys.argv[2:])

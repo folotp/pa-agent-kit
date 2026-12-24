@@ -21,7 +21,7 @@ The workshop ships the shared dispatcher, checks, release gate, guard, Git hooks
 | `harness/commands` | Index commands, check their metadata and list pending actions for PA. |
 | `harness/skills/` | Shared commands. Each skill carries its instructions and client invocation policy. |
 | `harness/skill-links` | Install or check skill discovery links. |
-| `harness/harness-sync` | Select a workshop tag and open a consumer sync PR as the bot. |
+| `harness/harness-sync` | Select a workshop tag and open a consumer sync PR as the agent account. |
 | `harness/README.md`, `harness/templates/` | Consumer operating guide, starter files and CI skeleton. |
 | `harness/model-selection.md` | Session profiles, PA's lookup, and dated model and cost evidence. The shared agent instructions point to the installed copy. |
 | `harness/core.files` | Inventory read at the selected Git revision. |
@@ -411,7 +411,7 @@ It validates its own arguments before reading any credential, reads its credenti
 
 ### The strict re-run
 
-Both gate entry points bypass the ordinary dispatcher’s mise initialization. The gate checks the Git wrapper entries before Git reads the candidate, uses fixed tool locations, and withholds repository environment variables during verification. `gh`'s login is hidden from everything the repository runs and made available only to the gate's own GitHub operations. The remote ref check runs outside the checkout against a canonical HTTPS URL. The GitHub API supplies an independent comparison. Local tracking refs are unchanged.
+Both gate entry points bypass the ordinary dispatcher’s mise initialization. The gate uses fixed tool locations, and withholds repository environment variables during verification. `gh`'s login is hidden from everything the repository runs and made available only to the gate's own GitHub operations. The remote ref check runs outside the checkout against a canonical HTTPS URL. The GitHub API supplies an independent comparison. Local tracking refs are unchanged.
 
 The gate discards the caller's Git settings before its first Git command, in both environment formats (`GIT_CONFIG_PARAMETERS` and every `GIT_CONFIG_*` variable, at any index): a sandbox's `safe.directory` entries and its proxy credential helper never run in the gate (review C1). It carries over only `http.proxyAuthMethod`, as Git's `GIT_HTTP_PROXY_AUTHMETHOD` and only as one of Git's keywords, because Git needs it to authenticate to a sandbox proxy whose credentials are in `https_proxy`. Its Git reads use `gh auth git-credential` as the only credential helper, for github.com only, so a stored credential such as osxkeychain is neither read nor written. The same HEAD commit is used for the tip, CI, merger and history checks.
 
@@ -478,7 +478,7 @@ Sessions 26 and 27 must enumerate every repository check and release entry, sour
 
 **Approvals by content** (issues #330, #331 and #305). For the "Without PA's approval" rows the guard answers `ask` in an attended Claude Code Bash call, so PA decides in the permission prompt, and denies every other call with the way to avoid the approval, or the approval queue. These rules run last, so a denial of any other rule wins. In a Claude Code cloud session in default or Accept Edits mode, a workflow-file write, a release tag or a publication in the policy's own spelling is left to the rendered `ask`, which prompts there (probe GA1). Codex's rules prompt for literal prefixes, so in its shell tool a request that is exactly one plain command starting with a rendered `ask` prefix is left to the rule; the two release scripts are such prefixes, which gives a release the same two commands in both clients.
 
-To know who opened an item, the guard must be sure which item gh would close. It looks the item up only when the whole request is one plain command: `gh` , the options `-R`, `--repo`, `-c`, `--comment`, `-r`, `--reason` and `--yes`, and one number or `github.com` URL; or a `gh api` call on `repos/OWNER/NAME/issues/<n>` or `…/pulls/<n>`. The repository is the one named, or the only GitHub repository among the checkout's remotes. A second command, an expansion, a glob, another option, a branch name, `gh pr close --delete-branch` (which also deletes the remote branch), `GH_REPO`, or repository names that disagree leave the item uncertain, and PA decides. The lookup uses `github-read`, then plain `gh`, and gives up after 6 seconds, or sooner when the `agent-guard` helper, which runs first, left less, so that the hook answers within the bindings' 10. No answer, an answer about another number or an unreadable item needs PA's approval too. Context-mode refuses every closure, as every form of the policy.
+To know who opened an item, the guard must be sure which item gh would close. It looks the item up only when the whole request is one plain command: `gh`, the options `-R`, `--repo`, `-c`, `--comment`, `-r`, `--reason` and `--yes`, and one number or `github.com` URL; or a `gh api` call on `repos/OWNER/NAME/issues/<n>` or `…/pulls/<n>`. The repository is the one named, or the only GitHub repository among the checkout's remotes. A second command, an expansion, a glob, another option, a branch name, `gh pr close --delete-branch` (which also deletes the remote branch), `GH_REPO`, or repository names that disagree leave the item uncertain, and PA decides. The lookup is one `gh api` read, and gives up after 6 seconds, or sooner when the `agent-guard` helper, which runs first, left less, so that the hook answers within the bindings' 10. No answer, an answer about another number or an unreadable item needs PA's approval too. Context-mode refuses every closure, as every form of the policy.
 
 **Why each refusal is still here** (issue #303). A refusal can leave the guard only when a rendered rule refuses the same commands in every client. `CarrierTest` in `tests/test_guard_approvals.py` compares each family of refusals in the guard's suite with the rendered rules. On 2026-12-22 none could leave: of the 65 commands of `ALWAYS_DENIED`, each read as one simple command, Claude Code's rules match 15 and Codex's 14, both miss options before the verb (`git -C <dir> push origin master`, `gh -R o/r pr merge 5`), short-flag clusters (`-fu`) and abbreviations (`--forc`), and Antigravity has no rendered rule before GA5. The test fails when the rules of Claude Code or Codex carry a whole family, which is the signal to look at it again.
 
@@ -663,7 +663,7 @@ Delivery, checked by hand on 2026-11-17 (session 20) with `git push --dry-run or
 
 ## GitHub login
 
-`gh` and `git` use the login the session already has: the agent account's `gh auth login` on PA's Mac, the vendor's connection in a cloud session, the job's token in Actions (harness ADR 0007). The harness holds no credential and mints none. `harness/lib/github_http.py` sends every API request through `gh api`; Every writer checks the login first and refuses any account but the agent account. The guard refuses a command that prints the credential or reads one from the Keychain. Setup, checks and failures: `harness/gh-token.md`.
+`gh` and `git` use the login the session already has: the agent account's `gh auth login` on PA's Mac, the vendor's connection in a cloud session, the job's token in Actions (harness ADR 0007). The harness holds no credential and mints none. `harness/lib/github_http.py` sends every API request through `gh api`. Every writer checks the login first and refuses any account but the agent account. The guard refuses a command that prints the credential or reads one from the Keychain. Setup, checks and failures: `harness/gh-token.md`.
 
 This replaced the App token wrapper and its owner mode in session GA9 ([#308](https://github.com/folotp/pa-agent-kit/issues/308)); the refusals they carried live in the guard, the gate, the writers and their tests.
 
@@ -766,10 +766,10 @@ In the consumer, on a new branch `harness-sync/<rev>` and in one commit:
 | `harness/commands` | Index commands, check their metadata and list pending actions for PA. |
 | `harness/skills/` | Shared commands. Each skill carries its instructions and client invocation policy. |
 | `harness/skill-links` | Install or check skill discovery links. |
-| `harness/harness-sync` | Select a workshop tag and open a consumer sync PR as the bot. |
+| `harness/harness-sync` | Select a workshop tag and open a consumer sync PR as the agent account. |
 | `harness/README.md`, `harness/templates/` | Consumer operating guide, starter files and CI skeleton. |
 | `harness/core.files` | Inventory read at the selected Git revision. |
-| `.github/workflows/mise-bump.yml` | Seeded from the selected core on the first local sync when absent. Bot sync PRs report the missing template for a separate owner push. |
+| `.github/workflows/mise-bump.yml` | Seeded from the selected core on the first local sync when absent. Sync PRs report the missing template for a separate push, which needs PA's yes. |
 | `harness.toml`, `mise.toml`, `mise.lock` | The consumer's; never touched, except the `secret_paths` line the legacy guard key migration above inserts in `harness.toml`. |
 
 The sync refuses a target that is not the top of a work tree, is the workshop, has uncommitted changes, already has the branch, has a differing root file that is not the previous core template and not named by `--keep-root`, or already has this core ("nothing changed"; a failed run leaves no branch); and a `--keep-root` that names no root file of the core. Without `--pr` nothing leaves the machine; with it the branch is pushed and one PR is opened with `gh`, its body holding the report. It pushes and opens the PR with the session's `gh` login, and refuses any account but the agent account.

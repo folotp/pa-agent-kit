@@ -17,9 +17,7 @@ re-reading and read-back go through the run's `github_read.Reader`, so they spen
 import os
 import re
 
-from github_http import GitHub, Refusal, repo_name, session_login
-
-from .config import AGENT_ACCOUNT
+from github_http import GitHub, Refusal, repo_name, require_agent_account
 
 MAX_WRITES = 60  # one run's ceiling; a normal run makes a handful
 
@@ -29,7 +27,7 @@ class OutOfScope(Refusal):
 
 
 class WriteRefused(Refusal):
-    """A write the client will not send (a login other than PA, the write ceiling)."""
+    """A write the client will not send (the write ceiling)."""
 
 
 def writing_account(environ=None):
@@ -40,11 +38,7 @@ def writing_account(environ=None):
     """
     if (os.environ if environ is None else environ).get("GITHUB_ACTIONS") == "true":
         return "github-actions[bot]"
-    login = session_login()
-    if login.casefold() != AGENT_ACCOUNT:
-        raise WriteRefused("gh acts as %s here, and only the agent account %s writes triage: PA signs it in with "
-                           "`gh auth login`" % (login, AGENT_ACCOUNT))
-    return login
+    return require_agent_account("writes triage")
 
 
 class Scope:

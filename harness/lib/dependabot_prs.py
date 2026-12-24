@@ -19,7 +19,8 @@ STATES = {"blocked": "blocked: a required review or check is missing",
 def open_prs(api, repo):
     """Every open Dependabot pull request on main, each with `reviews`, one state per reviewer.
 
-    The list says neither whether a pull request can merge nor how it was reviewed, so each one is read too.
+    The list says neither whether a pull request can merge nor how it was reviewed, so each one that is not a
+    draft is read too, and its reviews when GitHub would let it merge.
     """
     listed, _ = api.request(f"/repos/{repo}/pulls", parameters={"state": "open", "base": "main", "per_page": LIMIT})
     if not isinstance(listed, list) or len(listed) >= LIMIT:
@@ -28,15 +29,21 @@ def open_prs(api, repo):
     for item in listed:
         if item["user"]["login"] != AUTHOR:
             continue
+        if item["draft"]:
+            queue.append(item)
+            continue
         path = f"/repos/{repo}/pulls/{item['number']}"
         pr, _ = api.request(path)
+        pr["reviews"] = {}
+        queue.append(pr)
+        if pr["mergeable_state"] != "clean":
+            continue
         reviews, _ = api.request(path + "/reviews", parameters={"per_page": LIMIT})
         if len(reviews) >= LIMIT:
             raise ValueError(f"PR #{item['number']} has too many reviews to read")
         # Oldest first; a later comment does not take back an approval or a request for changes.
         pr["reviews"] = {review["user"]["login"]: review["state"] for review in reviews
                          if review["user"] and review["state"] != "COMMENTED"}
-        queue.append(pr)
     return queue
 
 

@@ -123,7 +123,6 @@ prepare_entry() {
   gate_token=${GH_TOKEN:-${caller_github_token:-}}
   unset caller_github_token
   discard_git_config
-  drop_github_auth
   for v in $(compgen -e); do
     ok=""
     for p in PATH $keep_base $keep_proxy; do
@@ -540,11 +539,8 @@ gate_guarded_diff() {
 # login in a variable is unset. One that `gh` stores (its configuration and the system's keyring) is
 # hidden from `gh` commands by an empty configuration directory. That stops a script that calls `gh`,
 # not one that goes looking: any program of this user can reach a stored login (harness ADR 0007).
-drop_github_auth() {
-  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
-}
 hide_github_login() {
-  drop_github_auth
+  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
   discard_git_config
   unset gate_token
   export GH_CONFIG_DIR=/var/empty

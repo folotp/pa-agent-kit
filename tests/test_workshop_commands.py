@@ -242,12 +242,13 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn("https://example.invalid/pull/3", output)
 
     def test_only_the_agent_account_plans_a_release(self):
-        for returncode, login in ((0, "someone"), (1, "folotp-agent"), (0, "")):
-            with self.subTest(login=login, returncode=returncode), \
-                    mock.patch.object(plugins.subprocess, "run",
-                                      return_value=mock.Mock(returncode=returncode, stdout=login + "\n")), \
-                    self.assertRaisesRegex(ValueError, "only the agent account's .*gh auth login"):
+        for login in ("someone", "PA"):
+            with self.subTest(login=login), mock.patch.object(plugins.github_http, "session_login", return_value=login), \
+                    self.assertRaisesRegex(ValueError, "only the agent account folotp-agent releases: .*gh auth login"):
                 plugins.release_plugin(self.args)
+        with mock.patch.object(plugins.github_http, "session_login", side_effect=plugins.github_http.Refusal("no login")), \
+                self.assertRaisesRegex(ValueError, "no login"):
+            plugins.release_plugin(self.args)
 
     def test_the_tag_and_the_publication_are_exactly_the_commands_that_ask(self):
         """The rendered rules match these prefixes, so each command stops for PA's yes."""

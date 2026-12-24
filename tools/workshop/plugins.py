@@ -18,12 +18,13 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "harness" / "lib"))
+import github_http  # noqa: E402
 SCRIPTS = ROOT / "scripts"
 CLAUDE_MARKETPLACE = ".claude-plugin/marketplace.json"
 WORKSHOP = "folotp/pa-agent-kit"
 WORKSHOP_URL = f"https://github.com/{WORKSHOP}"
 PORTABLE_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
-AGENT_ACCOUNT = "folotp-agent"  # as in harness/lib/issue_triage/config.py
 BUMPS = ("patch", "minor", "major")
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
@@ -50,13 +51,12 @@ def run(*args, repo=ROOT):
     return result.stdout.strip()
 
 
-def require_agent_account(repo=ROOT):
-    """Refuse unless `gh` acts as the agent account here."""
-    result = subprocess.run(["gh", "api", "user", "--jq", ".login"], cwd=repo, capture_output=True, text=True)
-    login = result.stdout.strip() if result.returncode == 0 else "nobody"
-    if login != AGENT_ACCOUNT:
-        raise ValueError(f"gh acts as {login}, and releases are only the agent account's ({AGENT_ACCOUNT}): "
-                         "sign gh in as that account with gh auth login")
+def require_agent_account():
+    """Refuse unless `gh` acts as the agent account."""
+    try:
+        github_http.require_agent_account("releases")
+    except github_http.Refusal as exc:
+        raise ValueError(str(exc)) from exc
 
 
 def ending(done, left, next_command):
@@ -311,7 +311,7 @@ def plan_stable(args, repo, tag, tags):
 
 
 def release_plugin(args, repo=ROOT):
-    require_agent_account(repo)
+    require_agent_account()
     tag_release.fetch_branches(repo)
     rev = run("git", "rev-parse", "origin/main", repo=repo)
     source = plugin_zip.marketplace_path(repo, rev, args.plugin)

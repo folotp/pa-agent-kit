@@ -35,7 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "harness" / "lib"))
-from github_http import GitHub, RequestFailed  # noqa: E402
+from github_http import GitHub, RequestFailed, require_agent_account  # noqa: E402
 
 REPO = "folotp/test-repo"
 # A readable issue of another repository of PA's, for D7's cross-repository blocked_by (PA allowed it on
@@ -77,6 +77,7 @@ SCENARIOS = {
 
 
 def api():
+    require_agent_account("runs this recipe")
     github = GitHub()
 
     def call(path, data=None, method=None, expected=200):
@@ -141,17 +142,16 @@ def setup(state_path):
         for step in ("a", "b"):
             close(call, issues[mode + "13" + step], "completed")
         close(call, issues[mode + "13"], "not_planned")
-        assignees(call, issues[mode + "14a"], None)
+        assign(call, issues[mode + "14a"])
     write_plans(state)
     Path(state_path).write_text(json.dumps(state, indent=1, sort_keys=True) + "\n")
     print(json.dumps(issues, sort_keys=True))
 
 
-def assignees(call, number, method):
-    """Add (method None) or remove PA. GitHub answers HTTP 500 to both and still makes the change (2026-12-13)."""
+def assign(call, number):
+    """Assign PA. GitHub answers HTTP 500 and still makes the change (2026-12-13)."""
     try:
-        call("/repos/%s/issues/%d/assignees" % (REPO, number), {"assignees": ["folotp"]}, method=method,
-             expected=200 if method else 201)
+        call("/repos/%s/issues/%d/assignees" % (REPO, number), {"assignees": ["folotp"]}, expected=201)
     except RequestFailed as exc:
         if exc.status != 500:
             raise

@@ -10,8 +10,8 @@
 # owner/name for the repository whose PRs the operator can act on.
 github_origin() {
   local expression='s#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+)/?$#\2#p'
-  # Preserve the merged entry point's older standalone URL grammar. The bot
-  # wrapper and abandoned/status paths retain their stricter origin contract.
+  # Preserve the merged entry point's older standalone URL grammar. The
+  # abandoned, status and Dependabot paths keep the stricter origin contract.
   if [ "${1:-}" = merged ]; then
     expression='s#^.*github\.com[:/]([^/]+/[^/]+)$#\1#p'
   fi

@@ -589,9 +589,7 @@ class UpdateLocalRepoTest(unittest.TestCase):
         shim = bin_dir / "git"
         shim.write_text(f'#!/bin/sh\nif [ "$*" = "remote get-url origin" ]; then echo {url}; exit; fi\nexec /usr/bin/git "$@"\n')
         shim.chmod(0o755)
-        gh = bin_dir / "gh"
-        gh.write_text('#!/bin/sh\n[ "$2" = graphql ] || exit 0\nprintf "MERGED feature 7 %s %s\\n" "$MERGED_TIP" "$MERGED_TIP"\n')
-        gh.chmod(0o755)
+        write_gh(bin_dir, '[ "$2" = graphql ] || exit 0\nprintf "MERGED feature 7 %s %s\\n" "$MERGED_TIP" "$MERGED_TIP"\n')
         script = self.clone / "harness/git-prune-merged.sh"
         shutil.copy2(ROOT / "harness/git-prune-merged.sh", script)
         self.git(self.clone, "add", str(script))
