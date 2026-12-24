@@ -655,15 +655,18 @@ class WritingAccountTest(unittest.TestCase):
 
     def test_any_other_login_is_refused(self):
         with mock.patch("github_http.session_login", return_value="Folotp-Agent"):
-            self.assertEqual("Folotp-Agent", client.writing_account({}))
+            self.assertEqual("Folotp-Agent", client.writing_account("Folotp/any", {}))
+            for repo in ("someone/fork", "folotp-agent/any"):  # whatever triage configuration it carries
+                with self.assertRaisesRegex(Refusal, "only PA posts there"):
+                    client.writing_account(repo, {})
         for login in ("folotp", "folotp-claude[bot]"):
             with self.subTest(login=login), mock.patch("github_http.session_login", return_value=login):
                 with self.assertRaisesRegex(Refusal, "only the agent account folotp-agent writes triage"):
-                    client.writing_account({})
+                    client.writing_account("folotp/any", {})
 
     def test_a_workflow_writes_with_its_own_token(self):
         with mock.patch("github_http.session_login", side_effect=AssertionError("GitHub refuses this read there")):
-            self.assertEqual("github-actions[bot]", client.writing_account({"GITHUB_ACTIONS": "true"}))
+            self.assertEqual("github-actions[bot]", client.writing_account("o/r", {"GITHUB_ACTIONS": "true"}))
 
 
 class RecordedEvidenceTest(unittest.TestCase):

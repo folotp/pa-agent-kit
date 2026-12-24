@@ -372,7 +372,7 @@ def command(args, *, reader=None, repository=None):
         repo = repository or fetched
         if repo.casefold() != fetched.casefold():
             raise Refusal("a migration writes only in the current checkout's repository")
-        actor = writing_account()
+        actor = writing_account(repo)
         mapping = read_mapping(parsed.mapping)
         reader = reader or Reader(home=repo)
         loaded = config.load_remote(reader, repo)

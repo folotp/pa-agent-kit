@@ -104,6 +104,18 @@ class RepositoryRules(AbsentSettingsCase):
                 self.assertAllowed(self.judge(command))
         self.assertDenied(self.judge("gh secret set X"), "Actions secrets")
 
+    def test_a_rule_about_a_path_covers_the_spellings_github_accepts(self):
+        """Issue #406."""
+        self.permissions(deny=["Bash(gh api *repos/*/labels *)"])
+        for command in ("gh api repos/folotp/r/labels -f name=x", "gh api repos/folotp/r//labels -f name=x",
+                        "bash -c 'gh api repos/folotp/r%2Flabels/. -f name=x'"):
+            with self.subTest(command=command):
+                self.assertDenied(self.judge(command), "denies Bash(gh api *repos/*/labels *)")
+        # A long word in prose hides no later command.
+        self.permissions(deny=["Bash(git commit *wip*)"])
+        self.assertDenied(self.judge(f"gh issue comment 5 --body 'an api {'a//b' * 5000}'\ngit commit -m 'wip: x'"),
+                          "denies Bash(git commit *wip*)")
+
     def test_a_command_inside_another_or_behind_a_wrapper_is_found(self):
         self.permissions(deny=["Bash(deploy *)", "Bash(ls /srv)"])
         for command in (

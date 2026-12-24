@@ -96,6 +96,17 @@ class RelationshipsTest(unittest.TestCase):
         self.assertEqual("folotp/pa-agent-kit#177", items["sub_issues"][0]["ref"])
         self.assertEqual(4, len(items["relates_to"]))
 
+    def test_a_target_without_an_embedded_repository_is_read_from_its_url(self):
+        """The shape GitHub documents. Another repository's visibility is then asked once."""
+        def documented(number, repo):
+            return {"number": number, "state": "open", "repository_url": "https://api.github.com/repos/" + repo}
+
+        nodes = [documented(1, REPO), documented(2, "o/public"), documented(3, "o/public"), documented(4, "o/refused")]
+        items, fixture = self.read(subject(sub_issues=4), nodes, {"private": False}, Response(403, {"message": "x"}), [])
+        self.assertEqual([REPO + "#1", "o/public#2", "o/public#3"], refs(items["sub_issues"][:3]))
+        self.assertEqual([True, True, True, False], [target["readable"] for target in items["sub_issues"]])
+        self.assertEqual(5, len(fixture.requests))
+
     def test_a_target_the_total_counts_but_the_list_omits_is_unreadable(self):
         items, _ = self.read(subject(blocked_by=3), [rest_issue(231)], [])
         self.assertEqual([True, False, False], [target["readable"] for target in items["blocked_by"]])

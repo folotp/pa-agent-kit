@@ -17,7 +17,7 @@ re-reading and read-back go through the run's `github_read.Reader`, so they spen
 import os
 import re
 
-from github_http import GitHub, Refusal, repo_name, require_agent_account
+from github_http import PA, GitHub, Refusal, repo_name, require_agent_account
 
 MAX_WRITES = 60  # one run's ceiling; a normal run makes a handful
 
@@ -30,14 +30,19 @@ class WriteRefused(Refusal):
     """A write the client will not send (the write ceiling)."""
 
 
-def writing_account(environ=None):
-    """The login that a run writes as. Only the agent account writes, or the workflow's own token in Actions.
+def writing_account(repo, environ=None):
+    """The login that a run writes to `repo` as. Only the agent account writes, or the workflow's own token in Actions.
 
     The summaries and comments of a run are trusted by their author, so a run under PA's login would sign the
     machine's words as the owner's. GitHub does not let a workflow's token ask who it is.
+
+    The agent account can post in any public repository, but only PA posts in one PA does not own, whatever
+    triage configuration it carries. A workflow's token already reaches its own repository alone.
     """
     if (os.environ if environ is None else environ).get("GITHUB_ACTIONS") == "true":
         return "github-actions[bot]"
+    if repo.split("/")[0].casefold() != PA:
+        raise Refusal("%s is not one of PA's repositories: only PA posts there" % repo)
     return require_agent_account("writes triage")
 
 

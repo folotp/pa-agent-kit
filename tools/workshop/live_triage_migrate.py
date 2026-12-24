@@ -21,7 +21,7 @@ def main():
         raise Refusal(f"run only from a checkout of {REPO}")
     if sys.argv[1:] != ["run"]:
         raise Refusal("usage: live_triage_migrate.py run")
-    actor = client.writing_account()
+    actor = client.writing_account(REPO)
 
     api = GitHub()
     reader = Reader(api=api, home=REPO)
