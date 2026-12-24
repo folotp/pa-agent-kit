@@ -23,7 +23,8 @@
 #   - where nobody answers a prompt (a Claude Code cloud session, a permission mode that does not
 #     ask, or a mode the hook cannot see): the release verbs and baseline recovery.
 #   - a contents write (git push, a PR written, a gh api write on contents, refs, pulls or branches)
-#     that names another repository than the current checkout's (issue #267; issues pass);
+#     that names another repository than the current checkout's (issue #267; issues pass), or takes
+#     one from GH_REPO (issue #423);
 #   - a gh issue, gh pr or gh api write in a repository PA does not own, and every GraphQL issue,
 #     comment, review or discussion write, whose node-ID target it cannot resolve (issue #340);
 #   - in ctx_execute and ctx_batch only, every command form that github-policy.json renders into
@@ -696,7 +697,9 @@ gh_alias_re="${gh}alias${flags}[[:space:]]+(set|import)${end}"
 # both take, or a GitHub URL after git push) is refused; issue commands and reads pass.
 contents_pr_re="${gh}pr${flags}[[:space:]]+(create|edit|merge|ready|review|close|reopen)${end}"
 # The endpoint, not any text of the command: an issue body that mentions /pulls is not a contents write.
-contents_api_re="${gh}api[[:space:]].*repos/[^[:space:]/]+/[^[:space:]/]+/(contents|git/refs|pulls|branches|stacks)"
+contents_paths="(contents|git/refs|pulls|branches|stacks)"
+contents_api_re="${gh}api[[:space:]].*repos/[^[:space:]/]+/[^[:space:]/]+/${contents_paths}"
+api_delete_re="[[:space:]](-i*X|--method)[[:space:]=]*[dD][eE][lL][eE][tT][eE]"
 # A command whose words are prose about other commands (an issue or a PR comment body), unless it
 # holds a command or process substitution, which may run anything (`$(command gh …)`).
 prose_command_re="${gh}(issue|pr${flags}[[:space:]]+comment)${end}|${gh}api[[:space:]].*repos/[^[:space:]/]+/[^[:space:]/]+/issues"
@@ -707,6 +710,11 @@ repo_flag_re="[[:space:]](--repo[[:space:]=]+|-R[[:space:]=]*)([A-Za-z0-9.-]+[.]
 github_host="[gG][iI][tT][hH][uU][bB][.][cC][oO][mM]"
 repo_url_re="${github_host}[:/]([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
 repo_path_re="repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/"
+# Issue #423: a contents endpoint whose owner or repository is gh's placeholder, which GH_REPO fills,
+# and a URL as the argument right after a gh pr verb.
+contents_default_re="(^|/)repos/((\{owner\}|:owner)/[^/]+|[^/]+/(\{repo\}|:repo))/${contents_paths}([/?#]|$)"
+url_argument_re="^[[:space:]]*[^-[:space:]][^[:space:]]*${github_host}[:/]"
+gh_repo_elsewhere="a GH_REPO assignment elsewhere in the command, which may not apply to this write: name the repository with -R"
 
 # Issue #340: only PA posts or comments in a repository PA does not own (ADR 0007, decision 5; the
 # policy's `upstream_post` row is `pa`). PA's account owns every repository of PA's; this is the
@@ -858,12 +866,16 @@ github_repo_of_url() {
   [ "$remote_repo" = "?" ] || printf '%s' "$remote_repo"
 }
 
-# The repository the working directory's origin names (lower case, OWNER/NAME), or nothing.
-current_repo() {
-  local cwd url
+# Sets current_repo to the repository the working directory's origin names (lower case, OWNER/NAME), or
+# to nothing. Read once per request, which may hold many writes.
+current_repo_read="" current_repo=""
+read_current_repo() {
+  local cwd="" url=""
+  [ -z "$current_repo_read" ] || return 0
+  current_repo_read=1
   cwd="$(hook_cwd)" || return 0
   url="$(git -C "$cwd" remote get-url origin 2>/dev/null)" || return 0
-  lower "$(github_repo_of_url "$url")"
+  current_repo=$(lower "$(github_repo_of_url "$url")")
 }
 
 # Succeeds when OWNER/NAME belongs to PA's account, compared without case.
@@ -1460,7 +1472,7 @@ foreign_post_target() {
     if [[ "$gh_item_reads" != *" ${verb%%[\)\`]*} "* ]]; then write=item; break; fi
   done
   # The `gh stack` commands that write on GitHub (#416).
-  [[ ! "$part" =~ $stack_verb_re || ! "$part" =~ $stack_write_re ]] || write=item
+  ! writes_stack "$part" || write=item
   if [ -z "$write" ] && [[ "$part" =~ $api_cmd_re ]]; then
     # gh's own reading of the options (canonical_api_call): the method gh sends, POST for a field
     # without one, and the endpoint, which alone says whether this is GraphQL (judged elsewhere).
@@ -1475,7 +1487,7 @@ foreign_post_target() {
            repos_matching "$api_repo_re" 1 "$part"; [ -z "$gh_repo_values" ] || printf '%s\n' "$gh_repo_values")
   if [ "$write" = item ]; then
     [[ ! "$part" =~ $repo_flag_re ]] || return 1
-    [[ ! "$rest" =~ ^[[:space:]]+[^-[:space:]][^[:space:]]*${github_host}[:/] ]] || return 1
+    [[ ! "$rest" =~ $url_argument_re ]] || return 1
   else
     if [[ "$endpoint" =~ $api_numeric_repo_re ]]; then
       post_target="a repository named by its numeric ID, $endpoint"
@@ -1490,20 +1502,12 @@ foreign_post_target() {
     [[ ! "$endpoint" =~ $api_repo_re ]] || return 1
     [[ "$endpoint" =~ $api_placeholder_re ]] || return 1
   fi
-  # A GH_REPO assignment that prefixes this command names its target (checked above). One
-  # elsewhere in the request may or may not apply to this write (it may follow it, or prefix
-  # another command), so the write must name its repository.
-  [[ ! "$part" =~ $gh_repo_prefix_re ]] || return 1
-  if [ -n "$gh_repo_assigned" ]; then
-    post_target="a GH_REPO assignment elsewhere in the command, which may not apply to this write: name the repository with -R"
-    return 0
-  fi
-  if [ -n "${GH_REPO:-}" ]; then
-    # gh reads it as [HOST/]OWNER/REPO.
-    named=$GH_REPO
-    [[ "$named" != */*/* ]] || named=${named#*/}
-    pa_repo "$named" && return 1
-    post_target=$named
+  read_gh_repo "$part"
+  if [ -n "$gh_repo" ]; then
+    # Every value assigned in front of the command was checked above, with gh_repo_values.
+    [ "$gh_repo" != "?" ] || gh_repo=$gh_repo_elsewhere
+    pa_repo "$gh_repo" && return 1
+    post_target=$gh_repo
     return 0
   fi
   if [ -n "$cd_seen" ]; then
@@ -1887,8 +1891,12 @@ repos_matching() {
   done
 }
 
+# Succeeds when TEXT runs a gh stack command that writes on GitHub (#416).
+writes_stack() { [[ "$1" =~ $stack_verb_re && "$1" =~ $stack_write_re ]]; }
+
 writes_contents() {
-  [[ "$1" =~ $push_re || "$1" =~ $contents_pr_re || ( "$1" =~ $stack_verb_re && "$1" =~ $stack_write_re ) ]] || { [[ "$1" =~ $contents_api_re ]] && [[ "$1" =~ $api_write_re ]]; }
+  [[ "$1" =~ $push_re || "$1" =~ $contents_pr_re ]] || writes_stack "$1" ||
+    [[ "$1" =~ $contents_api_re && ("$1" =~ $api_write_re || "$1" =~ $api_delete_re) ]]
 }
 
 # Prints what the substitutions of TEXT, one simple command, hold, each on its own line: `$(…)`,
@@ -1944,26 +1952,80 @@ substituted_text() {
 # The text of an issue or comment is no command (`gh issue create --title "git push fails"`), so of
 # such a part only the substitutions are judged (`--body "$(git push …)"`).
 other_repo_written() {
-  local part=$1 named="" current="" looked=""
+  local named=""
   named_repo=""
-  [[ "$part" == *push* || "$part" == *gh* ]] || return 1
-  writes_contents "$part" || return 1
-  if [[ "$part" =~ $prose_command_re ]]; then
-    [[ "$part" =~ $substitution_re ]] || return 1
-    # The views drop the quotes of a quoted bracket, so where the command has one the end of a
-    # substitution is unknown and the whole part is judged.
-    if [ -z "$quoted_bracket" ]; then
-      quoted_bracket=no
-      [[ ! "$cmd" =~ $quoted_bracket_re ]] || quoted_bracket=yes
-    fi
-    [ "$quoted_bracket" = yes ] || part=$(substituted_text "$part")
-    writes_contents "$part" || return 1
-  fi
+  [[ "$1" == *push* || "$1" == *gh* ]] || return 1
+  writes_contents "$1" || return 1
+  read_runnable_text "$1"
+  writes_contents "$runnable" || return 1
   while IFS= read -r named; do
-    [ -n "$looked" ] || { current="$(current_repo)"; looked=1; }
-    if [ "$(lower "$named")" != "$current" ]; then named_repo=$named; return 0; fi
-  done < <(repos_matching "$repo_flag_re" 3 "$part"; repos_matching "$repo_url_re" 1 "$part"; repos_matching "$repo_path_re" 1 "$part")
+    read_current_repo
+    if [ "$(lower "$named")" != "$current_repo" ]; then named_repo=$named; return 0; fi
+  done < <(repos_matching "$repo_flag_re" 3 "$runnable"; repos_matching "$repo_url_re" 1 "$runnable"; repos_matching "$repo_path_re" 1 "$runnable")
   return 1
+}
+
+# Sets runnable to the text of PART, one simple command, that other_repo_written and gh_repo_written
+# judge: all of it, or only its substitutions when PART writes an issue or a comment.
+read_runnable_text() {
+  runnable=$1
+  [[ "$1" =~ $prose_command_re ]] || return 0
+  if [[ ! "$1" =~ $substitution_re ]]; then runnable=""; return 0; fi
+  # The views drop the quotes of a quoted bracket, so where the command has one the end of a
+  # substitution is unknown and the whole part is judged.
+  if [ -z "$quoted_bracket" ]; then
+    quoted_bracket=no
+    [[ ! "$cmd" =~ $quoted_bracket_re ]] || quoted_bracket=yes
+  fi
+  [ "$quoted_bracket" = yes ] || runnable=$(substituted_text "$1")
+}
+
+# Issue #423: succeeds, with the repository in named_repo, when PART writes contents through gh, names
+# no repository itself, and GH_REPO points gh at another repository than the current checkout's.
+# named_repo is `?` for an assignment that may not apply (read_gh_repo). git push does not read
+# GH_REPO. Needs every simple command read first, for gh_repo_assigned.
+gh_repo_written() {
+  local named=""
+  named_repo=""
+  [[ -n "$gh_repo_assigned" || -n "${GH_REPO:-}" ]] || return 1
+  [[ "$1" == *gh* ]] || return 1
+  read_runnable_text "$1"
+  if [[ "$runnable" =~ $contents_pr_re ]]; then
+    # gh takes -R, then a URL argument, before GH_REPO; other_repo_written judges those.
+    bound_match
+    cut_at "$runnable" "${BASH_REMATCH[0]}"
+    [[ ! "$runnable" =~ $repo_flag_re &&! "$after_match" =~ $url_argument_re ]] || return 1
+  elif writes_stack "$runnable"; then
+    [[ ! "$runnable" =~ $repo_flag_re ]] || return 1
+  elif [[ "$runnable" =~ $api_cmd_re ]]; then
+    canonical_api_call "$runnable"
+    [[ "$api_method" != GET && "$api_method" != HEAD && "$api_endpoint" =~ $contents_default_re ]] || return 1
+  else
+    return 1
+  fi
+  read_gh_repo "$1"
+  read_current_repo
+  while IFS= read -r named; do
+    if [ "$(lower "$named")" != "$current_repo" ]; then named_repo=$named; return 0; fi
+  done < <(printf '%s\n' "$gh_repo")
+  return 1
+}
+
+# Sets gh_repo to the repository that GH_REPO gives gh for PART, one simple command, as OWNER/NAME:
+#   - each value assigned in front of the command itself, one per line;
+#   - else `?` when the request assigns it elsewhere, which may or may not apply to this command (it
+#     may follow it, or prefix another one);
+#   - else the environment's, which gh reads as [HOST/]OWNER/NAME;
+#   - else nothing.
+read_gh_repo() {
+  if [[ "$1" =~ $gh_repo_prefix_re ]]; then
+    gh_repo=$(repos_matching "$gh_repo_env_re" 2 "$1")
+  elif [ -n "$gh_repo_assigned" ]; then
+    gh_repo="?"
+  else
+    gh_repo=${GH_REPO:-}
+    [[ "$gh_repo" != */*/* ]] || gh_repo=${gh_repo#*/}
+  fi
 }
 
 # Issue #335: the clients' rendered GitHub rules (github-policy.md) apply to their shell tool only.
@@ -2510,7 +2572,7 @@ read_nested_code() {
   [ -n "$complete" ] || deny "cannot read the redirections and the shell code inside quotes ($core/shell-code.awk): run \`./dev setup\`, then retry, or run the inner command directly"
 }
 
-gh_repo_assigned="" gh_repo_values="" hooks_env_seen="" default_target_read="" default_target=""
+gh_repo_assigned="" gh_repo_values="" gh_repo="" runnable="" hooks_env_seen="" default_target_read="" default_target=""
 closure_seen="" closure_target="" named_repo="" config_words=0 nested_code="" split_value="" quoted_bracket=""
 api_summary="" api_method="" api_endpoint="" api_path="" api_file_input="" cd_seen="" api_seen=""
 
@@ -2523,6 +2585,12 @@ judge_policy_forms() {
   elif [ -n "$settings_absent" ] && [ -z "$literal_writes" ]; then
     absent_parts+=("$1") # judged together at the end, by judge_absent_rules
   fi
+}
+
+# Denies a contents write in named_repo, another repository than the checkout's (issues #267 and #423).
+deny_other_repo() {
+  pa_repo "$named_repo" || deny_upstream "$named_repo"
+  deny "files, branches and PRs are written only in this checkout's repository, not in $named_repo: open or comment on an issue there instead (\`$core/gh-token.sh <bot> --repo $named_repo -- gh api -X POST repos/$named_repo/issues -f title=…\`), or tell PA to make the change in that repository's own session"
 }
 
 # Denies a release created as anything but a draft; $1 says how to make it one.
@@ -2557,8 +2625,7 @@ judge_command() {
     deny "the release verbs are not available in $unattended: PA runs them in a terminal; tell PA, who runs /dev-check-release-readiness, then the command it prints"
   fi
   if other_repo_written "$part"; then
-    pa_repo "$named_repo" || deny_upstream "$named_repo"
-    deny "files, branches and PRs are written only in this checkout's repository, not in $named_repo: open or comment on an issue there instead (\`$core/gh-token.sh <bot> --repo $named_repo -- gh api -X POST repos/$named_repo/issues -f title=…\`), or tell PA to make the change in that repository's own session"
+    deny_other_repo
   fi
   if [[ "$part" == *--no-veri* && "$part" =~ $git_re ]]; then
     deny "--no-verify skips the git hooks: fix what the hook reports; /dev-run-ci-locally runs the same checks"
@@ -2622,13 +2689,17 @@ judge_release_script() {
 }
 
 # The rules that a request of literal file writes only skips, because it runs no command: the
-# repository-owner rule (#340), the closures (#331), the approval of a workflow push (#330), of a
+# contents rule for a repository named by GH_REPO (#423), the repository-owner rule (#340), the closures (#331), the approval of a workflow push (#330), of a
 # release tag and of a publication (#305), the core.hooksPath rule (#345), the git config rule (#363)
 # and the gh alias rule (#418), on PART, one simple command of wide_text. They need every simple
 # command read first: a GH_REPO assignment, a `cd` or a program-naming variable anywhere in the
 # request counts.
 judge_prose_free_part() {
   local part=$1
+  if gh_repo_written "$part"; then
+    [ "$named_repo" != "?" ] || deny "files, branches and PRs are written only in this checkout's repository, and this write depends on $gh_repo_elsewhere, or leave GH_REPO out"
+    deny_other_repo
+  fi
   ! foreign_post_target "$part" || deny_upstream "$post_target"
   [[ "$part" != *gh* || ! "$part" =~ $closure_re ]] || closure_seen=1
   if [[ "$part" == *HARNESS_APPROVED* && ! "$part" =~ $text_search_re ]]; then

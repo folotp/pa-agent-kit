@@ -304,25 +304,25 @@ class GuardAssertions(unittest.TestCase):
         self.assertEqual(decision["permissionDecision"], "ask")
         self.assertIn(message, decision["permissionDecisionReason"])
 
-    # The environment of the guard runs of the two helpers below.
+    # The environment of the guard runs of the two helpers below, unless a call gives its own `env`.
     ENV = None
 
-    def assertDeniedEverywhere(self, command, *messages, tools="", cwd="/x"):
+    def assertDeniedEverywhere(self, command, *messages, tools="", cwd="/x", env=None):
         """Every shell tool whose name holds TOOLS refuses COMMAND, with each of MESSAGES."""
         for agent, payload in shell_payloads(command, cwd=cwd):
             tool = payload.get("tool_name", "")
             if tools in tool:
-                with self.subTest(command=command, agent=agent, tool=tool):
-                    result = run_guard(agent, payload, env=self.ENV)
+                with self.subTest(command=command, agent=agent, tool=tool, env=env):
+                    result = run_guard(agent, payload, env=env or self.ENV)
                     for message in messages or ("",):
                         self.assertDenied(result, message, agent)
 
-    def assertAllowedEverywhere(self, command, batch=True, cwd="/x"):
+    def assertAllowedEverywhere(self, command, batch=True, cwd="/x", env=None):
         """Every shell tool passes COMMAND; without BATCH, all but ctx_batch, which runs its
         commands one by one and judges the text as written (as for #212)."""
         for agent, payload in shell_payloads(command, cwd=cwd, batch=batch):
-            with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
-                self.assertAllowed(run_guard(agent, payload, env=self.ENV))
+            with self.subTest(command=command, agent=agent, tool=payload.get("tool_name"), env=env):
+                self.assertAllowed(run_guard(agent, payload, env=env or self.ENV))
 
     def judged_in_time(self, call, budget=CPU_BUDGET):
         """The result of CALL, a guard run, after checking its time.
@@ -869,6 +869,10 @@ class GuardTest(GuardAssertions):
         return {**claude(command), "cwd": root}
 
     CROSS_REPO_WRITES = [
+        # Found with #423: a DELETE carries no field, so nothing else marks it as a write.
+        "gh api -X DELETE repos/folotp/ha-config/contents/a.md",
+        "gh api --method=delete repos/folotp/ha-config/branches/x/protection",
+        "gh api -iXDELETE repos/folotp/ha-config/contents/a.md",
         # Issue #416: a stack belongs to its repository, and `gh stack link` opens PRs.
         "harness/gh-token.sh claude --repo folotp/ha-config -- gh stack link 4 5",
         "gh api -X POST repos/folotp/ha-config/stacks -F 'pull_requests[]=1' -F 'pull_requests[]=2'",
@@ -2862,6 +2866,97 @@ class HiddenMergeTest(GuardAssertions):
         root = checkout(self)
         for command in HIDDEN_MERGE_PASSES:
             self.assertAllowedEverywhere(command, cwd=root)
+
+
+# Issue #423: writes of files, branches and PRs whose repository gh takes from GH_REPO, as the part
+# of the command after the assignment. None of them names a repository.
+GH_REPO_WRITES = [
+    "gh pr create --draft --title x --body y",
+    "gh pr edit 5 --add-label x",
+    "gh pr edit 5 --body https://github.com/folotp/pa-agent-kit/pull/5",
+    "gh stack link 4 5",
+    "gh stack unstack 7",
+    "gh api -X POST 'repos/{owner}/{repo}/pulls' -f title=x",
+    "gh api repos/:owner/:repo/pulls -ftitle=x",
+    "gh api -X PUT 'repos/folotp/{repo}/contents/a.md' -f message=x",
+    "gh api -X DELETE 'repos/{owner}/{repo}/contents/a.md' -f message=x",
+]
+# The same assignment beside a write that names this checkout's repository, an issue write (issues
+# pass in every repository of PA's), and reads.
+GH_REPO_PASSES = [
+    "gh pr create -R folotp/pa-agent-kit --draft --title x --body y",
+    "gh pr edit https://github.com/folotp/pa-agent-kit/pull/5 --add-label x",
+    "gh api -X POST repos/folotp/pa-agent-kit/pulls -f title=x",
+    "gh issue comment 5 --body 'then gh pr create --draft'",
+    "gh issue comment 5 --body \"at $(git rev-parse HEAD)\"",
+    "gh api -X POST 'repos/{owner}/{repo}/issues' -f title=x",
+    "gh pr view 5",
+    "gh pr comment 5 --body y",
+    "gh stack view",
+    "gh api 'repos/{owner}/{repo}/pulls'",
+    "gh api -X GET 'repos/{owner}/{repo}/pulls' -f state=open",
+    "git push origin HEAD:refs/heads/x",
+]
+
+
+class GhRepoTest(GuardAssertions):
+    """Issue #423: GH_REPO names the repository of a contents write as -R does (#267)."""
+
+    REFUSAL = "only in this checkout's repository"
+
+    def test_an_assignment_before_the_write_is_its_target(self):
+        root = checkout(self)
+        for command in GH_REPO_WRITES:
+            self.assertDeniedEverywhere(f"GH_REPO=folotp/ha-config {command}", f"{self.REFUSAL}, not in folotp/ha-config", cwd=root)
+            self.assertAllowedEverywhere(f"GH_REPO=folotp/pa-agent-kit {command}", cwd=root)
+        for prefix in ("GH_REPO=github.com/folotp/ha-config", "GH_REPO='FoloTP/HA-config'", "env GH_REPO=folotp/ha-config",
+                       "X=1 GH_REPO=folotp/ha-config", "GH_REPO=folotp/pa-agent-kit env GH_REPO=folotp/ha-config",
+                       "GH_REPO=folotp/ha-config harness/gh-token.sh claude --"):
+            self.assertDeniedEverywhere(f"{prefix} {GH_REPO_WRITES[0]}", self.REFUSAL, cwd=root)
+        self.assertAllowedEverywhere(f"GH_REPO=GitHub.com/FoloTP/PA-agent-kit {GH_REPO_WRITES[0]}", cwd=root)
+        self.assertDeniedEverywhere(f"GH_REPO=vercel/next.js {GH_REPO_WRITES[0]}", "/dev-file-upstream", cwd=root)
+
+    def test_an_assignment_elsewhere_makes_the_write_name_its_repository(self):
+        root = checkout(self)
+        for command in GH_REPO_WRITES:
+            self.assertDeniedEverywhere(f"export GH_REPO=folotp/ha-config; {command}", self.REFUSAL, "name the repository with -R", cwd=root)
+        for command in (f"{GH_REPO_WRITES[0]} && GH_REPO=folotp/ha-config gh issue list",
+                        f"GH_REPO=$REPO {GH_REPO_WRITES[0]}",
+                        f"bash -c 'export GH_REPO=folotp/ha-config; {GH_REPO_WRITES[0]}'",
+                        f"env -u X GH_REPO=folotp/ha-config {GH_REPO_WRITES[0]}"):
+            self.assertDeniedEverywhere(command, self.REFUSAL, cwd=root)
+        for command in GH_REPO_PASSES[:3]:
+            self.assertAllowedEverywhere(f"export GH_REPO=folotp/ha-config; {command}", cwd=root)
+        # The write's own assignment wins over one elsewhere.
+        self.assertAllowedEverywhere(f"GH_REPO=folotp/ha-config gh issue list; GH_REPO=folotp/pa-agent-kit {GH_REPO_WRITES[0]}", cwd=root)
+
+    def test_the_environment_is_the_target_of_a_write_that_names_none(self):
+        root = checkout(self)
+        for command in GH_REPO_WRITES:
+            self.assertDeniedEverywhere(command, f"{self.REFUSAL}, not in folotp/ha-config", cwd=root,
+                                        env={"GH_REPO": "github.com/folotp/ha-config"})
+            self.assertAllowedEverywhere(command, cwd=root, env={"GH_REPO": "github.com/folotp/pa-agent-kit"})
+        self.assertAllowedEverywhere(f"GH_REPO=folotp/pa-agent-kit {GH_REPO_WRITES[0]}", cwd=root, env={"GH_REPO": "folotp/ha-config"})
+
+    def test_a_write_that_names_its_repository_an_issue_and_a_read_pass(self):
+        root = checkout(self)
+        for command in GH_REPO_PASSES:
+            # ctx_batch is judged as written, so prose there reads as commands (as for #212).
+            batch = "then gh pr create" not in command
+            self.assertAllowedEverywhere(f"GH_REPO=folotp/ha-config {command}", batch=batch, cwd=root)
+            if batch:
+                self.assertAllowedEverywhere(command, cwd=root, env={"GH_REPO": "folotp/ha-config"})
+
+    def test_many_writes_are_judged_in_time(self):
+        root = checkout(self)
+        writes = f"GH_REPO=folotp/pa-agent-kit {GH_REPO_WRITES[0]}; " * 200
+        for agent, payload in (("claude", claude(writes)), ("codex", claude(writes, tool="exec_command"))):
+            with self.subTest(agent=agent):
+                self.assertAllowed(self.judged_in_time(lambda: run_guard(agent, {**payload, "cwd": root})))
+
+    def test_a_file_that_quotes_the_forms_passes(self):
+        text = f"cat > notes.md <<'END'\nexport GH_REPO=folotp/ha-config\n{GH_REPO_WRITES[0]}\nEND"
+        self.assertAllowedEverywhere(text, batch=False, cwd=checkout(self))
 
 
 # In context-mode every rendered form is refused (#335), so another spelling of an ask row's form
