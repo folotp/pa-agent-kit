@@ -121,6 +121,17 @@ ALWAYS_DENIED = [
     "gh stack submit --auto",
     "gh stack submit --open",
     "command gh-stack push",
+    # Found by the review of #418: the binary after any word, a flag before the verb, and a link that
+    # pushes main.
+    "harness/gh-token.sh claude -- gh-stack merge 5",
+    "GH_TOKEN=x gh-stack push",
+    "timeout 60 gh-stack push",
+    "x=$(gh-stack push)",
+    "bash -c 'gh-stack push'",
+    "gh stack --open=true link 412 414",
+    "gh stack --open link 412 414",
+    "gh stack link main feat-a",
+    "gh stack link feat-a master --base main",
     "bash -c 'gh stack merge 415'",
     # The path of a merge in a variable, which no pattern of the policy names.
     'gh api -X PUT "$BASE/pulls/5/merge-async"',
@@ -175,6 +186,9 @@ ALWAYS_ALLOWED = [
     "gh stack unstack 415",
     "gh stack add -Am 'handle --open in link'",
     "git -C ../gh-stack push origin HEAD:refs/heads/feat",
+    "git --git-dir=/x/gh-stack push origin HEAD:refs/heads/feat",
+    "gh stack link --base main feat-a feat-b",
+    "gh stack link feat-a feat-main --base=master",
     'gh api "agents/$BASE/pulls/5/agent-merge"',
     "gh api -X POST repos/{owner}/{repo}/stacks -F 'pull_requests[]=412' -F 'pull_requests[]=414'",
     "gh api -X POST repos/{owner}/{repo}/stacks/415/add -F 'pull_requests[]=416'",
