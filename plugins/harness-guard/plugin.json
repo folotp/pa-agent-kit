@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "harness-guard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Runs each checkout's own harness guard in Claude Code sessions that do not load the repository's hooks, such as project threads and cloud sessions with several repositories. It holds no rule of its own.",
   "author": {
     "name": "Pierre-André Folot",

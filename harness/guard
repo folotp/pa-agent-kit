@@ -35,6 +35,8 @@
 #     other call is denied (issues #330, #331 and #305);
 #   - in the Codex shell tool, each `claude` pattern of a pa or deny row of github-policy.json, which
 #     Codex's literal prefix rules cannot express (issue #338);
+#   - in a Claude Code Bash call whose session loaded no repository settings, every rendered form and
+#     every Bash `ask` or `deny` rule of the repository's own (issue #390; see `settings_absent`);
 # The agent-guard helper checks protected paths and forwards repository hooks after these rules.
 # Each denial names the sanctioned way instead (24i's refusal rule): a `/dev-` command or the exact
 # command to run, so that an agent never has to guess and never retries the refusal another way.
@@ -211,6 +213,13 @@ case "$tool" in
   Bash | shell | exec_command | local_shell | run_command) ;;
   *) judge_agent_call ;;
 esac
+
+# Issue #390: Claude Code loads no .claude/settings.json in a project's cloud threads, nor in a cloud
+# session with several repositories, so no `ask` or `deny` rule exists there. The harness-guard plugin,
+# which runs the guard in those sessions, says so with HARNESS_SETTINGS_ABSENT, and the guard then
+# judges the rules' forms for the Bash tool. The variable can only add refusals and prompts.
+settings_absent=""
+[ "$agent" != claude ] || [ "$tool" != Bash ] || settings_absent="${HARNESS_SETTINGS_ABSENT:-}"
 
 # A judged command that is present but not a string (an array, a number, an object) denies: the
 # agent may still run it, and the guard cannot say what it is.
@@ -1888,19 +1897,58 @@ other_repo_written() {
 # the operation of a match. Each line is decision TAB operation TAB ERE; the \002 line proves that
 # jq ran to the end.
 # shellcheck disable=SC2016 # jq program, not shell
-policy_forms='
+ere_of_form='
 def ere:
-  if test("[\\^\\\\]") then error("a form with ^ or a backslash has no ERE here") else . end
-  | gsub("(?<c>[.+?(){}\\[\\]|$])"; "[\(.c)]")
+  gsub("(?<c>[.+?(){}\\[\\]|$])"; "[\(.c)]")
   | if endswith(" *") then .[:-2] + "\u0001" else . end
   | gsub("[*]"; ".*") | gsub(" +"; "[[:space:]]+") | gsub("\u0001"; "([[:space:];&|)`]|$)");
+'
+# shellcheck disable=SC2016 # jq program, not shell
+policy_forms="$ere_of_form"'
+def plain: if test("[\\^\\\\]") then error("a form with ^ or a backslash has no ERE here") else . end;
 def bash: ltrimstr("Bash(") | rtrimstr(")");
 (.operations[] | select(.decision != "allow" and (has("enforced_by") | not)) | . as $row
  | (((.prefixes // [])[] | ["prefix", join(" ") + " *"]), ((.claude // [])[] | ["claude", bash]), ((.guard // [])[] | ["guard", bash]))
- | [$row.decision, .[0], $row.operation, (.[1] | ere)] | join("\t")), ([2] | implode)'
+ | [$row.decision, .[0], $row.operation, (.[1] | plain | ere)] | join("\t")), ([2] | implode)'
+# The Bash `ask` and `deny` rules that a repository keeps beside the rendered ones: those of its
+# settings file ($own) that are not in the core's template ($rendered). Claude Code reads `Bash` as every
+# command and `Bash(x:*)` as `Bash(x *)`. Each line is decision TAB rule TAB ERE. A rule may hold a
+# character that a policy form may not: ^ and a backslash are escaped here, and quotes are left out, as
+# they are in the text that the rule is compared with.
+# shellcheck disable=SC2016 # jq program, not shell
+repository_forms="$ere_of_form"'
+def rules($key): .[0].permissions[$key] // [];
+def pattern: if . == "Bash" then "*" else ltrimstr("Bash(") | rtrimstr(")") | if endswith(":*") then .[:-2] + " *" else . end end;
+($own | rules("deny") - ($rendered | rules("deny")) | .[] | ["deny", .]),
+($own | rules("ask") - ($rendered | rules("ask")) | .[] | ["ask", .])
+| select(.[1] | test("^Bash([(]|$)"))
+| [.[0], .[1], (.[1] | pattern | gsub("[\"\u0027]"; "") | (if endswith(" *") then "" else "[[:space:]]*([0-9&]*[<>)`;}].*)?$" end) as $end
+  | ere | gsub("(?<c>[\\^\\\\])"; "\\\(.c)") + $end)] | join("\t")'
+# Claude Code compares a rule with the start of each simple command. rule_start allows before it what the
+# client leaves out too: assignments, redirections and a wrapper such as `timeout -s KILL 5` (an option
+# may take the next word), and a path to the program. rule_lead also finds a command that the views leave inside another one: after a bracket, a
+# shell keyword (rule_syntax) or a shell's `-c` (rule_shell). An unanchored rule would refuse a search
+# for its own words.
+rule_start='([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+|[0-9&]*[<>]+&?[[:space:]]*[^[:space:]]+[[:space:]]+|(timeout|time|nice|nohup|stdbuf|env|command|exec|sudo|xargs)([[:space:]]+(-[^[:space:]]*([[:space:]]+[^-[:space:]][^[:space:]]*)?|[0-9.]+[smhd]?))*[[:space:]]+)*([^[:space:]]*/)?'
+# A closing bracket counts after a case pattern or a function's name, not after a substitution.
+rule_syntax="(^|[(\`]|^[^\$\`]*[)])[[:space:]]*((if|then|elif|else|while|until|do|!|[{])[[:space:]]+)*"
+rule_shell="(^|[[:space:]/(\`])(eval|[a-z]*sh[[:space:]]+-[a-z]*c)[[:space:]](.*[;&|(\`{!])?"
+rule_lead="($rule_syntax|$rule_shell)[[:space:]]*$rule_start"
+rule_bracket="[(\`][[:space:]]*$rule_start"
+rule_syntax="$rule_syntax$rule_start" rule_shell="($rule_shell)[[:space:]]*$rule_start"
+rule_start="^[[:space:]]*$rule_start"
+# A nested shell that runs, in the marked view, where \001 is a quoted blank: `echo 'bash -c x'` runs none.
+rule_shell_call="($rule_syntax|$rule_bracket)(eval|[a-z]*sh[[:space:]"$'\001'"]+-[a-z]*c)[[:space:]"$'\001'"]"
+# The token wrapper, behind which every rendered rule applies too.
+rule_wrapper='([^[:space:]]*gh-token[.]sh[[:space:]].*--[[:space:]]+)?'
 policy_lead='(^|[[:space:];&|(`/])'
 form_lines=()
 codex_lines=()
+# What settings_absent judges: the lines that render as a rule, so not the `guard` kind, which this
+# guard decides by the target.
+absent_lines=()
+absent_parts=()
+policy_absent_any=""
 policy_any=""
 # Issue #338: Codex rules match literal argument prefixes only, so the renderer gives Codex no rule
 # for a `claude` pattern. In the Codex shell tool the guard refuses each `claude` pattern of a pa
@@ -1920,6 +1968,10 @@ load_policy_forms() {
   while IFS=$'\t' read -r decision kind operation re; do
     form_lines+=("$decision"$'\t'"$operation"$'\t'"$re")
     policy_any="${policy_any:+$policy_any|}$re"
+    if [ -n "$settings_absent" ] && [ "$kind" != guard ]; then
+      absent_lines+=("$decision"$'\t'"$operation"$'\t'"$re")
+      policy_absent_any="${policy_absent_any:+$policy_absent_any|}$re"
+    fi
     if [ "$kind" = claude ] && [ "$decision" = ask ]; then
       policy_claude_ask="${policy_claude_ask:+$policy_claude_ask|}$re"
     elif [ "$kind" = prefix ] && [ "$decision" = ask ]; then
@@ -1932,6 +1984,146 @@ load_policy_forms() {
   [ -n "$policy_any" ] || deny "the core's GitHub policy ($core/github-policy.json) renders no form: tell PA, who runs \`./dev check\`"
   policy_any="$policy_lead($policy_any)"
   [ -z "$policy_codex_any" ] || policy_codex_any="$policy_lead($policy_codex_any)"
+  policy_absent_any="$rule_lead$rule_wrapper($policy_absent_any)"
+}
+
+# Issue #390: applies the rendered `ask` and `deny` rules, which this session did not load, to the simple
+# commands that judge_policy_forms collected. A deny refuses. An ask goes to need_approval, so that PA
+# is asked where the guard's prompt reaches PA and the call is refused elsewhere, as for the approvals
+# the guard finds itself. One grep selects the commands to read: matching every form against every line
+# of a long script in Bash takes seconds.
+judge_absent_rules() {
+  local part="" line="" decision="" operation="" re=""
+  # Without the heredoc text there are fewer commands. A gh api call keeps them all: its GraphQL parts come
+  # from the narrower text.
+  if [ "$run_text" != "$wide_text" ] && [ -z "$api_seen" ]; then
+    split_commands "$run_text" "$views"
+    read_nested_code "$run_text"
+    absent_parts=(${parts[@]+"${parts[@]}"} ${nested_parts[@]+"${nested_parts[@]}"})
+  fi
+  [ "${#absent_parts[@]}" -gt 0 ] || return 0
+  [ -n "$policy_any" ] || load_policy_forms
+  while IFS= read -r part; do
+    for line in "${absent_lines[@]}"; do
+      decision=${line%%$'\t'*} line=${line#*$'\t'}
+      operation=${line%%$'\t'*} re=${line#*$'\t'}
+      [[ "$part" =~ $rule_lead$rule_wrapper($re) ]] || continue
+      case "$decision" in
+        ask) need_approval "${operation%.}" ;;
+        pa) deny "$operation Prepare the exact target and content for PA to run as PA ($core/github-policy.md)" ;;
+        *) deny "$operation PA does it ($core/github-policy.md)" ;;
+      esac
+    done
+  done < <(printf '%s\n' "${absent_parts[@]}" | matching_lines "$policy_absent_any")
+}
+
+# Issue #390: applies the repository's own `ask` and `deny` rules for Bash, which this session did not
+# load either, to each simple command of the request. They can concern any program, and the views above
+# keep only the lines that the guard's own rules read, so this reads the whole quote-aware view:
+#   - with prose left out and quoted text marked, a rule may match a command inside another one. A
+#     quoted bracket is text there (`echo '(make test)'`);
+#   - in a command that starts a nested shell or `eval`, a rule may match the code it runs;
+#   - with the prose, only from the start of a command, for a rule about a commit message.
+# The text of a heredoc that no shell reads is no command (without_heredoc_data). A settings file that
+# cannot be read denies: its rules would be missing without a sign.
+judge_repository_rules() {
+  local root="$guard_dir/.." own="" text="" line="" decision="" rule="" re="" any=""
+  local -a rules=()
+  own="$root/.claude/settings.json"
+  [ -e "$own" ] || return 0
+  text="$(jq -rn --slurpfile own "$own" --slurpfile rendered "$guard_dir/bindings/.claude/settings.json" "$repository_forms" 2>/dev/null)" ||
+    deny "cannot read the permission rules of .claude/settings.json, which this session did not load: tell PA, who runs \`./dev check\`"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    rules+=("$line")
+    any="${any:+$any|}${line##*$'\t'}"
+  done < <(printf '%s\n' "$text")
+  [ -n "$any" ] || return 0
+  apply_repository_rules "$rule_syntax" "$run_text" marked
+  # The blanks of a substitution inside double quotes count as quoted; its bracket carries no mark.
+  [[ "$run_text" != *\"* || "$run_text" != *[\(\`]* ]] || apply_repository_rules "$rule_bracket" "$run_text" brackets
+  [[ ! "$run_text" =~ (eval|sh[[:space:]]+-) ]] || apply_repository_rules "$rule_shell" "$run_text" shell
+  text=$cmd
+  [ "$run_text" = "$wide_text" ] || text=$(without_heredoc_data "$cmd")
+  apply_repository_rules "$rule_start" "$text"
+}
+
+# Applies `rules` of judge_repository_rules to the simple commands of the text $2, after the lead $1.
+# With $3, quoted brackets and redirections keep the marks that tell them from shell syntax, and with
+# $3 `marked` quoted blanks do too. With $3 `shell`, only the commands that start a nested shell count, and
+# their code loses the marks.
+apply_repository_rules() {
+  local text="$2" part="" name="" view=quoted_view
+  # The view shows a quoted newline as a blank, but a nested shell starts a command there.
+  [ "${3:-}" != shell ] || text=$(printf '%s' "$2" | tr '\n' ';')
+  [ -z "${3:-}" ] || view='if has_view_syntax then marked | quoted else . end'
+  text="$(printf '%s' "$text" | jq -Rrs "$view_defs$view" 2>/dev/null)" ||
+    deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
+  text="$(printf '%s' "$text" | LC_ALL=C tr -d '\003\004')" # marks for the redirection rules only
+  if [ "${3:-}" = shell ]; then
+    text="$(printf '%s\n' "$text" | matching_lines "$rule_shell_call" | LC_ALL=C tr '\005\006\007' '()`' | tr -d "'\"")"
+  fi
+  [ "${3:-}" = marked ] || text="$(printf '%s' "$text" | LC_ALL=C tr '\001' ' ')"
+  name="$(cd "$guard_dir/.." && pwd -P)" && name=${name##*/}
+  while IFS= read -r part; do
+    for line in "${rules[@]}"; do
+      decision=${line%%$'\t'*} line=${line#*$'\t'}
+      rule=${line%%$'\t'*} re=${line#*$'\t'}
+      [[ "$part" =~ $1($re) ]] || continue
+      [ "$decision" = ask ] || deny "the .claude/settings.json of $name denies $rule: tell PA what you need it for"
+      need_approval "the .claude/settings.json of $name asks before $rule"
+    done
+  done < <(printf '%s\n' "$text" | matching_lines "$1($any)")
+}
+
+# Issue #390: prints the shell text $1 without the heredoc bodies that are certainly data: `cat > file` or a
+# program that is no shell reads them, and the delimiter is quoted (<<'EOF'), so nothing in them runs.
+# The heredoc must end its line, bar an output file, and start at the top level: from the first line that
+# leaves a quote open, or holds a backslash, another heredoc, a comment, a group, a substitution or a
+# definition, every line stays. A pipe or a group could hand the text to a shell.
+without_heredoc_data() {
+  # shellcheck disable=SC2016 # awk program, not shell
+  printf '%s\n' "$1" | LC_ALL=C awk -v q="'" '
+    # LINE with each whole quoted word as Q. What cannot be read so keeps a quote, which stops the reading.
+    function unquoted(line,    out, word) {
+      out = ""
+      while (match(line, "[" q "\"]")) {
+        out = out substr(line, 1, RSTART - 1)
+        line = substr(line, RSTART)
+        if (!match(line, "^(" q "[^" q "]*" q "|\"[^\"\\\\$`]*\")")) return out line
+        out = out "Q"
+        line = substr(line, RLENGTH + 1)
+      }
+      return out line
+    }
+    body != "" { if ($0 == body) body = ""; next }
+    { print }
+    unsafe { next }
+    {
+      head = $0; mark = ""; tail = ""
+      if (match(head, "<<[ \t]*(" q "[A-Za-z_][A-Za-z0-9_]*" q "|\"[A-Za-z_][A-Za-z0-9_]*\")")) {
+        mark = substr(head, RSTART, RLENGTH); tail = substr(head, RSTART + RLENGTH); head = substr(head, 1, RSTART - 1)
+        gsub("[^A-Za-z0-9_]", "", mark)
+      }
+      head = unquoted(head); tail = unquoted(tail)
+      if ((head " " tail) ~ ("[" q "\"\\\\#(){}`]|<<|(^|[^A-Za-z0-9_])(alias|function|eval|if|for|while|until|case|do|then)([^A-Za-z0-9_]|$)")) { unsafe = 1; next }
+      if (mark == "") next
+      command = head
+      sub(".*[;&]", "", command)
+      if (tail ~ "^[ \t]*(>>?[ \t]*[^ \t;&|<>]+)?[ \t]*$" && command !~ "[|<]$" && (command " " tail) !~ "[|]|/dev/" &&
+          (command ~ "^[ \t]*(python3?|node|git|gh)[ \t]" ||
+           ((command " " tail) ~ ">" && command ~ "^[ \t]*cat[ \t]*(>>?[ \t]*[^ \t;&|<>]+[ \t]*)?$"))) body = mark
+      else unsafe = 1
+    }'
+}
+
+# Prints each different line of stdin that the ERE $1 matches. When grep cannot tell, every line passes
+# and the caller's own match decides.
+matching_lines() {
+  local lines="" status=0
+  lines="$(LC_ALL=C sort -u)"
+  printf '%s\n' "$lines" | LC_ALL=C grep -aE -e "$1" 2>/dev/null || status=$?
+  [ "$status" -le 1 ] || printf '%s\n' "$lines"
 }
 
 # Denies when PART, one simple command, matches a form of SCOPE: `context` (a context-mode
@@ -2027,7 +2219,7 @@ owner_recipe_write=""
 if [[ "$cmd" == *"<<"* ]] && [[ "$tool" != mcp__*__ctx_batch ]] && [ -z "$control_characters" ]; then
   release_write=""
   [[ "$cmd" != *releases* && "$cmd" != *"$owner_skill"* ]] || release_write=1
-  if [ -n "$release_write" ] || [[ "$cmd" == *gh* || "$cmd" == *git* || "$cmd" == *-release.py* ]] || [ -n "$mentions_hookspath" ]; then
+  if [ -n "$release_write" ] || [[ -n "$settings_absent" || "$cmd" == *gh* || "$cmd" == *git* || "$cmd" == *-release.py* ]] || [ -n "$mentions_hookspath" ]; then
     literal_file_writes
     case $? in
       0) literal_writes=1 ;;
@@ -2159,12 +2351,14 @@ gh_repo_assigned="" gh_repo_values="" hooks_env_seen="" default_target_read="" d
 closure_seen="" closure_target="" named_repo="" config_words=0 nested_code="" split_value="" quoted_bracket=""
 api_summary="" api_method="" api_endpoint="" api_file_input="" cd_seen="" api_seen=""
 
-# The policy's rendered forms that this tool's client cannot apply itself (#335 and #338), on PART.
+# The policy's rendered forms that this tool's client cannot apply itself (#335, #338 and #390), on PART.
 judge_policy_forms() {
   if [ -n "$context_mode" ]; then
     refuse_policy_form "$1" context
   elif [ "$agent" = codex ] && [ -z "$literal_writes" ]; then
     refuse_policy_form "$1" codex
+  elif [ -n "$settings_absent" ] && [ -z "$literal_writes" ]; then
+    absent_parts+=("$1") # judged together at the end, by judge_absent_rules
   fi
 }
 
@@ -2461,6 +2655,14 @@ if [ -n "$nested_text" ]; then
       judge_api_call "$part"
     done
   fi
+fi
+
+# Issue #390: the permission rules of a session that loaded no repository settings.
+if [ -n "$settings_absent" ]; then
+  run_text=$wide_text # the commands that run: without the heredoc text that is data
+  if [[ "$wide_text" == *"<<"* && "$redefined" != yes ]]; then run_text=$(without_heredoc_data "$wide_text"); fi
+  judge_absent_rules
+  judge_repository_rules
 fi
 
 approvals_pending=1
