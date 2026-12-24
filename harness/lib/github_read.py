@@ -532,12 +532,20 @@ class Reader:
         shaped["truncated"].sort()
         return shaped
 
-    @staticmethod
-    def target(node, repo):
+    def target(self, node, repo):
         """The reference to one issue of a REST list; `UNREADABLE` in another private repository (`hide_private`)."""
-        home = node["repository"]["full_name"]
-        if home.lower() != repo.lower() and node["repository"].get("private") is not False:
-            return dict(UNREADABLE)
+        # GitHub embeds the repository, but documents only its URL: without it, one read asks for the visibility.
+        embedded = node.get("repository")
+        home = embedded["full_name"] if embedded else "/".join(node["repository_url"].split("/")[-2:])
+        if home.lower() != repo.lower():
+            try:
+                public = embedded.get("private") is False if embedded else self.is_public(home)
+            except RequestFailed as exc:
+                if not exc.hidden:
+                    raise
+                public = False
+            if not public:
+                return dict(UNREADABLE)
         return {"ref": f"{home}#{node['number']}", "state": node["state"].upper(), "readable": True}
 
     def read_rest(self, operation, repo, options):

@@ -2588,11 +2588,11 @@ class UpstreamPostTest(GuardAssertions):
         result = self.judged_in_time(lambda: run_guard("codex", {**claude(command, tool="exec_command"), "cwd": pa}))
         self.assertDenied(result, "/dev-file-upstream")
 
-    def test_the_owner_is_the_upstream_drafts(self):
-        # One value for PA's account: the guard's comparison and the upstream draft's.
+    def test_the_owner_is_the_one_the_core_uses(self):
+        # One value for PA's account: the guard's comparison, and that of the upstream draft and triage.
         guard = re.search(r'^pa_owner=(\S+)', GUARD.read_text(), re.M).group(1)
-        draft = re.search(r'^PA = "([^"]+)"', (ROOT / "harness/lib/upstream_draft.py").read_text(), re.M).group(1)
-        self.assertEqual({guard, draft}, {"folotp"})
+        core = re.search(r'^PA = "([^"]+)"', (ROOT / "harness/lib/github_http.py").read_text(), re.M).group(1)
+        self.assertEqual({guard, core}, {"folotp"})
 
 
 # Issue #338: the REST forms of #338's table. Claude Code's rendered `deny` rule refuses each; Codex

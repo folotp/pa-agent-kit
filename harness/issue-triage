@@ -278,7 +278,7 @@ def apply_command(args):
     owner = repo.split("/")[0]
     run = writer.Writer(reader, lambda scope: client.Client(repo, owner, scope), repo, loaded)
     try:
-        client.writing_account()
+        client.writing_account(repo)
         report = run.apply(number, plan_raw)
     except (Refusal, evidence.EvidenceError) as exc:
         print("issue-triage: apply stopped: %s" % exc, file=sys.stderr)
@@ -319,7 +319,8 @@ def work_command(command, args):
         parser.error("use a positive GitHub issue number")
     try:
         # The checkout alone names the repository: these commands take no --repo, so they write nowhere else.
-        repo, identity = evidence.checkout_repository(), client.writing_account()
+        repo = evidence.checkout_repository()
+        identity = client.writing_account(repo)
     except Refusal as exc:
         print("issue-triage: %s refused: %s" % (command, exc), file=sys.stderr)
         return 1

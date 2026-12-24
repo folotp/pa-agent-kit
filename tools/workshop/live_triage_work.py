@@ -115,7 +115,7 @@ def recover(record=None):
     def run():
         reader, _ = evidence.run_reader(repo)
         return work.Work(reader, lambda scope: client.WorkClient(repo, owner, scope),
-                         repo, config.load_remote(reader, repo), client.writing_account(), "claude")
+                         repo, config.load_remote(reader, repo), client.writing_account(repo), "claude")
 
     holder = run()
     holder.reserve_claim_transition(holder.open_work(number))

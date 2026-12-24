@@ -302,6 +302,9 @@ GIT_LOGIN = ("-c", "credential.helper=", "-c", "credential.https://github.com.he
              "-c", "url.https://github.com/.insteadOf=git@github.com:",
              "-c", "url.https://github.com/.insteadOf=ssh://git@github.com/")
 
+# PA's GitHub account: also pa_owner of the guard (tests/test_guard.py keeps them equal).
+PA = "folotp"
+
 # The account that agents act as, from the core's one copy of its name.
 AGENT_ACCOUNT = re.search(r"^\s*name\s*=\s*(\S+)", (Path(__file__).resolve().parents[1] / "agent-identity").read_text(),
                           re.MULTILINE)[1]

@@ -12,11 +12,9 @@ import re
 import stat
 from urllib.parse import quote, urlencode
 
-from github_http import Refusal, RequestFailed, number, repo_name
+from github_http import PA, Refusal, RequestFailed, number, repo_name
 from github_read import GQL_PAGED
 
-# PA's GitHub account: also pa_owner of the guard (tests/test_guard.py keeps them equal).
-PA = "folotp"
 
 ACTIONS = {
     "issue": {"title"},
