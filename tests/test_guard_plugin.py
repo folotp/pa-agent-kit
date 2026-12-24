@@ -266,6 +266,11 @@ class GuardThroughPlugin(RunGuardCase):
         self.assertEqual((entered.returncode, entered.stderr), (0, ""))
         self.assertEqual(self.run_hook(command="cd pa-agent-kit && " + create.format("other")).returncode, 2)
 
+    def test_a_form_that_only_a_permission_rule_stops_is_refused(self):
+        for command in ("gh secret set X", "pa-agent-kit/harness/issue-triage take 5"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook(command=command).returncode, 2)
+
     def test_an_ordinary_command_passes(self):
         result = self.run_hook(payload=self.payload("git status", str(self.start)))
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
