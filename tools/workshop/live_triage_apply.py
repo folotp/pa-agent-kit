@@ -3,34 +3,32 @@
 
 Every D4 row the writer runs is played once in `mode: propose` (scenarios P…) and once in `mode: apply`
 (scenarios A…), each run twice so the second run shows that a repeated event changes nothing. The writer
-itself only ever runs as one wrapped command per issue:
+itself only ever runs as one command per issue, from a checkout of folotp/test-repo:
 
-    harness/gh-token.sh claude --repo folotp/test-repo -- harness/issue-triage apply N [--plan FILE]
+    harness/issue-triage apply N --repo folotp/test-repo [--plan FILE]
 
-This script makes everything around those runs: the fixture issues, the acts of a machine identity (the bot)
-and of the owner that the rows react to, the configuration, and the list of runs. The phases, in order:
+This script makes everything around those runs, as the session's own GitHub login (the agent account): the
+fixture issues, the acts of a machine identity that the rows react to, and the list of runs. The owner's acts
+count only when PA does them, and no session holds PA's credential, so those phases print what PA does on
+github.com. The phases, in order:
 
-    1. owner:  harness/gh-token.sh owner -- tools/workshop/live_triage_apply.py config propose
-    2. bot:    harness/gh-token.sh claude --repo folotp/test-repo -- tools/workshop/live_triage_apply.py setup STATE
+    1. PA:     tools/workshop/live_triage_apply.py config propose        (prints the file PA commits)
+    2. agent:  tools/workshop/live_triage_apply.py setup STATE
     3. runs:   tools/workshop/live_triage_apply.py runs STATE first      (prints the apply commands; run each)
-    4. bot:    harness/gh-token.sh claude --repo folotp/test-repo -- tools/workshop/live_triage_apply.py bot STATE
-    5. owner:  harness/gh-token.sh owner -- tools/workshop/live_triage_apply.py owner STATE acts
+    4. agent:  tools/workshop/live_triage_apply.py bot STATE
+    5. PA:     tools/workshop/live_triage_apply.py owner STATE acts      (prints the acts)
     6. runs:   tools/workshop/live_triage_apply.py runs STATE propose    (each command twice), and A14's once
-    7. owner:  harness/gh-token.sh owner -- tools/workshop/live_triage_apply.py owner STATE backlog
+    7. PA:     tools/workshop/live_triage_apply.py owner STATE backlog   (prints the acts)
     8. runs:   P14's command twice
-    9. owner:  harness/gh-token.sh owner -- tools/workshop/live_triage_apply.py config apply
+    9. PA:     tools/workshop/live_triage_apply.py config apply
    10. runs:   tools/workshop/live_triage_apply.py runs STATE apply      (each command twice)
 
 STATE is a JSON file outside the repository ($TMPDIR): scenario -> issue number, and the plans written for the
-runs. The owner phases need PA's token, so PA approves each one (/dev-run-with-owner-token); the configuration
-change is PA's commit to a disposable repository's default branch. Expected results per scenario are in
+runs. The configuration is PA's commit to a disposable repository's default branch. Expected results per scenario are in
 `SCENARIOS`; the PR of the session lists the issue numbers and what each run printed.
 """
 
-import base64
 import json
-import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -47,7 +45,7 @@ CONTRACT = ("## Scope\n{scope}\n\n## Acceptance criteria\n- [ ] {criterion}\n\n#
             "## Duplicate candidates\nnone: live fixture of the triage writer ({key})")
 CONFIG = {
     "version": 1, "mode": "propose", "autonomy": "off",
-    "machine_identities": ["folotp-claude[bot]", "folotp-codex[bot]"],
+    "machine_identities": ["folotp-agent", "github-actions[bot]"],
     "types": {"Bug": "defect", "Feature": "change", "Task": "work"},
     "priority": {"field": "Priority", "levels": {"Urgent": "Urgent", "High": "High", "Medium": "Medium", "Low": "Low"}},
     "areas": [{"label": "area: export", "description": "Exporting notes"},
@@ -79,13 +77,10 @@ SCENARIOS = {
 
 
 def api():
-    token = os.environ.get("GH_TOKEN")
-    if not token:
-        sys.exit("run it through harness/gh-token.sh (GH_TOKEN is not set)")
     github = GitHub()
 
     def call(path, data=None, method=None, expected=200):
-        return github.request(path, token=token, data=data, method=method, expected=expected)[0]
+        return github.request(path, data=data, method=method, expected=expected)[0]
 
     return call
 
@@ -243,43 +238,33 @@ def set_status(call, number, status_id):
 
 
 def owner(state_path, wave):
-    """PA's acts. `acts`: schedule, answer by comment, unassign, schedule a parent, reopen a machine's duplicate.
-    `backlog`: unschedule the parents, after a run recorded their scheduling (GitHub keeps no event for a native
-    status change, so the writer sees the move only against the status its summary recorded)."""
-    call, issues = api(), json.loads(Path(state_path).read_text())["issues"]
-    status = statuses(call)
+    """Print PA's acts. `acts`: schedule, answer by comment, unassign, schedule a parent, reopen a machine's
+    duplicate. `backlog`: unschedule the parents, after a run recorded their scheduling (GitHub keeps no event for
+    a native status change, so the writer sees the move only against the status its summary recorded)."""
+    issues = json.loads(Path(state_path).read_text())["issues"]
+
+    def act(key, text):
+        print("https://github.com/%s/issues/%d  %s" % (REPO, issues[key], text))
+
     for mode in ("P", "A"):
         if wave == "backlog":
-            set_status(call, issues[mode + "14"], status["Backlog"])
+            act(mode + "14", "set the status to Backlog")
             if mode == "A":  # the owner's Done on every step: row 14 closes the parent in mode apply
                 for step in ("a", "b"):
-                    close(call, issues[mode + "10" + step], "completed")
+                    act(mode + "10" + step, "close as completed")
             continue
-        set_status(call, issues[mode + "3"], status["Todo"])
-        call("/repos/%s/issues/%d/comments" % (REPO, issues[mode + "4"]), {"body": "Version 3.2, on macOS."},
-             expected=201)
-        assignees(call, issues[mode + "5"], "DELETE")
-        set_status(call, issues[mode + "14"], status["Todo"])
+        act(mode + "3", "set the status to Todo")
+        act(mode + "4", "comment: Version 3.2, on macOS.")
+        act(mode + "5", "unassign yourself")
+        act(mode + "14", "set the status to Todo")
     if wave == "acts":
-        reopen(call, issues["A17b"])
-    print("owner %s done" % wave)
+        act("A17b", "reopen")
 
 
 def config(mode):
-    """PA's commit of the configuration to test-repo's default branch, through `gh api` as the owner.
-
-    The contents API needs PUT, which the harness's own client never sends (D2, D9), so this owner-only step
-    uses `gh`, under PA's token, with PA's approval.
-    """
-    path = "repos/%s/contents/.github/issue-triage.json" % REPO
-    found = subprocess.run(["gh", "api", path, "--jq", ".sha"], capture_output=True, text=True)
-    text = json.dumps(dict(CONFIG, mode=mode), indent=2) + "\n"
-    command = ["gh", "api", "-X", "PUT", path, "-f", "message=chore: issue triage configuration, mode %s "
-               "(triage R4 live recipe)" % mode, "-f", "content=" + base64.b64encode(text.encode()).decode()]
-    if found.returncode == 0 and found.stdout.strip():
-        command += ["-f", "sha=" + found.stdout.strip()]
-    subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
-    print("configuration: mode %s" % mode)
+    """Print the configuration that PA commits to test-repo's default branch."""
+    print("https://github.com/%s/edit/main/.github/issue-triage.json" % REPO, file=sys.stderr)
+    print(json.dumps(dict(CONFIG, mode=mode), indent=2))
 
 
 def runs(state_path, phase):
@@ -306,7 +291,7 @@ def runs(state_path, phase):
             target = plan_dir / ("%s.json" % key)
             target.write_text(json.dumps(chosen_plan))
             extra = " --plan %s" % target
-        print("harness/gh-token.sh claude --repo %s -- harness/issue-triage apply %d%s   # %s" % (REPO, number, extra, key))
+        print("harness/issue-triage apply %d --repo %s%s   # %s" % (number, REPO, extra, key))
 
 
 def main(args):

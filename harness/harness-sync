@@ -2,9 +2,9 @@
 # harness-sync: bring this repository to a newer core, as one PR (24g row I5i; the skill
 # /dev-harness-sync wraps it). Core file.
 #
-# Usage, from anywhere inside a repository that carries the core, run as the bot so that the push
-# and the PR use its token:
-#   .harness/gh-token.sh <bot> -- .harness/harness-sync [<tag>] [--keep-root <file>]...
+# Usage, from anywhere inside a repository that carries the core, signed in to GitHub as the agent
+# account, which pushes the branch and opens the PR:
+#   .harness/harness-sync [<tag>] [--keep-root <file>]...
 #       <tag> is a core tag `harness-vX.Y` of the workshop; the default is the newest one.
 #   harness-sync --latest
 #       prints the newest `harness-vX.Y` tag of the workshop, or nothing when there is none or the
@@ -25,8 +25,8 @@
 # In the workshop itself there is nothing to fetch: it refuses and names `./dev sync`, which
 # syncs another checkout from this one.
 #
-# Needs git, system Python (the workshop's sync.py is stdlib only) and, for the PR, gh with a bot token in
-# GH_TOKEN; reads no credential itself. Output: the last three lines follow the core's output rule
+# Needs git, system Python (the workshop's sync.py is stdlib only) and, for the PR, gh with a
+# login. Output: the last three lines follow the core's output rule
 # (done: / left for PA: / next:). Exit 0, 1 when the sync was refused or failed, 2 on a usage error.
 set -euo pipefail
 
@@ -82,7 +82,7 @@ top=$(git rev-parse --show-toplevel 2>/dev/null) || refuse "not inside a git rep
 cd "$top"
 if [ "$core_rel" = harness ]; then
   refuse "this is the workshop, the source of the core: it syncs other checkouts" \
-    "$(terminal_step "$top" "harness/gh-token.sh <bot> -- ./dev sync <tag> <consumer-checkout> --pr")"
+    "$(terminal_step "$top" "./dev sync <tag> <consumer-checkout> --pr")"
 fi
 [ -x /usr/bin/python3 ] || refuse "the sync needs /usr/bin/python3" "install the system Python 3, then /dev-harness-sync"
 
@@ -92,16 +92,16 @@ if [ -z "$tag" ]; then
 fi
 printf '%s\n' "$tag" | grep -Eq "$TAG_RE" || refuse "'$tag' is not a core tag (harness-vX.Y)" "/dev-harness-sync (the newest core tag)" 2
 
-# Without the wrapper, git and gh could silently use the local user's credentials.
-if [ -z "${GH_TOKEN:-}" ] || [[ ${HARNESS_BOT_LOGIN:-} != *'[bot]' ]]; then
-  refuse "sync needs the GitHub App identity" "$(terminal_step "$top" ".harness/gh-token.sh <bot> -- .harness/harness-sync $tag")"
-fi
+# git and gh use whatever login this machine has: refuse PA's own, which must never push for an agent.
+# shellcheck disable=SC2154 # Assigned in lib/ending.sh.
+login=$(github_login) || refuse "$no_github_login" "/dev-harness-sync $tag"
+[ "$login" = "$(agent_account)" ] ||
+  refuse "sync acts only as the agent account $(agent_account), and gh acts as $login" "gh auth login, then /dev-harness-sync $tag"
 branch="harness-sync/$tag"
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 primary=$(dirname "$common")
 checkout="$HOME/Developer/Worktrees/$(basename "$primary")/harness-sync-$tag"
-bot=${HARNESS_BOT:-codex}
-printf -v retry 'cd %q && %q %q -- %q %q' "$top" "$core_rel/gh-token.sh" "$bot" "$core_rel/harness-sync" "$tag"
+printf -v retry 'cd %q && %q %q' "$top" "$core_rel/harness-sync" "$tag"
 for option in "$@"; do printf -v retry '%s %q' "$retry" "$option"; done
 # A merged branch may still exist locally. If the remote tip already exists in
 # this object database, recognize an up-to-date consumer before probing a new branch.
@@ -188,7 +188,7 @@ fi
 echo "harness-sync: core ${have:-(none)} -> $tag, from origin/main"
 if HARNESS_SYNC_LAUNCHER=1 /usr/bin/python3 -IB "$tmp/workshop/tools/sync/sync.py" "$tag" "$checkout" "${options[@]}"; then
   drop_checkout=1
-  ending "core $tag committed on harness-sync/$tag from origin/main, pushed, PR opened as the bot (link above); this checkout is unchanged" \
+  ending "core $tag committed on harness-sync/$tag from origin/main, pushed, PR opened as the agent account (link above); this checkout is unchanged" \
     "review and merge the PR once its checks pass, and any step the report above gives PA" \
     "after PA's merge, /dev-update-local-repo"
 else
@@ -209,7 +209,7 @@ else
     record=$(git -C "$checkout" rev-parse --path-format=absolute --git-path harness-sync-candidate)
     if [ -f "$record" ]; then
       IFS= read -r candidate < "$record"
-      printf -v next 'cd %q && %q %q -- %q --resume %q %q' "$checkout" "$top/$core_rel/gh-token.sh" "$bot" "$top/$core_rel/harness-sync" "$candidate" "$tag"
+      printf -v next 'cd %q && %q --resume %q %q' "$checkout" "$top/$core_rel/harness-sync" "$candidate" "$tag"
     else
       printf -v next 'cd %q && git status' "$checkout"
     fi

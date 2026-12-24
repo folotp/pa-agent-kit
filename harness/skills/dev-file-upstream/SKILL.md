@@ -7,9 +7,9 @@ description: Research an upstream GitHub issue from a local tracker, follow the 
 
 Only PA posts in a repository PA does not own. You research, prepare the exact text and a link, and hand both to PA. PA posts. You then read the post back and record it on the local tracker. The guard refuses any other route.
 
-Start from a local tracking issue. `<core>` is `harness` in the workshop and `.harness` in a consumer. Use `./<core>/github-read <bot> JSON` for research. Its failures are read failures.
+Start from a local tracking issue. `<core>` is `harness` in the workshop and `.harness` in a consumer. Use `./<core>/github-read JSON` for research. Its failures are read failures.
 
-In a Claude Code cloud session, every GitHub read reaches only the repositories attached to the session, and discussions cannot be read. Read GitHub with `gh api` (REST) instead of `github-read`, and attach the upstream repository if the session offers a way to. When the destination stays out of reach, say which of the checks below you could not make, and continue: PA sees the destination's own page before posting.
+In a Claude Code cloud session, every GitHub read reaches only the repositories attached to the session, and discussions and timelines cannot be read: `github-read` says so. Attach the upstream repository if the session offers a way to. When the destination stays out of reach, say which of the checks below you could not make, and continue: PA sees the destination's own page before posting.
 
 ## Find the destination and prior work
 
@@ -24,10 +24,8 @@ In a Claude Code cloud session, every GitHub read reaches only the repositories 
 Write the draft as a private temporary JSON file, with the schema in the core's `gh-token.md` ('Upstream posts'). Run, from the tracking repository:
 
 ```sh
-<core>/gh-token.sh <bot> --read-only -- <core>/upstream-draft preview DRAFT
+<core>/upstream-draft preview DRAFT
 ```
-
-In a Claude Code cloud session, run `<core>/upstream-draft preview DRAFT` alone.
 
 When the preview refuses the draft or its destination, fix the cause it names and preview again. If it shows `already_posted`, stop and show PA that link.
 
@@ -47,11 +45,11 @@ When you cannot reach PA in the session, follow the core's [approval queue instr
 ## Read it back and record it
 
 ```sh
-<core>/gh-token.sh <bot> --read-only -- <core>/upstream-draft find DRAFT SHA256 [PERMALINK]
+<core>/upstream-draft find DRAFT SHA256 [PERMALINK]
 ```
 
 - It finds the post by its author, title and text. When it finds none or several, ask PA for the permalink and pass it.
 - `matches_draft` false means that PA changed the text or a form composed it: read the post and tell PA what differs. Confirm an issue type or label on the post before describing it as applied.
 - `read_back` false means that only PA's link names the post: say so.
 
-If `backlink_posted` is false, post the `backlink` text once on the tracking issue, with the REST comment endpoint (`gh api -X POST repos/OWNER/NAME/issues/NUMBER/comments -f body=…`; locally through `<core>/gh-token.sh <bot> --`). If that call fails or its answer is lost, run `find` again before retrying. Report the upstream permalink and the backlink's link.
+If `backlink_posted` is false, post the `backlink` text once on the tracking issue, with the REST comment endpoint (`gh api -X POST repos/OWNER/NAME/issues/NUMBER/comments -f body=…`). If that call fails or its answer is lost, run `find` again before retrying. Report the upstream permalink and the backlink's link.

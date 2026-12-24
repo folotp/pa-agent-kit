@@ -31,16 +31,17 @@ class DevCommandsTest(unittest.TestCase):
                 references = set(re.findall(r"(?:<core>|\.harness)/([\w./-]+)", body))
                 if "./dev " in body:
                     references.add("dev")
-                self.assertTrue(references)
+                if skill.name != "dev-read-github-actions-log":  # it needs only gh
+                    self.assertTrue(references)
                 for path in references:
                     self.assertTrue(any(path == entry or entry.endswith("/") and path.startswith(entry)
                                         for entry in manifest), f"{path} is not shipped by core.files")
                     self.assertTrue((CORE / path).is_file())
 
     def test_user_facing_scripts_end_with_the_next_step(self):
-        # Refusals exercise the public entry points without a token, a push or a release.
+        # Refusals exercise the public entry points without a login, a push or a release.
         for script, args in {
-            "dev": ["check", "extra"], "gate": ["unknown"], "gh-token.sh": ["owner"],
+            "dev": ["check", "extra"], "gate": ["unknown"],
             "git-prune-merged.sh": ["--help"], "commands": ["unknown"], "harness-sync": ["--help"],
             "git-prune-abandoned.sh": ["--help"],
         }.items():

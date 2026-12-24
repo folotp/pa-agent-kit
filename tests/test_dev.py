@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from gh_stub import signed_out_gh, write_gh
 from repo_fixtures import agent_identity, clone_local, copy_core
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -433,7 +434,7 @@ class OutputRuleTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         done, left, next_step = self.last_three(result.stdout)
         self.assertEqual((done, left), ("./dev ci passed", "nothing"))
-        self.assertIn("harness/gh-token.sh <bot> -- git push origin HEAD:refs/heads/<branch>", next_step)
+        self.assertIn("git push origin HEAD:refs/heads/<branch>", next_step)
 
     def test_refusals_end_with_the_next_step(self):
         fixture = FixtureRepo(self, self.TOML)
@@ -536,7 +537,7 @@ class HooksTest(unittest.TestCase):
 class UpdateLocalRepoTest(unittest.TestCase):
     """`./dev update-local-repo` (24i row I5d), from a clone of a bare origin: refuses, changing
     nothing, on a dirty main checkout, on local commits origin lacks, or off main; fast-forwards,
-    runs setup, prunes through the prune script only with a bot token, asks for a restart only when
+    runs setup, prunes through the prune script only with a GitHub login, asks for a restart only when
     agent files changed, and says "already up to date" on a second run."""
 
     def git(self, cwd, *args, check=True):
@@ -555,7 +556,8 @@ class UpdateLocalRepoTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.clone = self.dir / "clone"
         self.other = self.dir / "other"
-        self.env = clean_env(MISE_TRUSTED_CONFIG_PATHS=f"{source.dir}:{self.clone}")
+        self.env = clean_env(MISE_TRUSTED_CONFIG_PATHS=f"{source.dir}:{self.clone}",
+                             PATH=f"{signed_out_gh(self.dir / 'signed-out')}:{MINIMAL_PATH}")
         self.git(source.dir, "init", "-q", "-b", "main")
         self.git(source.dir, "add", "-A")
         self.git(source.dir, "commit", "-q", "-m", "fixture")
@@ -588,7 +590,7 @@ class UpdateLocalRepoTest(unittest.TestCase):
         shim.write_text(f'#!/bin/sh\nif [ "$*" = "remote get-url origin" ]; then echo {url}; exit; fi\nexec /usr/bin/git "$@"\n')
         shim.chmod(0o755)
         gh = bin_dir / "gh"
-        gh.write_text('#!/bin/sh\nprintf "MERGED feature 7 %s %s\\n" "$MERGED_TIP" "$MERGED_TIP"\n')
+        gh.write_text('#!/bin/sh\n[ "$2" = graphql ] || exit 0\nprintf "MERGED feature 7 %s %s\\n" "$MERGED_TIP" "$MERGED_TIP"\n')
         gh.chmod(0o755)
         script = self.clone / "harness/git-prune-merged.sh"
         shutil.copy2(ROOT / "harness/git-prune-merged.sh", script)
@@ -599,7 +601,7 @@ class UpdateLocalRepoTest(unittest.TestCase):
         wt = self.dir / "feature"
         self.git(self.clone, "worktree", "add", "-qb", "feature", str(wt))
         (self.clone / ".git/info/exclude").write_text("local-note.txt\n.DS_Store\n.venv/\n")
-        params = {"PATH": str(bin_dir) + ":" + self.env["PATH"], "GH_TOKEN": "fixture",
+        params = {"PATH": str(bin_dir) + ":" + self.env["PATH"],
                   "MERGED_TIP": self.git(self.clone, "rev-parse", "feature").stdout.strip()}
         return wt, params
 
@@ -642,14 +644,14 @@ class UpdateLocalRepoTest(unittest.TestCase):
         shim = Path(params["PATH"].split(":")[0]) / "git"
         shim.write_text(shim.read_text().replace(
             "exec /usr/bin/git", 'case " $* " in *" worktree remove "*) exit 1 ;; esac\nexec /usr/bin/git'))
-        result = self.update(HARNESS_BOT="claude", **params)
+        result = self.update(**params)
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(wt.is_dir())
         lines = result.stdout.splitlines()
         self.assertIn("cleanup incomplete", lines[-3])
         self.assertTrue(lines[-2].startswith("left for PA: run the cleanup in your own terminal"), lines[-2])
         self.assertTrue(lines[-1].startswith('next: cd "'), lines[-1])
-        self.assertTrue(lines[-1].endswith(" && harness/gh-token.sh claude -- harness/git-prune-merged.sh feature"), lines[-1])
+        self.assertTrue(lines[-1].endswith(" && harness/git-prune-merged.sh feature"), lines[-1])
 
     def test_incomplete_recovery_relays_inspection_instead_of_another_prune(self):
         renamed = self.clone.with_name("primary\ncheckout")
@@ -685,9 +687,9 @@ class UpdateLocalRepoTest(unittest.TestCase):
         self.assertIn("update-local-repo: ./dev setup passed", result.stdout)
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD").stdout, self.git(self.other, "rev-parse", "HEAD").stdout)
         lines = result.stdout.splitlines()
-        self.assertTrue(lines[-3].endswith("merged branches not checked (no bot token in GH_TOKEN)"))
+        self.assertTrue(lines[-3].endswith("merged branches not checked (no GitHub login)"))
         self.assertEqual(lines[-2], "left for PA: nothing")
-        self.assertEqual(lines[-1], "next: /dev-delete-merged-branches --all (it runs as your bot)")
+        self.assertEqual(lines[-1], "next: /dev-delete-merged-branches --all, once gh api user works")
         again = self.update()
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertIn("update-local-repo: already up to date", again.stdout)
@@ -746,9 +748,9 @@ class UpdateLocalRepoTest(unittest.TestCase):
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn("git hooks are not the core's", refused.stderr)
 
-    def test_prunes_with_a_bot_token_and_asks_for_a_restart_after_agent_files_change(self):
+    def test_prunes_with_a_github_login_and_asks_for_a_restart_after_agent_files_change(self):
         self.upstream_commit("AGENTS.md")
-        result = self.update(GH_TOKEN="x")
+        result = self.update(PATH=f"{write_gh(self.dir / 'signed-in', 'echo folotp-agent')}:{self.env['PATH']}")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("prune-stub --all", result.stdout)
         lines = result.stdout.splitlines()
@@ -773,7 +775,7 @@ class UpdateLocalRepoTest(unittest.TestCase):
         locked.chmod(0o555)
         self.addCleanup(locked.chmod, 0o755)
         before = self.git(self.clone, "rev-parse", "HEAD").stdout
-        result = self.update(HARNESS_BOT="claude")
+        result = self.update()
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.git(self.clone, "rev-parse", "HEAD").stdout, before)
         self.assertEqual(self.git(self.clone, "status", "--porcelain").stdout, "")
@@ -784,7 +786,7 @@ class UpdateLocalRepoTest(unittest.TestCase):
         self.assertIn(f"main is back at {before[:7]}", lines[-3])
         self.assertTrue(lines[-2].startswith("left for PA: run the update in your own terminal"), lines[-2])
         self.assertTrue(lines[-1].startswith('next: cd "'), lines[-1])
-        self.assertTrue(lines[-1].endswith(" && harness/gh-token.sh claude -- ./dev update-local-repo"), lines[-1])
+        self.assertTrue(lines[-1].endswith(" && ./dev update-local-repo"), lines[-1])
         # PA's terminal can write the path: the same verb now fast-forwards.
         locked.chmod(0o755)
         again = self.update()
@@ -814,7 +816,7 @@ class UpdateLocalRepoTest(unittest.TestCase):
         before = self.git(self.clone, "rev-parse", "HEAD", "origin/main").stdout
         self.clone.chmod(0o555)
         self.addCleanup(self.clone.chmod, 0o755)
-        result = self.update(HARNESS_BOT="claude")
+        result = self.update()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("cannot write the main checkout", result.stderr)
         self.assertNotIn("fast-forward refused", result.stderr)
@@ -822,7 +824,7 @@ class UpdateLocalRepoTest(unittest.TestCase):
         lines = result.stderr.splitlines()
         self.assertEqual(lines[-3], "done: refused; nothing changed")
         self.assertTrue(lines[-2].startswith("left for PA: run the update in your own terminal"), lines[-2])
-        self.assertTrue(lines[-1].endswith(" && harness/gh-token.sh claude -- ./dev update-local-repo"), lines[-1])
+        self.assertTrue(lines[-1].endswith(" && ./dev update-local-repo"), lines[-1])
         # Writable again (PA's terminal, or the session back in the main checkout): it updates.
         self.clone.chmod(0o755)
         again = self.update()
@@ -878,7 +880,8 @@ exec "{real}" "$@"
         setup = run_dev(self.clone, "setup", env={**self.env, **params})
         self.assertEqual(setup.returncode, 0, setup.stderr)
         self.assertIn("setup: every locked tool is installed", setup.stdout)
-        result = self.update(GH_TOKEN="x", **params)
+        write_gh(self.dir / "mise-stub", "echo folotp-agent")
+        result = self.update(**params)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("update-local-repo: ./dev setup passed", result.stdout)
         self.assertIn("prune-stub --all", result.stdout)
@@ -894,14 +897,14 @@ exec "{real}" "$@"
         self.assertTrue(lines[-2].startswith("left for PA: run setup in your own terminal"), lines[-2])
         self.assertTrue(lines[-1].startswith('next: cd "') and lines[-1].endswith('" && ./dev setup'), lines[-1])
         # Run as the verb, setup's own `./dev setup` ending gives way to the whole verb in PA's terminal.
-        result = self.update(HARNESS_BOT="claude", **params)
+        result = self.update(**params)
         self.assertNotEqual(result.returncode, 0)
         lines = result.stderr.splitlines()
         self.assertIn("mise ERROR failed to rebuild user shims", result.stderr)
         self.assertTrue(lines[-3].endswith("setup failed: locked tool installation failed; cleanup pending"), lines[-3])
         self.assertTrue(lines[-2].startswith("left for PA: run the update in your own terminal"), lines[-2])
         self.assertTrue(lines[-1].startswith('next: cd "'), lines[-1])
-        self.assertTrue(lines[-1].endswith('" && harness/gh-token.sh claude -- ./dev update-local-repo'), lines[-1])
+        self.assertTrue(lines[-1].endswith('" && ./dev update-local-repo'), lines[-1])
         self.assertEqual([line for line in lines if line.startswith("next: ")], [lines[-1]])
         self.assertTrue(log.exists())
 

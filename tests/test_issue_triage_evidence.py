@@ -10,14 +10,18 @@ import copy
 import json
 import os
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 from unittest.mock import Mock
 
+import gh_stub
 import triage_support as support
 from triage_ids import covers
 
-from github_http import RequestFailed
-from issue_triage import config, evidence, phrases, projection, sanitize, scorer, text
+from github_http import Refusal, RequestFailed
+from issue_triage import client, config, evidence, phrases, projection, sanitize, scorer, text
 from issue_triage.limits import CANDIDATE_ISSUES, CANDIDATE_PAGES, JUDGE_CANDIDATE_BYTES, PROJECTION_MAX_BYTES
 
 FIXTURES = support.ROOT / "tests" / "fixtures" / "issue_triage" / "evidence"
@@ -440,7 +444,7 @@ class RecorderTest(unittest.TestCase):
         script = support.ROOT / "tools" / "workshop" / "record_triage_evidence.py"
         for case in ("../owner", "/tmp/x", "a/b", "Owner", "", "-a"):
             done = subprocess.run([str(script), case, "1"], capture_output=True, text=True, timeout=30,
-                                  env={"PATH": os.environ.get("PATH", ""), "GH_TOKEN": "x", "HARNESS_BOT_REPO": REPO})
+                                  env={"PATH": os.environ.get("PATH", "")})
             self.assertEqual(2, done.returncode, case)
 
 
@@ -604,22 +608,62 @@ class SanitizeTest(unittest.TestCase):
 
 
 class EvidenceCommandTest(unittest.TestCase):
-    def run_command(self, *args, env=None):
-        clean = {k: v for k, v in os.environ.items()
-                 if k not in ("GH_TOKEN", "GITHUB_TOKEN", "HARNESS_BOT_REPO", "GITHUB_REPOSITORY")}
-        return subprocess.run([str(support.COMMAND), "evidence", *args], capture_output=True, text=True,
-                              timeout=30, env=dict(clean, **(env or {})))
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+
+    def run_command(self, *args, command="evidence", cwd=None):
+        clean = {k: v for k, v in os.environ.items() if k not in ("GITHUB_REPOSITORY", "GITHUB_ACTIONS")}
+        return subprocess.run([str(support.COMMAND), command, *args], capture_output=True, text=True, timeout=30,
+                              cwd=cwd, env=gh_stub.first_on_path(gh_stub.signed_out_gh(self.directory / "bin"), clean))
 
     def test_misuse_exits_2(self):
         for args in ((), ("x",), ("0",), ("1", "2"), ("1", "--for-model", "--for-model"), ("1", "--repo"),
                      ("1", "--bogus"), ("٣",)):
             self.assertEqual(2, self.run_command(*args).returncode, args)
 
-    def test_without_a_token_it_names_the_wrapped_command_and_reads_nothing(self):
-        done = self.run_command("5", "--repo", REPO)
+    def test_without_a_login_it_says_so_and_prints_nothing(self):
+        for command in ("evidence", "apply", "claim"):
+            with self.subTest(command=command):
+                done = self.run_command("5", *(() if command == "claim" else ("--repo", REPO)), command=command,
+                                        cwd=support.ROOT)
+                self.assertEqual(1, done.returncode)
+                self.assertIn("GitHub has no credential in this session", done.stderr)
+                self.assertEqual("", done.stdout)
+
+    def test_the_checkout_names_the_repository_of_a_command_without_repo(self):
+        subprocess.run(["git", "init", "-q", str(self.directory)], check=True)
+        done = self.run_command("5", cwd=self.directory)
         self.assertEqual(1, done.returncode)
-        self.assertIn("gh-token.sh <bot> --read-only --repo OWNER/NAME -- harness/issue-triage evidence 5", done.stderr)
-        self.assertEqual("", done.stdout)
+        self.assertIn("not a checkout of a GitHub repository", done.stderr)
+        for url, expected in (("https://github.com/o/r.git", "o/r"), ("git@github.com:o/r", "o/r"),
+                              ("ssh://git@github.com/o/r.git", "o/r"), ("https://github.com.example.org/o/r", None)):
+            with self.subTest(url=url), mock.patch.object(evidence.subprocess, "run",
+                                                          return_value=mock.Mock(returncode=0, stdout=url + "\n")):
+                if expected:
+                    self.assertEqual(expected, evidence.run_reader(environ={})[1])
+                else:
+                    with self.assertRaises(Refusal):
+                        evidence.run_reader(environ={})
+        reader, repo = evidence.run_reader(environ={"GITHUB_REPOSITORY": "o/workflow"})
+        self.assertEqual(("o/workflow", "o/workflow"), (repo, reader.home))
+
+
+class WritingAccountTest(unittest.TestCase):
+    """Only the agent account writes triage: the summaries are trusted by who signed them (D8)."""
+
+    def test_any_other_login_is_refused(self):
+        with mock.patch.object(client, "session_login", return_value="Folotp-Agent"):
+            self.assertEqual("Folotp-Agent", client.writing_account({}))
+        for login in ("folotp", "folotp-claude[bot]"):
+            with self.subTest(login=login), mock.patch.object(client, "session_login", return_value=login):
+                with self.assertRaisesRegex(Refusal, "only the agent account folotp-agent writes triage"):
+                    client.writing_account({})
+
+    def test_a_workflow_writes_with_its_own_token(self):
+        with mock.patch.object(client, "session_login", side_effect=AssertionError("GitHub refuses this read there")):
+            self.assertEqual("github-actions[bot]", client.writing_account({"GITHUB_ACTIONS": "true"}))
 
 
 class RecordedEvidenceTest(unittest.TestCase):

@@ -311,7 +311,7 @@ class Sim:
 
     # -- the write transport (the real `client.Client` sends here) ---------------------------------------------
 
-    def request(self, path, *, token=None, data=None, method=None, expected=200, **_):
+    def request(self, path, *, data=None, method=None, expected=200, **_):
         verb = method or ("GET" if data is None else "POST")
         self.log.append(("write", verb, path))
         if path == "/graphql":
@@ -424,7 +424,7 @@ class Sim:
     def run(self, number, plan=None, mode=None):
         """One `apply` run as the simulated credential: the report."""
         configuration = dict(self.config, mode=mode or self.config["mode"])
-        run = writer.Writer(self, lambda scope: client_module.Client("t", REPO, OWNER["login"], scope, api=self),
+        run = writer.Writer(self, lambda scope: client_module.Client(REPO, OWNER["login"], scope, api=self),
                             REPO, configuration, sleep=lambda _seconds: None)
         return run.apply(number, plan)
 

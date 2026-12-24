@@ -7,7 +7,7 @@
 # command reads the credentials, behind a Keychain prompt).
 # Contract, settings and the refusal cases: docs/harness-core.md, 'Gate wrapper'.
 #
-# Usage, through ./dev:  ./dev gate [<sha>]            read-only (the bot's read-only token)
+# Usage, through ./dev:  ./dev gate [<sha>]            read-only (the session's own gh login)
 #                        ./dev gate --baseline <sha>   PA's recovery of the last release record
 #                        ./dev <verb> [args…]          verb = apply or deploy (harness.toml)
 # Directly:              harness/gate tree             clean-tree check only, for a release command
@@ -18,6 +18,7 @@
 set -euo pipefail
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  caller_github_token=${GITHUB_TOKEN:-}
   export -n GH_TOKEN
   unset GITHUB_TOKEN CDPATH
   export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin
@@ -29,13 +30,8 @@ root="$(cd "$here/.." && pwd)"
 source "$here/lib/ending.sh"
 # shellcheck disable=SC1091 # Installed beside the script in both core layouts.
 source "$here/lib/mise.sh"
-case "${HARNESS_BOT:-}" in
-  claude|codex|antigravity) handoff_bot=$HARNESS_BOT ;;
-  *) handoff_bot="<bot>" ;;
-esac
-
 release_step() {
-  terminal_step "$root" "${here##*/}/gh-token.sh $handoff_bot --read-only -- ./dev $conf_verb${release_args:-}"
+  terminal_step "$root" "./dev $conf_verb${release_args:-}"
 }
 
 # Every refusal ends with what happened, what is left for PA and the one next step (24i's output
@@ -69,8 +65,8 @@ NOTHING_RELEASED=3
 
 # The process environment retained for local verification. Authentication is held privately.
 keep_base='HOME USER LOGNAME TMPDIR TERM LANG LC_ALL LC_CTYPE MISE_STATE_DIR'
-# GIT_HTTP_PROXY_AUTHMETHOD: the one proxy setting gh-token.sh carries over from the caller's
-# discarded Git configuration (a keyword, see export_git_auth).
+# GIT_HTTP_PROXY_AUTHMETHOD: the one setting kept from the caller's discarded Git configuration
+# (a keyword, see discard_git_config).
 keep_proxy='HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy GIT_HTTP_PROXY_AUTHMETHOD'
 
 # --- Settings: the [gate] table of harness.toml, through conf.awk ---------------------------
@@ -122,8 +118,11 @@ prepare_entry() {
     esac
     if declare -p "$v" >/dev/null 2>&1; then release_names+=("$v"); release_values+=("${!v}"); fi
   done
+  # A login that comes as a variable (a cloud session, Actions) is only handed on to `gh`.
   unset gate_token
-  gate_token=${GH_TOKEN:-}
+  gate_token=${GH_TOKEN:-${caller_github_token:-}}
+  unset caller_github_token
+  discard_git_config
   drop_github_auth
   for v in $(compgen -e); do
     ok=""
@@ -153,37 +152,26 @@ find_fixed_mise() {
   mise_bin=$(fixed_mise_path) || die "mise not found in its fixed install locations"
 }
 
-# Canonical comparison of the wrapper’s environment. Values stay inside the process pipeline.
-git_config_env() {
-  local v
-  for v in $(compgen -e); do
-    case "$v" in GIT_CONFIG_*) printf '%s=%s\n' "$v" "${!v}" ;; esac
-  done | LC_ALL=C sort
-}
-
-# The GIT_CONFIG_* entries that gh-token.sh exports for git to use the bot token: computed from
-# gh-token.sh itself, the one place that defines them.
-git_auth_entries() {
-  (
-    for v in $(compgen -e); do
-      case "$v" in GIT_CONFIG_*) unset "$v" ;; esac
-    done
-    # shellcheck disable=SC1091 # the core's own token script, beside this file
-    source "$here/gh-token.sh"
-    export_git_auth ""
-    git_config_env
-  )
-}
-
-# Validate every supplied Git configuration entry before Git reads the checkout. gh-token.sh
-# discards the caller's Git settings (a sandbox's safe.directory entries and proxy helper
-# included) before it sets its own, so the comparison is exact in every mode (review C1).
-assert_git_auth() {
-  local verb="$1" current expected
-  expected="$(git_auth_entries)" || die "cannot read the git entries of $here/gh-token.sh"
-  current="$(git_config_env)"
-  [ "$current" != "$expected" ] || return 0
-  refuse "the GIT_CONFIG_* entries are not exactly the ones gh-token.sh sets for ./dev $verb; run it under ${here##*/}/gh-token.sh <bot> --read-only, which discards the caller's Git settings"
+# Discard every Git setting that the caller passed through the environment (review C1), at any index
+# and past the count, so that no helper or setting of the caller's (a sandbox's proxy credential
+# helper included) runs in the gate. Only http.proxyAuthMethod survives, as git's own
+# GIT_HTTP_PROXY_AUTHMETHOD and only as one of git's fixed keywords: a sandbox proxy that carries its
+# credentials in https_proxy needs it (Claude Code: basic), and it runs nothing.
+discard_git_config() {
+  local var method=""
+  local -a caller=()
+  for var in $(compgen -e); do
+    case $var in GIT_CONFIG_*) caller+=("$var=${!var}") ;; esac
+  done
+  [ "${#caller[@]}" -gt 0 ] || return 0
+  method=$(env -i PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "${caller[@]}" \
+    /usr/bin/git -C / config --no-includes --get http.proxyAuthMethod 2>/dev/null) || method=""
+  for var in $(compgen -e); do
+    case $var in GIT_CONFIG_*) unset "$var" ;; esac
+  done
+  case $method in
+    anyauth | basic | digest | negotiate | ntlm) export GIT_HTTP_PROXY_AUTHMETHOD=$method ;;
+  esac
 }
 
 # Inspect configuration only after removing GitHub authority. This probe itself evaluates
@@ -239,15 +227,21 @@ gate_clean_tree() {
   echo "gate: tree clean"
 }
 
-# The gate reads GitHub with the bot token that gh-token.sh puts in GH_TOKEN; no shell keeps a
-# stored GitHub login. Without it, refuse at once rather than let git ask for a password. The
-# gate only reads, so the token it is meant to get is the read-only one (--read-only).
-need_gh_token() {
-  [ -n "${gate_token:-}" ] && return 0
-  next_step="the same command under the read-only bot token: $(basename "$here")/gh-token.sh <bot> --read-only -- ./dev …"
-  left_for_pa="nothing"
-  refuse "no GitHub token: run it as $(basename "$here")/gh-token.sh <bot> --read-only -- ./dev … (the gate only reads GitHub)"
+# The gate reads GitHub as the session's own login. Without one, refuse at once rather than let git
+# ask for a password. The gate only reads, whatever that login may write.
+need_github_login() {
+  with_deadline session_gh api user --jq .login >/dev/null 2>&1 && return 0
+  next_step="sign gh in as the agent account (gh auth login), then the same command"
+  left_for_pa="the GitHub login of this machine, or of the cloud session's client"
+  refuse "$no_github_login"
 }
+
+# `gh` with the session's login, from / so that no file of the checkout reaches it.
+session_gh() (
+  cd /
+  if [ -n "${gate_token:-}" ]; then export GH_TOKEN="$gate_token"; fi
+  gh "$@"
+)
 
 # Every network call of the gate (the fetch, each GitHub read) runs under a deadline: one that
 # hangs is killed after gate_deadline seconds, with its child processes (git's remote helper; they
@@ -285,23 +279,19 @@ with_deadline() {
 # A GitHub read: `gh api` under the deadline, following every page (Codex C10: one page of 100
 # could hide a failed run or a second PR). Arguments: the API path, then the --jq filter.
 gh_read() {
-  with_deadline github_api "$1" "$2"
+  with_deadline session_gh api --paginate "$1" --jq "$2"
 }
-
-github_api() (
-  cd /
-  GH_TOKEN="${gate_token:-}" gh api --paginate "$1" --jq "$2"
-)
 
 remote_main() (
   cd /
-  # Ignore Git config from the caller and clone. Transport receives only the bot wrapper's
-  # helper and a canonical HTTPS URL. No checkout, fetch hooks or candidate code runs here.
+  # Ignore Git config from the caller and clone. Transport receives a canonical HTTPS URL and one
+  # credential helper, gh's own: the empty first entry resets the list for every URL, so that no
+  # other helper runs, to read a stored credential or to store one (issue #160). No checkout,
+  # fetch hooks or candidate code runs here.
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
-  # shellcheck disable=SC1091
-  source "$here/gh-token.sh"
-  export_git_auth "$gate_token"
-  git ls-remote --exit-code "https://github.com/$1.git" refs/heads/main
+  if [ -n "${gate_token:-}" ]; then export GH_TOKEN="$gate_token"; fi
+  git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-credential' \
+    ls-remote --exit-code "https://github.com/$1.git" refs/heads/main
 )
 
 # 2. HEAD is the tip of origin/main, and origin/main is main on GitHub.
@@ -546,12 +536,18 @@ gate_guarded_diff() {
 
 # --- The release ------------------------------------------------------------------------------
 
-# The bot token (GH_TOKEN, and the GIT_CONFIG_* entries through which git uses it) is for the
-# gate's GitHub reads only: nothing of the repository runs with it.
+# The session's GitHub login is for the gate's own reads: nothing of the repository runs with it. A
+# login in a variable is unset. One that `gh` stores (its configuration and the system's keyring) is
+# hidden from `gh` commands by an empty configuration directory. That stops a script that calls `gh`,
+# not one that goes looking: any program of this user can reach a stored login (harness ADR 0007).
 drop_github_auth() {
-  local v
-  unset GH_TOKEN GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
-  for v in $(compgen -e); do case "$v" in GIT_CONFIG_KEY_* | GIT_CONFIG_VALUE_*) unset "$v" ;; esac; done
+  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+}
+hide_github_login() {
+  drop_github_auth
+  discard_git_config
+  unset gate_token
+  export GH_CONFIG_DIR=/var/empty
 }
 
 record_error() { # sha result reason
@@ -582,13 +578,13 @@ record() { # sha result
 }
 
 # Runs the repository's release command with the commit and the verb's arguments. It gets
-# GATE_SHA, GATE_LAST (empty when there is none) and GATE_RECORD_DIR, and no GitHub token. It
+# GATE_SHA, GATE_LAST (empty when there is none) and GATE_RECORD_DIR, and no GitHub login. It
 # validates its own arguments before reading any credential. Exit 0: released, recorded; exit
 # NOTHING_RELEASED: nothing released, nothing recorded; anything else: failed, logged only.
 run_release() {
   local sha="$1" rc=0
   shift
-  drop_github_auth
+  hide_github_login
   echo "== $conf_release ${sha:0:12} $*"
   local -a runner=()
   if [ -n "$mise_bin" ]; then runner=("$mise_bin" exec --locked --); fi
@@ -620,13 +616,13 @@ release_verified() {
   shift
   local release_args=""
   if [ "$#" -gt 0 ]; then printf -v release_args ' %q' "$@"; fi
-  need_gh_token
+  need_github_login
   take_lock
   gate_all
   gate_since_last "$gate_sha"
   gate_guarded_diff "$gate_sha"
-  unset gate_token
   restore_release_env
+  hide_github_login
   assert_no_mise_env
   "$here/dev" check </dev/null || die "./dev check failed on ${gate_sha:0:12}; nothing was released"
   run_release "$gate_sha" "$@"
@@ -636,7 +632,7 @@ release_verified() {
 # commit: CI and merged-by for that commit.
 check_main() {
   local sha
-  need_gh_token
+  need_github_login
   if [ "$#" -eq 0 ]; then
     gate_all
     gate_since_last "$gate_sha"
@@ -654,7 +650,7 @@ check_main() {
 
 # PA's recovery of a missing or unusable baseline (`./dev gate --baseline <sha>`): the commit must
 # be in this clone and on origin/main; PA sees it and the record it replaces, and types yes on
-# the terminal. Nothing else ever sets `last` except a release. No GitHub token is needed.
+# the terminal. Nothing else ever sets `last` except a release. No GitHub login is needed.
 set_baseline() {
   local sha
   sha="$(git rev-parse --verify --quiet "$1^{commit}")" || die "unknown commit: $1 (fetch it first)"
@@ -684,12 +680,9 @@ set_baseline() {
 }
 
 main() {
-  local auth_verb=gate
   cd "$root"
   case "${1:-}" in release|check|tree) ;; *) die "usage: ./dev gate [<sha>] | ./dev apply|deploy" ;; esac
   load_conf
-  if [ "$1" = release ]; then auth_verb=$conf_verb; fi
-  if [ -n "${GH_TOKEN:-}" ] || [ -n "$(compgen -e GIT_CONFIG_)" ]; then assert_git_auth "$auth_verb"; fi
   prepare_entry
   check_release_file
   case "${1:-}" in

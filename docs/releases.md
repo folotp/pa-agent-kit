@@ -42,7 +42,7 @@ Those two prompts are the only ones of a release; [moving `stable`](#pin-your-ow
 
 **Where the prompt reaches PA.** The client's rendered rule asks (`release_tag`, `publish_release` and `move_stable` in [the GitHub policy](../harness/github-policy.md)): in Claude Code local sessions, in Claude Code cloud sessions in default or Accept Edits mode, and in local Codex with `approvals_reviewer` set to `user`. Anywhere else the command is refused, or must not be run: follow ["When an ask cannot reach PA"](../harness/github-policy.md#when-an-ask-cannot-reach-pa).
 
-**Which session can tag.** Only one that acts as `folotp-agent` (`gh api user --jq .login`), which a cloud session does. Until harness session GA9 (#308) gives local sessions the same credential, the skill prints the same commands behind the owner wrapper there, and PA runs them in the terminal with `/dev-run-with-owner-token`.
+**Which session can tag.** Any that acts as `folotp-agent` (`gh api user --jq .login`), local or cloud. The scripts refuse any other account.
 
 **Why a workflow.** A Claude Code cloud session can write neither a tag nor a release: its GitHub proxy answers 403. It can start a workflow, so every client uses that path (issue #398). The workflow does not know whether PA approved. The approval is the client's prompt on the tag and publish scripts, and the guard refuses a direct start of the workflow (`start_release_write`).
 

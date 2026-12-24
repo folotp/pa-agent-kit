@@ -25,7 +25,7 @@ from pathlib import Path
 
 import test_guard  # its test classes by module name only: an imported class would run here a second time
 from repo_fixtures import agent_identity
-from test_github_policy import BOTS, RENDERER, codex_rules
+from test_github_policy import RENDERER, codex_rules
 from test_guard import (
     ALWAYS_DENIED, CODEX_REST_DENIES, HOOK_TIMEOUT, ROOT, SPELLING_DENIES, SYSTEM_PATH, GuardAssertions, antigravity,
     checkout, claude, claude_rule_matches, run_guard, shell_payloads,
@@ -103,8 +103,7 @@ class ClosureAuthorTest(ApprovalAssertions):
         "gh -R folotp/ha-config issue close {n}",
         "gh issue close {n} --repo=FoloTP/ha-config",
         "gh issue close https://github.com/folotp/ha-config/issues/{n}",
-        "harness/gh-token.sh claude -- gh issue close {n}",
-        "./.harness/gh-token.sh codex --repo folotp/ha-config -- gh issue close {n} -R folotp/ha-config",
+        "gh issue close {n} -R folotp/ha-config",
         "gh api -X PATCH repos/folotp/ha-config/issues/{n} -f state=closed -f state_reason=completed",
         "gh api -X PATCH repos/folotp/ha-config/issues/{n} -f state=open -f state=closed",
         "gh api repos/{{owner}}/{{repo}}/issues/{n} --method=patch --raw-field 'state=closed'",
@@ -134,7 +133,6 @@ class ClosureAuthorTest(ApprovalAssertions):
         "GH_REPO=folotp/ha-config gh issue close 1",
         "cd /tmp && gh issue close 1 -R folotp/ha-config",
         "g\"h\" issue close 1 -R folotp/ha-config -R folotp/network-config",
-        "harness/gh-token.sh claude --repo folotp/ha-config -- gh issue close 1",
         "gh api -X PATCH repos/folotp/ha-config/issues/1 -F state=@state.txt",
         "gh api -X PATCH repos/folotp/ha-config/issues/1 -f state=closed --hostname ghe.example.com",
         "gh api -X PATCH repos/folotp/ha-config/issues/$N -f state=closed",
@@ -205,7 +203,7 @@ class ClosureAuthorTest(ApprovalAssertions):
     def test_the_agents_logins_are_those_the_core_declares(self):
         account = re.search(r'^AGENT_ACCOUNT = "(.+)"$', (ROOT / "harness/lib/issue_triage/config.py").read_text(), re.M)[1]
         logins = re.search(r'^agent_logins="(.+)"$', self.guard.read_text(), re.M)[1].split()
-        self.assertEqual(logins, [account] + [f"folotp-{bot}[bot]" for bot in BOTS])
+        self.assertEqual(logins, [account] + [f"folotp-{bot}[bot]" for bot in ("claude", "codex", "antigravity")])
 
     def test_the_lookup_reads_the_item_that_gh_would_close(self):
         for command, repo in (("gh issue close 1", "folotp/pa-agent-kit"),
@@ -358,7 +356,6 @@ class WorkflowFileFormsTest(ApprovalAssertions):
 
     def test_the_approval_of_a_push_is_pas(self):
         for command in ("HARNESS_APPROVED_WORKFLOW_PUSH=0123abc git push origin HEAD:refs/heads/feat",
-                        "HARNESS_APPROVED_WORKFLOW_PUSH=0123abc harness/gh-token.sh claude -- git push origin HEAD:refs/heads/feat",
                         "export HARNESS_APPROVED_WORKFLOW_PUSH=0123abc",
                         "env HARNESS_APPROVED_WORKFLOW_PUSH=0123abc ./push.sh",
                         "printf -v HARNESS_APPROVED_WORKFLOW_PUSH %s 0123abc; export HARNESS_APPROVED_WORKFLOW_PUSH; git push",
@@ -749,7 +746,7 @@ class ReleaseTest(ApprovalAssertions):
             "gh api -X POST repos/{owner}/{repo}/actions/workflows/release%2Dwrite.yml/dispatches --input b.json",
             "gh api -X POST repos/{owner}/{repo}/actions/workflows/123456/dispatches -f ref=main",
             'gh api -X POST "repos/{owner}/{repo}/actions/workflows/$id/dispatches" -f ref=main',
-            "harness/gh-token.sh claude -- gh workflow run release-write.yml",
+            "gh workflow run release-write.yml",
             "gh workflow run 2>/dev/null release-write.yml",
             "gh workflow run > /dev/null release-write.yml",
             "echo release-write.yml | xargs gh workflow run",
@@ -817,8 +814,7 @@ class ReleaseTest(ApprovalAssertions):
                     self.assertDenied(self.judge(agent, payload), "created as drafts", agent)
         for command in ("gh release create v1 --notes --draft --draft", "gh release create v1 -n x -d",
                         "gh release create v1 --title=x --draft", "gh release create v1 --verify-tag --draft x.zip",
-                        "harness/gh-token.sh claude -- gh release create v1 --draft",
-                        "/w/claude-release-tags/harness/gh-token.sh claude -- gh release create v1 --draft",
+                        "/w/claude-release-tags/bin/gh release create v1 --draft",
                         'gh release create "${TAG}" --title "${TAG}" --notes "" --draft',
                         "gh api -X POST repos/{owner}/{repo}/releases -f tag_name=v1 -F draft=true"):
             self.assertPasses(command)
@@ -839,13 +835,11 @@ class ReleaseTest(ApprovalAssertions):
                 self.assertDenied(self.judge("antigravity", antigravity(command)), QUEUE, "antigravity")
         # Codex reads the words of one plain command only.
         for command in (f"{self.TAG}; ls", f"command {self.TAG}", self.TAG.replace("alpha", "'alpha'"),
-                        f"bash -lc '{self.TAG}'", f"{self.TAG}\nls",
-                        "/tmp/gh-token.sh claude -- git push --tags",
-                        "harness/gh-token.sh codex --repo folotp/pa-agent-kit -- git push --tags"):
+                        f"bash -lc '{self.TAG}'", f"{self.TAG}\nls"):
             with self.subTest(command=command):
                 self.assertDenied(self.judge("codex", {**claude(command), "cwd": str(self.root)}), QUEUE)
 
-        self.assertAllowed(self.judge("codex", {**claude("harness/gh-token.sh codex -- git push --tags"), "cwd": str(self.root)}))
+        self.assertAllowed(self.judge("codex", {**claude("git push --tags"), "cwd": str(self.root)}))
         # Claude Code's rendered pattern holds one space between two words.
         self.assertDenied(self.judge("claude", {**claude(self.TAG.replace(" -B", "  -B"), "default"),
                                                 "cwd": str(self.root)}, env=cloud), QUEUE)

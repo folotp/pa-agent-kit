@@ -6,16 +6,16 @@ disable-model-invocation: true
 
 # Update the local repository
 
-Wraps the core verb `./dev update-local-repo`, run as the bot so that the fetch and the prune of merged branches use the bot's token. It is idempotent: a second run says "already up to date" and takes seconds. The `timing:` line shows each step's duration; see [How long an update takes](../../README.md#how-long-an-update-takes).
+Wraps the core verb `./dev update-local-repo`. The fetch and the prune of merged branches use the session's own GitHub login. It is idempotent: a second run says "already up to date" and takes seconds. The `timing:` line shows each step's duration; see [How long an update takes](../../README.md#how-long-an-update-takes).
 
 Primary-checkout discovery and cleanup safety use `<core>/lib/branch-cleanup.sh`; merged proof stays in the same prune engine used by standalone cleanup and status, including branches with no commits beyond `main` and detached worktrees. See [Shared branch cleanup](../../README.md#shared-branch-cleanup).
 
-`<core>` is `.harness` in a repository that syncs the core and `harness` in the workshop (`pa-agent-kit`); run from the repository root. `<bot>` is your own GitHub App: `claude` in Claude Code, `codex` in Codex, `antigravity` in Antigravity.
+`<core>` is `.harness` in a repository that syncs the core and `harness` in the workshop (`pa-agent-kit`); run from the repository root.
 
 ## Run
 
 ```bash
-<core>/gh-token.sh <bot> -- ./dev update-local-repo
+./dev update-local-repo
 ```
 
 It works on the main checkout (the first entry of `git worktree list`) wherever it is run from, provided this process can write it. A Claude Code session inside a linked worktree cannot: leave it first with `ExitWorktree` and `keep`, or the verb refuses before fetching, changing nothing. `./dev setup` inside it installs only what is missing: with every tool and hook in place it writes nothing outside the checkout and passes in the agent sandbox.

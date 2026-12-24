@@ -94,7 +94,7 @@ def branch_name(number, released):
 
 
 class Work(apply.Writer):
-    """An explicit run as the configured bot identity supplied by the local App wrapper."""
+    """An explicit run as the agent account; `client_name` notes which client ran it."""
 
     def __init__(self, reader, make_client, repo, configuration, identity, client_name, clock=None):
         self.clients = []  # every client of this run, so `writes_sent` counts each write the run sends

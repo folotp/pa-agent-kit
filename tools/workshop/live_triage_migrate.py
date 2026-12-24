@@ -2,7 +2,6 @@
 """Manual R7 recipe. Seed and read back one migration batch in folotp/test-repo."""
 
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -21,14 +20,12 @@ def main():
     origin = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True)
     if origin.returncode or origin.stdout.strip() not in (f"https://github.com/{REPO}.git", f"git@github.com:{REPO}.git"):
         raise Refusal(f"run only from a checkout of {REPO}")
-    token, actor = os.environ.get("GH_TOKEN"), os.environ.get("HARNESS_BOT_LOGIN")
-    if not token or not actor or os.environ.get("HARNESS_BOT_REPO") != REPO:
-        raise Refusal("use the App wrapper scoped to the disposable repository")
     if sys.argv[1:] != ["run"]:
         raise Refusal("usage: live_triage_migrate.py run")
+    actor = client.writing_account()
 
     api = GitHub()
-    reader = Reader(api=api, credential=lambda _: token, token_first=True)
+    reader = Reader(api=api, home=REPO)
     mapping = migrate.read_mapping(Path(__file__).with_name("triage_legacy_mapping.json"))
     loaded = config.load_remote(reader, REPO) or config.parse(
         (ROOT / "harness" / "templates" / "issue-triage.json").read_text())
@@ -37,13 +34,13 @@ def main():
     fixture_labels = ("bug", "priority:P3")
     for label in fixture_labels:
         if label not in existing:
-            api.request(f"/repos/{REPO}/labels", token=token, data={"name": label, "color": "ededed"}, expected=201)
-    issue, _ = api.request(f"/repos/{REPO}/issues", token=token, expected=201,
+            api.request(f"/repos/{REPO}/labels", data={"name": label, "color": "ededed"}, expected=201)
+    issue, _ = api.request(f"/repos/{REPO}/issues", expected=201,
                            data={"title": "R7 migration: disposable fixture", "body": BODY,
                                  "labels": fixture_labels})
     number = issue["number"]
     print(f"Created fixture {REPO}#{number}", flush=True)
-    writer = lambda n: migrate.MigrationClient(token, REPO, REPO.split("/")[0], client.Scope(REPO, n), api=api)
+    writer = lambda n: migrate.MigrationClient(REPO, REPO.split("/")[0], client.Scope(REPO, n), api=api)
     batch = migrate.Batch(reader, writer, REPO, loaded, mapping, actor)
     report, = batch.apply([number])
     print(json.dumps(report, indent=2))

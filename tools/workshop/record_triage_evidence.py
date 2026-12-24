@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Record the evidence fixtures of issue triage from live GitHub reads (ADR 0001, plan session R2).
 
-Run by hand, never in CI, through the read-only bot token of the disposable test repository:
+Run by hand, never in CI, from a checkout of the disposable test repository, as the
+session's own GitHub login:
 
-    harness/gh-token.sh claude --read-only --repo folotp/test-repo -- \\
-        tools/workshop/record_triage_evidence.py CASE NUMBER [CONFIG]
+    cd <checkout of folotp/test-repo> && <workshop>/tools/workshop/record_triage_evidence.py CASE NUMBER [CONFIG]
 
 It reads issue NUMBER exactly as `issue-triage evidence` does, with one reader and one budget, and writes
 tests/fixtures/issue_triage/evidence/CASE.json: the configuration, every read in order with GitHub's
@@ -13,7 +13,7 @@ returned it, except that GitHub's issue, comment, repository and user objects ar
 in `KEEP`, the ones triage reads (URLs, node IDs, reactions and the like go), so the fixtures stay small.
 No credential is ever part of an answer. tests/test_issue_triage_evidence.py replays the reads offline and
 requires the same bundle and output. CONFIG defaults to the fixtures' config.json. It writes nothing on
-GitHub: the reader has no write operation, and the token is read-only.
+GitHub: the reader has no write operation.
 """
 
 import json
@@ -24,7 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "harness" / "lib"))
-from github_http import RequestFailed  # noqa: E402
+from github_http import Refusal, RequestFailed  # noqa: E402
 from issue_triage import config, evidence, projection  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures" / "issue_triage" / "evidence"
@@ -76,8 +76,8 @@ def main(args):
     config_path = Path(args[2]) if len(args) == 3 else FIXTURES / "config.json"
     try:
         reader, repo = evidence.run_reader()  # the same reader as `issue-triage evidence`
-    except evidence.NoToken:
-        print("Run it through gh-token.sh <bot> --read-only --repo OWNER/NAME -- ...", file=sys.stderr)
+    except Refusal as exc:
+        print(exc, file=sys.stderr)
         return 1
     loaded = config.parse(config_path.read_text())
     recorder = Recorder(reader)

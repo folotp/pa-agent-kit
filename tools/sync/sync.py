@@ -39,8 +39,8 @@ What it writes in the target, on a new branch `harness-sync/<rev>`, in one commi
   4. Link core skills into .agents/skills and any real .claude/skills directory.
      Report collisions, retire obsolete core links, and report a missing Claude directory link.
   5. Report missing CI and mise-bump workflows. The first local sync can seed mise-bump.yml
-     from the selected core when it is absent. The report names PA's owner-token push.
-     The bot PR path leaves workflows out of the sync commit.
+     from the selected core when it is absent. The report names that push, which needs PA's yes.
+     The PR path leaves workflows out of the sync commit.
   6. Migrate the legacy path keys of `.agents/hooks/agent-guard.json` (`protected.files`, `dirs`,
      `names_anywhere`, `dirs_anywhere`, `names_allowed`, read by repository guards before
      harness-v1.4) into the top-level `secret_paths` array of `harness.toml`, rule for rule, in the
@@ -52,7 +52,7 @@ Otherwise `harness.toml` and `mise.toml` belong to the consumer and are never to
 
 With `--pr` the consumer runs offline verification before commit and full CI before push. A
 blocked candidate keeps a per-worktree checkpoint for `--resume`. On success the branch is pushed and one PR is opened with `gh`, its body holding the report. The
-caller supplies the credentials (an agent runs the whole command under harness/gh-token.sh); this
+caller's git and gh supply the credentials; this
 script never reads or prints a token. Without `--pr` nothing leaves the machine.
 
 Refuses: a target that is not the top of a git work tree, is this repository, or has uncommitted
@@ -786,10 +786,10 @@ def install(target, rev, commit, files, kept=(), changes=None, seed_mise=False, 
             mode, data = files[MISE_TEMPLATE]
             write(target / MISE_STARTER, data, mode)
             report.append(f"- `{MISE_STARTER}` written from `.harness/{MISE_TEMPLATE}`. "
-                          "PA pushes this branch with `/dev-run-with-owner-token`.")
+                          "The push of this branch needs PA's approval: the pre-push hook prints the step.")
         else:
             report.append(f"- `{MISE_STARTER}` is absent. Copy `.harness/{MISE_TEMPLATE}` "
-                          "when adopting the bump workflow. PA pushes that commit with `/dev-run-with-owner-token`.")
+                          "when adopting the bump workflow. The push of that commit needs PA's approval: the pre-push hook prints the step.")
 
     agents = target / "AGENTS.md"
     template = files["templates/AGENTS.shared.md"][1].decode()
@@ -841,15 +841,15 @@ def install(target, rev, commit, files, kept=(), changes=None, seed_mise=False, 
     if "templates/ci.yml" in files and not runs_dev_ci(target):
         report.append(
             "- No workflow under `.github/workflows/` runs `./dev ci`: copy `.harness/templates/ci.yml` to "
-            "`.github/workflows/ci.yml`; PA pushes that commit with the owner token (`/dev-run-with-owner-token`: "
-            "a bot cannot push a workflow file), then makes `Core checks` a required check")
+            "`.github/workflows/ci.yml`; the push of that commit needs PA's approval (the pre-push hook prints the "
+            "step). Then PA makes `Core checks` a required check")
     return report
 
 
 
 def runs_dev_ci(target):
     """Whether a workflow of the target runs `./dev ci` (24g W6: the CI template is reported,
-    never written, because a workflow file in the sync commit would make the bot's push fail)."""
+    never written, because a sync commit with a workflow file could not be pushed without PA)."""
     workflows = target / ".github" / "workflows"
     if not workflows.is_dir():
         return False
@@ -859,10 +859,11 @@ def runs_dev_ci(target):
 
 
 def verification_env():
-    """Consumer verification runs without the publishing token or workshop mise context."""
+    """Consumer verification runs without the publishing login or workshop mise context."""
     env = os.environ.copy()
     for name in ("GH_TOKEN", "GITHUB_TOKEN", "DEV_UNDER_MISE"):
         env.pop(name, None)
+    env["GH_CONFIG_DIR"] = "/var/empty"  # as in harness/gate, hide_github_login
     return env
 
 
@@ -886,8 +887,8 @@ def checkpoint(target, value):
 
 def commit_env(target):
     """The environment of a sync commit: the agent account of the core just installed in `target` as
-    author and committer, because that core's pre-push hook refuses any other. The wrapper that runs
-    the sync is the previous core's and may still set a bot. A core without the file sets nothing."""
+    author and committer, because that core's pre-push hook refuses any other. The launcher that runs
+    the sync is the previous core's, whose token wrapper may still set a bot. A core without the file sets nothing."""
     env = verification_env()
     path = target / ".harness" / "agent-identity"
     if path.is_file():
@@ -910,6 +911,9 @@ def commit_checked(target, rev, message):
     message.unlink()
 
 
+PULLS = "repos/{owner}/{repo}/pulls"  # gh fills in the target's repository
+
+
 def publish(target, branch, rev, body):
     head = git(target, "rev-parse", "HEAD").stdout.strip()
     record = checkpoint(target, head)
@@ -923,25 +927,25 @@ def publish(target, branch, rev, body):
         git(target, "push", "origin", f"HEAD:refs/heads/{branch}",
             env={**os.environ, "HARNESS_SYNC_PUSH": "1"})
     else:
-        existing = subprocess.run(["gh", "pr", "list", "--state", "all", "--head", branch,
-                                   "--json", "url,headRefOid,state,isCrossRepository"], cwd=target,
-                                  capture_output=True, text=True)
+        existing = subprocess.run(["gh", "api", "-X", "GET", PULLS, "-f", "state=all", "-F", f"head={{owner}}:{branch}"],
+                                  cwd=target, capture_output=True, text=True)
         if existing.returncode:
             raise SyncError(f"could not inspect existing PR: {existing.stderr.strip()}")
         for pr in json.loads(existing.stdout):
-            if not pr["isCrossRepository"] and pr["headRefOid"] == head:
-                if pr["state"] == "CLOSED":
+            if pr["head"]["sha"] == head:
+                if pr["state"] == "closed" and not pr["merged_at"]:
                     raise SyncError("the candidate PR was closed; review before continuing")
                 record.unlink()
-                print(pr["url"])
+                print(pr["html_url"])
                 return
     title = f"chore: sync harness core {rev}"
     pr = subprocess.run(
-        ["gh", "pr", "create", "--head", branch, "--title", title, "--body", body],
+        ["gh", "api", "-X", "POST", PULLS, "-f", f"head={branch}", "-f", "base=main", "-f", f"title={title}",
+         "-f", f"body={body}", "--jq", ".html_url"],
         cwd=target, capture_output=True, text=True,
     )
     if pr.returncode != 0:
-        raise SyncError(f"gh pr create failed: {pr.stderr.strip()}")
+        raise SyncError(f"opening the PR failed: {pr.stderr.strip()}")
     record.unlink()
     print(pr.stdout.strip())
 
@@ -1055,9 +1059,7 @@ def main(argv):
         except SyncError:
             record = worktree_file(target, "harness-sync-candidate")
             if record.exists() and os.environ.get("HARNESS_SYNC_LAUNCHER") != "1":
-                wrapper = target / ".harness/gh-token.sh"
-                command = [str(wrapper), os.environ.get("HARNESS_BOT", "codex"), "--",
-                           "/usr/bin/python3", "-IB", str(Path(__file__).resolve()),
+                command = ["/usr/bin/python3", "-IB", str(Path(__file__).resolve()),
                            args.rev, str(target), "--pr", "--resume", record.read_text().strip()]
                 print(f"Terminal: cd {shlex.quote(str(target))} && {shlex.join(command)}", file=sys.stderr)
             raise
@@ -1067,7 +1069,7 @@ def main(argv):
     if args.pr:
         return 0
     if git(target, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD", "--", MISE_STARTER).stdout.strip():
-        print(f"Branch {branch} committed in {target}. Review the workflow and use /dev-run-with-owner-token for the push.")
+        print(f"Branch {branch} committed in {target}. Review the workflow; its push needs PA's approval, and the pre-push hook prints the step.")
     else:
         print(f"Branch {branch} committed in {target}. Review the commit, then push it and open the PR.")
     return 0

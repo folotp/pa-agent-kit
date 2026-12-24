@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TAGS = ("harness-v0.1", "harness-v0.2", "harness-v0.9", "harness-v0.10")
 GH_STUB = """#!/usr/bin/env bash
+if [ "$*" = "api user --jq .login" ]; then echo "${GH_LOGIN-folotp-agent}"; [ -n "${GH_LOGIN-x}" ]; exit; fi
 printf '%s\\n' "$*" >> "$GH_LOG"
 [ "${GH_FAIL:-0}" = 1 ] && { echo "gh: stub failure" >&2; exit 1; }
 echo "https://github.com/example/consumer/pull/7"
@@ -33,7 +34,7 @@ class HarnessSyncTest(unittest.TestCase):
             "HOME": str(self.tmp / "home"),
             "TMPDIR": str(self.tmp / "t"),
             "GH_LOG": str(self.tmp / "gh.log"),
-            "GH_TOKEN": "fixture", "HARNESS_BOT_LOGIN": "fixture[bot]", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+            "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
             "GIT_CONFIG_NOSYSTEM": "1",
         }
@@ -49,7 +50,7 @@ class HarnessSyncTest(unittest.TestCase):
         (src / "tools" / "sync").mkdir(parents=True)
         shutil.copy2(ROOT / "tools" / "sync" / "sync.py", src / "tools" / "sync" / "sync.py")
         (src / "harness/templates/dev").write_text(
-            '#!/bin/sh\n[ -z "${GH_TOKEN:-}" ] && [ "$1" != "${BLOCK_GATE:-}" ]\n')
+            '#!/bin/sh\n[ "${GH_CONFIG_DIR:-}" = /var/empty ] && [ -z "${GH_TOKEN:-}" ] && [ "$1" != "${BLOCK_GATE:-}" ]\n')
         self.git(src, "init", "-q", "-b", "main")
         for tag in TAGS:
             (src / "release").write_text(tag + "\n")
@@ -71,9 +72,7 @@ class HarnessSyncTest(unittest.TestCase):
         shutil.copy2(ROOT / "harness" / "harness-sync", self.consumer / ".harness" / "harness-sync")
         (self.consumer / ".harness" / "VERSION").write_text("core harness-v0.1\ncommit 0\n")
         (self.consumer / "README.md").write_text("consumer\n")
-        wrapper = self.consumer / ".harness/gh-token.sh"
-        wrapper.write_text('#!/bin/sh\n[ "$1 $2" = "codex --" ] || exit 2\nshift 2\nexec "$@"\n')
-        wrapper.chmod(0o755)
+        shutil.copy2(ROOT / "harness/agent-identity", self.consumer / ".harness/agent-identity")
         self.git(self.consumer, "init", "-q", "-b", "main")
         self.git(self.consumer, "config", "core.hooksPath", ".harness/githooks")
         self.git(self.consumer, "add", "-A")
@@ -156,7 +155,8 @@ class HarnessSyncTest(unittest.TestCase):
         self.assertTrue(self.origin_file(branch, ".harness/VERSION").startswith("core harness-v0.10\n"))
         self.assertEqual(self.origin_file(branch, ".harness/harness-sync"), (ROOT / "harness" / "harness-sync").read_text())
         self.assertEqual(self.git(self.origin, "rev-parse", f"{branch}^").strip(), main)
-        self.assertIn(f"pr create --head {branch} --title chore: sync harness core harness-v0.10", (self.tmp / "gh.log").read_text())
+        self.assertIn(f"api -X POST repos/{{owner}}/{{repo}}/pulls -f head={branch} -f base=main "
+                      "-f title=chore: sync harness core harness-v0.10", (self.tmp / "gh.log").read_text())
         self.assertIn("https://github.com/example/consumer/pull/7", result.stdout)
         self.assertEqual(self.assert_ending(result, "core harness-v0.10 committed"), "next: after PA's merge, /dev-update-local-repo")
         self.assertEqual(self.git(self.consumer, "branch", "--show-current").strip(), "feat/elsewhere")
@@ -268,12 +268,13 @@ class HarnessSyncTest(unittest.TestCase):
         self.assertIn("If the sandbox refused git worktree add", result.stderr)
         self.assertFalse((self.tmp / "gh.log").exists())
 
-    def test_requires_the_bot_wrapper_before_contacting_the_consumer_origin(self):
-        for override in ({"GH_TOKEN": ""}, {"HARNESS_BOT_LOGIN": ""}, {"HARNESS_BOT_LOGIN": "fixture"}):
-            with self.subTest(override=list(override)):
-                result = self.run_sync("harness-v0.2", **override)
+    def test_requires_the_agent_account_before_contacting_the_consumer_origin(self):
+        for login, reason in (("", "no GitHub login"), ("someone", "gh acts as someone")):
+            with self.subTest(login=login):
+                result = self.run_sync("harness-v0.2", GH_LOGIN=login)
                 self.assertEqual(result.returncode, 1)
-                self.assertIn(".harness/gh-token.sh <bot>", self.assert_ending(result, "refused"))
+                self.assertIn(reason, result.stderr)
+                self.assertIn("/dev-harness-sync harness-v0.2", self.assert_ending(result, "refused"))
                 self.assertFalse((self.consumer / ".git/FETCH_HEAD").exists())
 
     def test_checks_the_synced_version_on_origin_main(self):
@@ -340,9 +341,10 @@ class HarnessSyncTest(unittest.TestCase):
         result = self.run_sync("harness-v0.2", GH_FAIL="1")
         args = shlex.split(result.stderr.split(" --resume ")[-1])
         head = self.git(self.origin, "rev-parse", "refs/heads/harness-sync/harness-v0.2").strip()
-        existing = [{"headRefOid": head, "state": "OPEN", "isCrossRepository": False, "url": "fixture/pr/7"}]
+        existing = [{"head": {"sha": head}, "state": "open", "merged_at": None, "html_url": "fixture/pr/7"}]
         (self.tmp / "bin/gh").write_text(
-            "#!/bin/sh\n" + f"[ \"$2\" = list ] || exit 2\necho '{json.dumps(existing)}'\n")
+            "#!/bin/sh\n" + "[ \"$2\" = user ] && { echo folotp-agent; exit; }\n"
+            + f"[ \"$3\" = GET ] || exit 2\necho '{json.dumps(existing)}'\n")
         resumed = self.run_sync("--resume", *args)
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assertIn("fixture/pr/7", resumed.stdout)
@@ -351,11 +353,11 @@ class HarnessSyncTest(unittest.TestCase):
     def test_a_failed_pr_is_reported_and_cleaned_up(self):
         result = self.run_sync("harness-v0.2", GH_FAIL="1")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("gh pr create failed", result.stderr)
+        self.assertIn("opening the PR failed", result.stderr)
         next_step = self.assert_ending(result, "the sync to core harness-v0.2 failed")
         args = shlex.split(next_step.split(" --resume ", 1)[1])
         gh = self.tmp / "bin/gh"
-        gh.write_text('#!/bin/sh\nif [ "$2" = list ]; then echo "[]"; else echo created; fi\n')
+        gh.write_text('#!/bin/sh\ncase "$2 $3" in "user "*) echo folotp-agent ;; "-X GET") echo "[]" ;; *) echo created ;; esac\n')
         resumed = self.run_sync("--resume", *args)
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assert_no_leftovers()

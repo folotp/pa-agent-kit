@@ -92,7 +92,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual((self.consumer / binding).read_bytes(),
                          (ROOT / "harness/reader-bindings" / binding).read_bytes())
         claude_settings = json.loads((self.consumer / ".claude/settings.json").read_text())
-        self.assertIn("Bash(./.harness/github-read claude *)", claude_settings["permissions"]["allow"])
+        self.assertIn("Bash(./.harness/github-read *)", claude_settings["permissions"]["allow"])
         skill = self.consumer / ".agents/skills/dev-file-upstream/SKILL.md"
         self.assertTrue(skill.is_file())
         config = subprocess.run([str(self.consumer / ".harness/commands"), "list"],
@@ -317,7 +317,7 @@ class SyncTest(unittest.TestCase):
         result = self.keep_binding(dest, json.dumps(own) + "\n", rev="main")
         self.assertEqual(result.returncode, 0, result.stderr)
         settings = json.loads((self.consumer / dest).read_text())
-        self.assertEqual(settings["permissions"]["allow"], ["Bash(ls *)", "Bash(./.harness/github-read claude *)"])
+        self.assertEqual(settings["permissions"]["allow"], ["Bash(ls *)", "Bash(./.harness/github-read *)"])
         self.assertEqual(settings["permissions"]["ask"], ["Bash(rm *)"])
         self.assertEqual(settings["sandbox"], older["sandbox"])
         self.assertNotIn("deny", settings["permissions"])
@@ -327,7 +327,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         workflow = self.consumer / ".github/workflows/mise-bump.yml"
         self.assertEqual(workflow.read_bytes(), (self.workshop / "harness/templates/mise-bump.yml").read_bytes())
-        self.assertIn("/dev-run-with-owner-token for the push", result.stdout)
+        self.assertIn("The push of this branch needs PA's approval", result.stdout)
 
     def test_local_sync_preserves_an_existing_mise_workflow(self):
         workflow = self.consumer / ".github/workflows/mise-bump.yaml"
@@ -342,13 +342,13 @@ class SyncTest(unittest.TestCase):
 
     def test_bot_sync_reports_the_workflow_without_adding_it(self):
         dev = self.workshop / "harness/templates/dev"
-        dev.write_text('#!/bin/sh\ntest -z "${GH_TOKEN:-}" && test -z "${GITHUB_TOKEN:-}"\n')
+        dev.write_text('#!/bin/sh\ntest "${GH_CONFIG_DIR:-}" = /var/empty && test -z "${GH_TOKEN:-}" && test -z "${GITHUB_TOKEN:-}"\n')
         git(self.workshop, "commit", "-qam", "fixture consumer gate")
         remote = self.tmp / "origin.git"
         git(self.tmp, "init", "-q", "--bare", str(remote))
         git(self.consumer, "remote", "add", "origin", str(remote))
         stub = self.tmp / "gh"
-        stub.write_text("#!/bin/sh\n[ \"$1 $2\" = 'pr create' ]\n")
+        stub.write_text("#!/bin/sh\n[ \"$1 $2 $3\" = 'api -X POST' ]\n")
         stub.chmod(0o755)
         result = self.sync("--pr", rev="HEAD", env={**GIT_ENV, "PATH": str(self.tmp) + os.pathsep + os.environ["PATH"]})
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -557,7 +557,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(list(merged), ["permissions", "hooks", "model", "sandbox", "env"])
         self.assertEqual(merged["hooks"]["PreToolUse"], own["hooks"]["PreToolUse"] + core)
         self.assertEqual(merged["permissions"]["allow"],
-                         own["permissions"]["allow"] + ["Bash(./.harness/github-read claude *)"])
+                         own["permissions"]["allow"] + ["Bash(./.harness/github-read *)"])
         self.assertEqual(merged["model"], own["model"])
         self.assertEqual(merged["hooks"]["PostToolUse"], own["hooks"]["PostToolUse"])
         self.assertIn('\n    "permissions"', text, "the file's indentation is kept")
@@ -733,12 +733,12 @@ class SyncTest(unittest.TestCase):
         self.assertIn("No workflow under", self.sync().stdout)
 
     def test_ci_template_is_reported_never_written(self):
-        """24g W6: a workflow file in the sync commit would make the bot's push fail."""
+        """24g W6: a workflow file in the sync commit would make the push wait for PA."""
         line = "No workflow under `.github/workflows/` runs `./dev ci`: copy `.harness/templates/ci.yml`"
         result = self.sync()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(line, result.stdout)
-        self.assertIn("PA pushes that commit with the owner token (`/dev-run-with-owner-token`", result.stdout)
+        self.assertIn("the push of that commit needs PA's approval", result.stdout)
         self.assertFalse((self.consumer / ".github/workflows/ci.yml").exists())
 
         self.setUp()
@@ -777,7 +777,7 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(self.sync().returncode, 0)
         text = (self.consumer / "AGENTS.md").read_text()
         self.assertTrue(text.startswith("top\n" + begin) and text.endswith(end + "\nown rules\n"))
-        self.assertNotIn("old", text)
+        self.assertNotIn("\nold\n", text)
 
     def legacy_consumer(self, protected, toml='profile = "plugin"\n\n[checks]\nnone = "true"\n'):
         conf = self.consumer / ".agents/hooks/agent-guard.json"

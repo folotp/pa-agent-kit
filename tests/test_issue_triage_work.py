@@ -62,7 +62,7 @@ class AtomicBranchTests(unittest.TestCase):
         api.request.side_effect = [
             (json.loads((fixtures / ("v27-%s.json" % case)).read_text()), {}) for case in ("lost", "won")
         ]
-        client = WorkClient("scope", gh.REPO, gh.OWNER["login"], Scope(gh.REPO, 102), api=api)
+        client = WorkClient(gh.REPO, gh.OWNER["login"], Scope(gh.REPO, 102), api=api)
         with self.assertRaisesRegex(Refusal, "claim"):
             client.create_linked_branch(102, "I_102", "R_test", "a" * 40, "issue-102")
         client.create_linked_branch(102, "I_102", "R_test", "a" * 40, "issue-102")
@@ -88,7 +88,7 @@ class WorkFixture(unittest.TestCase):
         same time as another run passes `after=0`.
         """
         after = self.AFTER if after is None else after
-        run = work.Work(self.sim, lambda scope: WorkClient("t", gh.REPO, gh.OWNER["login"], scope, api=self.sim),
+        run = work.Work(self.sim, lambda scope: WorkClient(gh.REPO, gh.OWNER["login"], scope, api=self.sim),
                         gh.REPO, self.sim.config, identity["login"], client_name,
                         clock=lambda: self.sim.instant(after))
         self.runs.append(run)

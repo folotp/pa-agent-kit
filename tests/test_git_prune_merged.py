@@ -470,9 +470,9 @@ exec /usr/bin/git "$@"
         self.origin_main()
         self.git(self.repo, "worktree", "add", "-qb", "fresh", str(self.wt("fresh")))
         spare = self.detached()
-        self.assertEqual(self.prune("--all", HARNESS_BOT="claude"), 0, self.out)
+        self.assertEqual(self.prune("--all"), 0, self.out)
         self.assertIn("skipped fresh (no commits beyond origin/main): created or moved in the last 24 hours", self.out)
-        self.assertIn(f"-- harness/git-prune-merged.sh --worktree {spare}\n", self.out)
+        self.assertIn(f" && harness/git-prune-merged.sh --worktree {spare}\n", self.out)
         self.assertIn("nothing pruned; 2 changed in the last 24 hours, left alone", self.out)
         self.assertTrue(self.wt("fresh").is_dir())
         self.assertTrue(spare.is_dir())
@@ -551,10 +551,10 @@ exec /usr/bin/git "$@"
         self.assertEqual(self.prune("--worktree", str(spare)), 1, self.out)
         self.assertIn("a Git operation is in progress", self.out)
         self.git(spare, "bisect", "reset")
-        self.assertEqual(self.prune("--worktree", str(spare), SANDBOX_RUNTIME="1", HARNESS_BOT="claude"), 1, self.out)
+        self.assertEqual(self.prune("--worktree", str(spare), SANDBOX_RUNTIME="1"), 1, self.out)
         self.assertIn("must run outside Claude Code's sandbox", self.out)
         self.assertTrue(self.stdout_lines[-1].endswith(
-            f" && harness/gh-token.sh claude -- harness/git-prune-merged.sh --worktree {spare}"), self.out)
+            f" && harness/git-prune-merged.sh --worktree {spare}"), self.out)
         self.assertTrue((spare / "harness.toml").exists())
 
     def test_detached_head_moved_during_verification_is_kept(self):
@@ -1022,8 +1022,8 @@ exec /usr/bin/git "$@"
         self.assertTrue((self.wt("wip") / "draft.txt").exists())
         # A verified removal that is blocked is still a failure with its exact command.
         (self.wt("wip") / "draft.txt").unlink()
-        self.assertEqual(self.prune("--all", SANDBOX_RUNTIME="1", HARNESS_BOT="claude"), 1, self.out)
-        self.assertTrue(self.stdout_lines[-1].endswith("-- harness/git-prune-merged.sh wip"), self.out)
+        self.assertEqual(self.prune("--all", SANDBOX_RUNTIME="1"), 1, self.out)
+        self.assertTrue(self.stdout_lines[-1].endswith(" && harness/git-prune-merged.sh wip"), self.out)
 
     def test_a_local_replace_ref_cannot_invent_ancestry(self):
         tip = self.new_branch("feature", worktree=True)
@@ -1421,24 +1421,21 @@ exec "$REAL_GIT" "$@"
 
     def test_failed_removal_ends_with_the_exact_terminal_command(self):
         """Outside the agent sandbox a failed `git worktree remove` keeps the branch: the ending gives
-        the command to run again, naming only the blocked branches, as the agent's bot."""
+        the command to run again, naming only the blocked branches."""
         self.merged("fix/l", 112, self.new_branch("fix/l", worktree=True))
         self.new_branch("fix/open")  # no merged PR: an ordinary KEEP, left to PA's decision
         stub = self.work / "bin/git"
         stub.write_text('#!/bin/sh\ncase " $* " in *" worktree remove "*) echo "error: Operation not permitted" >&2; exit 1 ;; esac\n'
                         'exec /usr/bin/git "$@"\n')
         stub.chmod(0o755)
-        self.assertEqual(self.prune("fix/l", "fix/open", HARNESS_BOT="claude"), 1)
+        self.assertEqual(self.prune("fix/l", "fix/open"), 1)
         self.assertTrue(self.has_branch("fix/l"))
         self.assertTrue(self.wt("fix/l").is_dir())
         left, next_line = self.stdout_lines[-2:]
         self.assertTrue(left.startswith("left for PA: run the cleanup in your own terminal"), left)
         self.assertTrue(left.endswith("; decide each other KEEP line above"), left)
         self.assertTrue(next_line.startswith('next: cd "') and '/repo" && ' in next_line, next_line)
-        self.assertTrue(next_line.endswith(" && harness/gh-token.sh claude -- harness/git-prune-merged.sh fix/l"), next_line)
-        # Without a known bot, the placeholder stays for PA to fill.
-        self.prune("fix/l")
-        self.assertIn("harness/gh-token.sh <bot> -- harness/git-prune-merged.sh fix/l", self.stdout_lines[-1])
+        self.assertTrue(next_line.endswith(" && harness/git-prune-merged.sh fix/l"), next_line)
 
     def test_sandbox_refuses_removal_before_deleting_anything(self):
         """Issue #203: in the agent sandbox `git worktree remove` deleted tracked files, then stopped
@@ -1460,7 +1457,7 @@ exec "$REAL_GIT" "$@"
                 self.assertEqual(self.prune("--dry-run", "fix/n", **marker), 0, self.out)
                 self.assertIn("removing worktree", self.out)
                 self.assertIn("(outside ", self.out)
-                self.assertEqual(self.prune("fix/n", HARNESS_BOT="claude", **marker), 1, self.out)
+                self.assertEqual(self.prune("fix/n", **marker), 1, self.out)
                 self.assertFalse(calls.exists(), "git worktree remove ran in the sandbox")
                 self.assertIn("KEEP fix/n: removing worktree", self.out)
                 self.assertTrue(self.has_branch("fix/n"))
@@ -1469,7 +1466,7 @@ exec "$REAL_GIT" "$@"
                 self.assertTrue(left.startswith(
                     "left for PA: approve the agent running the cleanup outside its sandbox"), left)
                 self.assertTrue(next_line.endswith(
-                    " && harness/gh-token.sh claude -- harness/git-prune-merged.sh fix/n"), next_line)
+                    " && harness/git-prune-merged.sh fix/n"), next_line)
         # With the sandbox off, the same command removes the worktree and the branch.
         self.assertEqual(self.prune("fix/n"), 0, self.out)
         self.assertFalse(self.has_branch("fix/n"))
@@ -1572,12 +1569,12 @@ exec /usr/bin/git "$@"
         stub = self.work / "bin/git"
         stub.write_text('#!/bin/sh\ncase " $* " in *" worktree remove"*) exit 0 ;; esac\nexec /usr/bin/git "$@"\n')
         stub.chmod(0o755)
-        self.assertEqual(self.prune("fix/m", HARNESS_BOT="claude", SANDBOX_RUNTIME="1"), 1)
+        self.assertEqual(self.prune("fix/m", SANDBOX_RUNTIME="1"), 1)
         self.assertTrue(self.has_branch("fix/m"))
         self.assertIn("KEEP fix/m: the record of removed worktree", self.out)
         self.assertTrue(self.stdout_lines[-2].startswith(
             "left for PA: approve the agent running the cleanup outside its sandbox"), self.stdout_lines[-2])
-        self.assertTrue(self.stdout_lines[-1].endswith(" && harness/gh-token.sh claude -- harness/git-prune-merged.sh fix/m"),
+        self.assertTrue(self.stdout_lines[-1].endswith(" && harness/git-prune-merged.sh fix/m"),
                         self.stdout_lines[-1])
         stub.unlink()  # In PA's terminal the record can be dropped, and the same command prunes.
         self.assertEqual(self.prune("fix/m"), 0, self.out)

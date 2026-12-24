@@ -53,10 +53,11 @@ fi
 
 protected=$(protected_branch_names "$here_dir" "$top") || stop 2 "harness.toml is refused (line above)"
 [ -n "$slug" ] || stop 2 "origin is not a GitHub remote"
-[ -n "${GH_TOKEN:-}" ] || stop 2 "run through the read-only bot wrapper to check open pull requests"
+# shellcheck disable=SC2154 # Assigned in lib/ending.sh.
+github_login >/dev/null || stop 2 "$no_github_login"
 
 open_pr() {
-  gh pr list --repo "$slug" --state open --head "$1" --limit 1 --json number --jq '.[0].number // empty'
+  gh api -X GET "repos/$slug/pulls" -f state=open -f "head=${slug%%/*}:$1" -f per_page=1 --jq '.[0].number // empty'
 }
 has_upstream() { [ -n "$1" ] && [ "$2" != '[gone]' ]; }
 

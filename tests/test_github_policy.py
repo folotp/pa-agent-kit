@@ -26,15 +26,6 @@ IDENTITY = {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER")
             for key, value in zip(("NAME", "EMAIL"), agent_identity())}
 
 
-WRAPPERS = ["harness/gh-token.sh", "./harness/gh-token.sh", ".harness/gh-token.sh", "./.harness/gh-token.sh"]
-BOTS = ["claude", "codex", "antigravity"]
-
-
-def wrapped(command):
-    """A Claude rule as rendered: the command, then the same command behind each bot wrapper."""
-    return [f"Bash({command})"] + [f"Bash(*gh-token.sh {bot}*-- {command})" for bot in BOTS]
-
-
 def codex_rules(path):
     """Read the literal argv and decision from the generated Starlark rules."""
     return [{arg.arg: ast.literal_eval(arg.value) for arg in call.value.keywords}
@@ -99,10 +90,9 @@ class GitHubPolicyTest(unittest.TestCase):
                     "permissions": {
                         "allow": ["Bash(gh pr view *)"],
                         "defaultMode": "default",
-                        "ask": wrapped("harness/issue-triage take *")
-                               + wrapped("gh api -X PUT repos/*/contents/.github/workflows/*"),
-                        "deny": wrapped("gh issue create -R upstream/example *")
-                                + wrapped("gh variable set *"),
+                        "ask": ["Bash(harness/issue-triage take *)",
+                                "Bash(gh api -X PUT repos/*/contents/.github/workflows/*)"],
+                        "deny": ["Bash(gh issue create -R upstream/example *)", "Bash(gh variable set *)"],
                     },
                 })
 
@@ -113,11 +103,8 @@ class GitHubPolicyTest(unittest.TestCase):
                 actual = [(rule["pattern"], rule["decision"]) for rule in codex_rules(path)]
                 self.assertEqual(actual, [
                     (["harness/issue-triage", "take"], "prompt"),
-                    ([WRAPPERS, BOTS, "--", "harness/issue-triage", "take"], "prompt"),
                     (["gh", "issue", "create", "-R", "upstream/example"], "forbidden"),
-                    ([WRAPPERS, BOTS, "--", "gh", "issue", "create", "-R", "upstream/example"], "forbidden"),
                     (["gh", "variable", "set"], "forbidden"),
-                    ([WRAPPERS, BOTS, "--", "gh", "variable", "set"], "forbidden"),
                 ])
 
     def test_forms_the_guard_decides_are_not_rendered(self):
@@ -133,12 +120,6 @@ class GitHubPolicyTest(unittest.TestCase):
                 self.rows[-1].update(decision=decision, guard=forms)
                 self.write_policy()
                 self.assertEqual(self.run_generator("--write").returncode, 1)
-
-    def test_owner_mode_of_the_wrapper_is_not_rendered(self):
-        self.generate()
-        for path in [self.root / CLAUDE, self.root / CODEX]:
-            with self.subTest(path=path):
-                self.assertNotIn("owner", path.read_text())
 
     def test_placeholder_arguments_render_as_typed(self):
         self.rows.append({"id": "variable_api", "operation": "Change a variable by REST", "decision": "deny",

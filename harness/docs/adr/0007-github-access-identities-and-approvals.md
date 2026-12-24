@@ -402,8 +402,25 @@ Refined in GA10 (#309, 2026-12-23). `harness/agent-identity` is the one copy of 
 and email; `docs/harness-core.md`, 'Git hooks', says where each client sets the variables.
 Antigravity documents no setting for its agent's shell, so its agent exports them in the
 command that commits. The hook also accepts `github-actions[bot]` inside GitHub Actions,
-where the bump jobs push (decision 11). Until GA9 retires it, `gh-token.sh` commits as the
-agent account too and names the App's bot in `HARNESS_BOT_LOGIN`.
+where the bump jobs push (decision 11). GA9 retired `gh-token.sh`, which set the same identity.
+
+### The session's login in the core
+
+Refined in GA9 (#308, 2026-12-23). The core sends every API request through `gh api`, which
+finds the login and the proxy itself, so no code of the harness reads a token. Four consequences:
+
+- **`gh` follows redirects silently.** The client compares the repository named in the answer
+  with the one asked, and refuses a renamed repository or a transferred issue as a redirect.
+- **The check of the login is `gh api user`**, not `gh auth status`, which calls the placeholder
+  of a Claude Code cloud session invalid.
+- **Every writer refuses any account but the agent account**: triage's writes, the core sync and
+  the releasers. In Actions the job's token writes.
+- **The gate hides `gh`'s login from the repository's own code** with an empty `GH_CONFIG_DIR` and
+  no `GH_TOKEN`. A program that looks for the login keyring itself can still find it, so this
+  is a convenience, not a boundary.
+
+The guard refuses the commands that print the credential (`gh auth token`, `gh auth status
+--show-token`, `git credential fill`) and those that read a GitHub Keychain item.
 
 ### `/steward` and the guard
 

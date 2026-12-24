@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manual R5 live recipe. Run from the folotp/test-repo checkout through the App wrapper.
+"""Manual R5 live recipe. Run from the folotp/test-repo checkout, as the session's own GitHub login.
 
 v27 creates a disposable issue and races two linked-branch mutations. prepare
 creates a closed parent with a current, reviewed split summary using apply.
@@ -18,7 +18,7 @@ from github_http import GitHub
 repo = "folotp/test-repo"
 
 def call(path, data=None, expected=200, method=None):
-    return GitHub().request(path, token=os.environ["GH_TOKEN"], data=data, expected=expected, method=method)[0]
+    return GitHub().request(path, data=data, expected=expected, method=method)[0]
 
 def graphql(query, **variables):
     return call("/graphql", {"query": query, "variables": variables})
@@ -113,8 +113,8 @@ def recover(record=None):
 
     def run():
         reader, _ = evidence.run_reader(repo)
-        return work.Work(reader, lambda scope: client.WorkClient(os.environ["GH_TOKEN"], repo, owner, scope),
-                         repo, config.load_remote(reader, repo), os.environ["HARNESS_BOT_LOGIN"], os.environ["HARNESS_BOT"])
+        return work.Work(reader, lambda scope: client.WorkClient(repo, owner, scope),
+                         repo, config.load_remote(reader, repo), client.writing_account(), "claude")
 
     holder = run()
     holder.reserve_claim_transition(holder.open_work(number))
@@ -168,8 +168,6 @@ if __name__ == "__main__":
     origin = subprocess.check_output(["git", "remote", "get-url", "origin"], text=True).strip()
     if origin not in (f"https://github.com/{repo}.git", f"git@github.com:{repo}.git"):
         sys.exit("Run only from a checkout of folotp/test-repo.")
-    if os.environ.get("HARNESS_BOT_REPO") != repo or not os.environ.get("GH_TOKEN"):
-        sys.exit("Use the repository-scoped App wrapper.")
     action = {"v27": probe, "prepare": prepare, "recover": recover}.get(sys.argv[1] if len(sys.argv) in (2, 3) else "")
     if action is None or (len(sys.argv) == 3 and action is not recover):
         sys.exit("Usage: live_triage_work.py v27|prepare|recover [fixture.json]")

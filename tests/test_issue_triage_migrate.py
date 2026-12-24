@@ -29,7 +29,7 @@ class MigrationReplay(Sim):
             return dict(items=[self.read("issue", REPO, number=n)["items"] for n in self.issues], next=None)
         return super().read(operation, repo, **options)
 
-    def request(self, path, *, token, data=None, expected=200, method=None, **kwargs):
+    def request(self, path, *, data=None, expected=200, method=None, **kwargs):
         if method == "DELETE" and "/labels/" in path:
             from urllib.parse import unquote
             prefix, label = path.rsplit("/labels/", 1)
@@ -37,7 +37,7 @@ class MigrationReplay(Sim):
             issue["labels"].remove(unquote(label))
             self.log.append(("removed-label", unquote(label)))
             return [], {}
-        return super().request(path, token=token, data=data, expected=expected, method=method, **kwargs)
+        return super().request(path, data=data, expected=expected, method=method, **kwargs)
 
 
 class MigrationTests(unittest.TestCase):
@@ -46,7 +46,7 @@ class MigrationTests(unittest.TestCase):
         self.run = migrate.Batch(self.sim, self.writer, REPO, CONFIG, LABELS, actor=self.sim.write_actor["login"])
 
     def writer(self, number):
-        return migrate.MigrationClient("fixture", REPO, REPO.split("/")[0], client.Scope(REPO, number), api=self.sim)
+        return migrate.MigrationClient(REPO, REPO.split("/")[0], client.Scope(REPO, number), api=self.sim)
 
     @covers("AT-CL-06")
     def test_conflict_keeps_both_values_and_all_labels(self):

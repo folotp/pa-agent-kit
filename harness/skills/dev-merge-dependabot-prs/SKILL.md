@@ -5,11 +5,10 @@ description: Lists open Dependabot PRs in review order and identifies what block
 
 # Triage Dependabot pull requests
 
-Use the repository's tracked bot wrapper in read-only mode to run the queue.
-Discover `<core>` and apply the per-command rules in `AGENTS.md`.
+`<core>` is `.harness` in a repository that syncs the core and `harness` in the workshop.
 
 ```sh
-<core>/gh-token.sh <bot> --read-only -- <core>/commands dependabot
+<core>/commands dependabot
 ```
 
 The command considers open Dependabot PRs into `main`. It puts GitHub's clean,

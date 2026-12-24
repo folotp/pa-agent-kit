@@ -1,7 +1,7 @@
 """Check one reviewed upstream draft, build the link PA posts it from, and read PA's post back.
 
 Only PA posts in a repository PA does not own (harness ADR 0007, decision 5). Nothing here writes to
-GitHub or holds a credential of PA's: `preview` and `find` only read, with the session's own token.
+GitHub or holds a credential of PA's: `preview` and `find` only read, with the session's own credential.
 """
 import hashlib
 import ipaddress
@@ -15,7 +15,7 @@ from urllib.parse import quote, urlencode
 from github_http import Refusal, RequestFailed, number, repo_name
 from github_read import GQL_PAGED
 
-# PA's GitHub account: OWNER_ACCOUNT of gh-token.sh and pa_owner of the guard (tests/test_guard.py keeps them equal).
+# PA's GitHub account: also pa_owner of the guard (tests/test_guard.py keeps them equal).
 PA = "folotp"
 
 ACTIONS = {

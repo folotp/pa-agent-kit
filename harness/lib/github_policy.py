@@ -26,11 +26,6 @@ DECISIONS = {"allow", "ask", "pa", "deny"}
 # `pa` renders as a deny: only PA's identity may act, so the agent never runs it.
 RENDERED = {"ask": ("ask", "prompt"), "pa": ("deny", "forbidden"), "deny": ("deny", "forbidden")}
 ROW_KEYS = {"id", "operation", "decision", "prefixes", "claude", "guard", "contextual", "enforced_by"}
-# Agents run GitHub writes through the core's bot wrapper (`<core>/gh-token.sh <bot> [--repo R] -- CMD`)
-# until the plain agent login replaces it. Each rule is therefore rendered a second time behind the
-# wrapper, for the bots only: the owner mode is PA's own attended procedure.
-WRAPPER_PATHS = ["harness/gh-token.sh", "./harness/gh-token.sh", ".harness/gh-token.sh", "./.harness/gh-token.sh"]
-WRAPPER_BOTS = ["claude", "codex", "antigravity"]
 # A literal argument is written into a Claude rule as is, so it must be a plain shell word.
 PLAIN_WORD = re.compile(r"[^\s'\"\\`$;&|<>()*]+")
 
@@ -104,8 +99,7 @@ def client_rules(rows):
 
     Only `prefixes` and `claude` render. `guard` lists forms the guard decides by their target,
     which a rendered rule would decide the same way for every target. `contextual` documents
-    forms no client rule can express; the guard or GitHub keeps carrying them. Every rule is also
-    rendered behind the bot wrapper (WRAPPER_PATHS, WRAPPER_BOTS).
+    forms no client rule can express; the guard or GitHub keeps carrying them.
     """
     claude = {key: [] for key in CLAUDE_KEYS}
     codex = ["# Generated from the core's github-policy.json. Edit the policy and regenerate."]
@@ -117,9 +111,7 @@ def client_rules(rows):
         prefixes = row.get("prefixes", [])
         commands = [f"{' '.join(prefix)} *" for prefix in prefixes]
         commands += [rule[len("Bash("):-1] for rule in row.get("claude", [])]
-        for command in commands:
-            claude[claude_key].append(f"Bash({command})")
-            claude[claude_key].extend(f"Bash(*gh-token.sh {bot}*-- {command})" for bot in WRAPPER_BOTS)
+        claude[claude_key].extend(f"Bash({command})" for command in commands)
         justification = json.dumps(row["operation"], ensure_ascii=False)
         for prefix in prefixes:
             tokens = tuple(prefix)
@@ -129,9 +121,8 @@ def client_rules(rows):
                     raise ValueError(f"{POLICY}: conflicting decisions for {' '.join(prefix)}")
                 continue
             codex_decisions[tokens] = codex_decision
-            for pattern in (prefix, [WRAPPER_PATHS, WRAPPER_BOTS, "--", *prefix]):
-                codex.append(f"prefix_rule(pattern = {json.dumps(pattern)}, "
-                             f"decision = {json.dumps(codex_decision)}, justification = {justification})")
+            codex.append(f"prefix_rule(pattern = {json.dumps(prefix)}, "
+                         f"decision = {json.dumps(codex_decision)}, justification = {justification})")
     for key in claude:
         claude[key] = list(dict.fromkeys(claude[key]))
     if set(claude["ask"]) & set(claude["deny"]):

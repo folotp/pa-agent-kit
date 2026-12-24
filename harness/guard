@@ -429,8 +429,7 @@ view_text="${view_defs}quoted_view"
 # --body '…'` is never run, and a body that quotes a refused git command was refused. Before the
 # views, this pass replaces with '' each single-quoted literal that is the whole value of a prose
 # flag of a gh command that sends text:
-#   - the simple command starts with `gh` (or `<core>/gh-token.sh … -- gh`, which execs its
-#     arguments), then `issue` or `pr` and create, new, comment, edit or review, whose prose flags
+#   - the simple command starts with `gh`, then `issue` or `pr` and create, new, comment, edit or review, whose prose flags
 #     are --body, --title, -b, -t; or `release` and create, new or edit: --notes, --title, -n, -t.
 #     gh 2.106 takes a value for each of them;
 #   - the literal starts the word after the flag (`--body '…'`) or follows `--body=`;
@@ -467,9 +466,7 @@ def flags:
 def gitword($w): $w == "git" or ($w | endswith("/git"));
 def advance($w):
   if .st == "start" then
-    if $w == "gh" then "gh" elif gitword($w) then "git" elif ($w | test("^(\\./)?\\.?harness/gh-token\\.sh$")) then "wrapper" else "other" end
-  elif .st == "wrapper" then (if $w == "--" then "wrapped" else "wrapper" end)
-  elif .st == "wrapped" then (if $w == "gh" then "gh" elif gitword($w) then "git" else "other" end)
+    if $w == "gh" then "gh" elif gitword($w) then "git" else "other" end
   elif .st == "gh" then (if $w == "issue" or $w == "pr" then "issue" elif $w == "release" then "release" elif $w == "api" then "api" else "other" end)
   elif .st == "issue" then (if $w == "review" then "review" elif ($w | IN("create", "new", "comment", "edit")) then "body" else "other" end)
   elif .st == "release" then (if ($w | IN("create", "new", "edit")) then "notes" else "other" end)
@@ -600,8 +597,9 @@ end="([[:space:];&|)<>$tick]|$)"
 release_re="${sep}dev[[:space:]]+(apply|deploy)${end}"
 gate_re="${sep}gate[[:space:]]+(release|--stage2)${end}"
 baseline_re="${sep}gate[[:space:]]+(check[[:space:]]+)?--baseline${end}"
-# Every GitHub token of PA's in the Keychain, a retired one that PA has not deleted yet included.
-personal_keychain_re="${sep}security[[:space:]].*github-[[:alnum:]_-]*token"
+# Every GitHub credential that the harness ever kept in PA's Keychain: a retired token or App key that PA
+# has not deleted yet still works.
+personal_keychain_re="${sep}security[[:space:]].*github-([[:alnum:]_-]*token|app-key)"
 
 # The GraphQL mutations that merge a PR, mark it ready or set it to merge itself (gh api graphql,
 # curl, …).
@@ -611,6 +609,8 @@ mutation_re="(mergePullRequest|markPullRequestReadyForReview|enablePullRequestAu
 # group too), not `gh pr create --title ready to merge`.
 flags="([[:space:]]+-[^[:space:]]*([[:space:]]+[^-[:space:]][^[:space:]]*)?)*"
 gh="${sep}gh${flags}[[:space:]]+"
+# The commands that print the session's GitHub credential: gh's own, its credential helper and git's.
+token_print_re="${gh}auth${flags}[[:space:]]+(token${end}|git-credential[[:space:]]+get${end}|status[[:space:]]([^[:space:]]+[[:space:]]+)*(--show-token|-[a-z]*t)([=[:space:];&|)<>$tick]|$))|${sep}git[[:space:]]+([^[:space:]]+[[:space:]]+)*credential[[:space:]]+fill${end}"
 
 git_re="${sep}git[[:space:]]"
 push_re="${sep}git[[:space:]]+([^[:space:]]+[[:space:]]+)*push${end}"
@@ -663,8 +663,8 @@ config_risk_re="[cC][oO][rR][eE]([.][hH{]|[[:space:])\`<>]|\$)|[aA][lL][iI][aA][
 readonly_git_verbs=" annotate blame cat-file config describe diff for-each-ref grep help log ls-files ls-tree name-rev rev-list rev-parse shortlog show show-ref status var version whatchanged "
 merge_re="${gh}pr${flags}[[:space:]]+(merge|ready)${end}|${gh}api[[:space:]].*pulls/[0-9]+/merge${end}"
 # Issue #267: contents (files, branches, PRs) are written only in the current checkout's repository.
-# A command that writes contents and names another repository (--repo or -R, which gh-token.sh and gh
-# both take, or a GitHub URL after git push) is refused; issue commands and reads pass.
+# A command that writes contents and names another repository (--repo or -R, or a GitHub URL after
+# git push) is refused; issue commands and reads pass.
 contents_pr_re="${gh}pr${flags}[[:space:]]+(create|edit|merge|ready|review|close|reopen)${end}"
 # The endpoint, not any text of the command: an issue body that mentions /pulls is not a contents write.
 contents_api_re="${gh}api[[:space:]].*repos/[^[:space:]/]+/[^[:space:]/]+/(contents|git/refs|pulls|branches)"
@@ -681,7 +681,7 @@ repo_path_re="repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/"
 
 # Issue #340: only PA posts or comments in a repository PA does not own (ADR 0007, decision 5; the
 # policy's `upstream_post` row is `pa`). PA's account owns every repository of PA's; this is the
-# OWNER_ACCOUNT of gh-token.sh, and tests/test_guard.py keeps the two equal.
+# PA of lib/upstream_draft.py, and tests/test_guard.py keeps the two equal.
 pa_owner=folotp
 # A gh issue or gh pr verb (with gh's flags before the group and the verb). Every verb but these
 # reads writes an issue, a comment or a PR.
@@ -736,7 +736,8 @@ other_endpoint_re='/(issues|pulls|labels|milestones|comments|statuses|git|conten
 # Issue #331: a gh verb that closes or deletes an issue or a PR, and the GraphQL mutations.
 closure_re="${gh}(issue|pr)${flags}[[:space:]]+(close|delete)${end}"
 closure_mutation_re="(closeIssue|closePullRequest|deleteIssue)([^A-Za-z]|$)"
-# The identities agents work under: the agent account, and the Apps of the transition (ADR 0007).
+# The identities agents work or worked under: the agent account, and the retired Apps, whose issues
+# and PRs are still there (ADR 0007).
 agent_logins=" folotp-agent folotp-claude[bot] folotp-codex[bot] folotp-antigravity[bot] "
 release_create_re="${gh}release${flags}[[:space:]]+(create|new)${end}"
 release_edit_re="${gh}release${flags}[[:space:]]+edit${end}"
@@ -763,27 +764,6 @@ empty_value_re="[[:space:]](--notes|--title|-n|-t)[[:space:]]+(\"\"|'')[[:space:
 undraft_re="draft=([fF]([aA][lL][sS][eE])?|0)${end}"
 # gh api writes with -X/--method POST|PATCH|PUT, or by default as soon as it sends a field.
 api_write_re="[[:space:]](-X|--method)[[:space:]=]*([pP][oO][sS][tT]|[pP][aA][tT][cC][hH]|[pP][uU][tT])|[[:space:]](-f|-F|--field|--raw-field|--input)([[:space:]=]|$)|[[:space:]]-[fF][^[:space:]]"
-
-# Owner command examples have a separate allowance, limited to the regular,
-# non-executable workshop skill in the request's actual working directory.
-owner_skill="harness/skills/dev-run-with-owner-token/SKILL.md"
-owner_example_re="${sep}(<core>/|harness/|\.harness/)gh-token\.sh[[:space:]]+owner[[:space:]]+--[[:space:]]+"
-owner_delete_re="${owner_example_re}git[[:space:]]+push[[:space:]]+origin[[:space:]]+--delete${end}"
-owner_merge_re="${owner_example_re}gh[[:space:]]+pr[[:space:]]+merge${end}"
-
-owner_skill_target() {
-  [ "$core" = harness ] || return 1
-  local cwd directory
-  cwd="$(printf '%s' "$payload" | jq -er '
-    (.tool_input.workdir // .toolCall.args.Cwd // .cwd)
-    | strings | select(startswith("/") and (test("[\u0000\r\n]") | not))
-  ' 2>/dev/null)" || return 1
-  [ -e "$cwd/.git" ] || return 1
-  for directory in harness harness/skills harness/skills/dev-run-with-owner-token; do
-    [ -d "$cwd/$directory" ] && [ ! -L "$cwd/$directory" ] || return 1
-  done
-  [ -f "$cwd/$owner_skill" ] && [ ! -L "$cwd/$owner_skill" ] && [ ! -x "$cwd/$owner_skill" ]
-}
 
 # The directory the call runs in (absolute and present), or a failure: the shell tool's own
 # `workdir` (Codex; a relative one is joined to the hook's cwd), else the hook's cwd, as
@@ -1040,7 +1020,7 @@ need_approval() { approvals+=("$1"$'\t'"${2:-}"); }
 #   - Codex's shell tool, whose rules prompt for the prefixes only (probe G11). Codex reads the
 #     argument vector of one plain command, so the whole request must be that command.
 rule_asks() {
-  local forms="" wrapper="" form_re="" written=""
+  local forms="" form_re="" written=""
   [[ -z "$context_mode" && "$cmd" != *[\'\"\\]* ]] || return 1
   if [ "$agent" = claude ] && [ "$tool" = Bash ] && [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then
     case $mode in default | acceptEdits) ;; *) return 1 ;; esac
@@ -1048,17 +1028,14 @@ rule_asks() {
     [[ "$cmd" != *"  "* && "$cmd" != *$'\t'* ]] || return 1
     [ -n "$policy_any" ] || load_policy_forms
     forms="$policy_claude_ask|$policy_prefix_ask"
-    wrapper='[^[:space:]]*gh-token[.]sh[[:space:]]+(claude|codex|antigravity)[[:space:]](.*[[:space:]])?--'
   elif [ "$agent" = codex ]; then
     [[ "$cmd" != *$'\n'* && "$cmd" != *[\;\&\|\$\`\<\>\(\)\*\?\{\~]* ]] || return 1
     [ -n "$policy_any" ] || load_policy_forms
     forms=$policy_prefix_ask
-    # The renderer's WRAPPER_PATHS, with nothing between the bot and `--`.
-    wrapper='([.]/)?[.]?harness/gh-token[.]sh[[:space:]]+(claude|codex|antigravity)[[:space:]]+--'
   else
     return 1
   fi
-  form_re="^[[:space:]]*(${wrapper}[[:space:]]+)?($forms)"
+  form_re="^[[:space:]]*($forms)"
   [[ "$1" =~ $form_re ]] || return 1
   # The rule reads the commands as written, where a redirection inside the form hides it, so one of them
   # must have the form too. A comment and a heredoc's lines are no commands.
@@ -1224,7 +1201,7 @@ certain_default_repo() {
 # Issue #331: sets closure_target to `OWNER/NAME NUMBER` when the whole request is one plain
 # closure whose target is certain, or to nothing; `--help` closes nothing, so it clears
 # closure_seen. Plain means one simple
-# command (after the bot wrapper), with no expansion, glob or redirection and only the options
+# command, with no expansion, glob or redirection and only the options
 # listed here. Anything else could close another item than the one read here, so PA decides.
 # `gh pr close --delete-branch` also deletes the remote branch, which is PA's: never plain.
 read_closure_target() {
@@ -1246,15 +1223,6 @@ read_closure_target() {
     word=${word//\{owner\}\/\{repo\}/}
     [[ "$word" == *$'\001'* || "$word" != *[]*?{}~\<\>\(\)[]* ]] || return 0
   done
-  if [[ "${words[0]:-}" =~ ^([.]/)?[.]?harness/gh-token[.]sh$ ]]; then
-    i=2
-    case ${words[2]:-} in
-      --repo) repos+=("${words[3]:-}") i=4 ;;
-      --repo=*) repos+=("${words[2]#--repo=}") i=3 ;;
-    esac
-    [ "${words[i]:-}" = -- ] || return 0
-    i=$((i + 1))
-  fi
   [ "${words[i]:-}" = gh ] || return 0
   if [ "${words[i + 1]:-}" = api ]; then
     canonical_api_call "$text"
@@ -1879,7 +1847,7 @@ other_repo_written() {
 # `guard` pattern: a form this guard decides instead of a rendered rule (issue #331). The forms
 # are read from the core's github-policy.json, the single copy, as github_policy.py projects them
 # (tests/test_guard.py checks each rule that the renderer writes against this projection). A form matches a simple command where it starts the command or follows a blank,
-# a separator or a path (`/usr/bin/gh`, `<core>/gh-token.sh <bot> -- gh`). jq turns each Bash
+# a separator or a path (`/usr/bin/gh`). jq turns each Bash
 # pattern into an ERE, as Claude Code reads it: `*` is any text, and a trailing ` *` also matches
 # the bare prefix, ended by a blank, a separator, `)` or a backtick (`(gh pr close)`, `$(git push
 # --tags)`, a Greptile finding on PR #339). Each space between words matches any run of blanks (`gh  issue`, a tab, a joined
@@ -1975,7 +1943,6 @@ refuse_policy_form() {
 # Returns 0 for literal writes only, 1 for anything else and 2 past the line budget.
 literal_file_writes() {
   local line delimiter="" seen="" path="[a-zA-Z0-9_./-]+" gap="[[:blank:]]*"
-  local destination single_owner=1
   local marker="'([a-zA-Z_][a-zA-Z0-9_]*)'"
   local output=">${gap}(${path})"
   local first="^${gap}cat[[:blank:]]+${output}[[:blank:]]+<<${gap}${marker}${gap}$"
@@ -1992,41 +1959,33 @@ literal_file_writes() {
       continue
     fi
     if [[ "$line" =~ $first ]]; then
-      destination=${BASH_REMATCH[1]}
       delimiter=${BASH_REMATCH[2]}
     elif [[ "$line" =~ $last ]]; then
       delimiter=${BASH_REMATCH[1]}
-      destination=${BASH_REMATCH[2]}
     elif [[ "$line" =~ ^[[:blank:]]*$ ]]; then
       continue
     else
       return 1
     fi
-    if [ -n "$seen" ] || [ "$destination" != "$owner_skill" ]; then single_owner=""; fi
     seen=1
   done < <(printf '%s\n' "$cmd")
   # EOF can also follow an interrupted producer. Account for every byte of cmd
   # plus the newline printed above before accepting a sequence of complete writes.
-  [ "$remaining" -eq 0 ] && [ -n "$seen" ] && [ -z "$delimiter" ] || return 1
-  if [ -n "$single_owner" ] && owner_skill_target; then owner_recipe_write=1; fi
-  return 0
+  [ "$remaining" -eq 0 ] && [ -n "$seen" ] && [ -z "$delimiter" ]
 }
 
 # A request of literal writes only runs no command. The release API checks, the other GraphQL rules
 # but the merge, the Codex policy forms (#338), the gh api spellings (#364) and every rule of
-# judge_prose_free_part skip it. The owner-recipe allowance additionally needs one write to the
-# verified skill.
-# Past the line budget a request that names a release or the owner skill denies; any other is
-# judged by every rule.
+# judge_prose_free_part skip it.
+# Past the line budget a request that names a release denies; any other is judged by every rule.
 mentions_hookspath=""
 [[ "$cmd" != *[hH][oO][oO][kK][sS][pP][aA][tT][hH]* ]] || mentions_hookspath=1
 literal_writes=""
-owner_recipe_write=""
 # ctx_batch runs each entry on its own, so entries that read as one heredoc once joined are no
 # literal write: the calls between them run (Greptile on PR #366). No exemption applies to it.
 if [[ "$cmd" == *"<<"* ]] && [[ "$tool" != mcp__*__ctx_batch ]] && [ -z "$control_characters" ]; then
   release_write=""
-  [[ "$cmd" != *releases* && "$cmd" != *"$owner_skill"* ]] || release_write=1
+  [[ "$cmd" != *releases* ]] || release_write=1
   if [ -n "$release_write" ] || [[ "$cmd" == *gh* || "$cmd" == *git* || "$cmd" == *-release.py* ]] || [ -n "$mentions_hookspath" ]; then
     literal_file_writes
     case $? in
@@ -2049,7 +2008,7 @@ case "$tool" in
 esac
 # A gh or git that the command itself redefines may run its arguments. The definition stands outside
 # the masked literals, so prose that says `alias` or `function` keeps its mask.
-redefined_re='alias|function|(g(h|it)|gh-token[.]sh)[[:space:]]*\('
+redefined_re='alias|function|g(h|it)[[:space:]]*\('
 # Any function definition: zsh defines several names at once (`git x() …`). It is also what a search
 # for `deny()` looks like, so it only drops the wider mask: commit messages are judged, and the
 # single-quoted prose of gh stays masked. Read outside the masked prose only.
@@ -2058,8 +2017,8 @@ definition_re='\([[:space:]]*\)'
 # Sets masked_text to the command with its prose masked, with (true) or without (false) the wider
 # mask. The \002 suffix shows that jq ran to the end (command substitution would also drop trailing
 # newlines); without it the guard denies rather than judge an empty text.
-# `redefined` is found on the first text, which the wider mask makes the shorter one: `yes` for a git,
-# gh or wrapper that is redefined, `maybe` for another definition, else `no`.
+# `redefined` is found on the first text, which the wider mask makes the shorter one: `yes` for a git
+# or gh that is redefined, `maybe` for another definition, else `no`.
 redefined=""
 
 # Whether the views of TEXT may show a definition that TEXT itself does not. They drop quotes,
@@ -2180,7 +2139,7 @@ deny_release() {
 judge_command() {
   local part=$1 verb="" cwd=""
   if [[ "$part" == *security* && "$part" =~ $personal_keychain_re ]]; then
-    deny "personal Keychain items are read only by the approved wrapper. Use /dev-run-with-owner-token"
+    deny "no agent reads a GitHub credential from the Keychain: gh and git already act with this session's own login"
   fi
   if [ -n "$unattended" ] && [[ "$part" =~ $baseline_re ]]; then
     deny "baseline recovery is not available in $unattended: tell PA which release record needs recovery; PA follows the Baseline procedure in the harness documentation"
@@ -2194,14 +2153,14 @@ judge_command() {
         cwd=${cwd//\"/\\\"}
         cwd=${cwd//\$/\\$}
         cwd=${cwd//\`/\\\`}
-        deny "the release verbs are not available in $unattended. After /dev-check-release-readiness passes, PA runs in a terminal: cd \"$cwd\" && $core/gh-token.sh $agent --read-only -- ./dev $verb"
+        deny "the release verbs are not available in $unattended. After /dev-check-release-readiness passes, PA runs in a terminal: cd \"$cwd\" && ./dev $verb"
       fi
     fi
     deny "the release verbs are not available in $unattended: PA runs them in a terminal; tell PA, who runs /dev-check-release-readiness, then the command it prints"
   fi
   if other_repo_written "$part"; then
     pa_repo "$named_repo" || deny_upstream "$named_repo"
-    deny "files, branches and PRs are written only in this checkout's repository, not in $named_repo: open or comment on an issue there instead (\`$core/gh-token.sh <bot> --repo $named_repo -- gh api -X POST repos/$named_repo/issues -f title=…\`), or tell PA to make the change in that repository's own session"
+    deny "files, branches and PRs are written only in this checkout's repository, not in $named_repo: open or comment on an issue there instead (\`gh api -X POST repos/$named_repo/issues -f title=…\`), or tell PA to make the change in that repository's own session"
   fi
   if [[ "$part" == *--no-veri* && "$part" =~ $git_re ]]; then
     deny "--no-verify skips the git hooks: fix what the hook reports; /dev-run-ci-locally runs the same checks"
@@ -2210,8 +2169,8 @@ judge_command() {
     deny "git commit -n is --no-verify: it skips the git hooks; fix what the hook reports, /dev-run-ci-locally runs the same checks"
   fi
   if [[ "$part" == *push* && "$part" =~ $push_re ]]; then
-    [[ ! "$part" =~ $main_re ]] || deny "pushes to main go through a PR that PA merges: push a branch and open a draft PR as your bot (\`$core/gh-token.sh <bot> -- git push origin HEAD:refs/heads/<branch>\`, then \`gh pr create --draft\` through the same script)"
-    if [[ "$part" =~ $force_re ]] && { [ -z "$owner_recipe_write" ] || [[ ! "$part" =~ $owner_delete_re ]]; }; then
+    [[ ! "$part" =~ $main_re ]] || deny "pushes to main go through a PR that PA merges: push a branch and open a draft PR (\`git push origin HEAD:refs/heads/<branch>\`, then \`gh api -X POST repos/{owner}/{repo}/pulls -F draft=true …\`)"
+    if [[ "$part" =~ $force_re ]]; then
       deny "force pushes, pushes of every branch and remote branch deletions are PA's: say why to PA, who decides; a merged branch is cleaned up with /dev-delete-merged-branches"
     fi
   fi
@@ -2228,7 +2187,7 @@ judge_command() {
       deny "deleting an abandoned branch is PA's: show PA the preview of /dev-delete-abandoned-branches <branch>; PA runs the deletion command it prints in a terminal"
     fi
   fi
-  if [[ "$part" == *gh* && "$part" =~ $merge_re ]] && { [ -z "$owner_recipe_write" ] || [[ ! "$part" =~ $owner_merge_re ]]; }; then
+  if [[ "$part" == *gh* && "$part" =~ $merge_re ]]; then
     deny "PA merges PRs and marks them ready: tell PA the PR number; /dev-status lists it"
   fi
   if [[ "$part" == *release* && "$part" =~ $release_create_re ]] && { [[ "$part" =~ $undraft_re ]] || ! creates_draft "$part"; }; then
@@ -2257,12 +2216,15 @@ judge_release_script() {
 }
 
 # The rules that a request of literal file writes only skips, because it runs no command: the
-# repository-owner rule (#340), the closures (#331), the approval of a workflow push (#330), of a
+# printed credential, the repository-owner rule (#340), the closures (#331), the approval of a workflow push (#330), of a
 # release tag and of a publication (#305), the core.hooksPath rule (#345) and the git config rule
 # (#363), on PART, one simple command of wide_text. They need every simple command read first: a GH_REPO assignment, a `cd` or a
 # program-naming variable anywhere in the request counts.
 judge_prose_free_part() {
   local part=$1
+  if [[ ("$part" == *auth* || "$part" == *credential*) && "$part" =~ $token_print_re ]]; then
+    deny "this prints the session's GitHub credential, which nobody needs to see: run gh or git directly, they use it themselves; gh api user --jq .login says which account it is"
+  fi
   ! foreign_post_target "$part" || deny_upstream "$post_target"
   [[ "$part" != *gh* || ! "$part" =~ $closure_re ]] || closure_seen=1
   if [[ "$part" == *HARNESS_APPROVED* && ! "$part" =~ $text_search_re ]]; then

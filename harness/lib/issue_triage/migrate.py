@@ -2,10 +2,7 @@
 
 import argparse
 import json
-import os
-import re
 import shutil
-import subprocess
 from datetime import date
 from pathlib import Path
 from urllib.parse import quote
@@ -14,7 +11,7 @@ from github_http import Refusal, number as issue_number
 from github_read import Reader
 
 from . import adopt, config, evidence, links, plan, statuses, summary, text
-from .client import OutOfScope, Scope, WorkClient
+from .client import OutOfScope, Scope, WorkClient, writing_account
 from .derive import Derivation, NextActor
 
 MAX_BATCH = 5
@@ -100,9 +97,8 @@ def choose(labels, mapping, current, title, conflicts):
 class Batch:
     """Apply selected issues in order. Every conversion is verified before its source label is removed."""
 
-    def __init__(self, reader, writer, repo, configuration, mapping, actor, *, related_reader=None):
+    def __init__(self, reader, writer, repo, configuration, mapping, actor):
         self.reader, self.writer, self.repo = reader, writer, repo
-        self.related_reader = related_reader or reader
         self.configuration, self.mapping, self.actor = configuration, mapping, actor.casefold()
         self.priority_field = configuration["priority"]["field"]
         levels = configuration["priority"]["levels"]
@@ -111,8 +107,7 @@ class Batch:
 
     def read(self, operation, number=None, repo=None):
         args = {} if number is None else {"number": number}
-        reader = self.reader if repo in (None, self.repo) else self.related_reader
-        return reader.read(operation, repo or self.repo, **args)["items"]
+        return self.reader.read(operation, repo or self.repo, **args)["items"]
 
     def issue(self, number, repo=None):
         item = self.read("issue", number, repo)
@@ -372,23 +367,20 @@ def command(args, *, reader=None, repository=None):
     parsed = parser.parse_args(args)
     if parsed.forms_output and (parsed.preview or parsed.forms_output.exists() or parsed.forms_output.is_symlink()):
         parser.error("--forms-output requires a new directory and an apply run")
-    origin = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True)
-    fetched = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+?)(?:\.git)?",
-                           origin.stdout.strip()) if origin.returncode == 0 else None
-    repo = repository or os.environ.get("HARNESS_BOT_REPO")
-    token, actor = os.environ.get("GH_TOKEN"), os.environ.get("HARNESS_BOT_LOGIN")
-    if not (token and actor and repo and fetched and fetched[1].casefold() == repo.casefold()):
-        parser.error("use the session's repository-scoped GitHub access from the target checkout")
     try:
+        fetched = evidence.checkout_repository()
+        repo = repository or fetched
+        if repo.casefold() != fetched.casefold():
+            raise Refusal("a migration writes only in the current checkout's repository")
+        actor = writing_account()
         mapping = read_mapping(parsed.mapping)
-        reader = reader or Reader(credential=lambda _: token, token_first=True)
+        reader = reader or Reader(home=repo)
         loaded = config.load_remote(reader, repo)
         if not loaded:
             raise Refusal("install the repository configuration before migrating")
-        writer = lambda n: MigrationClient(token, repo, repo.split("/")[0], Scope(repo, n))
-        # Upstream blockers are public issues; the local App's write token stays on this repository.
-        upstream = Reader(budget=reader.budget)
-        batch = Batch(reader, writer, repo, loaded, mapping, actor, related_reader=upstream)
+        writer = lambda n: MigrationClient(repo, repo.split("/")[0], Scope(repo, n))
+        # Upstream blockers are public issues: `home` keeps the reader out of any other private repository.
+        batch = Batch(reader, writer, repo, loaded, mapping, actor)
         results = batch.apply(parsed.numbers, preview=parsed.preview,
                               on_result=lambda result: print(json.dumps(result), flush=True))
         if any(result["conflicts"] for result in results):

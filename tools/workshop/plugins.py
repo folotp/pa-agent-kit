@@ -2,16 +2,14 @@
 """Prepare a workshop plugin or advance its release.
 
 The steps that need PA's yes (the tag, the publication and a move of `stable`) are printed as one exact
-command each: the agent runs it, and the client's `ask` rule stops it for PA. A session that does not
-act as the agent account (a local one, until harness session GA9) cannot write release tags, so there the
-same command is printed behind the owner wrapper, for PA's terminal."""
+command each: the agent runs it, and the client's `ask` rule stops it for PA. GitHub sees every step as
+the agent account, so a session whose `gh` acts as anyone else is refused."""
 
 from __future__ import annotations
 
 import argparse
 import importlib.util
 import json
-import os
 import re
 import shlex
 import shutil
@@ -26,7 +24,6 @@ WORKSHOP = "folotp/pa-agent-kit"
 WORKSHOP_URL = f"https://github.com/{WORKSHOP}"
 PORTABLE_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 AGENT_ACCOUNT = "folotp-agent"  # as in harness/lib/issue_triage/config.py
-BOTS = ("claude", "codex", "antigravity")
 BUMPS = ("patch", "minor", "major")
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
@@ -53,16 +50,13 @@ def run(*args, repo=ROOT):
     return result.stdout.strip()
 
 
-def agent_session(repo=ROOT):
-    """Whether plain `gh` acts as the agent account here, as in a cloud session."""
+def require_agent_account(repo=ROOT):
+    """Refuse unless `gh` acts as the agent account here."""
     result = subprocess.run(["gh", "api", "user", "--jq", ".login"], cwd=repo, capture_output=True, text=True)
-    return result.returncode == 0 and result.stdout.strip() == AGENT_ACCOUNT
-
-
-def as_bot(bot, *args, repo=ROOT):
-    """Run a command with the session's own credential (`bot` is None) or through the bot wrapper."""
-    wrapper = (repo / "harness/gh-token.sh", bot, "--") if bot else ()
-    return run(*wrapper, *args, repo=repo)
+    login = result.stdout.strip() if result.returncode == 0 else "nobody"
+    if login != AGENT_ACCOUNT:
+        raise ValueError(f"gh acts as {login}, and releases are only the agent account's ({AGENT_ACCOUNT}): "
+                         "sign gh in as that account with gh auth login")
 
 
 def ending(done, left, next_command):
@@ -222,15 +216,15 @@ def next_version(value, increment):
     return ".".join(map(str, parts))
 
 
-def open_bump_pr(bot, repo, source, plugin):
+def open_bump_pr(repo, source, plugin):
     """URL of the open PR that bumps the plugin or changes its manifest. REST: a Claude Code cloud
     session cannot send the GraphQL of `gh pr`."""
     def pages(path):
-        return [item for page in json.loads(as_bot(bot, "gh", "api", "--paginate", "--slurp", path, repo=repo)) for item in page]
+        return [item for page in json.loads(run("gh", "api", "--paginate", "--slurp", path, repo=repo)) for item in page]
 
     manifests = {f"{source}/{name}" for name in release_plugins.MANIFEST_NAMES}
     pulls = pages("repos/{owner}/{repo}/pulls?state=open&base=main&per_page=100")
-    # The branch name first: the changed files cost one request, and one bot token, per PR.
+    # The branch name first: the changed files cost one request per PR.
     return next((pull["html_url"] for pull in pulls if pull["head"]["ref"].startswith(f"bump/{plugin}-")), None) or next(
         (pull["html_url"] for pull in pulls if any(
             entry["filename"] in manifests
@@ -284,28 +278,22 @@ def submit_bump(args, repo, sha, source, before, after):
         validate(worktree)
         run("./dev", "check", repo=worktree)
         run("git", "add", "--", source, "README.md", repo=worktree)
-        as_bot(args.bot, "git", "commit", "-m", f"chore({args.plugin}): bump to {after}", repo=worktree)
+        run("git", "commit", "-m", f"chore({args.plugin}): bump to {after}", repo=worktree)
     elif current != after or run("git", "rev-parse", "HEAD^", repo=worktree) != sha:
         raise ValueError(f"{worktree} does not contain the expected bump from {before} to {after}")
 
     run("./dev", "ci", repo=worktree)
-    as_bot(args.bot, "git", "push", "origin", f"HEAD:refs/heads/{branch}", repo=worktree)
-    url = as_bot(args.bot, "gh", "api", "-X", "POST", "repos/{owner}/{repo}/pulls", "-F", "draft=true",
-                 "-f", "base=main", "-f", f"head={branch}", "-f", f"title=chore({args.plugin}): bump to {after}",
-                 "-f", f"body=Bump the plugin manifest and README version to {after}.", "--jq", ".html_url", repo=worktree)
+    run("git", "push", "origin", f"HEAD:refs/heads/{branch}", repo=worktree)
+    url = run("gh", "api", "-X", "POST", "repos/{owner}/{repo}/pulls", "-F", "draft=true",
+              "-f", "base=main", "-f", f"head={branch}", "-f", f"title=chore({args.plugin}): bump to {after}",
+              "-f", f"body=Bump the plugin manifest and README version to {after}.", "--jq", ".html_url", repo=worktree)
     ending(f"opened draft bump PR {url}", "review, mark ready and merge it when checks pass", "/dev-status")
 
 
-def ask_next(command, owner, done, next_command):
-    """Print one release command that needs PA's yes: for the session's own credential, or, with
-    `owner`, for PA's terminal."""
-    if not owner:
-        print("ask: " + shlex.join(command))
-        ending(done, "approve the command above when the client asks", next_command)
-    else:
-        print(shlex.join(["harness/gh-token.sh", "owner", "--", *command]))
-        ending(done, "give explicit go, then run the printed command and choose Allow once in the "
-               "Keychain dialog for github-owner-token", next_command)
+def ask_next(command, done, next_command):
+    """Print one release command that needs PA's yes."""
+    print("ask: " + shlex.join(command))
+    ending(done, "approve the command above when the client asks", next_command)
 
 
 def plan_stable(args, repo, tag, tags):
@@ -318,18 +306,12 @@ def plan_stable(args, repo, tag, tags):
     print("This changes every plugin of an install pinned to stable.")
     ask_next(["python3", "-B", "scripts/pin-release.py", tag, "--expect-commit", target,
               "--expect-stable", current or pin_release.ABSENT],
-             bool(args.bot), f"verified published {tag}; the command {pin_release.describe_move(repo, current, target)}",
+             f"verified published {tag}; the command {pin_release.describe_move(repo, current, target)}",
              f"/dev-plugin-release {args.plugin} --move-stable")
 
 
 def release_plugin(args, repo=ROOT):
-    if agent_session(repo):
-        args.bot = None
-    clean_env = {key: value for key, value in os.environ.items()
-                 if key not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")}
-    if args.bot and subprocess.run(["gh", "auth", "status"], cwd=repo, env=clean_env,
-                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-        raise ValueError("gh reports a stored login. Stop and tell PA")
+    require_agent_account(repo)
     tag_release.fetch_branches(repo)
     rev = run("git", "rev-parse", "origin/main", repo=repo)
     source = plugin_zip.marketplace_path(repo, rev, args.plugin)
@@ -355,10 +337,10 @@ def release_plugin(args, repo=ROOT):
             plan_bump(args, repo, rev, source, version)
         else:
             ask_next(["python3", "-B", "scripts/tag-release.py", args.plugin, "--expect-commit", sha],
-                     bool(args.bot), f"tag dry run passed for {planned} at {sha}", command)
+                     f"tag dry run passed for {planned} at {sha}", command)
         return
 
-    release = release_plugins.find_release(as_bot(args.bot, *release_plugins.RELEASE_LIST, repo=repo), tag)
+    release = release_plugins.find_release(run(*release_plugins.RELEASE_LIST, repo=repo), tag)
     if args.move_stable:
         pin_release.require_published(release, tag)
         plan_stable(args, repo, tag, tags)
@@ -375,7 +357,7 @@ def release_plugin(args, repo=ROOT):
             return
         release_id = int(release["id"])
         ask_next(["python3", "-B", "scripts/publish-release.py", tag, "--release-id", str(release_id), "--expect-commit", sha],
-                 bool(args.bot), f"verified draft {release_id} and its {len(release['assets'])} uploaded assets for {tag}", command)
+                 f"verified draft {release_id} and its {len(release['assets'])} uploaded assets for {tag}", command)
         return
     if not release.get("immutable"):
         raise ValueError(f"published release {tag} did not report immutability")
@@ -392,7 +374,7 @@ def release_plugin(args, repo=ROOT):
 
 
 def pending_pr(args, repo, source):
-    url = open_bump_pr(args.bot, repo, source, args.plugin)
+    url = open_bump_pr(repo, source, args.plugin)
     if url:
         ending(f"found open plugin PR {url}", "review and merge it when ready", "/dev-status")
     return bool(url)
@@ -402,7 +384,7 @@ def plan_bump(args, repo, rev, source, version):
     after = next_version(version, args.increment)
     command = f"/dev-plugin-release {args.plugin} {args.increment}"
     if args.open_pr is None:
-        ending(f"planned {args.plugin} {version} to {after}", "authorize the bot to commit and open a draft bump PR",
+        ending(f"planned {args.plugin} {version} to {after}", "authorize the agent to commit and open a draft bump PR",
                command)
         return
     if args.open_pr != after:
@@ -425,7 +407,6 @@ def main():
     release = modes.add_parser("release")
     release.add_argument("plugin", type=plugin_name)
     release.add_argument("increment", choices=BUMPS, nargs="?")
-    release.add_argument("--bot", required=True, choices=BOTS)
     release.add_argument("--move-stable", action="store_true", help="plan a marketplace stable pin to this published release")
     release.add_argument("--open-pr", metavar="APPROVED_VERSION", type=simple_version,
                          help="open the planned bump PR after explicit approval")

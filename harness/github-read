@@ -1,12 +1,12 @@
 #!/usr/bin/python3 -IB
-"""Fixed-operation GitHub read command, with an internal App-token pipe mode."""
+"""Fixed-operation GitHub read command. It uses the session's own GitHub credential, through `gh`."""
 import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from github_http import Refusal
-from github_read import OPERATIONS, READS_PER_RUN, SEARCHES_PER_RUN, LocalReader, Reader, accepted_keys, required_keys
+from github_read import OPERATIONS, READS_PER_RUN, SEARCHES_PER_RUN, Reader, accepted_keys, required_keys
 
 
 def usage():
@@ -18,7 +18,7 @@ def usage():
         rows.append(f"  {operation}" + "".join(f" {key}" for key in sorted(required))
                     + "".join(f" [{key}]" for key in sorted(optional)))
     return "\n".join([
-        "Usage: github-read BOT JSON-REQUEST   (BOT: claude, codex or antigravity)",
+        "Usage: github-read JSON-REQUEST",
         'JSON-REQUEST: {"operation": "issue-relationships", "repo": "owner/name", "number": 42}',
         "Prints {\"items\": ..., \"next\": ...}; a non-null next is the page or cursor of the next request.",
         f"A Reader may make {READS_PER_RUN} reads, {SEARCHES_PER_RUN} of them searches; each command is its own process and starts a new count.",
@@ -30,23 +30,15 @@ def main(args):
     if args == ["--help"]:
         print(usage())
         return 0
-    if len(args) != 2:
+    if len(args) != 1:
         raise Refusal(usage())
-    actor, raw = args
-    request = json.loads(raw)
+    request = json.loads(args[0])
     if not isinstance(request, dict) or not {"operation", "repo"} <= request.keys():
         raise Refusal("Supply a JSON object with operation and repo.")
     operation, repo = request.pop("operation"), request.pop("repo")
     if not isinstance(operation, str) or operation not in OPERATIONS or request.keys() - accepted_keys(operation):
         raise Refusal("Unknown read operation or unexpected argument.")
-    if actor == "--token-pipe":
-        token = sys.stdin.readline(4096).strip()
-        if not token:
-            raise Refusal("The read-only App token is unavailable.")
-        reader = Reader(credential=lambda _owner: token)
-    else:
-        reader = LocalReader(Path(__file__).resolve().parent, actor)
-    print(json.dumps(reader.read(operation, repo, **request), ensure_ascii=False))
+    print(json.dumps(Reader().read(operation, repo, **request), ensure_ascii=False))
     return 0
 
 

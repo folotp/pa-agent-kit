@@ -1,7 +1,5 @@
 """Allowlisted GitHub reads shared by the reader command, issue triage and the upstream draft check."""
-import json
 import re
-import subprocess
 from urllib.parse import quote
 
 from github_http import GitHub, Refusal, RequestFailed, is_login, node_id, number, repo_name
@@ -33,7 +31,7 @@ REST = {
     "labels": "/labels",
     "file": "/contents/{path}",
     # Not under the repository: one account's public profile, for the numeric ID and type of a machine
-    # identity that a triage configuration names by login (ADR 0001, D8). `repo` still selects the token.
+    # identity that a triage configuration names by login (ADR 0001, D8).
     "user": "/users/{login}",
 }
 REST_PAGED = {
@@ -80,7 +78,7 @@ DISCUSSION_SEARCH = (
 )
 
 # Issue triage reads (ADR 0001, D11). Shapes are normalized below, after the queries.
-ISSUE_REF = "number state repository { nameWithOwner }"
+ISSUE_REF = "number state repository { nameWithOwner isPrivate }"
 # `__typename` lets the reader restore the `[bot]` suffix GraphQL drops from an App's bot (#290).
 ACTOR = "createdAt actor { __typename login }"
 ASSIGNEE = "assignee { __typename ... on User { login } ... on Bot { login } }"
@@ -118,14 +116,6 @@ TIMELINE = repo_query(
     f"}} {PAGE_BACKWARD} }} }}",
 )
 LINKS = "nodes { " + ISSUE_REF + " } " + PAGE
-RELATIONSHIPS = repo_query(
-    ",$number:Int!",
-    f"issue(number:$number) {{ number state parent {{ {ISSUE_REF} }} "
-    f"subIssuesSummary {{ total }} subIssues(first:100) {{ {LINKS} }} "
-    f"issueDependenciesSummary {{ totalBlockedBy totalBlocking }} "
-    f"blockedBy(first:100) {{ {LINKS} }} blocking(first:100) {{ {LINKS} }} "
-    f"relatesTo(first:100) {{ totalCount {LINKS} }} }}",
-)
 DEVELOPMENT = repo_query(
     ",$number:Int!",
     "issueOrPullRequest(number:$number) { __typename "
@@ -169,38 +159,9 @@ UNREADABLE = {"ref": None, "state": None, "readable": False}
 
 def link_ref(node):
     """An issue reference the reader could see: `owner/repo#number`, state and `readable: true`."""
-    if node.get("readable") is False:  # already marked by `mark_unreadable`
+    if not node or node.get("readable") is False:  # nulled out by GitHub, or marked by `hide_private`
         return dict(UNREADABLE)
     return {"ref": f"{node['repository']['nameWithOwner']}#{node['number']}", "state": node["state"], "readable": True}
-
-
-def link_targets(connection, total):
-    """The targets of one relationship, with an explicit unreadable entry for each one GitHub hid.
-
-    A target in a repository the token cannot read comes back as a null node, or not at all. The
-    relationship's own total still counts it, so every missing node becomes `UNREADABLE`.
-    """
-    nodes = connection["nodes"]
-    items = [link_ref(node) if node else dict(UNREADABLE) for node in nodes]
-    if not connection["pageInfo"]["hasNextPage"]:
-        items += [dict(UNREADABLE) for _ in range(total - len(nodes))]
-    return items
-
-
-def shape_relationships(issue):
-    totals = issue["issueDependenciesSummary"]
-    relations = {
-        "sub_issues": (issue["subIssues"], issue["subIssuesSummary"]["total"]),
-        "blocked_by": (issue["blockedBy"], totals["totalBlockedBy"]),
-        "blocking": (issue["blocking"], totals["totalBlocking"]),
-        "relates_to": (issue["relatesTo"], issue["relatesTo"]["totalCount"]),
-    }
-    shaped = {name: link_targets(*pair) for name, pair in relations.items()}
-    shaped["parent"] = link_ref(issue["parent"]) if issue["parent"] else None
-    shaped["number"], shaped["state"] = issue["number"], issue["state"]
-    shaped["truncated"] = sorted(name for name, (connection, _) in relations.items()
-                                 if connection["pageInfo"]["hasNextPage"])
-    return shaped
 
 
 def rest_login(account):
@@ -223,8 +184,7 @@ def shape_development(subject):
     shaped = {"kind": subject["__typename"], "ref": link_ref(subject)["ref"], "state": subject["state"]}
     if subject["__typename"] == "PullRequest":
         shaped.update(merged=subject["merged"], draft=subject["isDraft"], head=subject["headRefName"],
-                      closing_issues=[link_ref(node) if node else dict(UNREADABLE)
-                                      for node in subject["closingIssuesReferences"]["nodes"]],
+                      closing_issues=[link_ref(node) for node in subject["closingIssuesReferences"]["nodes"]],
                       truncated=subject["closingIssuesReferences"]["pageInfo"]["hasNextPage"])
         return shaped
     branches, pulls = subject["linkedBranches"], subject["closedByPullRequestsReferences"]
@@ -233,7 +193,8 @@ def shape_development(subject):
                                   "committed_at": node["ref"]["target"].get("committedDate")}
                                  for node in branches["nodes"] if node["ref"]]
     shaped["pull_requests"] = [{**link_ref(node), "merged": node["merged"], "draft": node["isDraft"],
-                                "head": node["headRefName"]} for node in pulls["nodes"]]
+                                "head": node["headRefName"]} if link_ref(node)["readable"] else link_ref(node)
+                               for node in pulls["nodes"]]
     shaped["truncated"] = branches["pageInfo"]["hasNextPage"] or pulls["pageInfo"]["hasNextPage"]
     return shaped
 
@@ -267,11 +228,28 @@ def shape_planning_statuses(repository):
     return shaped
 
 
+def hide_private(data, repo):
+    """Replace every issue or pull request of another private repository with an `UNREADABLE` entry.
+
+    The agent account can read all of PA's repositories, and what a read prints can end up in a public issue. So
+    a private repository shows up only in a read that names it.
+    """
+    if isinstance(data, list):
+        return [hide_private(item, repo) for item in data]
+    if not isinstance(data, dict):
+        return data
+    home = data.get("repository")
+    if "number" in data and isinstance(home, dict) and home.get("isPrivate") is not False \
+            and str(home.get("nameWithOwner")).lower() != repo.lower():
+        return dict(UNREADABLE)
+    return {key: hide_private(value, repo) for key, value in data.items()}
+
+
 def mark_unreadable(data, errors):
     """Put an `UNREADABLE` entry where GitHub nulled out a target it hid, so a hidden one never reads as absent.
 
-    A `NOT_FOUND` or `FORBIDDEN` error carries the path of the node it hid: an issue's parent, one
-    entry of a list, or the source of a cross-reference. An error without a path leaves the data as sent.
+    A `NOT_FOUND` or `FORBIDDEN` error carries the path of the node it hid: one entry of a list, or the source
+    of a cross-reference. An error without a path leaves the data as sent.
     """
     for error in errors:
         path = error.get("path") or []
@@ -291,7 +269,6 @@ def mark_unreadable(data, errors):
 
 # The operations whose result is rebuilt into a documented shape, rather than returned as GitHub sent it.
 SHAPES = {
-    "issue-relationships": shape_relationships,
     "issue-development": shape_development,
     "issue-fields": shape_issue_fields,
     "planning-statuses": shape_planning_statuses,
@@ -299,10 +276,11 @@ SHAPES = {
 # Operations that take an optional `number` and then add that issue's own values to the repository's.
 GRAPHQL_OF_ISSUE = {"issue-fields": ISSUE_FIELDS_OF_ISSUE, "planning-statuses": PLANNING_STATUSES_OF_ISSUE}
 # A target in a repository the token cannot read makes GitHub answer with an error beside the data.
-PARTIAL_OK = {"issue-relationships", "issue-development", "issue-timeline"}
+PARTIAL_OK = {"issue-development", "issue-timeline"}
+# What REST does not give, or not in full: field and status changes in a timeline, who last edited a text, linked
+# branches and closing pull requests, field definitions, the node IDs of planning statuses, and discussions.
 GRAPHQL = {
     "issue-timeline": (TIMELINE, ("repository", "issue", "timelineItems")),
-    "issue-relationships": (RELATIONSHIPS, ("repository", "issue")),
     "issue-editor": (ISSUE_EDITOR, ("repository", "issue")),
     "issue-comment-editors": (COMMENT_EDITORS, ("repository", "issue", "comments")),
     "issue-development": (DEVELOPMENT, ("repository", "issueOrPullRequest")),
@@ -325,6 +303,14 @@ FORWARD = ("after", "hasNextPage", "endCursor")
 BACKWARD = {"issue-timeline": ("before", "hasPreviousPage", "startCursor")}
 ISSUE_OPERATIONS = {"issue-timeline", "issue-relationships", "issue-development", "issue-editor",
                     "issue-comment-editors"}
+# One issue's edges, each a REST list under the issue, with the total that the issue itself carries.
+RELATIONSHIPS = {
+    "sub_issues": ("/sub_issues", lambda issue: issue["sub_issues_summary"]["total"]),
+    "blocked_by": ("/dependencies/blocked_by", lambda issue: issue["issue_dependencies_summary"]["total_blocked_by"]),
+    "blocking": ("/dependencies/blocking", lambda issue: issue["issue_dependencies_summary"]["total_blocking"]),
+    # The issue carries no total of these, so one that GitHub hides cannot be told from one that is not there.
+    "relates_to": ("/relates_to", lambda issue: None),
+}
 WEB_PAGES = {"issue-chooser": "/issues/new/choose", "discussion-chooser": "/discussions/new/choose"}
 
 
@@ -402,6 +388,10 @@ def descend(data, path):
     return data
 
 
+def has_next_page(headers):
+    return bool(re.search(r';\s*rel="next"', headers.get("link", "")))
+
+
 class Budget:
     """The requests one run may still make: `READS_PER_RUN` reads, of which `SEARCHES_PER_RUN` may be searches."""
 
@@ -428,39 +418,42 @@ class Metered:
 
 
 class Reader:
-    """One reading run, bounded by its `budget`.
+    """One reading run with the session's credential, bounded by its `budget`.
 
-    A REST read is first sent without a token, and with `credential`'s token only when GitHub refuses it,
-    which suits public repositories. With `token_first`, every read carries the token from the start: a
-    run that holds a token for one private repository (issue triage) then spends one request per read and
-    never depends on the anonymous rate limit.
+    With `home`, a run works for that one repository (issue triage) and what it reads can end up in that
+    repository's issues: any other repository is then readable only when it is public, whatever the session's
+    account could see.
     """
 
-    def __init__(self, api=None, credential=lambda _owner: None, budget=None, token_first=False):
+    def __init__(self, api=None, budget=None, home=None):
         self.budget = budget or Budget()
         self.api = Metered(api or GitHub(), self.budget)
-        self.credential = credential
-        self.token_first = token_first
+        self.home = home
+        self.public = {}  # repository (lower case) -> whether it is public, one read each
+
+    def is_public(self, repo):
+        key = repo.lower()
+        if key not in self.public:
+            try:
+                self.public[key] = self.api.request("/repos/" + repo)[0].get("private") is False
+            except RequestFailed as exc:
+                if exc.status not in {403, 404} or exc.rate_limited:
+                    raise
+                self.public[key] = False
+        return self.public[key]
+
+    def check_home(self, repo):
+        """Refuse a private repository that is not the run's own, as GitHub answers for one the account cannot see."""
+        if self.home and repo.lower() != self.home.lower() and not self.is_public(repo):
+            raise RequestFailed(404)
 
     def rest(self, path, repo, **kwargs):
-        token = self.credential(repo.partition("/")[0]) if self.token_first else None
-        if token:
-            return self.api.request(path, token=token, **kwargs)
-        try:
-            return self.api.request(path, **kwargs)
-        except RequestFailed as exc:
-            if exc.status not in {401, 403, 404} or exc.headers.get("x-ratelimit-remaining") == "0":
-                raise
-            token = self.credential(repo.partition("/")[0])
-            if not token:
-                raise
-            return self.api.request(path, token=token, **kwargs)
+        self.check_home(repo)
+        return self.api.request(path, **kwargs)
 
     def graphql(self, query, variables, repo, partial_ok=False):
-        token = self.credential(repo.partition("/")[0])
-        if not token:
-            raise Refusal("GitHub GraphQL needs the existing scoped read-only App token.")
-        payload, _ = self.api.request("/graphql", token=token, data={"query": query, "variables": variables})
+        self.check_home(repo)
+        payload, _ = self.api.request("/graphql", data={"query": query, "variables": variables})
         errors = payload.get("errors") or [] if isinstance(payload, dict) else [None]
         # An unreadable target comes back as NOT_FOUND or FORBIDDEN beside the readable data.
         hidden_only = partial_ok and payload.get("data") and all(
@@ -470,7 +463,7 @@ class Reader:
         data = descend(payload, ("data",))
         if errors:
             mark_unreadable(data, errors)
-        return data
+        return hide_private(data, repo)
 
     def read(self, operation, repo, **options):
         repo = repo_name(repo)
@@ -508,7 +501,44 @@ class Reader:
             return {"items": parsed.rows, "next": None}
         if operation in GRAPHQL:
             return self.read_graphql(operation, repo, options)
+        if operation == "issue-relationships":
+            return {"items": self.relationships(repo, number(options["number"])), "next": None}
         return self.read_rest(operation, repo, options)
+
+    def relationships(self, repo, subject):
+        """Every edge of one issue, with an explicit unreadable entry for each target that is hidden.
+
+        GitHub leaves an issue that the account cannot read out of a list, while the issue's own total still
+        counts it. A list is read to its first 100 targets; a longer one is named in `truncated`.
+        """
+        path = f"/repos/{repo}/issues/{subject}"
+        issue = self.rest(path, repo)[0]
+        shaped = {"number": issue["number"], "state": issue["state"].upper(), "parent": None, "truncated": []}
+        for name, (rest, total_of) in RELATIONSHIPS.items():
+            total = total_of(issue)
+            nodes, headers = ([], {}) if total == 0 else self.rest(path + rest, repo, parameters={"per_page": 100})
+            shaped[name] = [self.target(node, repo) for node in nodes]
+            if has_next_page(headers):
+                shaped["truncated"].append(name)
+            else:
+                shaped[name] += [dict(UNREADABLE) for _ in range((total or 0) - len(nodes))]
+        if issue.get("parent_issue_url"):
+            try:
+                shaped["parent"] = self.target(self.rest(path + "/parent", repo)[0], repo)
+            except RequestFailed as exc:
+                if exc.status not in {403, 404} or exc.rate_limited:
+                    raise
+                shaped["parent"] = dict(UNREADABLE)
+        shaped["truncated"].sort()
+        return shaped
+
+    @staticmethod
+    def target(node, repo):
+        """The reference to one issue of a REST list; `UNREADABLE` in another private repository (`hide_private`)."""
+        home = node["repository"]["full_name"]
+        if home.lower() != repo.lower() and node["repository"].get("private") is not False:
+            return dict(UNREADABLE)
+        return {"ref": f"{home}#{node['number']}", "state": node["state"].upper(), "readable": True}
 
     def read_rest(self, operation, repo, options):
         page = number(options.get("page", 1))
@@ -542,11 +572,10 @@ class Reader:
             if operation != "repo-variable" or exc.status != 404:
                 raise
             return self.unset_variable(repo, values["name"])
-        more = bool(re.search(r';\s*rel="next"', headers.get("link", "")))
-        return {"items": result, "next": page + 1 if more else None}
+        return {"items": result, "next": page + 1 if has_next_page(headers) else None}
 
     def unset_variable(self, repo, name):
-        """A variable that does not exist, told apart from one the App cannot read.
+        """A variable that does not exist, told apart from one the account cannot read.
 
         GitHub answers 404 for both. Listing the variables succeeds only with the read scope, so a
         successful list proves the 404 meant "not set"; a failed list stays the refusal it is.
@@ -598,25 +627,4 @@ class Reader:
         return {"items": items, "next": cursor}
 
 
-OPERATIONS = tuple(sorted(REST.keys() | GRAPHQL.keys() | WEB_PAGES.keys() | {"search-issues"}))
-
-
-class LocalReader:
-    """Use the current checkout App's narrowed token without exporting it to a command."""
-
-    def __init__(self, core, actor):
-        if actor not in {"codex", "claude", "antigravity"}:
-            raise Refusal("Specify your own harness bot: codex, claude or antigravity.")
-        self.core, self.actor = core, actor
-
-    def read(self, operation, repo, **options):
-        repo_name(repo)
-        request = json.dumps(dict(operation=operation, repo=repo, **options))
-        try:
-            result = subprocess.run([str(self.core / "gh-token.sh"), self.actor, "--read-request", request],
-                                    capture_output=True, text=True, check=False, timeout=120)
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise Refusal("The read-only App wrapper could not complete this read.") from exc
-        if result.returncode:
-            raise Refusal(result.stderr.strip() or "The read-only App wrapper refused this read.")
-        return json.loads(result.stdout)
+OPERATIONS = tuple(sorted(REST.keys() | GRAPHQL.keys() | WEB_PAGES.keys() | {"search-issues", "issue-relationships"}))

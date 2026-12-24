@@ -14,9 +14,12 @@ Every write is counted against `MAX_WRITES`; a run that reaches it stops with `W
 re-reading and read-back go through the run's `github_read.Reader`, so they spend the one read budget (D11).
 """
 
+import os
 import re
 
-from github_http import GitHub, Refusal, repo_name
+from github_http import GitHub, Refusal, repo_name, session_login
+
+from .config import AGENT_ACCOUNT
 
 MAX_WRITES = 60  # one run's ceiling; a normal run makes a handful
 
@@ -29,11 +32,26 @@ class WriteRefused(Refusal):
     """A write the client will not send (a login other than PA, the write ceiling)."""
 
 
+def writing_account(environ=None):
+    """The login that a run writes as. Only the agent account writes, or the workflow's own token in Actions.
+
+    The summaries and comments of a run are trusted by their author, so a run under PA's login would sign the
+    machine's words as the owner's. GitHub does not let a workflow's token ask who it is.
+    """
+    if (os.environ if environ is None else environ).get("GITHUB_ACTIONS") == "true":
+        return "github-actions[bot]"
+    login = session_login()
+    if login.casefold() != AGENT_ACCOUNT:
+        raise WriteRefused("gh acts as %s here, and only the agent account %s writes triage: PA signs it in with "
+                           "`gh auth login`" % (login, AGENT_ACCOUNT))
+    return login
+
+
 class Scope:
     """D9's write scope for one run: the run's issue, its existing steps, its parent, and incident edges.
 
     Numbers are issues of the run's repository. An edge write is checked apart (`Client._check`): one of its
-    two ends must be the run's issue.
+    two ends must be the run's issue, and its write goes to a repository of the owner's only.
     """
 
     def __init__(self, repo, run, steps=(), parent=None):
@@ -45,16 +63,18 @@ class Scope:
 
 
 class Client:
-    """Writes of one run, as the token's identity. `owner` is the repository owner's login (PA)."""
+    """Writes of one run, as the session's account. `owner` is the repository owner's login (PA)."""
 
-    def __init__(self, token, repo, owner, scope, api=None):
-        self.token, self.repo, self.owner = token, repo_name(repo), owner
+    def __init__(self, repo, owner, scope, api=None):
+        self.repo, self.owner = repo_name(repo), owner
         self.scope, self.api = scope, api or GitHub()
         self.sent = []  # (method, path) of every write sent, in order: the run's log
 
     # -- transport ---------------------------------------------------------------------------------------
 
     def _check(self, repo, number, edge_with=None):
+        if repo.split("/")[0].casefold() != self.owner.casefold():
+            raise OutOfScope("%s is not the owner's repository: only the owner posts there" % repo)
         if edge_with is not None:
             if edge_with != (self.scope.repo, self.scope.run) and (repo, number) != (self.scope.repo, self.scope.run):
                 raise OutOfScope("an edge not incident to #%d" % self.scope.run)
@@ -66,7 +86,7 @@ class Client:
         if len(self.sent) >= MAX_WRITES:
             raise WriteRefused("the run reached its %d writes" % MAX_WRITES)
         self.sent.append((method or "POST", path))
-        result, _ = self.api.request(path, token=self.token, data=data, method=method, expected=expected)
+        result, _ = self.api.request(path, data=data, method=method, expected=expected)
         return result
 
     def _graphql(self, mutation, variables):

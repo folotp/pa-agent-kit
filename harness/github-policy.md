@@ -1,13 +1,13 @@
 # GitHub approvals
 
-The core's `github-policy.json` records each GitHub operation class and its decision. Use it alongside the repository's existing guard, Git hooks and GitHub permissions. During the transition to ADR 0007, the credential and owner procedures in `AGENTS.md` and `gh-token.md` still apply.
+The core's `github-policy.json` records each GitHub operation class and its decision. Use it alongside the repository's existing guard, Git hooks and GitHub permissions.
 
 | Decision | Agent action |
 |---|---|
 | `allow` | Proceed under the client's ordinary permissions and repository rules. |
 | `ask` | Get PA's approval for this operation and target before running it. |
 | `pa` | Prepare the exact target and content for PA to run as PA. |
-| `deny` | Stop. PA handles any required operation through the applicable owner procedure. |
+| `deny` | Stop. PA does it, on GitHub or in a terminal of PA's own. |
 
 ## When an ask cannot reach PA
 
@@ -27,7 +27,7 @@ Edit `harness/github-policy.json` in the workshop. It uses JSON so the renderer 
 - `contextual` documents commands whose decision depends on the target, fetched metadata, refspec, commits, payload or a different argument arrangement. Consult the decision for these commands and keep the existing guard or server enforcement where it applies.
 - `enforced_by` identifies a denial GitHub already guarantees for the configured account in all repositories this policy covers. The renderer leaves that operation to GitHub.
 
-The renderer projects `ask` into Claude Code `permissions.ask` and Codex `prompt`, and `pa` and client-enforced `deny` into Claude Code `permissions.deny` and Codex `forbidden`. It renders every rule a second time behind the core's bot wrapper (`<core>/gh-token.sh <bot> [--repo R] -- …`) for the `claude`, `codex` and `antigravity` bots, never for the owner mode. Codex matches the wrapper only without `--repo`. Codex already escalates each wrapper command for PA's exact approval.
+The renderer projects `ask` into Claude Code `permissions.ask` and Codex `prompt`, and `pa` and client-enforced `deny` into Claude Code `permissions.deny` and Codex `forbidden`.
 
 The rules cover each client's shell tool only. Client permission rules do not apply to shell code that an MCP tool runs, such as context-mode's `ctx_execute` and `ctx_batch`, so an `ask` could raise no prompt there (folotp/pa-agent-kit#335). In those two tools the guard refuses every form the policy renders, read from this policy file: each prefix, Claude pattern and `guard` pattern of an `ask`, `pa` or `deny` row without `enforced_by`. Run an `ask` operation through the shell tool, where the rule asks PA. Codex matches literal argument prefixes only, so the `claude` patterns and `contextual` forms have no Codex rule; [What carries each form](#what-carries-each-form) records what carries them instead (folotp/pa-agent-kit#332). In the Codex shell tool the guard refuses each `claude` pattern of a `pa` or `deny` row without `enforced_by`, read from this policy file, so Codex refuses what Claude Code's rendered `deny` refuses (folotp/pa-agent-kit#338); and in every client it rewrites a `gh api` call into the patterns' spelling (the method in upper case right after `gh api`, POST for a field without a method, a force field from `-F`, `-f`, `--field` or `--raw-field`, attached or not, as `-F force=true`) and refuses the rewrite when it matches one of those patterns, so `-XPATCH`, `-X patch`, `--method=DELETE`, `-iXDELETE` or `-F force=1` reach the same refusal, and an `--input` body counts as one that may set force (folotp/pa-agent-kit#364); docs/harness-core.md lists the spellings; of the `ask` rows, the guard carries the workflow-file and closure forms in every client: it asks PA in an attended Claude Code session and refuses elsewhere (folotp/pa-agent-kit#330, folotp/pa-agent-kit#331). It carries the release tags and publications the same way (folotp/pa-agent-kit#305), except that where a rendered `ask` already prompts, in a Claude Code cloud session or for a literal prefix in Codex, it leaves the command to that rule. The renderer owns its generated entries in those two Claude keys and the dedicated `.codex/rules/github.rules` file. A repository keeps its own `ask` and `deny` rules in the same two lists, beside the generated ones, and other Codex rules in a separate `.rules` file. Codex loads project rules from a trusted configuration layer. Antigravity's project permission binding is pending GA5.
 
