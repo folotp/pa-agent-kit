@@ -109,11 +109,9 @@ reason; it never stays open as a reminder.
 3. Create the worktree from an up-to-date `main`, as `AGENTS.md` describes:
    `~/Developer/Worktrees/pa-agent-kit/triage-r<n>`, branch `feat/triage-r<n>`.
 
-**GitHub access.** Every session follows the `AGENTS.md` of `main` as it stands, as
-the [GitHub access plan](github-access-implementation-plan.md), §2.1 "Credentials
-during the transition", says: `github-read` and `gh-token.sh` with the session's bot
-until GA9 (#308) merges, plain `gh` as `folotp-agent` after. No prompt names a
-wrapper: each says "the session's GitHub access".
+**GitHub access.** Every session uses plain `gh` as `folotp-agent`, with the login the
+session already has ([GitHub access guide](../github-access.md)). The prompts call it
+"the session's GitHub access".
 
 **Local sessions only.** Triage's evidence reads and the claim are GraphQL, which a
 Claude Code cloud session cannot send (ADR 0007, G1). Every session runs in a local

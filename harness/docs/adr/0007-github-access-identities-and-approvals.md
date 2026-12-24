@@ -23,7 +23,7 @@ later is a clarification of this record, not a new decision.
 Every GitHub operation of the harness depends on PA's Mac:
 
 - The agents' App keys and the owner token live in the macOS Keychain
-  (`harness/gh-token.sh`, [`harness/gh-token.md`](../../gh-token.md),
+  (`harness/gh-token.sh`, [`harness/gh-token.md`](../../github-access.md), now `github-access.md`,
   `harness/lib/github_credentials.py`). `github-read`, the bot wrapper, the owner
   flow and the skills built on them cannot run in a cloud session, and cloud
   sessions run while the Mac is off. These are rows X1 and X2 of root
@@ -153,7 +153,7 @@ From vendor and GitHub documentation read on 2026-12-14 ([Links](#links)).
 
 - **App installation tokens** last one hour and can be limited to listed
   repositories (up to 500) and to a subset of the App's permissions [S6]. The
-  harness's own use is in [`harness/gh-token.md`](../../gh-token.md).
+  harness's own use is in [`harness/github-access.md`](../../github-access.md).
 - **Personal access tokens.** A fine-grained token reaches only the selected
   owner's resources: a second account cannot use one on PA's repositories as a
   collaborator. A classic token works there; editing workflow files needs its
@@ -590,7 +590,7 @@ means none in Claude Code cloud sessions ([Facts](#claude-code)).
 - **Approval**: block P. Plain `gh` works through a shim first on `PATH` (set by a
   `SessionStart` hook, Codex's shell environment policy and the cloud setup scripts)
   that mints a token per call (#254, option 2); the shim needs a guard review.
-- **Owner operations**: the Apps' [baseline](../../gh-token.md#app-permission-baseline)
+- **Owner operations**: the Apps' [baseline](../../github-access.md#app-permission-baseline)
   excludes Workflows, so workflow changes need it widened, or stay PA's.
 - **Infrastructure and upkeep**: three keys in up to three cloud environments each,
   rotated in every copy; the wrapper, the shim and their tests.
@@ -773,11 +773,11 @@ prompts and tracking. Steps on one line can run in parallel.
    secrets; `scripts/cloud-env-setup.sh` and the cloud docs per client (#259); the
    settings baseline's invitation.
 5. **Docs and records**: the AGENTS.md shared block, both review guidelines,
-   `harness/gh-token.md` (renamed for GitHub access), `docs/harness-core.md` (a
+   `harness/gh-token.md` (renamed `harness/github-access.md` in GA11), `docs/harness-core.md` (a
    'Guard' note pointing to #254 on why `/steward` and `/ship` refuse the core's
    repositories), `README.md`, and the [effects](#effects-on-existing-records) on
    other records.
-6. **Evidence**: every operation of `harness/gh-token.md` and every GitHub skill, in a
+6. **Evidence**: every operation of `harness/github-access.md` and every GitHub skill, in a
    local and a cloud session of each client, posted on #298.
 
 ## Links

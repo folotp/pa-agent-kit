@@ -68,7 +68,7 @@ The core's architecture decisions, including issue triage, are in the workshop's
 
 ## Operator documentation
 
-Core CI validates the root agent instructions and the shipped token guide. Add repository operator Markdown files or directories to the top-level `operator_docs` array in `harness.toml` to check them too. Existing repositories can add directories as they migrate their operator handoffs. A one-time check accepts explicit repo-root paths.
+Core CI validates the root agent instructions and the shipped GitHub access guide. Add repository operator Markdown files or directories to the top-level `operator_docs` array in `harness.toml` to check them too. Existing repositories can add directories as they migrate their operator handoffs. A one-time check accepts explicit repo-root paths.
 
 Name the relevant `/dev-…` command in the same paragraph or list item as a raw command. For a handoff that PA performs manually, add a line starting with “No command, because ” and its reason in the same step. The index links to such markers in the root docs, `docs/` top-level subdirectory READMEs and configured paths.
 
@@ -81,7 +81,7 @@ Name the relevant `/dev-…` command in the same paragraph or list item as a raw
 
 ## Guard and GitHub login
 
-The guard (`.harness/guard`) refuses PA's actions (merge, ready, push to `main`, force push, published release, skipped hooks, `git branch -D`) and names the sanctioned way in the same line. A refusal is final. Run what it names or tell PA. `gh` and `git` act on GitHub as the agent account, with the session's own login; the guard refuses a command that prints that credential. No agent holds PA's credential. See `.harness/gh-token.md`.
+The guard (`.harness/guard`) refuses PA's actions (merge, ready, push to `main`, force push, published release, skipped hooks, `git branch -D`) and names the sanctioned way in the same line. A refusal is final. Run what it names or tell PA. `gh` and `git` act on GitHub as the agent account, with the session's own login; the guard refuses a command that prints that credential. No agent holds PA's credential. See `.harness/github-access.md`.
 
 Set the top-level `secret_paths` array in `harness.toml` to protect paths named by the three clients. The helper uses system Python and works alongside each client's filesystem permissions. For a Codex permission profile, start Codex without `-s` and omit `sandbox_mode` from loaded configuration.
 
@@ -117,7 +117,7 @@ A paused rebase, merge, cherry-pick, revert or bisect keeps any worktree, becaus
 
 ## Clients and session kinds
 
-Everything a repository ships or runs (the core and its bindings, plugins, skills, commands, hooks, agents, MCP configuration, workflows, scripts, and the instructions about them) works the same in each client (Claude Code, Codex, Antigravity) and each session kind (local on PA's Mac, cloud): the same result, or the same documented refusal with the same `next:` step.
+Everything a repository ships or runs (the core and its bindings, plugins, skills, commands, hooks, agents, MCP configuration, workflows, scripts, and the instructions about them) works the same in each client (Claude Code, Codex, Antigravity) and each session kind (local on PA's Mac, cloud: Claude Code cloud, Codex Cloud and Antigravity remote agents, which PA's plan does not include): the same result, or the same documented refusal with the same `next:` step.
 
 - A client adapter (a binding, a `CLAUDE.md` note, a cloud setup script, a twin MCP tool prefix) is how parity is reached, not an exception, as long as the policy it adapts has one implementation.
 - A difference is allowed only when PA approves it explicitly and the repository's decision log records it: what differs, where, why, and what an agent does there instead.

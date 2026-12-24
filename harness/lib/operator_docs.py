@@ -84,7 +84,7 @@ def main():
     parser.add_argument("--include", default="", help="additional repository paths for the default check")
     args = parser.parse_args()
     root = args.root.resolve()
-    github_guide = Path(__file__).resolve().parents[1] / "gh-token.md"
+    github_guide = Path(__file__).resolve().parents[1] / "github-access.md"
 
     paths = args.paths or [Path(path) for path in args.include.split()]
     patterns = []

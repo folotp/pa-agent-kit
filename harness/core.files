@@ -11,7 +11,7 @@ check-pins.rb
 check-dependabot
 check-bindings
 check-shell
-gh-token.md
+github-access.md
 agent-identity
 github-policy.json
 github-policy.md
