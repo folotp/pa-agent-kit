@@ -913,11 +913,12 @@ deny_upstream() {
 # a force field with any value but false or 0, or for an --input body, which the guard cannot
 # read. PART comes from the quote-aware view, where a quoted argument with blanks is one word
 # holding \001: it becomes `_`, so prose in a body is not read as the call. Past 512 words the
-# guard denies rather than run past the hook timeout.
+# guard denies rather than run past the hook timeout. api_path is the endpoint as the command writes it,
+# for hidden_merge.
 canonical_api_call() {
   local lead="" inner="" global="" after="" word="" value="" method="" force="" field="" i=0 n=0 IFS=$' \t'
-  api_method="" api_endpoint="" api_file_input=""
-  local -a words options positional fields
+  api_method="" api_endpoint="" api_path="" api_file_input=""
+  local -a words written options positional fields
   api_canonical=""
   [[ "$1" =~ $api_cmd_re ]] || return 0
   bound_match
@@ -936,8 +937,10 @@ canonical_api_call() {
   # A quoted argument with blanks (\001 in this view) is prose, never a form's word, unless the
   # blanks only end it (`"force=true "`). A `)` or backtick that ends a word closes a command
   # substitution: it is the shell's, not gh's.
+  written=()
   for ((i = 0; i < n; i++)); do
     word=${words[i]}
+    written+=("$word")
     if [[ "$word" == *$'\001'* ]]; then
       # Not one character at a time: that copies a long word for each blank it ends with.
       value=${word%%$'\001'*}
@@ -968,7 +971,9 @@ canonical_api_call() {
       -H | --header | -q | --jq | -t | --template | --hostname | --cache | -p | --preview)
         options+=("$word" "$value") i=$((i + 2)); continue ;;
       -*) options+=("$word") i=$((i + 1)); continue ;;
-      *) positional+=("$word") i=$((i + 1)); continue ;;
+      *)
+        [ "${#positional[@]}" -gt 0 ] || api_path=${written[i]}
+        positional+=("$word") i=$((i + 1)); continue ;;
     esac
     field=1
     # A typed field (-F, --field) reads a value starting with @ from a file.
@@ -1093,6 +1098,40 @@ need_tag_approval() { ask_unless_rule "$1" "this creates a release tag, or may" 
 need_pin_approval() { ask_unless_rule "$1" "this moves the marketplace-wide stable tag" "in the workshop, run the exact command that /dev-plugin-release <plugin> --move-stable prints"; }
 need_publish_approval() { ask_unless_rule "$1" "this publishes a release, which is permanent" "$release_way"; }
 
+# Sets starred_text to TEXT with `*` for each whole expansion, and gh's own placeholders as plain words.
+starred_text=""
+star_expansions() {
+  starred_text=${1//\{owner\}/owner}
+  starred_text=${starred_text//\{repo\}/repo}
+  while [[ "$starred_text" =~ $whole_expansion_re ]]; do starred_text=${starred_text/"${BASH_REMATCH[0]}"/*}; done
+}
+# Issue #422: whether a write with api_method to api_path may merge a PR, as far as its expansions hide
+# it: the path ends in a merge's name after an expansion, the word after `pulls/<n>/` may be that name,
+# or, for a method other than POST and PATCH (GitHub merges with PUT), the hidden end of the path may
+# hold it with the PR's number. Literal text that no merge has there rules it out.
+hidden_merge() {
+  local path="*" last="" before=""
+  if [ "${#api_path}" -le 4096 ]; then
+    star_expansions "$api_path"
+    # The rest of an expansion that the word does not finish (`$(cat` of an unquoted `$(cat n)/merge`) is
+    # in the next words, so `*` stands for all that follows.
+    path=${starred_text%%[\$\`]*}
+    [ "$path" = "$starred_text" ] || path+="*"
+    path=${path%%[?#]*}
+    path=${path%/}
+  fi
+  [[ "$path" == *\** ]] || return 1
+  last=${path##*/}
+  # The same names as the literal rule of judge_api_content.
+  # shellcheck disable=SC2053 # the last word is a pattern: its `*` stands for an expansion
+  [[ merge == $last || merge-async == $last || agent-merge == $last ]] || return 1
+  [[ "$last" == *\** ]] || return 0
+  before=${path%"$last"}
+  if [[ "$before" =~ (^|/)pulls/[^/]+/$ && "$before" != *pulls/comments/ ]]; then return 0; fi
+  case $api_method in POST | PATCH) return 1 ;; esac
+  [[ "$before" =~ (^|/)(pulls|[0-9]+|[^/]*[*][^/]*)/$ || "$before" =~ ^/?(agents/)?(repos/([^/]+/([^/]+/)?)?)?$ ]]
+}
+
 # Whether NAME may be the Release write workflow: anything but a plain name that is not its own. An ID,
 # a glob, an expansion or a redirection hides the name.
 release_write_named() {
@@ -1109,9 +1148,8 @@ hidden_dispatch() {
   local text=$1 last=""
   [[ "$text" =~ $expansion_re ]] || return 1
   [ "${#text}" -le 4096 ] || return 0
-  text=${text//\{owner\}/owner}
-  text=${text//\{repo\}/repo}
-  while [[ "$text" =~ $whole_expansion_re ]]; do text=${text/"${BASH_REMATCH[0]}"/*}; done
+  star_expansions "$text"
+  text=$starred_text
   # What is left of a nested or unfinished expansion may stand for anything, and so may `..`.
   [[ "$text" != *[\$\`\(\)\{\}]* && "$text" != *..* ]] || return 0
   text=${text%%[?#]*}
@@ -1176,6 +1214,9 @@ judge_api_content() {
   # Agent Merge off.
   if [ "$api_method" != DELETE ] && [[ "$path" =~ /pulls/[^/]+/(merge|merge-async|agent-merge)$end ]]; then
     deny "PA merges PRs and marks them ready, through Agent Merge too: tell PA the PR number; /dev-status lists it"
+  fi
+  if [ "$api_method" != DELETE ] && hidden_merge; then
+    deny "PA merges PRs, and this gh api call may be a merge: an expansion hides its path. Write the path out; to have a PR merged, tell PA its number; /dev-status lists it"
   fi
   # Every spelling of the fields, and the query string; the last value of a field wins, so only
   # a call whose every state is `open` closes nothing.
@@ -2443,7 +2484,7 @@ read_nested_code() {
 
 gh_repo_assigned="" gh_repo_values="" hooks_env_seen="" default_target_read="" default_target=""
 closure_seen="" closure_target="" named_repo="" config_words=0 nested_code="" split_value="" quoted_bracket=""
-api_summary="" api_method="" api_endpoint="" api_file_input="" cd_seen="" api_seen=""
+api_summary="" api_method="" api_endpoint="" api_path="" api_file_input="" cd_seen="" api_seen=""
 
 # The policy's rendered forms that this tool's client cannot apply itself (#335, #338 and #390), on PART.
 judge_policy_forms() {
