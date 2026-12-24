@@ -918,7 +918,7 @@ deny_upstream() {
 canonical_api_call() {
   local lead="" inner="" global="" after="" word="" value="" method="" force="" field="" i=0 j=0 n=0 IFS=$' \t'
   api_method="" api_endpoint="" api_path="" api_file_input=""
-  local -a words written options positional fields
+  local -a words raw_words options positional fields
   api_canonical=""
   [[ "$1" =~ $api_cmd_re ]] || return 0
   bound_match
@@ -937,10 +937,10 @@ canonical_api_call() {
   # A quoted argument with blanks (\001 in this view) is prose, never a form's word, unless the
   # blanks only end it (`"force=true "`). A `)` or backtick that ends a word closes a command
   # substitution: it is the shell's, not gh's.
-  written=()
+  raw_words=()
   for ((i = 0; i < n; i++)); do
     word=${words[i]}
-    written+=("$word")
+    raw_words+=("$word")
     if [[ "$word" == *$'\001'* ]]; then
       # Not one character at a time: that copies a long word for each blank it ends with.
       value=${word%%$'\001'*}
@@ -975,12 +975,12 @@ canonical_api_call() {
         # gh api takes one argument, so a lone expansion right before another one holds options, or
         # nothing. A comment or a redirection is no argument.
         if [ "${#positional[@]}" -eq 0 ] ||
-          [[ "${#positional[@]}" -eq 1 && "$api_path" =~ ^($whole_expansion_re)$ && "${written[i]}" == [A-Za-z/\$\`]* ]]; then
-          api_path=${written[i]}
+          [[ "${#positional[@]}" -eq 1 && "$api_path" =~ ^($whole_expansion_re)$ && "${raw_words[i]}" == [A-Za-z/\$\`]* ]]; then
+          api_path=${raw_words[i]}
           # An unquoted command substitution with blanks goes on in the next words.
           for ((j = i + 1; j < n; j++)); do
             unfinished_substitution "$api_path" || break
-            api_path+=" ${written[j]}"
+            api_path+=" ${raw_words[j]}"
           done
         fi
         positional+=("$word") i=$((i + 1)); continue ;;
