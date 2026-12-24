@@ -541,7 +541,7 @@ Free, autonomous merging rests on the agents following the policy.
   escalations go.
 - **Harness review guidelines**: add as P0 or P1 "a session or an automation gains a
   credential of PA's", "the agent account's token gains a write or admin scope beyond
-  `repo` and `workflow`", and "a shell refusal leaves the guard without a rendered
+  `repo`, `workflow` and `gist`" (decision 9), and "a shell refusal leaves the guard without a rendered
   `deny` rule taking its place" (decision 8).
 - **Workshop review guidelines**: "each token stays limited to one repository"
   becomes "the agent account is a collaborator on PA's repositories only"; "each

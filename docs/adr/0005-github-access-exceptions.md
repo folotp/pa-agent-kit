@@ -1,8 +1,8 @@
 # 0005 — GitHub access: gaps closed and exceptions left
 
 - **Status:** Proposed. It becomes Accepted, in the pull request that adds it, once PA
-  has decided [#411](https://github.com/folotp/pa-agent-kit/issues/411)
-  ([Awaiting PA](#awaiting-pa))
+  has decided [#411](https://github.com/folotp/pa-agent-kit/issues/411) and
+  [#413](https://github.com/folotp/pa-agent-kit/issues/413) ([Awaiting PA](#awaiting-pa))
 - **Date:** 2026-12-23
 - **Deciders:** PA (repository owner)
 - **Consulted:** Claude, author of this record
@@ -60,8 +60,8 @@ PA approved both on 2026-12-14, with harness ADR 0007.
 
 - *What differs.* Anthropic's GitHub proxy refuses every GraphQL request, whatever
   the credential. It affects what GitHub offers in GraphQL only: discussions, issue
-  statuses and fields, the editors of an issue, linked branches, resolving a review thread, and
-  the many `gh pr` and `gh issue` subcommands that use GraphQL.
+  statuses and fields, the editors of an issue, linked branches, resolving a review
+  thread, and the many `gh pr` and `gh issue` subcommands that use GraphQL.
 - *What limits it.* Harness code uses REST wherever REST exists, in every client, so
   no other path forks. The same command behaves the same everywhere, or stops there
   with a message that names this exception.
@@ -97,17 +97,19 @@ These are not exceptions. Each stays in 0003's tracked table until its issue rem
 it, or until PA approves it in a later record.
 
 - **X18. Antigravity has no rendered permission rules** for the GitHub policy. The
-  guard and the git hooks do apply there. The rules wait for a session in Antigravity,
-  which PA postponed on 2026-12-23
+  guard and the git hooks do apply there. Antigravity keeps such rules in the app's own
+  state, not in a committed file
+  ([#401](https://github.com/folotp/pa-agent-kit/issues/401)), and PA postponed the
+  Antigravity session on 2026-12-23
   ([#304](https://github.com/folotp/pa-agent-kit/issues/304)).
-- **X19. Two REST reads are refused in a Claude Code cloud session.** See the next
+- **X19 and X20. Two more limits of a Claude Code cloud session.** See the next
   section.
 
 ### Awaiting PA
 
-**PA has not decided this. Nothing here is approved.**
+**PA has not decided these two. Nothing here is approved.**
 
-Claude Code's cloud proxy also refuses two of the 18 REST reads of `github-read`,
+**X19.** Claude Code's cloud proxy also refuses two of the 18 REST reads of `github-read`,
 although the account may read both
 ([#411](https://github.com/folotp/pa-agent-kit/issues/411)):
 
@@ -119,13 +121,18 @@ although the account may read both
 X16 does not cover them, because they are REST. Triage does not run in such a session
 either way: its other reads are GraphQL-only.
 
+**X20.** A Claude Code cloud session reaches only the repositories attached to it, where
+a local session and a Codex Cloud task reach every repository of the agent account
+([#413](https://github.com/folotp/pa-agent-kit/issues/413)). Harness ADR 0007 names it
+among its accepted trade-offs, but not among the exceptions for 0003. An agent that
+needs another repository asks PA to attach it.
+
 | If PA | Then, in this pull request |
 |---|---|
-| accepts the limit (recommended in #411) | X19 moves to 0003's approved table with the exit condition "Anthropic's proxy allows both reads", and to 'Exceptions PA approved' here |
-| asks Anthropic to allow them | X19 stays tracked in 0003, and the request is linked on #411 |
+| accepts a limit (recommended for both) | Its row moves to 0003's approved table, and it joins 'Exceptions PA approved' here. Exit condition of X19: Anthropic's proxy allows both reads. Of X20: a session can reach every repository of the connected account |
+| does not accept it | Its row stays tracked in 0003, and its issue says what comes next |
 
-Either way, this section is then replaced by PA's decision and the status becomes
-Accepted.
+Either way, PA's decisions then replace this section and the status becomes Accepted.
 
 ### Positive consequences
 
@@ -137,12 +144,10 @@ Accepted.
 
 - Issue triage, discussions and the native issue status need a local session, or
   Codex Cloud, whose connection allows GraphQL.
-- A Claude Code cloud session reaches only the repositories attached to it. Attach the
-  repository before the work starts.
 
 ## Links
 
 - Design: [harness ADR 0007](../../harness/docs/adr/0007-github-access-identities-and-approvals.md),
   "Effects on existing records" and "`/steward` and the guard"
 - How a session reaches GitHub: [the GitHub access guide](../../harness/github-access.md)
-- Issues: #298, #310, #411, #304, #254, #262
+- Issues: #298, #310, #411, #413, #304, #401, #254, #262

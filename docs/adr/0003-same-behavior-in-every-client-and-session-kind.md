@@ -2,7 +2,7 @@
 
 - **Status:** Accepted; Normal-tier Codex review binding amended by [0004](0004-independent-review-with-codex-subagents.md);
   exceptions and tracked differences of GitHub access, and the cloud session kinds, amended by
-  [0005](0005-github-access-exceptions.md) (rows X1, X2 and X3 removed, X16 to X19 added)
+  [0005](0005-github-access-exceptions.md) (rows X1, X2 and X3 removed, X16 to X20 added)
 - **Date:** 2026-12-11
 - **Deciders:** PA (repository owner)
 - **Consulted:** Claude, author of this record
@@ -100,5 +100,6 @@ later record approves it. The issues hold the current state.
 | X8 | The cloud toolchain comes from a hand-pasted copy of the setup script, which drifts | Cloud | #259 |
 | X11 | The workshop's three review agents exist for Claude Code only | Codex, Antigravity | #266 |
 | X15 | The `ask` and `deny` permission rules and the repository's own hook scripts of `.claude/settings.json` do not load in a project's cloud threads, nor in a session with several repositories. The guard runs there through the `harness-guard` plugin ([harness ADR 0008](../../harness/docs/adr/0008-guard-plugin-where-repository-hooks-do-not-load.md)) | Claude Code cloud | #390 |
-| X18 | The GitHub policy is not rendered into permission rules; the guard and the git hooks apply there ([0005](0005-github-access-exceptions.md)) | Antigravity | #304 |
+| X18 | The GitHub policy is not rendered into permission rules; the guard and the git hooks apply there ([0005](0005-github-access-exceptions.md)) | Antigravity | #304, #401 |
 | X19 | The proxy refuses two REST reads of `github-read`, `user` and `repo-variable` ([0005](0005-github-access-exceptions.md)) | Claude Code cloud | #411 |
+| X20 | A session reaches only the repositories attached to it, not every repository of the agent account ([0005](0005-github-access-exceptions.md)) | Claude Code cloud | #413 |

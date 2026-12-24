@@ -40,7 +40,7 @@ Flag these as P0 or P1 when the diff allows the failure in practice.
 - A release, deployment or apply path can bypass its gate.
 - A client or session-kind difference that no approved exception covers.
 - A session or an automation gains a credential of PA's.
-- The agent account's token gains a write or admin scope beyond `repo` and `workflow`.
+- The agent account's token gains a write or admin scope beyond `repo`, `workflow` and `gist`.
 - A shell refusal leaves the guard without a rendered `deny` rule taking its place.
 
 Read Codex's review before reporting a PR ready. An absent review is unverified.
