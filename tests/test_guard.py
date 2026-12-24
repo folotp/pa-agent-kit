@@ -2812,6 +2812,14 @@ HIDDEN_MERGE_DENIES = [
     'gh api -X PUT "repos/$OWNER/pa-agent-kit/$REST"',
     'gh api -X PUT $FLAGS "$PR_URL/merge"',
     'gh api -X PUT "' + "$A" * 70 + '/merge"',
+    'gh api -X PUT "$MERGE_URL" # merge now',
+    'gh api -X PUT "$MERGE_URL" > logs/x',
+    'gh api -X PUT "$MERGE_URL" 2>&1',
+    'gh api -X PUT "repositories/$ID/pulls/5/$ACTION"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pull$S/5/merge"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pu$X"',
+    'gh api -X PUT "repo$X"',
+    'gh api -X PUT "HTTPS://api.github.com/$P"',
     # Only a PUT merges, so a PUT whose last words are hidden is refused where they may be a merge.
     'gh api -X PUT "$PR_URL/$ACTION"',
     'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/$PR_AND_ACTION"',
@@ -2830,6 +2838,7 @@ HIDDEN_MERGE_PASSES = [
     'gh api -X PUT "repos/folotp/pa-agent-kit/issues/$N/labels" -f "labels[]=x"',
     'gh api -X PUT "repos/folotp/pa-agent-kit/issues/5/labels" -f "labels[]=$X/merge"',
     'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/$PR/update-branch"',
+    'gh api -X PATCH "repos/$REPO/labels/merge" -f color=ff0000',
     # Words that no merge has there, in any place, and options in a variable.
     'gh api -X PUT repos/folotp/pa-agent-kit/pulls/$(cat n)/update-branch',
     'gh api -X PUT "$BASE/pulls/$PR/update-branch"',

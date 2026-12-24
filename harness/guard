@@ -972,8 +972,10 @@ canonical_api_call() {
         options+=("$word" "$value") i=$((i + 2)); continue ;;
       -*) options+=("$word") i=$((i + 1)); continue ;;
       *)
-        # gh api takes one argument, so a lone expansion before another one holds options, or nothing.
-        if [ "${#positional[@]}" -eq 0 ] || [[ "$api_path" =~ ^($whole_expansion_re)$ ]]; then
+        # gh api takes one argument, so a lone expansion right before another one holds options, or
+        # nothing. A comment or a redirection is no argument.
+        if [ "${#positional[@]}" -eq 0 ] ||
+          [[ "${#positional[@]}" -eq 1 && "$api_path" =~ ^($whole_expansion_re)$ && "${written[i]}" == [A-Za-z/\$\`]* ]]; then
           api_path=${written[i]}
           # An unquoted command substitution with blanks goes on in the next words.
           for ((j = i + 1; j < n; j++)); do
@@ -1123,10 +1125,10 @@ unfinished_substitution() {
 # Issue #422: whether a write with api_method to api_path may merge a PR, as far as its expansions hide it.
 # Each expansion counts as `*`, any text with its slashes. The literal text before the first one must
 # begin a merge's path, the text after the last one must end such a path, and no word between them may
-# belong to another endpoint. GitHub merges with PUT, so a POST or PATCH, which often ends in an ID that
+# belong to another endpoint (after `repos/$REPO/`, a repository of that name reads as the endpoint). GitHub merges with PUT, so a POST or PATCH, which often ends in an ID that
 # is a variable, counts only where the path names the merge or the word after `pulls/<n>/` is hidden.
 merge_name_re='(merge|merge-async|agent-merge)'
-merge_start_re='^((repos|https?://[^/]*)?|repos/[^/]*|repos/[^/]+/[^/]*|repos/[^/]+/[^/]+/(pulls|pulls/[0-9]*|pulls/[0-9]+/([a-z-]*))?)$'
+merge_start_re='^((r|re|rep[a-z]*|a[a-z]*|h[a-z]*|[A-Za-z]+:/?/?[^/]*)?|repos/[^/]*|repos/[^/]+/[^/]*|repositories/[0-9]*|(repos/[^/]+/[^/]+|repositories/[0-9]+)/(p|pu|pul|pull|pulls|pulls/[0-9]*|pulls/[0-9]+/([a-z-]*))?)$'
 merge_end_re="(^|/)(pulls/)?[0-9]*/$merge_name_re$"
 no_merge_re='/(issues|labels|milestones|comments|statuses|git|contents|releases|deployments|check-runs|check-suites|runs|actions|branches|rulesets|environments|collaborators|hooks|keys|pages|topics|subscription|starred|teams|members|memberships)(/|$)'
 hidden_merge() {
@@ -1142,14 +1144,14 @@ hidden_merge() {
   # The end of a subshell or a command substitution around the call.
   while [[ "$path" == *\) ]]; do path=${path%?}; done
   path=${path%/}
-  [[ ! "$path" =~ ^https?://[^/]*/ ]] || path=${path#"${BASH_REMATCH[0]}"}
+  [[ ! "$path" =~ ^[A-Za-z]+://[^/]*/ ]] || path=${path#"${BASH_REMATCH[0]}"}
   path=${path#/}
   path=${path#agents/}
   [[ "$path" == *\** ]] || return 1
   start=${path%%\**} rest=${path#*\*} last=${path##*\*}
   [[ "$start" =~ $merge_start_re ]] || return 1
   # Of `pulls/<n>/<word>`, the literal beginning of the word.
-  name=${BASH_REMATCH[4]:-}
+  name=${BASH_REMATCH[5]:-}
   [[ merge == "$name"* || merge-async == "$name"* || agent-merge == "$name"* ]] || return 1
   [[ ! "$rest" =~ $no_merge_re ]] || return 1
   [[ ! "$last" =~ $merge_end_re ]] || return 0
