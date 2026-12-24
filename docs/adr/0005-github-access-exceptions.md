@@ -1,8 +1,6 @@
 # 0005 — GitHub access: gaps closed and exceptions left
 
-- **Status:** Proposed. It becomes Accepted, in the pull request that adds it, once PA
-  has decided [#411](https://github.com/folotp/pa-agent-kit/issues/411) and
-  [#413](https://github.com/folotp/pa-agent-kit/issues/413) ([Awaiting PA](#awaiting-pa))
+- **Status:** Accepted
 - **Date:** 2026-12-23
 - **Deciders:** PA (repository owner)
 - **Consulted:** Claude, author of this record
@@ -27,7 +25,7 @@ this record does that.
 
 - 0003's rule: each difference is an approved exception or an open issue.
 - PA's decisions of 2026-12-14 in harness ADR 0007, which this record applies and
-  does not reopen.
+  does not reopen, and PA's decision of 2026-12-23 on the two limits found since.
 - An exception names the smallest scope that is true, and the event that ends it.
 
 ## Considered options
@@ -54,7 +52,8 @@ in one place.
 
 ### Exceptions PA approved
 
-PA approved both on 2026-12-14, with harness ADR 0007.
+PA approved X16 and X17 on 2026-12-14, with harness ADR 0007, and X19 and X20 on
+2026-12-23.
 
 **X16. GraphQL-only operations are unavailable in a Claude Code cloud session.**
 
@@ -84,6 +83,31 @@ PA approved both on 2026-12-14, with harness ADR 0007.
   still needs that matcher. The probe (G6) is to be run again on a PR that the agent
   account opened with plain `gh`.
 
+**X19. Two REST reads are refused in a Claude Code cloud session.**
+
+- *What differs.* Claude Code's cloud proxy refuses two of the 18 REST reads of
+  `github-read`, although the account may read both
+  ([#411](https://github.com/folotp/pa-agent-kit/issues/411)). X16 does not cover them,
+  because they are REST.
+
+  | Operation | Used for |
+  |---|---|
+  | `user` (`GET /users/{login}`) | The numeric ID of a machine identity, in issue triage |
+  | `repo-variable` (`GET /repos/{owner}/{repo}/actions/variables/{name}`) | The variable that pauses issue triage |
+
+- *What an agent does there instead.* It stops with the reader's message and hands the
+  read to a local session. Triage does not run in such a session either way: its other
+  reads are GraphQL-only (X16).
+- *Exit condition.* Anthropic's proxy allows both reads.
+
+**X20. A Claude Code cloud session reaches only its attached repositories.**
+
+- *What differs.* A local session and a Codex Cloud task reach every repository of the
+  agent account ([#413](https://github.com/folotp/pa-agent-kit/issues/413)).
+- *What an agent does there instead.* It asks PA to attach the repository, and then works
+  as in any other session.
+- *Exit condition.* A session can reach every repository of the connected account.
+
 ### Cloud session kinds
 
 A cloud session is a session of Claude Code cloud, of Codex Cloud, or of an
@@ -91,10 +115,10 @@ Antigravity remote agent. PA's plan does not include Antigravity remote agents
 (harness ADR 0007, G4), so nothing is configured or proven there. The rule of 0003
 applies to them from the day PA uses them.
 
-### Differences that stay defects
+### A difference that stays a defect
 
-These are not exceptions. Each stays in 0003's tracked table until its issue removes
-it, or until PA approves it in a later record.
+This is not an exception. It stays in 0003's tracked table until its issues remove it,
+or until PA approves it in a later record.
 
 - **X18. Antigravity has no rendered permission rules** for the GitHub policy. The
   guard and the git hooks do apply there. Antigravity keeps such rules in the app's own
@@ -102,37 +126,6 @@ it, or until PA approves it in a later record.
   ([#401](https://github.com/folotp/pa-agent-kit/issues/401)), and PA postponed the
   Antigravity session on 2026-12-23
   ([#304](https://github.com/folotp/pa-agent-kit/issues/304)).
-- **X19 and X20. Two more limits of a Claude Code cloud session.** See the next
-  section.
-
-### Awaiting PA
-
-**PA has not decided these two. Nothing here is approved.**
-
-**X19.** Claude Code's cloud proxy also refuses two of the 18 REST reads of `github-read`,
-although the account may read both
-([#411](https://github.com/folotp/pa-agent-kit/issues/411)):
-
-| Operation | Used for |
-|---|---|
-| `user` (`GET /users/{login}`) | The numeric ID of a machine identity, in issue triage |
-| `repo-variable` (`GET /repos/{owner}/{repo}/actions/variables/{name}`) | The variable that pauses issue triage |
-
-X16 does not cover them, because they are REST. Triage does not run in such a session
-either way: its other reads are GraphQL-only.
-
-**X20.** A Claude Code cloud session reaches only the repositories attached to it, where
-a local session and a Codex Cloud task reach every repository of the agent account
-([#413](https://github.com/folotp/pa-agent-kit/issues/413)). Harness ADR 0007 names it
-among its accepted trade-offs, but not among the exceptions for 0003. An agent that
-needs another repository asks PA to attach it.
-
-| If PA | Then, in this pull request |
-|---|---|
-| accepts a limit (recommended for both) | Its row moves to 0003's approved table, and it joins 'Exceptions PA approved' here. Exit condition of X19: Anthropic's proxy allows both reads. Of X20: a session can reach every repository of the connected account |
-| does not accept it | Its row stays tracked in 0003, and its issue says what comes next |
-
-Either way, PA's decisions then replace this section and the status becomes Accepted.
 
 ### Positive consequences
 

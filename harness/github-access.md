@@ -54,13 +54,15 @@ PA, leave it to PA) is in [github-policy.md](github-policy.md), and is the same 
 | Post in a repository PA does not own | PA posts, from a link that `/dev-file-upstream` prepares ([below](#upstream-posts)) |
 | Merge, mark a PR ready, change a setting, a secret or a ruleset | PA, on GitHub or in a terminal of PA's own |
 
-Two differences between sessions are approved exceptions of
+Four differences between sessions are approved exceptions of
 [root ADR 0003](https://github.com/folotp/pa-agent-kit/blob/main/docs/adr/0003-same-behavior-in-every-client-and-session-kind.md):
 
 - A Claude Code cloud session has no GraphQL (X16). `gh pr` and `gh issue` use it, so call `gh api` with a
   REST path, in every client.
 - A local Claude Code session cannot run `/steward` or `/ship` in a repository that uses the core (X17). In
   a cloud session, ask Claude Code to watch the PR.
+- A Claude Code cloud session cannot read a user's profile or an Actions variable (X19).
+- A Claude Code cloud session reaches only its attached repositories (X20). Ask PA to attach another one.
 
 ## Failures
 
@@ -136,7 +138,7 @@ GitHub decides what the login sees. Locally that is every repository of the agen
 public one. A Claude Code cloud session sees only its attached repositories and has no GraphQL, so
 `issue-timeline`, `issue-editor`, `issue-comment-editors`, `issue-development`, `issue-fields`,
 `planning-statuses` and the discussion reads refuse there, by name. Its proxy also refuses the paths of `user`
-and `repo-variable` ([#411](https://github.com/folotp/pa-agent-kit/issues/411)).
+and `repo-variable` (root ADR 0003, X19).
 
 An answer that comes from another repository than the one asked is refused as a redirect: a renamed
 repository or a transferred issue is reported, never followed silently.

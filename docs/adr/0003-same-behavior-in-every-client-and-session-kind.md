@@ -86,6 +86,8 @@ PA decided each difference found on 2026-12-11.
 | X14 | The pa-toolkit Amazon, Apple and Rogers skills reach their sources (Apple Mail, a signed-in browser, the invoice folder) through PA's linked Mac | Every session without it | Detect the missing source, stop and report it | The sources, already in iCloud for mail and invoices, are reached without the Mac |
 | X16 | GitHub operations that exist only in GraphQL are refused: Anthropic's proxy rejects every GraphQL request ([0005](0005-github-access-exceptions.md)) | Claude Code cloud | Use REST, which the harness does wherever it exists. For a GraphQL-only operation, stop with the message that names this exception and hand it to a local session | Anthropic's proxy allows GraphQL |
 | X17 | `/steward` and `/ship` do not run in a repository that uses the core: they refuse a shell hook, and the guard is one ([0005](0005-github-access-exceptions.md), #254) | Claude Code local | Follow the PR in the session, or use the PR watch of a cloud session | `/steward` accepts a hook that only denies, or the guard needs no Claude Code shell matcher |
+| X19 | The proxy refuses two REST reads of `github-read`, `user` and `repo-variable` ([0005](0005-github-access-exceptions.md), #411) | Claude Code cloud | Stop with the reader's message and hand the read to a local session | Anthropic's proxy allows both reads |
+| X20 | A session reaches only the repositories attached to it, not every repository of the agent account ([0005](0005-github-access-exceptions.md), #413) | Claude Code cloud | Ask PA to attach the repository | A session can reach every repository of the connected account |
 
 ### Tracked as issues
 
@@ -101,5 +103,3 @@ later record approves it. The issues hold the current state.
 | X11 | The workshop's three review agents exist for Claude Code only | Codex, Antigravity | #266 |
 | X15 | The `ask` and `deny` permission rules and the repository's own hook scripts of `.claude/settings.json` do not load in a project's cloud threads, nor in a session with several repositories. The guard runs there through the `harness-guard` plugin ([harness ADR 0008](../../harness/docs/adr/0008-guard-plugin-where-repository-hooks-do-not-load.md)) | Claude Code cloud | #390 |
 | X18 | The GitHub policy is not rendered into permission rules; the guard and the git hooks apply there ([0005](0005-github-access-exceptions.md)) | Antigravity | #304, #401 |
-| X19 | The proxy refuses two REST reads of `github-read`, `user` and `repo-variable` ([0005](0005-github-access-exceptions.md)) | Claude Code cloud | #411 |
-| X20 | A session reaches only the repositories attached to it, not every repository of the agent account ([0005](0005-github-access-exceptions.md)) | Claude Code cloud | #413 |
