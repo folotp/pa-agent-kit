@@ -894,18 +894,6 @@ deny_upstream() {
 # read. PART comes from the quote-aware view, where a quoted argument with blanks is one word
 # holding \001: it becomes `_`, so prose in a body is not read as the call. Past 512 words the
 # guard denies rather than run past the hook timeout.
-# Prints URL path $1 with its percent-encoded letters, digits and `-._~/` decoded, which a server
-# may read as the plain characters. The others stay: they end a path or cannot stand in one.
-decoded_path() {
-  local path=$1 code="" char=""
-  while [[ "$path" =~ %(2[d-fD-F]|3[0-9]|[46][1-9a-fA-F]|[57][0-9aA]|5[fF]|7[eE]) ]]; do
-    code=${BASH_REMATCH[1]}
-    # shellcheck disable=SC2059 # the format is one hexadecimal escape
-    printf -v char "\\x$code"
-    path=${path//"%$code"/$char}
-  done
-  printf '%s' "$path"
-}
 canonical_api_call() {
   local lead="" inner="" global="" after="" word="" value="" method="" force="" field="" i=0 n=0 IFS=$' \t'
   api_method="" api_endpoint="" api_file_input=""
@@ -960,9 +948,7 @@ canonical_api_call() {
       -H | --header | -q | --jq | -t | --template | --hostname | --cache | -p | --preview)
         options+=("$word" "$value") i=$((i + 2)); continue ;;
       -*) options+=("$word") i=$((i + 1)); continue ;;
-      *)
-        [[ "$word" != *%* ]] || word="$(decoded_path "$word")"
-        positional+=("$word") i=$((i + 1)); continue ;;
+      *) positional+=("$word") i=$((i + 1)); continue ;;
     esac
     field=1
     # A typed field (-F, --field) reads a value starting with @ from a file.
@@ -1162,12 +1148,16 @@ judge_api_content() {
   local path=$api_endpoint end="/?$" writes="" states="" refs="" endpoint_text=""
   case $api_method in GET | HEAD) return 0 ;; esac
   if [ "$path" = _ ]; then path=$(printf '%s' "$1" | tr '\001' ' ') end=""; fi
+  # Issue #406: what `..` leaves of a path is not read here, so the rules below could judge another one.
+  if [[ "$api_endpoint" =~ (^|/)[.][.](/|$) || ( "$api_endpoint" = _ && "$1" =~ (repos|[\$\`])[^[:space:]]*/[.][.]([^[:alnum:]._-]|$) ) ]]; then
+    deny "this gh api call writes to a path that holds \`..\`, which may be another endpoint than it looks: write the path out"
+  fi
   # Every spelling of the fields, and the query string; the last value of a field wins, so only
   # a call whose every state is `open` closes nothing.
   states=" $api_canonical $1 "
   states=${states//state=open[[:space:]]/ }
   shopt -s nocasematch
-  if [[ "$path" =~ /contents/(.*/)?[.]github/+([.]/+)*workflows(/|$)|/contents/(.*/)?[.][.]/ || "$path" =~ /contents/[^[:space:]]*$expansion_re ]]; then
+  if [[ "$path" =~ /contents/(.*/)?[.]github/workflows(/|$) || "$path" =~ /contents/[^[:space:]]*$expansion_re ]]; then
     writes=contents
   elif [[ "$path" =~ /git/trees$end ]] &&
     { [ -n "$api_file_input" ] || [[ "$1" =~ [.]github/+workflows|path[]]?=[.]github/*([[:space:]]|$) || "$1" =~ path[]]?=[^[:space:]]*$expansion_re ]]; }; then
@@ -1190,7 +1180,7 @@ judge_api_content() {
     endpoint_text=${endpoint_text%%[[:space:]]--input*}
     endpoint_text=${endpoint_text%%[[:space:]]--field*}
     endpoint_text=${endpoint_text%%[[:space:]]--raw-field*}
-    if [[ "$path" =~ /actions/+workflows/+([^/[:space:]]+)/+dispatches$end ]]; then
+    if [[ "$path" =~ /actions/workflows/([^/[:space:]]+)/dispatches$end ]]; then
       ! release_write_named "${BASH_REMATCH[1]}" || deny_release_write
     elif dispatch_fields && hidden_dispatch "$endpoint_text"; then
       deny_release_write
@@ -2063,6 +2053,7 @@ apply_repository_rules() {
   if [ "${3:-}" = shell ]; then
     text="$(printf '%s\n' "$text" | matching_lines "$rule_shell_call" | LC_ALL=C tr '\005\006\007' '()`' | tr -d "'\"")"
   fi
+  text="$(printf '%s\n' "$text" | plain_api_paths)" || deny "cannot read the paths of the command: run \`./dev setup\`, then retry"
   [ "${3:-}" = marked ] || text="$(printf '%s' "$text" | LC_ALL=C tr '\001' ' ')"
   name="$(cd "$guard_dir/.." && pwd -P)" && name=${name##*/}
   while IFS= read -r part; do
@@ -2303,6 +2294,81 @@ read_narrow_text() {
   narrow_text=$masked_text
 }
 
+# Issue #406: GitHub reads several spellings of a path as one. This filter reads simple commands, one per
+# line, and after a line that names gh and api and holds such a spelling it prints the line again with each
+# path in its plain spelling. The rules judge both: the plain reading adds refusals and never removes one,
+# so it need not tell the endpoint from a field or a refspec. In every word but a comment:
+#   - percent-encoded letters, digits and `-._~/` are decoded;
+#   - `//` and `/./` become `/`, a leading `./` and a final `/` or `/.` go;
+#   - the `#fragment`, which gh does not send, goes.
+# An expansion stays as written (unlike whole_expansion_re, `$x-y` ends at the name here: the rest is
+# literal text of the path). A `..` stays too, and judge_api_content refuses it in a write.
+# \010 stands around the number of an expansion that is set aside; GitHub accepts no path that holds one.
+# shellcheck disable=SC2016 # awk program, not shell
+plain_paths_awk='
+BEGIN {
+  for (i = 33; i < 127; i++) {
+    char = sprintf("%c", i)
+    if (char ~ /[A-Za-z0-9._~\/-]/) { plain[sprintf("%02X", i)] = char }
+  }
+}
+function plain_path(word,   path, held, piece, count, i, n, mark, host, query, tail, code) {
+  path = word
+  while (match(path, /[$][{][^{}]*[}]|[$][(][^()]*[)]|`[^`]*`|[$][A-Za-z_][A-Za-z0-9_]*|[$][0-9@*#?!-]/)) {
+    held[++count] = substr(path, RSTART, RLENGTH)
+    path = substr(path, 1, RSTART - 1) "\010" count "\010" substr(path, RSTART + RLENGTH)
+  }
+  i = split(path, piece, "%")
+  path = piece[1]
+  for (n = 2; n <= i; n++) {
+    code = toupper(substr(piece[n], 1, 2))
+    path = path ((code in plain) ? plain[code] substr(piece[n], 3) : "%" piece[n])
+  }
+  if (match(path, /^[A-Za-z]+:\/\/[^\/]*/)) { host = substr(path, 1, RLENGTH); path = substr(path, RLENGTH + 1) }
+  # The end of an expansion that holds blanks is in another word: a # or ? may be its own.
+  if (path !~ /[$`]/) {
+    sub(/#.*/, "", path)
+    if (i = index(path, "?")) { query = substr(path, i); path = substr(path, 1, i - 1) }
+  }
+  # The end of a command substitution around the call.
+  if (query == "") {
+    n = length(path)
+    while (n > 0 && index(")`", substr(path, n, 1))) { n-- }
+    tail = substr(path, n + 1); path = substr(path, 1, n)
+  }
+  gsub(/\/\/+/, "/", path)
+  while (gsub(/\/[.]\//, "/", path)) { }
+  sub(/^[.]\//, "", path)
+  sub(/\/[.]?$/, "", path)
+  path = host path query tail
+  for (i = count; i > 0; i--) {
+    mark = "\010" i "\010"
+    if (code = index(path, mark)) { path = substr(path, 1, code - 1) held[i] substr(path, code + length(mark)) }
+  }
+  return path
+}
+function respelled(text) { return text ~ /\/\/|\/[.]|[.]\/|%|#/ }
+{ print }
+/gh.*api/ && respelled($0) {
+  call = /(^|[^A-Za-z0-9._-])gh[ \t\001](.*[ \t\001])?api[ \t\001]/
+  gsub(/\010/, "_")
+  # Each word keeps the blank that ends it: \001 is a quoted one.
+  gsub(/[ \t\001]/, "&\n")
+  words = split($0, word, "\n")
+  for (n = 1; n <= words; n++) {
+    text = word[n]; blank = ""
+    if (text ~ /[ \t\001]$/) { blank = substr(text, length(text)); text = substr(text, 1, length(text) - 1) }
+    if (respelled(text) && text !~ /^#/) {
+      # Reading a longer word takes seconds. An option or a field (`content=<base64>`) is no endpoint.
+      if (length(text) <= 16384 && gsub(/[$`]/, "&", text) <= 64) { text = plain_path(text) }
+      else if (call && text !~ /^-[^)`]*$|^[^\/)`${%?#]*=/) { print "\n\002long" }
+    }
+    printf "%s%s", text, blank
+  }
+  print ""
+}'
+plain_api_paths() { LC_ALL=C awk "$plain_paths_awk" 2>/dev/null; }
+
 # Sets parts to the simple commands of TEXT, in the views that the jq program VIEWS prints, and
 # quoted_from to the index of the first one of the quote-aware view.
 # Read through a process substitution, not a here-document: bash writes a here-document to a
@@ -2315,10 +2381,11 @@ split_commands() {
   while IFS= read -r part; do
     case $part in
       $'\002') complete=1 ;;
+      $'\002long') deny "cannot read a word of this gh api call in time (over 16 KB, or over 64 expansions): write the endpoint out, and put a long value in a file (\`--input <file>\`)" ;;
       $'\002git') quoted_from=${#parts[@]} ;;
       *) parts+=("$part") ;;
     esac
-  done < <(printf '%s' "$1" | jq -Rrs "$2" 2>/dev/null)
+  done < <(printf '%s' "$1" | jq -Rrs "$2" 2>/dev/null | plain_api_paths)
   [ -n "$complete" ] || deny "cannot split the command into simple commands: run \`./dev setup\` (it checks jq), then retry, or split the command"
 }
 
@@ -2343,7 +2410,7 @@ read_nested_code() {
       $'\002long') deny "cannot read the redirections or the shell code inside quotes in time (too long, or nested too deep): split the command, or put it in a script file" ;;
       *) nested_parts+=("$part") ;;
     esac
-  done < <(printf '%s\n' "$1" | LC_ALL=C awk -f "$guard_dir/shell-code.awk" 2>/dev/null)
+  done < <(printf '%s\n' "$1" | LC_ALL=C awk -f "$guard_dir/shell-code.awk" 2>/dev/null | plain_api_paths)
   [ -n "$complete" ] || deny "cannot read the redirections and the shell code inside quotes ($core/shell-code.awk): run \`./dev setup\`, then retry, or run the inner command directly"
 }
 

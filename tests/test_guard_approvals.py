@@ -88,6 +88,12 @@ class ApprovalAssertions(GuardAssertions):
             for agent, payload in self.payloads(command, cwd):
                 self.assertAllowed(self.judge(agent, payload))
 
+    def assertRefused(self, command, message=""):
+        """No client may run it, whatever PA would say."""
+        with self.subTest(command=command):
+            for agent, payload in self.payloads(command):
+                self.assertDenied(self.judge(agent, payload), message, agent)
+
     def reads(self):
         path = self.core / "reads"
         return path.read_text().splitlines() if path.exists() else []
@@ -304,7 +310,7 @@ class WorkflowFileFormsTest(ApprovalAssertions):
         "gh api -X PUT repos/{owner}/{repo}/contents/%2egithub/%77orkflows/ci.yml -f content=eA==",
         "gh api -X PUT $'repos/folotp/pa-agent-kit/contents/.github/\\167orkflows/ci.yml' -f content=eA==",
         "gh api -X PUT $'repos/folotp/pa-agent-kit/contents/\\x2egithub/\\u0077orkflows/ci.yml' -f content=eA==",
-        "gh api -X PUT repos/{owner}/{repo}/contents/docs/../.github/x/../workflows/ci.yml -f content=eA==",
+        "gh api -X PUT repos/{owner}/{repo}/contents/.github/./workflows//ci.yml -f content=eA==",
         "gh api -X POST repos/{owner}/{repo}/git/trees -f base_tree=a -f 'tree[][path]=.github/workflows/ci.yml' -f 'tree[][sha]=b'",
         "gh api repos/{owner}/{repo}/git/trees -f 'tree[][path]=.github' -f 'tree[][type]=tree' -f 'tree[][sha]=b'",
         "gh api -X POST repos/{owner}/{repo}/git/trees --input tree.json",
@@ -911,6 +917,128 @@ class CarrierTest(unittest.TestCase):
     def test_antigravity_has_no_rendered_rule_yet(self):
         # When GA5 (#304) adds its adapter, compare each family with Antigravity's rules above too.
         self.assertNotIn(".agents", (ROOT / "harness" / RENDERER).read_text())
+
+
+class PathSpellingTest(ApprovalAssertions):
+    """Issue #406: GitHub reads `//`, `/./`, a final `/.`, `%2F` and `%2E` as the plain path, and gh drops a
+    `#fragment`, so the rules read them that way too. A write through `..` is refused."""
+
+    REPO = "repos/{owner}/{repo}"
+    DISPATCH = "actions/workflows/release-write.yml/dispatches"
+
+    def test_the_release_write_workflow(self):
+        for path in (
+            f"{self.REPO}/actions/workflows/./release-write.yml/dispatches",
+            f"{self.REPO}/actions//workflows/release-write.yml/././/dispatches",
+            f"{self.REPO}/actions/workflows%2Frelease-write.yml%2fdispatches",
+            f"{self.REPO}/actions/workflows/%2E/release-write.yml/dispatches",
+            f"{self.REPO}/{self.DISPATCH}/.",
+            f"{self.REPO}/{self.DISPATCH}#x",
+            f"{self.REPO}/{self.DISPATCH}/.?a=b",
+            f"./{self.REPO}/{self.DISPATCH}",
+            "repos/$R/actions/./workflows/release-write.yml/dispatches#x",
+        ):
+            self.assertRefused(f"gh api -X POST {path} -f ref=main", "Release write workflow")
+        for command in (
+            f"gh api -X POST '{self.REPO}/actions/'.'/workflows/release-write.yml/dispatches' -f ref=main",
+            f"bash -c 'gh api -X POST {self.REPO}/actions/./workflows/release-write.yml/dispatches -f ref=main'",
+            f'x="$(gh api -X POST {self.REPO}/actions//workflows/release-write.yml/dispatches -f ref=main)"',
+            f"gh api -f ref=main -X POST {self.REPO}/actions//workflows/release-write.yml/dispatches>log",
+        ):
+            self.assertRefused(command, "Release write workflow")
+
+    def test_release_tags(self):
+        for path in ("git/refs//tags/stable", "git/./refs/tags/organon/v1", "git/refs%2Ftags%2Fstable", ".//git/refs/tags/stable#x"):
+            self.assertRefused(f"gh api -X DELETE {self.REPO}/{path}", "release tag")
+            self.assertRefused(f"gh api -X PATCH {self.REPO}/{path} -f sha=a", "release tag")
+        for path in ("git/./refs", "git//refs", "git/refs/.", "git/refs#x"):
+            self.assertNeedsPA(f"gh api -X POST {self.REPO}/{path} -f ref=refs/tags/organon/v1 -f sha=a", "release tag")
+        self.assertNeedsPA(f'gh api -X POST "{self.REPO}/git//refs" -f "ref=$ref" -f sha=a', "release tag")
+
+    def test_a_path_that_starts_in_an_expansion(self):
+        for path in ("$P/contents/.github/./workflows/ci.yml", "$P/contents/%2egithub/workflows/ci.yml",
+                     "repos/$(cat r)/contents/.github//workflows/ci.yml",
+                     "repos/$(head -n 1 r)/contents/.github//workflows/ci.yml",
+                     "${P:=repos/o/n}/contents/.github//workflows/ci.yml"):
+            self.assertNeedsPA(f'gh api -X PUT "{path}" -f content=eA==', ".github/workflows/")
+        self.assertNeedsPA('gh api -X POST "$P/git/./trees" --input tree.json', ".github/workflows/")
+        self.assertRefused('gh api -X DELETE "repos/$(git config -z r)/git//refs/tags/stable"', "release tag")
+        self.assertRefused('gh api -X POST "repos/$(cat r)/actions//workflows/release-write.yml/dispatches" -f ref=main',
+                           "Release write workflow")
+
+    def test_the_rules_that_read_the_command_as_text(self):
+        self.assertRefused("gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/./merge", "PA merges")
+        self.assertRefused("gh api -X PUT repos/folotp/pa-agent-kit/pulls%2F5//merge", "PA merges")
+        # A field that holds the same text, before the endpoint, hides nothing.
+        self.assertRefused("gh api -X PUT -f a=repos/folotp/pa-agent-kit//pulls/5/merge "
+                           "repos/folotp/pa-agent-kit//pulls/5/merge", "PA merges PRs")
+        self.assertRefused("gh api -X PUT repos//folotp/./network-config/contents/a.md -f content=eA==",
+                           "written only in this checkout's repository")
+        self.assertRefused("gh api -X POST repos/./cli//cli/issues -f title=x", "cli/cli")
+        self.assertRefused("gh api graphql/. -F query=@doc.graphql", "GraphQL document from a file")
+        self.assertRefused("gh api ./graphql#x --input doc.json", "GraphQL document from a file")
+
+    def test_the_plain_reading_hides_nothing(self):
+        """/code-review high on the #406 change."""
+        for command in ("git push origin 'fix/gh-api#406:main'", "git push -o gh-api origin 'x#y:main'",
+                        "git push -o gh api 'x#y:main'"):
+            self.assertRefused(command, "pushes to main")
+        encoded = "repos%2Ffolotp%2Fpa-agent-kit%2F"
+        padding = "a" * 17000
+        for command in (
+            f"gh api -X DELETE '{encoded}git%2Frefs%2Ftags%2Fstable?a=b'",
+            f"gh api -X DELETE {self.REPO}/git//refs/tags/stable -f 'x=a\bb'",
+            f"gh api -X DELETE {self.REPO}/git//refs/tags/stable -f $'x=a\\bb'",
+        ):
+            self.assertRefused(command, "release tag")
+        self.assertNeedsPA(f"gh api -X PUT '{encoded}contents%2F.github%2Fworkflows%2Fci.yml?x=1' -f content=eA==",
+                           ".github/workflows/")
+        self.assertRefused("gh api -X POST 'repos%2Fcli%2Fcli%2Fissues?x=1' -f title=x", "cli/cli")
+        self.assertRefused("gh api 'graphql#a=1' -F query=@doc.graphql", "GraphQL document from a file")
+        self.assertRefused(f"gh api -X DELETE {self.REPO}/git/refs%2Ftags/stable#{padding}", "in time")
+        self.assertRefused(f"gh api -X DELETE \"{'$a' * 65}/git//refs/tags/stable\"")
+        self.assertPasses(f"gh api -X PUT {self.REPO}/contents/a.bin -f content=//{padding}")
+        # A long word outside a gh api call is no endpoint.
+        self.assertPasses("cat > data.json <<'EOF'\n{\"repo\":\"https://github.com/o/r\",\"api\":\"" + padding + "\"}\nEOF")
+        self.assertRefused("gh api graphql// -F query=@doc.graphql", "GraphQL document from a file")
+
+    def test_a_long_call_is_judged_in_time(self):
+        for word in ("$a//", "$a__", "a//b ", "/./%2E", "//" + ")" * 16300 + "a ", "/" + "%" * 16300 + " "):
+            # Twice this size takes the other rules most of the deadline, with or without the path filter.
+            command = f"gh api -X POST {self.REPO}/issues/5/comments -f body=\"{word * (95000 // len(word))}\""
+            payload = {**claude(command), "cwd": str(self.root)}
+            with self.subTest(word=word):
+                result = self.judged_in_time(lambda: self.judge("claude", payload, env={"HARNESS_SETTINGS_ABSENT": "1"}))
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_a_write_through_a_parent_segment_is_refused(self):
+        for command in (
+            f"gh api -X PATCH {self.REPO}/issues/../git/x/%2e%2E/refs/heads/feat -f sha=a",
+            f"gh api -X PUT {self.REPO}/contents/docs/../.github/x/../workflows/ci.yml -f content=eA==",
+            f'gh api -X POST "{self.REPO}/issues/$(cat n)/../../git/refs" -f sha=a',
+            f"gh api -X POST {self.REPO}/issues/$n/.. -f title=x",
+            f"gh api -X PUT '{self.REPO}/contents/a b/../.github/x/../workflows/ci.yml' -f content=eA==",
+        ):
+            self.assertRefused(command, "write the path out")
+        # Another rule names these first.
+        self.assertRefused(f"gh api -X POST {self.REPO}/issues/../{self.DISPATCH} -f ref=main")
+        self.assertRefused(f"gh api -X DELETE {self.REPO}/issues/%2e%2E/git/refs/tags/stable")
+        self.assertRefused(f"gh api -X POST https://api.github.com//repos/folotp/pa-agent-kit/./{self.DISPATCH} -f ref=main")
+
+    def test_other_calls_pass(self):
+        for command in (
+            f"gh api {self.REPO}/git//refs/tags",
+            f"gh api {self.REPO}/issues/../pulls",
+            "gh api https://api.github.com/repos/folotp/pa-agent-kit/pulls",
+            f"gh api -X POST {self.REPO}/issues/5/comments -f body='see ../a//b, 50% and repos/o/r//git/refs/tags/x #5'",
+            f"gh api -X POST {self.REPO}/issues/5//comments -f body=https://github.com/folotp/pa-agent-kit/pull/5#top",
+            f"gh api -X POST '{self.REPO}/labels' -f name='area: harness' -f color=ffffff",
+            f"gh api -X PATCH {self.REPO}/labels/area%3A%20harness -f color=ffffff",
+            f'gh api -X POST "{self.REPO}/issues/${{n#../}}/comments" --input body.json',
+            f'gh api -X POST "{self.REPO}/issues/$(cat ../n)/comments" --input body.json',
+            f"gh api {self.REPO}/pulls --jq '.[] | .head.ref // \"\"'",
+        ):
+            self.assertPasses(command)
 
 
 if __name__ == "__main__":
