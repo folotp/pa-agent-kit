@@ -21,7 +21,7 @@ Codex: `codex plugin marketplace add folotp/pa-agent-kit`, then `codex plugin ad
 | [`session-telemetry`](plugins/session-telemetry/) | 0.2.2 | in-repo | Captures a structured snapshot of the current Claude session and appends one NDJSON line to the Organon vault telemetry log via Organon MCP. |
 | [`organon`](plugins/organon/) | 1.5.13 | in-repo | Organon vault conventions for Claude — 8 description-triggered skills covering read and write discipline, frontmatter, markdown style, session discipline, Bases, JSON Canvas, and diagramming. |
 | [`pa-toolkit`](plugins/pa-toolkit/) | 0.3.4 | in-repo | PA's personal toolkit — decision-gatekeeper agent (triages a proposed change against a domain's decision records, driven by governance profiles in the Organon vault) and six PocketSmith and Rogers skills. |
-| [`harness-guard`](plugins/harness-guard/) | 0.1.0 | in-repo | Runs each checkout's own harness guard in Claude Code sessions that do not load the repository's hooks, such as project threads and cloud sessions with several repositories. It holds no rule of its own. |
+| [`harness-guard`](plugins/harness-guard/) | 0.2.0 | in-repo | Runs each checkout's own harness guard in Claude Code sessions that do not load the repository's hooks, such as project threads and cloud sessions with several repositories. It holds no rule of its own. |
 
 ## Plugin sources
 

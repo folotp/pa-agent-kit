@@ -193,6 +193,21 @@ diff. If no qualifying reviewer completes the review, keep the PR in draft
 and report the independent review as unverified. Sensitive and specialist
 reviews follow their stated coverage.
 
+## Stacked pull requests
+
+PRs that depend on each other use a [GitHub stack](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests) (PA, 2026-12-23). An independent PR stays out of a stack, because a stack merges from the bottom up and would make it wait.
+
+- **Create.** Open each PR on the branch of the PR below it, then link them, bottom first. This works in a Claude Code cloud session (tried on #412 and #414, 2026-12-23). It only links the PRs: their branches, bases and commits stay as they are.
+
+  ```sh
+  gh api -X POST repos/folotp/pa-agent-kit/stacks -F 'pull_requests[]=<bottom>' -F 'pull_requests[]=<next>'
+  ```
+
+- **Undo.** `gh api -X POST repos/folotp/pa-agent-kit/stacks/<stack number>/unstack`. Each PR keeps its base.
+- **Merge.** PA merges, on GitHub: the bottom PR alone, or it and the PRs above it in one go. Merging a PR also merges every PR below it, so check that none of those must wait.
+- **Update.** After the bottom PR merges, GitHub rebases the rest and force-pushes their branches. Fetch before the next commit, and take GitHub's version of the branch if it was rewritten. GitHub keeps an approval when the diff did not change. An agent updates its own branch by merging the branch below into it, never by a rebase.
+- **Not tested yet.** Which author and committer GitHub's rebase leaves on a commit. Check it on the first one (`git log --format='%an %cn'`): `pre-push` accepts commits that the remote branch already has, but every agent commit should name `folotp-agent`.
+
 ## Plugin and marketplace metadata
 
 `scripts/validate-marketplace.py` checks both catalogs, the portable packages,
