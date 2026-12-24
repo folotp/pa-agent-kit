@@ -29,8 +29,8 @@ case "$*" in
     head="${8#head=example:}"
     [ "$head" != "${GH_FAIL_HEAD:-}" ] || exit 1
     awk -v h="$head" '$1==h{print $2; exit}' "$GH_OPEN_HEADS" ;;
-  "api --paginate repos/example/demo/pulls?state=open"*) cat "$GH_OPEN_PRS" ;;
-  "api --paginate repos/example/demo/releases?"*) cat "$GH_RELEASES" ;;
+  "api --paginate repos/example/demo/pulls?state=open"*) cat "$GH_OPEN_PRS" 2>/dev/null || { echo '{"message":"Not Found"}'; exit 1; } ;;
+  "api --paginate repos/example/demo/releases?"*) cat "$GH_RELEASES" 2>/dev/null || { echo '{"message":"Not Found"}'; exit 1; } ;;
   "api --hostname github.com --include --method GET /repos/example/demo/"*)
     path="${7#/repos/example/demo/}"; path="${path%%\\?*}"
     printf 'HTTP/2.0 200 OK\\r\\n\\r\\n'
@@ -309,6 +309,7 @@ exec /usr/bin/git "$@"
         self.assertIn("PR #7", self.out)
         self.assertIn("draft-releases", self.out)
         self.assertNotIn("nothing waits", self.out)
+        self.assertNotIn("Not Found", self.out)  # gh prints an error's body on stdout: it is no row
 
     def test_online_items(self):
         (self.work / "open_prs").write_text("7\ttrue\tWork in progress\thttps://github.com/example/demo/pull/7\n"

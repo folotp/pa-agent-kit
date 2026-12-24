@@ -118,6 +118,11 @@ class ReaderTest(unittest.TestCase):
                     reader.read("issue", REPO, number=1)
                 self.assertEqual(404, caught.exception.status)
             self.assertEqual(1, len(fixture.requests))  # visibility is asked once, the issue never
+        fixture = WebFixture()  # a refusal says nothing about the repository, so it is not told as "not there"
+        fixture.responses = [Response(403, {"message": "refused"})]
+        with self.assertRaises(RequestFailed) as caught:
+            Reader(GitHub(fixture.connect), home="project/home").read("issue", REPO, number=1)
+        self.assertEqual((403, 1), (caught.exception.status, len(fixture.requests)))
         fixture = WebFixture()
         fixture.responses = [Response(200, {"private": False}), Response(200, {"number": 1}), Response(200, {"number": 2})]
         reader = Reader(GitHub(fixture.connect), home="project/home")

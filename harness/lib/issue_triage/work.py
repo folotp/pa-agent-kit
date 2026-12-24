@@ -33,7 +33,7 @@ RESERVATION_CHAIN = (
 )
 INTENT = "harness-reservation"
 # A run holds a reservation it cannot prove stopped for this long after GitHub stamped its intent commit. It is
-# far above a command's run time (150 reads, about 20 s of status settling per status write) and lets GitHub's
+# far above a command's run time (250 reads, about 20 s of status settling per status write) and lets GitHub's
 # reads settle a write whose response was lost. Measured against the local clock, which NTP keeps close.
 LEASE = timedelta(minutes=10)
 RECOVERIES = 3  # stopped recoveries in a row before PA must look
@@ -105,6 +105,8 @@ class Work(apply.Writer):
 
         super().__init__(reader, tracked, repo, configuration)
         self.identity, self.client_name = identity.casefold(), client_name
+        # The App login that this client had before GA9 (#308): it may still hold a claim or a reservation.
+        self.identities_of_client = {self.identity, "%s-%s[bot]" % (repo.split("/")[0].casefold(), client_name)}
         self.identities = None
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.held = []  # reservations this run won: number, ref, intent commit, repository id, writes at the win
@@ -277,8 +279,8 @@ class Work(apply.Writer):
         latest = results[-1]
         if latest.get("claim") == self.claim_epoch(loaded):
             return latest
-        if (latest.get("identity") == self.identity and latest.get("claim") == self.claim_generation(loaded)
-                and facts.claim_of(loaded[4]).get("identity") == self.identity):
+        if (self.is_mine(latest) and latest.get("claim") == self.claim_generation(loaded)
+                and self.is_mine(facts.claim_of(loaded[4]))):
             return latest
         return None
 
@@ -310,18 +312,23 @@ class Work(apply.Writer):
                 or record.get("question_handoff") or (record.get("review") or {}).get("pending")):
             raise Refusal("the claim has an unfinished transition; finish it before changing the claim")
 
+    def is_mine(self, record):
+        """Whether this run may act on a claim or a reservation: the agent account's, whichever client made it
+        (every client is one identity, ADR 0007), or that of this client's retired App login."""
+        return (record.get("identity") or "").casefold() in self.identities_of_client
+
     def owns_claim(self, loaded):
         bundle, _, extra, built, record = loaded
         if (facts.claim_reopened(extra["timeline"], bundle.get("summary"), record)
                 or facts.owner_reset(extra["timeline"], record, self.owner)):
             raise Refusal("the claim ended when the issue was reset or reopened")
         claim = facts.claim_of(record)
-        if self.live_claim_branch(loaded) and (claim.get("identity") or "").casefold() == self.identity:
+        if self.live_claim_branch(loaded) and self.is_mine(claim):
             return
         linked = facts.trusted_linked_pull(extra, bundle, self.repo)
         if not built.facts.claim and linked and (
             extra["pulls"][linked[0]].get("user") or {}
-        ).get("login", "").casefold() == self.identity:
+        ).get("login", "").casefold() in self.identities_of_client:
             return
         raise Refusal("this command needs your active claim")
 
@@ -477,7 +484,7 @@ class Work(apply.Writer):
         client = self.client_for(number)
         review = record.get("review") or {}
         if review.get("pending"):
-            if (review.get("by") != self.identity or review.get("artifact") != artifact
+            if (review.get("by") not in self.identities_of_client or review.get("artifact") != artifact
                     or review.get("pr") != built.context["pr"] or current.status not in ("In progress", "In review")):
                 raise Refusal("finish the recorded review request before changing it")
             rework = facts.newest_status_change(loaded[2]["timeline"])
@@ -791,7 +798,7 @@ class Work(apply.Writer):
         if not isinstance(intent, dict) or intent.get(INTENT) != 1:
             raise Refusal("%s does not record its run; ask PA to confirm that run stopped, then delete the ref" % name)
         identity = str(intent.get("identity") or "").casefold()
-        if identity != self.identity:
+        if not self.is_mine(intent):
             raise Refusal("%s is held by %s; wait for it, or ask PA" % (name, identity or "an unnamed run"))
         # A marker counts only at the holder's own commit: a leftover one, beside a ref made again, proves nothing.
         if (chain.get(name + "-stopped") or {}).get("oid") == holder.get("oid"):
@@ -1198,7 +1205,7 @@ class Work(apply.Writer):
                 return
         pending = record.get("question_handoff")
         if pending:
-            if pending["by"] != self.identity:
+            if pending["by"] not in self.identities_of_client:
                 raise Refusal("the writer that reserved the question must resume it")
             if record.get("questions") != [question]:
                 raise Refusal("finish the recorded question before asking a different one")

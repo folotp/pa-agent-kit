@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "tools/workshop"))
 import check_docs  # noqa: E402
 import harness_review  # noqa: E402
 import plugins  # noqa: E402
+from plugins import github_http  # noqa: E402
 
 
 class JsonHookTest(unittest.TestCase):
@@ -164,9 +165,9 @@ class CreateTests(unittest.TestCase):
                 return ""
             if command[:2] == ("git", "commit"):
                 calls.append(command[:2])
-            if command[:2] == ("git", "push"):
-                calls.append(command[:2])
-                self.assertEqual(command[2:], ("origin", "HEAD:refs/heads/bump/example-0.1.1"))
+            if command[0] == "git" and "push" in command:
+                calls.append(("git", "push"))
+                self.assertEqual(command[1:], (*github_http.GIT_LOGIN, "push", "origin", "HEAD:refs/heads/bump/example-0.1.1"))
                 if fail_first_push:
                     fail_first_push = False
                     raise RuntimeError("fixture push failure")

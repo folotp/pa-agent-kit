@@ -24,7 +24,7 @@ RUBRIC_VERSION = 1
 Limit = namedtuple("Limit", "key label value display")
 
 ENGINEERING_LIMITS = (
-    Limit("reads_per_run", "Reads per run", 150, "150"),
+    Limit("reads_per_run", "Reads per run", 250, "250"),
     Limit("searches_per_run", "Searches per run", 10, "10"),
     Limit("model_turns", "Model turns", 1, "1, plus 1 repair"),
     Limit("timeout_minutes", "Timeout", 3, "3 minutes"),

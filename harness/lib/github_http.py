@@ -296,6 +296,12 @@ class GitHub:
             stream.close()
 
 
+# Options that make one git command use gh's login: no other credential helper (osxkeychain can hold PA's), and
+# HTTPS for an SSH remote, whose key can be PA's too.
+GIT_LOGIN = ("-c", "credential.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential",
+             "-c", "url.https://github.com/.insteadOf=git@github.com:",
+             "-c", "url.https://github.com/.insteadOf=ssh://git@github.com/")
+
 # The account that agents act as, from the core's one copy of its name.
 AGENT_ACCOUNT = re.search(r"^\s*name\s*=\s*(\S+)", (Path(__file__).resolve().parents[1] / "agent-identity").read_text(),
                           re.MULTILINE)[1]

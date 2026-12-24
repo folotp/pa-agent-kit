@@ -397,7 +397,7 @@ class ArgumentsTest(unittest.TestCase):
             self.assertIn(f"  {operation}", text)
         self.assertIn("  issue-relationships number", text.splitlines())
         self.assertIn("  issue-fields [number]", text)
-        self.assertIn("150 reads, 10 of them searches", text)
+        self.assertIn("250 reads, 10 of them searches", text)
         self.assertNotIn(" \n", text)
         with self.assertRaisesRegex(Refusal, "Usage: github-read JSON-REQUEST"):
             CLI.main([])
@@ -422,7 +422,7 @@ class ArgumentsTest(unittest.TestCase):
 class BudgetTest(unittest.TestCase):
     def test_the_limits_of_the_run_are_the_adr_engineering_limits(self):
         budget = Budget()
-        self.assertEqual((150, 10), (READS_PER_RUN, SEARCHES_PER_RUN))
+        self.assertEqual((250, 10), (READS_PER_RUN, SEARCHES_PER_RUN))
         self.assertEqual((READS_PER_RUN, SEARCHES_PER_RUN), (budget.reads, budget.searches))
 
     def test_a_read_past_the_budget_is_refused_without_a_request(self):

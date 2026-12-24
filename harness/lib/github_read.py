@@ -39,7 +39,7 @@ REST_PAGED = {
     "pull-review-comments", "pull-comments", "issue-types", "labels", "search-issues",
 }
 # One run may spend this many requests (ADR 0001, "engineering limits"); a search also counts as a read.
-READS_PER_RUN = 150
+READS_PER_RUN = 250
 SEARCHES_PER_RUN = 10
 
 
@@ -437,7 +437,7 @@ class Reader:
             try:
                 self.public[key] = self.api.request("/repos/" + repo)[0].get("private") is False
             except RequestFailed as exc:
-                if not exc.hidden:
+                if exc.status != 404:  # a 403 says nothing about the repository: a cloud session gets it for one not attached
                     raise
                 self.public[key] = False
         return self.public[key]

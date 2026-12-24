@@ -232,12 +232,14 @@ need_github_login() {
   with_deadline session_gh api user --jq .login >/dev/null 2>&1 && return 0
   next_step="sign gh in as the agent account (gh auth login), then the same command"
   left_for_pa="the GitHub login of this machine, or of the cloud session's client"
+  # shellcheck disable=SC2154 # Assigned in lib/ending.sh.
   refuse "$no_github_login"
 }
 
 # `gh` with the session's login, from / so that no file of the checkout reaches it.
 session_gh() (
   cd /
+  # shellcheck disable=SC2030,SC2031 # For this subshell alone, on purpose.
   if [ -n "${gate_token:-}" ]; then export GH_TOKEN="$gate_token"; fi
   gh "$@"
 )
@@ -288,6 +290,7 @@ remote_main() (
   # other helper runs, to read a stored credential or to store one (issue #160). No checkout,
   # fetch hooks or candidate code runs here.
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+  # shellcheck disable=SC2030,SC2031 # For this subshell alone, on purpose.
   if [ -n "${gate_token:-}" ]; then export GH_TOKEN="$gate_token"; fi
   git -c credential.helper= -c 'credential.https://github.com.helper=!gh auth git-credential' \
     ls-remote --exit-code "https://github.com/$1.git" refs/heads/main
@@ -537,13 +540,15 @@ gate_guarded_diff() {
 
 # The session's GitHub login is for the gate's own reads: nothing of the repository runs with it. A
 # login in a variable is unset. One that `gh` stores (its configuration and the system's keyring) is
-# hidden from `gh` commands by an empty configuration directory. That stops a script that calls `gh`,
+# hidden from `gh` commands by an empty configuration directory, and from git. That stops a script that calls them,
 # not one that goes looking: any program of this user can reach a stored login (harness ADR 0007).
 hide_github_login() {
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
   discard_git_config
   unset gate_token
   export GH_CONFIG_DIR=/var/empty
+  # An empty helper after every other setting: git asks none of the configured ones (`gh auth setup-git`, osxkeychain).
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=
 }
 
 record_error() { # sha result reason

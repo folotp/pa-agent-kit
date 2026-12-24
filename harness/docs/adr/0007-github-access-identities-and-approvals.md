@@ -415,8 +415,8 @@ finds the login and the proxy itself, so no code of the harness reads a token. F
   of a Claude Code cloud session invalid.
 - **Every writer refuses any account but the agent account**: triage's writes, the core sync and
   the releasers. In Actions the job's token writes.
-- **The gate hides `gh`'s login from the repository's own code** with an empty `GH_CONFIG_DIR` and
-  no `GH_TOKEN`. A program that looks for the login keyring itself can still find it, so this
+- **The gate hides `gh`'s login from the repository's own code** with an empty `GH_CONFIG_DIR`,
+  no `GH_TOKEN` and no Git credential helper. A program that looks for the login keyring itself can still find it, so this
   is a convenience, not a boundary.
 
 The guard refuses the commands that print the credential (`gh auth token`, `gh auth status

@@ -866,6 +866,9 @@ def verification_env():
     for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "DEV_UNDER_MISE"):
         env.pop(name, None)
     env["GH_CONFIG_DIR"] = "/var/empty"  # as in harness/gate, hide_github_login
+    count = int(env.get("GIT_CONFIG_COUNT") or 0)
+    env.update({f"GIT_CONFIG_KEY_{count}": "credential.helper", f"GIT_CONFIG_VALUE_{count}": "",
+                "GIT_CONFIG_COUNT": str(count + 1)})
     return env
 
 
@@ -926,7 +929,7 @@ def publish(target, branch, rev, body):
     if remote and remote[0] != head:
         raise SyncError(f"remote {branch} differs from verified HEAD; review before publishing")
     if not remote:
-        git(target, "push", "origin", f"HEAD:refs/heads/{branch}",
+        git(target, *github_http.GIT_LOGIN, "push", "origin", f"HEAD:refs/heads/{branch}",
             env={**os.environ, "HARNESS_SYNC_PUSH": "1"})
     else:
         existing = subprocess.run(["gh", "api", "-X", "GET", PULLS, "-f", "state=all", "-F", f"head={{owner}}:{branch}"],
@@ -965,7 +968,11 @@ def main(argv):
         return 0
     args = parser.parse_args(argv)
 
-    if args.pr:
+    # The launcher of a core before GA9 runs this script behind its App wrapper, whose token cannot ask which
+    # account it is; that launcher checked the login itself. Remove once no consumer has such a core.
+    previous_wrapper = (os.environ.get("HARNESS_SYNC_LAUNCHER") == "1"
+                        and os.environ.get("HARNESS_BOT_LOGIN", "").endswith("[bot]"))
+    if args.pr and not previous_wrapper:
         try:
             github_http.require_agent_account("opens a sync PR")
         except github_http.Refusal as exc:

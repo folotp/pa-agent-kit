@@ -315,6 +315,7 @@ class HiddenLoginTest(unittest.TestCase):
                 text = (ROOT / path).read_text()
                 self.assertRegex(text, r"GH_TOKEN\W+GITHUB_TOKEN\W+GH_ENTERPRISE_TOKEN\W+GITHUB_ENTERPRISE_TOKEN")
                 self.assertRegex(text, r"GH_CONFIG_DIR\W+/var/empty")
+                self.assertIn("credential.helper", text)
 
 
 class CredentialHelperTest(unittest.TestCase):
@@ -714,8 +715,8 @@ class ReleaseTest(GateTestCase):
         env = (self.record / "env.out").read_text()
         self.assertIn(f"GATE_SHA={self.f.sha}", env)
         self.assertNotIn("secret", env)
-        self.assertNotIn("GIT_CONFIG_COUNT", env)
-        self.assertNotIn("GIT_CONFIG_KEY_0", env)
+        for line in ("GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0="):
+            self.assertIn(line + "\n", env)  # git asks no stored credential either
         self.assertIn("GH_CONFIG_DIR=/var/empty\n", env)  # hides a login that gh stores
 
     def test_dry_run_records_nothing(self):
@@ -1065,7 +1066,7 @@ class EndToEndTest(unittest.TestCase):
         order = self.f.order()
         first_repo_code = next(i for i, line in enumerate(order) if not line.startswith("gh "))
         self.assertTrue(all(not line.startswith("gh ") for line in order[first_repo_code:]), order)
-        self.assertEqual(order[first_repo_code], "check GH_TOKEN=unset GH_CONFIG_DIR=/var/empty GIT_CONFIG_COUNT=unset")
+        self.assertEqual(order[first_repo_code], "check GH_TOKEN=unset GH_CONFIG_DIR=/var/empty GIT_CONFIG_COUNT=1")
         self.assertEqual(order[-1], f"release {self.sha} GH_TOKEN=unset GH_CONFIG_DIR=/var/empty args=--mode x")
         last = (self.f.work / ".git" / "dev-deploy" / "last").read_text().strip()
         self.assertEqual(last, self.sha)

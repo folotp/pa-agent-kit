@@ -285,6 +285,8 @@ class GuardTest(GuardAssertions):
         for command in ("gh auth token", "gh auth token --hostname github.com", "/usr/bin/gh auth token | cat",
                         "T=$(gh auth token)", "bash -c 'gh auth token'", "gh auth status --show-token",
                         "gh auth status --hostname github.com -t", "gh auth status -at", "gh auth status --show-token=true",
+                        "gh auth status  -t", "gh auth status\t--show-token", "git credential-osxkeychain get < q",
+                        "git-credential-store --file /x get < q",
                         "echo url=https://github.com | gh auth git-credential get", "git credential fill < q",
                         "git -C /x -c a.b=c credential fill"):
             with self.subTest(command):
@@ -300,7 +302,12 @@ class GuardTest(GuardAssertions):
                 self.assertAllowed(run_guard("claude", claude(command)))
 
     def test_no_agent_reads_a_github_credential_from_the_keychain(self):
-        for item in ("github-owner-token", "github-app-key"):
+        for command in ("security find-internet-password -s github.com -w", "security dump-keychain -d login.keychain",
+                        "security -q find-generic-password -s 'gh:github.com' -w"):
+            with self.subTest(command):
+                self.assertDenied(run_guard("claude", claude(command)), "from the Keychain")
+        self.assertAllowed(run_guard("claude", claude("security find-generic-password -s hcp-terraform-token")))
+        for item in ("github-owner-token", "github-app-key", "gh:github.com"):
             for command in (f"security find-generic-password -w -s {item}", f"security find-generic-password -s {item} -a claude -g"):
                 with self.subTest(command):
                     self.assertDenied(run_guard("claude", claude(command)), "from the Keychain")

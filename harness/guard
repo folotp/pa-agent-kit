@@ -597,9 +597,9 @@ end="([[:space:];&|)<>$tick]|$)"
 release_re="${sep}dev[[:space:]]+(apply|deploy)${end}"
 gate_re="${sep}gate[[:space:]]+(release|--stage2)${end}"
 baseline_re="${sep}gate[[:space:]]+(check[[:space:]]+)?--baseline${end}"
-# Every GitHub credential that the harness ever kept in PA's Keychain: a retired token or App key that PA
-# has not deleted yet still works.
-personal_keychain_re="${sep}security[[:space:]].*github-([[:alnum:]_-]*token|app-key)"
+# A read of a GitHub credential in PA's Keychain: gh's own item (`gh:github.com`), git's (an internet password of
+# github.com), a retired token or App key that PA has not deleted yet, or the whole keychain.
+personal_keychain_re="${sep}security[[:space:]]+([^[:space:]]+[[:space:]]+)*(find-(generic|internet)-password[[:space:]].*github|dump-keychain${end})|${sep}security[[:space:]].*github-([[:alnum:]_-]*token|app-key)"
 
 # The GraphQL mutations that merge a PR, mark it ready or set it to merge itself (gh api graphql,
 # curl, …).
@@ -609,8 +609,8 @@ mutation_re="(mergePullRequest|markPullRequestReadyForReview|enablePullRequestAu
 # group too), not `gh pr create --title ready to merge`.
 flags="([[:space:]]+-[^[:space:]]*([[:space:]]+[^-[:space:]][^[:space:]]*)?)*"
 gh="${sep}gh${flags}[[:space:]]+"
-# The commands that print the session's GitHub credential: gh's own, its credential helper and git's.
-token_print_re="${gh}auth${flags}[[:space:]]+(token${end}|git-credential[[:space:]]+get${end}|status[[:space:]]([^[:space:]]+[[:space:]]+)*(--show-token|-[a-z]*t)([=[:space:];&|)<>$tick]|$))|${sep}git[[:space:]]+([^[:space:]]+[[:space:]]+)*credential[[:space:]]+fill${end}"
+# The commands that print the session's GitHub credential: gh's own, its credential helper, git's and its helpers.
+token_print_re="${gh}auth${flags}[[:space:]]+(token${end}|git-credential[[:space:]]+get${end}|status[[:space:]]+([^[:space:]]+[[:space:]]+)*(--show-token|-[a-z]*t)([=[:space:];&|)<>$tick]|$))|${sep}git([[:space:]]+([^[:space:]]+[[:space:]]+)*|-)credential(-[a-z]+)?[[:space:]]+([^[:space:]]+[[:space:]]+)*(fill|get)${end}"
 
 git_re="${sep}git[[:space:]]"
 push_re="${sep}git[[:space:]]+([^[:space:]]+[[:space:]]+)*push${end}"

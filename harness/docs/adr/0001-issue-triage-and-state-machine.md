@@ -1236,7 +1236,7 @@ The engineering limits are:
 
 | Limit | Value |
 |---|---|
-| Reads per run | 150 |
+| Reads per run | 250 |
 | Searches per run | 10 |
 | Model turns | 1, plus 1 repair |
 | Timeout | 3 minutes |

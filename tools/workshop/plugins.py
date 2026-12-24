@@ -283,7 +283,7 @@ def submit_bump(args, repo, sha, source, before, after):
         raise ValueError(f"{worktree} does not contain the expected bump from {before} to {after}")
 
     run("./dev", "ci", repo=worktree)
-    run("git", "push", "origin", f"HEAD:refs/heads/{branch}", repo=worktree)
+    run("git", *github_http.GIT_LOGIN, "push", "origin", f"HEAD:refs/heads/{branch}", repo=worktree)
     url = run("gh", "api", "-X", "POST", "repos/{owner}/{repo}/pulls", "-F", "draft=true",
               "-f", "base=main", "-f", f"head={branch}", "-f", f"title=chore({args.plugin}): bump to {after}",
               "-f", f"body=Bump the plugin manifest and README version to {after}.", "--jq", ".html_url", repo=worktree)

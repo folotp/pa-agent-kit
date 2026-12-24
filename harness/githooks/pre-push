@@ -11,6 +11,8 @@
 if [ "${HARNESS_SYNC_PUSH:-}" = 1 ]; then
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN DEV_UNDER_MISE
   export GH_CONFIG_DIR=/var/empty # as in the gate, hide_github_login
+  count=${GIT_CONFIG_COUNT:-0}
+  export "GIT_CONFIG_KEY_$count=credential.helper" "GIT_CONFIG_VALUE_$count=" "GIT_CONFIG_COUNT=$((count + 1))"
 fi
 refs="$(cat)"
 # A pipe, not a here-document: /bin/sh (bash 3.2) writes those to a temp file outside TMPDIR,

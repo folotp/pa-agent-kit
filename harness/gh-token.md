@@ -208,7 +208,7 @@ accepted with the ordinary GraphQL call on 2026-12-12. A status definition is `{
 **Claims.** A claim is the issue's linked branch (D6): read it from `linked_branches` of
 `issue-development`.
 
-**Read budget.** One run may make 150 requests, of which 10 may be searches
+**Read budget.** One run may make 250 requests, of which 10 may be searches
 (ADR 0001, engineering limits; `READS_PER_RUN` and `SEARCHES_PER_RUN` in
 `harness/lib/github_read.py`). A `Reader` counts every request its transport sends. Each `github-read` command is a new process with a new
 `Reader`, so the command line does not carry a count from one call to the next: the budget

@@ -399,7 +399,7 @@ Called from the repository root as `<release> [args…]`, after every check and 
 - `GATE_SHA`: the commit to release (`HEAD`, the tip of `main`);
 - `GATE_LAST`: the last released commit (always set: the gate refuses without one);
 - `GATE_RECORD_DIR`: `<git common dir>/dev-<verb>/`, where it may keep its own state (Terraform's variables checksum, the SSH target);
-- the variables of the strict re-run plus `keep_env`, and **no** GitHub login: no `GH_TOKEN`, no `GIT_CONFIG_*` entries, and an empty `GH_CONFIG_DIR`. The last is a convenience, not a boundary: a program of the repository that looks for a keyring login itself can still find it.
+- the variables of the strict re-run plus `keep_env`, and **no** GitHub login: no `GH_TOKEN`, an empty `GH_CONFIG_DIR`, and as its only `GIT_CONFIG_*` entry an empty `credential.helper`, so that git asks no configured helper. This is a convenience, not a boundary: a program of the repository that looks for a keyring login itself can still find it.
 
 It validates its own arguments before reading any credential, reads its credentials behind a Keychain prompt, and confirms on `/dev/tty` if it needs to. Its exit code decides the record:
 

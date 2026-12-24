@@ -358,6 +358,11 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         workflow = self.consumer / ".github/workflows/mise-bump.yml"
         self.assertFalse(workflow.exists())
+        # The launcher of a core before GA9 checked its App login itself; without its marks the login is refused.
+        old = {**env, "GH_LOGIN": "someone", "HARNESS_BOT_LOGIN": "someone-claude[bot]"}
+        self.assertIn("gh acts as someone", self.sync("--pr", rev="HEAD", env=old).stderr)
+        launched = self.sync("--pr", rev="HEAD", env={**old, "HARNESS_SYNC_LAUNCHER": "1"})
+        self.assertNotIn("gh acts as someone", launched.stderr)
         self.assertIn("`" + ".github/workflows/mise-bump.yml" + "` is absent", result.stdout)
         self.assertEqual(git(self.consumer, "rev-parse", "HEAD"),
                          git(remote, "rev-parse", "refs/heads/harness-sync/HEAD"))
