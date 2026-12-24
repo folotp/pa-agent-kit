@@ -907,7 +907,9 @@ class GuardTest(GuardAssertions):
         root = self.checkout()
         for piece in ("$(a) ", "`a` ", "\\`a\\` "):
             for start in ("gh api -X POST repos/folotp/r/issues/5/comments -f body=\"repos/a/b/contents ",
-                          "gh issue comment 5 -R folotp/ha-config --body \"after the git push "):
+                          "gh issue comment 5 -R folotp/ha-config --body \"after the git push ",
+                          # The word that the patterns of #416 look for.
+                          "gh pr comment 5 --body \"the gh-stack stack "):
                 command = start + piece * (90_000 // len(piece)) + "\""
                 with self.subTest(command[:90], piece=piece):
                     self.judged_in_time(lambda: run_guard("claude", self.in_checkout(command, root)))

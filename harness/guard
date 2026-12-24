@@ -679,6 +679,9 @@ merge_re="${gh}pr${flags}[[:space:]]+(merge|ready)${end}|${gh}api[[:space:]].*pu
 # The binary counts after any word but git's `-C`, whose value may be a checkout of that name
 # (`git -C ../gh-stack push`).
 stack="(${gh}(stack|(extension|extensions|ext)[[:space:]]+exec[[:space:]]+(gh-)?stack)|(^[[:space:]]*|[;&|(\`]|[^C[:space:]][[:space:]]+|[^-]C[[:space:]]+)([^-[:space:]][^[:space:]]*/|/)?gh-stack)${flags}"
+# What every pattern below needs. It starts at a literal word, so it is tested first: the patterns take
+# seconds on a long body.
+stack_verb_re="stack${flags}[[:space:]]+(merge|alias|link|unstack|delete|push|sync|submit)${end}"
 stack_merge_re="${stack}[[:space:]]+(merge|alias)${end}"
 stack_link_re="${stack}[[:space:]]+link${end}"
 stack_write_re="${stack}[[:space:]]+(link|unstack|delete)${end}"
@@ -687,7 +690,7 @@ stack_push_re="${stack}[[:space:]]+(push|sync|submit)${end}"
 # Issue #267: contents (files, branches, PRs) are written only in the current checkout's repository.
 # A command that writes contents and names another repository (--repo or -R, which gh-token.sh and gh
 # both take, or a GitHub URL after git push) is refused; issue commands and reads pass.
-contents_pr_re="${gh}pr${flags}[[:space:]]+(create|edit|merge|ready|review|close|reopen)${end}|${stack_write_re}"
+contents_pr_re="${gh}pr${flags}[[:space:]]+(create|edit|merge|ready|review|close|reopen)${end}"
 # The endpoint, not any text of the command: an issue body that mentions /pulls is not a contents write.
 contents_api_re="${gh}api[[:space:]].*repos/[^[:space:]/]+/[^[:space:]/]+/(contents|git/refs|pulls|branches|stacks)"
 # A command whose words are prose about other commands (an issue or a PR comment body), unless it
@@ -1384,7 +1387,7 @@ foreign_post_target() {
     if [[ "$gh_item_reads" != *" ${verb%%[\)\`]*} "* ]]; then write=item; break; fi
   done
   # The `gh stack` commands that write on GitHub (#416).
-  [[ "$part" != *stack* || ! "$part" =~ $stack_write_re ]] || write=item
+  [[ ! "$part" =~ $stack_verb_re || ! "$part" =~ $stack_write_re ]] || write=item
   if [ -z "$write" ] && [[ "$part" =~ $api_cmd_re ]]; then
     # gh's own reading of the options (canonical_api_call): the method gh sends, POST for a field
     # without one, and the endpoint, which alone says whether this is GraphQL (judged elsewhere).
@@ -1812,7 +1815,7 @@ repos_matching() {
 }
 
 writes_contents() {
-  [[ "$1" =~ $push_re || "$1" =~ $contents_pr_re ]] || { [[ "$1" =~ $contents_api_re ]] && [[ "$1" =~ $api_write_re ]]; }
+  [[ "$1" =~ $push_re || "$1" =~ $contents_pr_re || ( "$1" =~ $stack_verb_re && "$1" =~ $stack_write_re ) ]] || { [[ "$1" =~ $contents_api_re ]] && [[ "$1" =~ $api_write_re ]]; }
 }
 
 # Prints what the substitutions of TEXT, one simple command, hold, each on its own line: `$(…)`,
@@ -2512,7 +2515,7 @@ judge_command() {
   if [[ "$part" == *gh* && "$part" =~ $merge_re ]] && { [ -z "$owner_recipe_write" ] || [[ ! "$part" =~ $owner_merge_re ]]; }; then
     deny "PA merges PRs and marks them ready: tell PA the PR number; /dev-status lists it"
   fi
-  if [[ "$part" == *stack* && "$part" == *gh* ]]; then
+  if [[ "$part" == *gh* && "$part" =~ $stack_verb_re ]]; then
     [[ ! "$part" =~ $stack_merge_re && ! ("$part" =~ $stack_open_re && "$part" =~ $stack_link_re) ]] || deny "PA merges PRs and marks them ready, a stack's too (no gh stack merge, --open or alias): tell PA the PR number; /dev-status lists it"
     [[ ! "$part" =~ $stack_push_re ]] || deny "gh stack push, sync and submit force-push the branches of the stack, and force pushes are PA's: push each branch with git push, open each PR with \`gh pr create --draft\`, then link them with \`gh stack link <pr> <pr>\`"
     # link pushes the branches it names, so main may only be the base.
