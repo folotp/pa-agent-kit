@@ -2795,6 +2795,23 @@ HIDDEN_MERGE_DENIES = [
     'gh api -X PUT "repos/$REPO/pulls/$PR/${ACTION}"',
     'gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/mer$X',
     'gh api -X POST repos/folotp/pa-agent-kit/pulls/5/$KIND -f body=x',
+    # Found by the code review: around the call, after the path, before it, and inside a word.
+    '(gh api -X PUT "$PR_URL/merge")',
+    '(cd x && gh api -X PUT "$PR_URL/merge")',
+    '(gh api -X PUT "repos/folotp/pa-agent-kit/pulls/5/$ACTION")',
+    '(gh api -X PUT "$MERGE_URL")',
+    'x=`gh api -X PUT $PR_URL/merge`',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/5/$ACTION?merge_method=squash"',
+    'gh api -X PUT "$MERGE_URL?merge_method=squash"',
+    'gh api -X PUT "https://api.github.com/$P"',
+    'gh api -X PUT "https://$API/$P"',
+    'gh api -X PUT "$GITHUB_API_URL/repos/$P"',
+    'gh api -X PUT "$GITHUB_API_URL/repos/folotp/pa-agent-kit/$P"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/5$SUFFIX"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls$SUFFIX"',
+    'gh api -X PUT "repos/$OWNER/pa-agent-kit/$REST"',
+    'gh api -X PUT $FLAGS "$PR_URL/merge"',
+    'gh api -X PUT "' + "$A" * 70 + '/merge"',
     # Only a PUT merges, so a PUT whose last words are hidden is refused where they may be a merge.
     'gh api -X PUT "$PR_URL/$ACTION"',
     'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/$PR_AND_ACTION"',
@@ -2813,6 +2830,14 @@ HIDDEN_MERGE_PASSES = [
     'gh api -X PUT "repos/folotp/pa-agent-kit/issues/$N/labels" -f "labels[]=x"',
     'gh api -X PUT "repos/folotp/pa-agent-kit/issues/5/labels" -f "labels[]=$X/merge"',
     'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/$PR/update-branch"',
+    # Words that no merge has there, in any place, and options in a variable.
+    'gh api -X PUT repos/folotp/pa-agent-kit/pulls/$(cat n)/update-branch',
+    'gh api -X PUT "$BASE/pulls/$PR/update-branch"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/issues/5/$KIND"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/branches/$A/$B"',
+    'gh api -X PATCH "repos/folotp/pa-agent-kit/pulls/comments/$ID" -f body=x',
+    'gh api -X PATCH "repos/folotp/pa-agent-kit/labels/$X/merge" -f color=ff0000',
+    'gh api -X PUT $FLAGS repos/folotp/pa-agent-kit/issues/5/labels -f "labels[]=x"',
 ]
 
 
