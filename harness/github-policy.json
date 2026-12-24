@@ -89,17 +89,26 @@
       "id": "merge_or_ready",
       "operation": "PA merges and marks PRs ready until the merge policy is in force.",
       "decision": "deny",
-      "prefixes": [["gh", "pr", "merge"], ["gh", "pr", "ready"]],
+      "prefixes": [
+        ["gh", "pr", "merge"], ["gh", "pr", "ready"],
+        ["gh", "stack", "merge"], ["gh", "stack", "alias"]
+      ],
       "claude": [
         "Bash(gh api -X PUT *repos/*/pulls/*/merge*)",
         "Bash(gh api --method PUT *repos/*/pulls/*/merge*)",
         "Bash(gh api *repos/*/pulls/*/merge* -X PUT *)",
+        "Bash(gh api -X PUT *repos/*/pulls/*/agent-merge*)",
+        "Bash(gh api --method PUT *repos/*/pulls/*/agent-merge*)",
+        "Bash(gh api *repos/*/pulls/*/agent-merge* -X PUT *)",
+        "Bash(gh stack link *--open*)",
         "Bash(gh api graphql *mergePullRequest*)",
         "Bash(gh api graphql *markPullRequestReadyForReview*)",
         "Bash(gh api graphql *enablePullRequestAutoMerge*)"
       ],
       "contextual": [
         "gh api -X PUT 'repos/{owner}/{repo}/pulls/<number>/merge'",
+        "gh api -X PUT 'agents/repos/{owner}/{repo}/pulls/<number>/agent-merge': Agent Merge, which hands the PR to Copilot. Reading it (GET) and turning it off (DELETE) pass (folotp/pa-agent-kit#416)",
+        "gh stack merge, gh stack alias (it installs a script that hides the command) or gh stack link --open, also through gh extension exec stack or the gh-stack binary (folotp/pa-agent-kit#416)",
         "gh api graphql with mergePullRequest, markPullRequestReadyForReview or enablePullRequestAutoMerge"
       ]
     },
@@ -131,7 +140,8 @@
         ["git", "push", "--force"], ["git", "push", "-f"], ["git", "push", "--force-with-lease"],
         ["git", "push", "--force-if-includes"], ["git", "push", "--mirror"],
         ["git", "push", "origin", "--force"], ["git", "push", "origin", "-f"],
-        ["git", "push", "origin", "--force-with-lease"], ["git", "push", "origin", "--mirror"]
+        ["git", "push", "origin", "--force-with-lease"], ["git", "push", "origin", "--mirror"],
+        ["gh", "stack", "push"], ["gh", "stack", "sync"], ["gh", "stack", "submit"]
       ],
       "claude": [
         "Bash(git push * --force *)", "Bash(git push * -f *)",
@@ -141,6 +151,7 @@
       ],
       "contextual": [
         "git push origin +<src>:<dst>",
+        "gh stack push, sync or submit, also through gh extension exec stack or the gh-stack binary: they push rewritten branches with --force-with-lease. An agent creates or extends a stack with plain pushes, then gh stack link or REST POST on repos/{owner}/{repo}/stacks (folotp/pa-agent-kit#416)",
         "gh api -X PATCH 'repos/{owner}/{repo}/git/refs/heads/<branch>' -F force=true"
       ]
     },

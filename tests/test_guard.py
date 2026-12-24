@@ -102,6 +102,29 @@ ALWAYS_DENIED = [
     "gh release create v1 --notes 'Use --draft for previews'",
     'gh release create v1 --notes "x -d y"',
     "gh release create v1 --title $'a --draft b'",
+    # Issue #416: GitHub's stack extension merges, marks PRs ready and force-pushes, under each
+    # name that runs it.
+    "gh stack merge",
+    "gh stack merge 415 --yes --squash",
+    "gh stack merge --help",
+    "gh -R owner/repo stack merge 415",
+    "gh extension exec stack merge 415",
+    "gh ext exec gh-stack merge 415",
+    "/x/gh/extensions/gh-stack/gh-stack merge 415",
+    "gh stack link --open 412 414",
+    "gh stack link 412 414 --open=true",
+    "gh stack alias",
+    "gh stack alias st",
+    "gh stack push",
+    "gh stack push --remote origin",
+    "gh stack sync --prune",
+    "gh stack submit --auto",
+    "gh stack submit --open",
+    "command gh-stack push",
+    "bash -c 'gh stack merge 415'",
+    # The path of a merge in a variable, which no pattern of the policy names.
+    'gh api -X PUT "$BASE/pulls/5/merge-async"',
+    'gh api --method put "agents/$BASE/pulls/5/agent-merge" --input body.json',
 ]
 
 ALWAYS_ALLOWED = [
@@ -143,6 +166,21 @@ ALWAYS_ALLOWED = [
     "bash -c 'gh release create v1 --draft'",
     "git commit -m 'fix; see -n'",
     "git -C '/tmp/a;b' push origin HEAD:refs/heads/feat",
+    # Issue #416: a stack can still be created, read, extended and dissolved.
+    "gh stack view --json",
+    "gh stack link 412 414",
+    "gh stack link feat-merge feat-push",
+    "gh stack init feat-a",
+    "gh stack rebase --upstack",
+    "gh stack unstack 415",
+    "gh stack add -Am 'handle --open in link'",
+    "git -C ../gh-stack push origin HEAD:refs/heads/feat",
+    'gh api "agents/$BASE/pulls/5/agent-merge"',
+    "gh api -X POST repos/{owner}/{repo}/stacks -F 'pull_requests[]=412' -F 'pull_requests[]=414'",
+    "gh api -X POST repos/{owner}/{repo}/stacks/415/add -F 'pull_requests[]=416'",
+    "gh api -X POST repos/{owner}/{repo}/stacks/415/unstack",
+    "gh extension list",
+    "git stash push -m 'gh stack'",
 ]
 
 # Commands the guard passes in a shell tool, where a rendered rule asks PA about them (here the
@@ -799,6 +837,9 @@ class GuardTest(GuardAssertions):
         return {**claude(command), "cwd": root}
 
     CROSS_REPO_WRITES = [
+        # Issue #416: a stack belongs to its repository, and `gh stack link` opens PRs.
+        "harness/gh-token.sh claude --repo folotp/ha-config -- gh stack link 4 5",
+        "gh api -X POST repos/folotp/ha-config/stacks -F 'pull_requests[]=1' -F 'pull_requests[]=2'",
         "harness/gh-token.sh claude --repo folotp/ha-config -- git push origin HEAD:refs/heads/x",
         "harness/gh-token.sh claude --repo folotp/ha-config -- gh pr create --draft --title t",
         "harness/gh-token.sh claude --repo=folotp/ha-config -- gh pr edit 3 --title t",
@@ -826,6 +867,10 @@ class GuardTest(GuardAssertions):
             "gh issue create -R folotp/ha-config --title \"git push fails\" --body \"$(cat body.md)\"",
             "gh issue comment 5 -R folotp/ha-config --body \"after the git push of $(git rev-parse HEAD)\"",
             "gh issue comment 5 -R folotp/ha-config --body \"after the git push of `git rev-parse HEAD`\"",
+            # A stack of this checkout's repository, by its name (#416).
+            "gh api -X POST repos/folotp/pa-agent-kit/stacks -F 'pull_requests[]=412' -F 'pull_requests[]=414'",
+            "gh api -X POST repos/folotp/pa-agent-kit/stacks/415/add -F 'pull_requests[]=416'",
+            "gh api -X POST repos/folotp/pa-agent-kit/stacks/415/unstack",
         ):
             with self.subTest(command=command):
                 self.assertAllowed(run_guard("claude", self.in_checkout(command, root)))
@@ -2026,6 +2071,7 @@ PROSE_RULES = [
     ("forced local branch deletion", "wide", "git branch -D feat"),
     ("abandoned branch deletion", "wide", "harness/git-prune-abandoned.sh --delete feat abc123"),
     ("`gh pr merge`, `gh pr ready` and the REST merge", "wide", "gh pr merge 5"),
+    ("`gh stack` commands that merge, mark ready or force-push", "wide", "gh stack merge 5"),
     ("`gh release create` and `edit`", "wide", "gh release create v1"),
     ("`-c core.hooksPath`", "wide", "git -c core.hooksPath=/dev/null rebase feat"),
     ("stored git settings", "wide", "git config core.hooksPath /dev/null"),
@@ -2325,6 +2371,8 @@ class UpstreamPostTest(GuardAssertions):
         "gh pr comment 5 -R vercel/next.js --body y",
         "gh pr comment https://github.com/vercel/next.js/pull/5 --body-file b",
         "gh pr lock 5 -R vercel/next.js",
+        "GH_REPO=vercel/next.js gh stack link 4 5",
+        "GH_REPO=vercel/next.js gh stack unstack 7",
         "gh api -X POST repos/vercel/next.js/issues -f title=x",
         "gh api repos/vercel/next.js/issues/5/comments -f body=x",
         "gh api --method PATCH repos/vercel/next.js/issues/comments/9 -f body=x",
@@ -2396,6 +2444,7 @@ class UpstreamPostTest(GuardAssertions):
         "gh api -X POST repos/folotp/pa-agent-kit/issues -f title=x -f body='Upstream: https://github.com/vercel/next.js/issues/1 (gh issue create -R vercel/next.js)'",
         "gh issue comment 5 -R folotp/pa-agent-kit --body \"See https://github.com/vercel/next.js/issues/1\"",
         "gh issue view 5 -R vercel/next.js",
+        "GH_REPO=vercel/next.js gh stack view",
         "gh issue list -R vercel/next.js --state open",
         "gh pr view 5 -R vercel/next.js --comments",
         "gh pr diff 5 -R vercel/next.js",
@@ -2663,6 +2712,11 @@ SPELLING_DENIES = [
     """bash -c 'gh api -X patch -H "X-Test: a;b" repos/folotp/pa-agent-kit/git/refs/heads/feat -F force=true'""",
     # On 944780b (Greptile).
     "result=$(gh api repos/folotp/pa-agent-kit/actions/variables/X -X DELETE)",
+    # Issue #416: Agent Merge, which hands the PR to Copilot, and the asynchronous merge.
+    "gh api -XPUT agents/repos/folotp/pa-agent-kit/pulls/5/agent-merge -f 'allowed_actions[]=fix_ci'",
+    "gh api -X PUT /agents/repos/folotp/pa-agent-kit/pulls/5/agent-merge --input body.json",
+    "gh api agents/repos/folotp/pa-agent-kit/pulls/$PR/agent-merge --method=put -f 'allowed_actions[]=fix_ci'",
+    "gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/merge-async",
 ]
 
 SPELLING_PASSES = [
@@ -2671,6 +2725,9 @@ SPELLING_PASSES = [
     "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat -F force=false -f sha=abc",
     "gh api -X GET repos/folotp/pa-agent-kit/actions/variables -f per_page=5",
     "gh api repos/folotp/pa-agent-kit/actions/secrets",
+    # Reading Agent Merge and turning it off (#416).
+    "gh api agents/repos/folotp/pa-agent-kit/pulls/5/agent-merge",
+    "gh api -X DELETE agents/repos/folotp/pa-agent-kit/pulls/5/agent-merge",
     "gh api -X POST repos/folotp/pa-agent-kit/issues -f title=x --input body.json",
 ]
 
@@ -2871,7 +2928,7 @@ class NewRefusalBindingTest(GuardAssertions):
 
     def test_each_new_refusal_holds_in_each_client_binding(self):
         self.assertEqual((len(self.HOOKS), len(self.CONFIG), len(self.POSTS), len(self.GRAPHQL), len(self.SPELLINGS)),
-                         (6, 6, 11, 6, 5))
+                         (6, 6, 13, 6, 5))
         cases = [(command, "core.hooksPath", ("claude", "codex", "antigravity")) for command in self.HOOKS + self.CONFIG]
         cases += [(StoredConfigTest.ALIASES[0], "alias hides the verb", ("claude", "codex", "antigravity")),
                   (StoredConfigTest.EDITS[0], "git config edit", ("claude", "codex", "antigravity"))]

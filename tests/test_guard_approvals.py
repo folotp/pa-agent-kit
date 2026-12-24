@@ -892,6 +892,7 @@ class CarrierTest(unittest.TestCase):
                 "--forc ", "--del ") if c not in hooks],
             "skipped hooks and aliases": hooks + test_guard.HooksPathTest.REFUSED + test_guard.HooksPathTest.ALIASES,
             "merge and ready": pick(" merge ", " ready ", "/merge", "mergePull", "markPull", "enablePull"),
+            "stacks and Agent Merge": pick("stack", "agent-merge", "merge-async"),
             "releases are created as drafts": pick(" release ", "/releases"),
             "forced local branch deletion": test_guard.GuardTest.BRANCH_FORCE_DELETES,
             "abandoned branch deletion": test_guard.GuardTest.ABANDONED_DELETES,
