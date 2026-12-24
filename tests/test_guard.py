@@ -2911,10 +2911,27 @@ class GhRepoTest(GuardAssertions):
             self.assertAllowedEverywhere(f"GH_REPO=folotp/pa-agent-kit {command}", cwd=root)
         for prefix in ("GH_REPO=github.com/folotp/ha-config", "GH_REPO='FoloTP/HA-config'", "env GH_REPO=folotp/ha-config",
                        "X=1 GH_REPO=folotp/ha-config", "GH_REPO=folotp/pa-agent-kit env GH_REPO=folotp/ha-config",
-                       "GH_REPO=folotp/ha-config harness/gh-token.sh claude --"):
+                       "GH_REPO=folotp/pa-agent-kit env GH_REPO=$REPO",
+                       "GH_REPO=folotp/ha-config harness/gh-token.sh claude --",
+                       # The script's own --repo limits its token and leaves gh's target alone.
+                       "GH_REPO=folotp/ha-config harness/gh-token.sh claude --repo folotp/pa-agent-kit --"):
             self.assertDeniedEverywhere(f"{prefix} {GH_REPO_WRITES[0]}", self.REFUSAL, cwd=root)
         self.assertAllowedEverywhere(f"GH_REPO=GitHub.com/FoloTP/PA-agent-kit {GH_REPO_WRITES[0]}", cwd=root)
         self.assertDeniedEverywhere(f"GH_REPO=vercel/next.js {GH_REPO_WRITES[0]}", "/dev-file-upstream", cwd=root)
+
+    def test_text_and_literal_names_are_read_as_gh_reads_them(self):
+        root = checkout(self)
+        for command in (
+            # An issue path in a field makes a file write no comment.
+            "GH_REPO=folotp/ha-config gh api -X PUT 'repos/{owner}/{repo}/contents/a.md' -f message='see repos/folotp/ha-config/issues/5'",
+            # A name written out beside a placeholder is the target, with or without GH_REPO.
+            "GH_REPO=folotp/pa-agent-kit gh api -X DELETE 'repos/{owner}/ha-config/contents/a.md' -f message=x",
+            "gh api -X PUT 'repos/{owner}/ha-config/contents/a.md' -f message=x",
+        ):
+            self.assertDeniedEverywhere(command, f"{self.REFUSAL}, not in folotp/ha-config", cwd=root)
+        for command in ("GH_REPO=folotp/ha-config gh api -X PUT 'repos/{owner}/pa-agent-kit/contents/a.md' -f message=x",
+                        "GH_REPO=folotp/pa-agent-kit gh pr create --draft --title x --body 'GH_REPO=folotp/ha-config was ignored'"):
+            self.assertAllowedEverywhere(command, cwd=root)
 
     def test_an_assignment_elsewhere_makes_the_write_name_its_repository(self):
         root = checkout(self)

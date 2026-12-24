@@ -702,7 +702,8 @@ contents_api_re="${gh}api[[:space:]].*repos/[^[:space:]/]+/[^[:space:]/]+/${cont
 api_delete_re="[[:space:]](-i*X|--method)[[:space:]=]*[dD][eE][lL][eE][tT][eE]"
 # A command whose words are prose about other commands (an issue or a PR comment body), unless it
 # holds a command or process substitution, which may run anything (`$(command gh …)`).
-prose_command_re="${gh}(issue|pr${flags}[[:space:]]+comment)${end}|${gh}api[[:space:]].*repos/[^[:space:]/]+/[^[:space:]/]+/issues"
+prose_item_re="${gh}(issue|pr${flags}[[:space:]]+comment)${end}"
+prose_command_re="${prose_item_re}|${gh}api[[:space:]].*repos/[^[:space:]/]+/[^[:space:]/]+/issues"
 substitution_re='[$<>][(]|`'
 quoted_bracket_re="'[()]'|\"[()]\"|[\\][()]"
 # -R and --repo take [HOST/]OWNER/NAME (the repository is group 3); gh reads a host in any case.
@@ -710,9 +711,9 @@ repo_flag_re="[[:space:]](--repo[[:space:]=]+|-R[[:space:]=]*)([A-Za-z0-9.-]+[.]
 github_host="[gG][iI][tT][hH][uU][bB][.][cC][oO][mM]"
 repo_url_re="${github_host}[:/]([A-Za-z0-9-]+/[A-Za-z0-9._-]+)"
 repo_path_re="repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/"
-# Issue #423: a contents endpoint whose owner or repository is gh's placeholder, which GH_REPO fills,
+# Issue #423: a contents endpoint, with its owner and its repository (either may be gh's placeholder),
 # and a URL as the argument right after a gh pr verb.
-contents_default_re="(^|/)repos/((\{owner\}|:owner)/[^/]+|[^/]+/(\{repo\}|:repo))/${contents_paths}([/?#]|$)"
+contents_endpoint_re="(^|/)repos/([^/]+)/([^/]+)/${contents_paths}([/?#]|$)"
 url_argument_re="^[[:space:]]*[^-[:space:]][^[:space:]]*${github_host}[:/]"
 gh_repo_elsewhere="a GH_REPO assignment elsewhere in the command, which may not apply to this write: name the repository with -R"
 
@@ -1504,7 +1505,6 @@ foreign_post_target() {
   fi
   read_gh_repo "$part"
   if [ -n "$gh_repo" ]; then
-    # Every value assigned in front of the command was checked above, with gh_repo_values.
     [ "$gh_repo" != "?" ] || gh_repo=$gh_repo_elsewhere
     pa_repo "$gh_repo" && return 1
     post_target=$gh_repo
@@ -1960,7 +1960,7 @@ other_repo_written() {
   writes_contents "$runnable" || return 1
   while IFS= read -r named; do
     read_current_repo
-    if [ "$(lower "$named")" != "$current_repo" ]; then named_repo=$named; return 0; fi
+    same_repo "$named" "$current_repo" || { named_repo=$named; return 0; }
   done < <(repos_matching "$repo_flag_re" 3 "$runnable"; repos_matching "$repo_url_re" 1 "$runnable"; repos_matching "$repo_path_re" 1 "$runnable")
   return 1
 }
@@ -1980,46 +1980,76 @@ read_runnable_text() {
   [ "$quoted_bracket" = yes ] || runnable=$(substituted_text "$1")
 }
 
-# Issue #423: succeeds, with the repository in named_repo, when PART writes contents through gh, names
-# no repository itself, and GH_REPO points gh at another repository than the current checkout's.
-# named_repo is `?` for an assignment that may not apply (read_gh_repo). git push does not read
-# GH_REPO. Needs every simple command read first, for gh_repo_assigned.
+# Issue #423: succeeds, with the repository in named_repo, when PART writes contents through gh without
+# naming the repository in full, and gh fills it in with another one than the current checkout's: from
+# GH_REPO, or for `repos/{owner}/NAME` from the checkout. named_repo is `?` for an assignment that may
+# not apply (read_gh_repo). git push does not read GH_REPO. Needs every simple command read first, for
+# gh_repo_assigned.
 gh_repo_written() {
-  local named=""
+  local text=$1 owner="" name=""
   named_repo=""
-  [[ -n "$gh_repo_assigned" || -n "${GH_REPO:-}" ]] || return 1
   [[ "$1" == *gh* ]] || return 1
-  read_runnable_text "$1"
-  if [[ "$runnable" =~ $contents_pr_re ]]; then
-    # gh takes -R, then a URL argument, before GH_REPO; other_repo_written judges those.
+  [[ -n "$gh_repo_assigned" || -n "${GH_REPO:-}" || "$1" == *[\{:]owner* ]] || return 1
+  # Cheap tests first: read_runnable_text forks for each comment that holds a substitution.
+  [[ "$1" == *[\{:]owner* || "$1" == *[\{:]repo* || "$1" == *stack* || "$1" =~ $contents_pr_re ]] || return 1
+  # The endpoint decides for a gh api call, so an issue path in one of its fields makes it no comment.
+  if [[ "$1" =~ $api_cmd_re ]]; then bound_match; cut_at "$1" "${BASH_REMATCH[0]}"; else before_match=$1; fi
+  if [[ "$1" != *api* || "$before_match" =~ $prose_item_re ]]; then
+    read_runnable_text "$1"
+    text=$runnable
+  fi
+  if [[ "$text" =~ $contents_pr_re ]] || { writes_stack "$text" && [[ "$text" =~ $stack_write_re ]]; }; then
+    # gh takes -R, then a URL argument, before GH_REPO; other_repo_written judges those. Only the text
+    # from gh on counts: the token script takes a --repo of its own, which leaves gh's target alone.
     bound_match
-    cut_at "$runnable" "${BASH_REMATCH[0]}"
-    [[ ! "$runnable" =~ $repo_flag_re &&! "$after_match" =~ $url_argument_re ]] || return 1
-  elif writes_stack "$runnable"; then
-    [[ ! "$runnable" =~ $repo_flag_re ]] || return 1
-  elif [[ "$runnable" =~ $api_cmd_re ]]; then
-    canonical_api_call "$runnable"
-    [[ "$api_method" != GET && "$api_method" != HEAD && "$api_endpoint" =~ $contents_default_re ]] || return 1
+    cut_at "$text" "${BASH_REMATCH[0]}"
+    [[ ! "${BASH_REMATCH[0]}$after_match" =~ $repo_flag_re && ! "$after_match" =~ $url_argument_re ]] || return 1
+  elif [[ "$text" =~ $api_cmd_re ]]; then
+    canonical_api_call "$text"
+    [[ "$api_method" != GET && "$api_method" != HEAD && "$api_endpoint" =~ $contents_endpoint_re ]] || return 1
+    owner=${BASH_REMATCH[2]} name=${BASH_REMATCH[3]}
+    case $owner in "{owner}" | :owner) owner="" ;; esac
+    case $name in "{repo}" | :repo) name="" ;; esac
+    [[ -z "$owner" || -z "$name" ]] || return 1
   else
     return 1
   fi
   read_gh_repo "$1"
+  if [ "$gh_repo" = "?" ]; then named_repo="?"; return 0; fi
   read_current_repo
-  while IFS= read -r named; do
-    if [ "$(lower "$named")" != "$current_repo" ]; then named_repo=$named; return 0; fi
-  done < <(printf '%s\n' "$gh_repo")
-  return 1
+  if [ -z "$gh_repo" ]; then
+    [ -n "$owner$name" ] || return 1
+    gh_repo=$current_repo
+  fi
+  # A name written out beside a placeholder is part of the target.
+  named_repo="${owner:-${gh_repo%%/*}}/${name:-${gh_repo#*/}}"
+  ! same_repo "$named_repo" "$current_repo" || return 1
+}
+
+# Succeeds when two OWNER/NAME are the same repository, compared without case and without a fork.
+same_repo() {
+  local status=1
+  shopt -s nocasematch
+  [[ "$1" == "$2" ]] && status=0
+  shopt -u nocasematch
+  return "$status"
 }
 
 # Sets gh_repo to the repository that GH_REPO gives gh for PART, one simple command, as OWNER/NAME:
-#   - each value assigned in front of the command itself, one per line;
+#   - the last value assigned in front of gh, when the command starts with its assignments: the one
+#     that the shell and env keep;
 #   - else `?` when the request assigns it elsewhere, which may or may not apply to this command (it
-#     may follow it, or prefix another one);
+#     may follow it, or prefix another one), or when the last value is not a plain name;
 #   - else the environment's, which gh reads as [HOST/]OWNER/NAME;
 #   - else nothing.
 read_gh_repo() {
+  local lead=$1
   if [[ "$1" =~ $gh_repo_prefix_re ]]; then
-    gh_repo=$(repos_matching "$gh_repo_env_re" 2 "$1")
+    if [[ "$1" =~ $gh ]]; then bound_match; cut_at "$1" "${BASH_REMATCH[0]}"; lead=$before_match; fi
+    lead=${lead##*GH_REPO=}
+    lead="GH_REPO=${lead%%[[:space:]]*}"
+    gh_repo="?"
+    [[ ! "$lead" =~ ^${gh_repo_env_re}$ ]] || gh_repo=${BASH_REMATCH[2]%.git}
   elif [ -n "$gh_repo_assigned" ]; then
     gh_repo="?"
   else
