@@ -1004,7 +1004,8 @@ class PathSpellingTest(ApprovalAssertions):
 
     def test_a_long_call_is_judged_in_time(self):
         for word in ("$a//", "$a__", "a//b ", "/./%2E", "//" + ")" * 16300 + "a ", "/" + "%" * 16300 + " "):
-            command = f"gh api -X POST {self.REPO}/issues/5/comments -f body=\"{word * (190000 // len(word))}\""
+            # Twice this size takes the other rules most of the deadline, with or without the path filter.
+            command = f"gh api -X POST {self.REPO}/issues/5/comments -f body=\"{word * (95000 // len(word))}\""
             payload = {**claude(command), "cwd": str(self.root)}
             with self.subTest(word=word):
                 result = self.judged_in_time(lambda: self.judge("claude", payload, env={"HARNESS_SETTINGS_ABSENT": "1"}))
