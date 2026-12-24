@@ -677,10 +677,16 @@ merge_re="${gh}pr${flags}[[:space:]]+(merge|ready)${end}|${gh}api[[:space:]].*pu
 # script of any name that runs all of them unseen, and `push`, `sync` and `submit` force-push the
 # branches inside git, where the force-push rule does not see it. The rest (`link`, `init`, `view`,
 # `rebase`, `unstack`, …) passes.
-# The binary counts only where a command starts, because a checkout may have its name
+# The binary counts after any word but git's `-C`, whose value may be a checkout of that name
 # (`git -C ../gh-stack push`).
-stack="(${gh}(stack|(extension|extensions|ext)[[:space:]]+exec[[:space:]]+(gh-)?stack)|^[[:space:]]*((command|exec|env)[[:space:]]+)?([^[:space:]]*/)?gh-stack)${flags}"
-stack_merge_re="${stack}[[:space:]]+((merge|alias)${end}|link[[:space:]]+([^[:space:]]+[[:space:]]+)*--open(=|${end}))"
+stack="(${gh}(stack|(extension|extensions|ext)[[:space:]]+exec[[:space:]]+(gh-)?stack)|(^[[:space:]]*|[;&|(\`]|[^C[:space:]][[:space:]]+|[^-]C[[:space:]]+)([^-[:space:]][^[:space:]]*/|/)?gh-stack)${flags}"
+# What every pattern below needs. It starts at a literal word, so it is tested first: the patterns take
+# seconds on a long body.
+stack_verb_re="stack${flags}[[:space:]]+(merge|alias|link|unstack|delete|push|sync|submit)${end}"
+stack_merge_re="${stack}[[:space:]]+(merge|alias)${end}"
+stack_link_re="${stack}[[:space:]]+link${end}"
+stack_write_re="${stack}[[:space:]]+(link|unstack|delete)${end}"
+stack_open_re="[[:space:]]--open(=|${end})"
 stack_push_re="${stack}[[:space:]]+(push|sync|submit)${end}"
 # Issue #418: gh storing an alias, from the command or from a file. Whatever it expands to is refused,
 # because `import` and `set <name> -` read text that the command does not show.
@@ -688,7 +694,7 @@ gh_alias_re="${gh}alias${flags}[[:space:]]+(set|import)${end}"
 # Issue #267: contents (files, branches, PRs) are written only in the current checkout's repository.
 # A command that writes contents and names another repository (--repo or -R, which gh-token.sh and gh
 # both take, or a GitHub URL after git push) is refused; issue commands and reads pass.
-contents_pr_re="${gh}pr${flags}[[:space:]]+(create|edit|merge|ready|review|close|reopen)${end}|${stack}[[:space:]]+(link|unstack|delete)${end}"
+contents_pr_re="${gh}pr${flags}[[:space:]]+(create|edit|merge|ready|review|close|reopen)${end}"
 # The endpoint, not any text of the command: an issue body that mentions /pulls is not a contents write.
 contents_api_re="${gh}api[[:space:]].*repos/[^[:space:]/]+/[^[:space:]/]+/(contents|git/refs|pulls|branches|stacks)"
 # A command whose words are prose about other commands (an issue or a PR comment body), unless it
@@ -708,9 +714,8 @@ repo_path_re="repos/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/"
 pa_owner=folotp
 # A gh issue or gh pr verb (with gh's flags before the group and the verb). Every verb but these
 # reads writes an issue, a comment or a PR.
-# A `gh stack` command writes too (#416), except those that only change the local checkout.
-gh_item_re="(${gh}(issue|pr)${flags}|${stack})[[:space:]]+([^-[:space:]][^[:space:]]*)"
-gh_item_reads=" view list status diff checks checkout init add modify rebase switch up down top bottom trunk "
+gh_item_re="${gh}(issue|pr)${flags}[[:space:]]+([^-[:space:]][^[:space:]]*)"
+gh_item_reads=" view list status diff checks checkout "
 api_cmd_re="${gh}api[[:space:]]"
 # The endpoint may carry a query string (`…/graphql?operationName=…`).
 graphql_re="${gh}api[[:space:]](.*[[:space:]/])?graphql([?]|${end})"
@@ -1385,6 +1390,8 @@ foreign_post_target() {
     rest=$after_match
     if [[ "$gh_item_reads" != *" ${verb%%[\)\`]*} "* ]]; then write=item; break; fi
   done
+  # The `gh stack` commands that write on GitHub (#416).
+  [[ ! "$part" =~ $stack_verb_re || ! "$part" =~ $stack_write_re ]] || write=item
   if [ -z "$write" ] && [[ "$part" =~ $api_cmd_re ]]; then
     # gh's own reading of the options (canonical_api_call): the method gh sends, POST for a field
     # without one, and the endpoint, which alone says whether this is GraphQL (judged elsewhere).
@@ -1812,7 +1819,7 @@ repos_matching() {
 }
 
 writes_contents() {
-  [[ "$1" =~ $push_re || "$1" =~ $contents_pr_re ]] || { [[ "$1" =~ $contents_api_re ]] && [[ "$1" =~ $api_write_re ]]; }
+  [[ "$1" =~ $push_re || "$1" =~ $contents_pr_re || ( "$1" =~ $stack_verb_re && "$1" =~ $stack_write_re ) ]] || { [[ "$1" =~ $contents_api_re ]] && [[ "$1" =~ $api_write_re ]]; }
 }
 
 # Prints what the substitutions of TEXT, one simple command, hold, each on its own line: `$(…)`,
@@ -2459,7 +2466,7 @@ deny_release() {
 # stands before it here and below, because a long body has thousands of lines (bash 3.2 runs about
 # 20 regexes on each line that names git).
 judge_command() {
-  local part=$1 verb="" cwd=""
+  local part=$1 verb="" cwd="" text=""
   if [[ "$part" == *security* && "$part" =~ $personal_keychain_re ]]; then
     deny "personal Keychain items are read only by the approved wrapper. Use /dev-run-with-owner-token"
   fi
@@ -2512,9 +2519,13 @@ judge_command() {
   if [[ "$part" == *gh* && "$part" =~ $merge_re ]] && { [ -z "$owner_recipe_write" ] || [[ ! "$part" =~ $owner_merge_re ]]; }; then
     deny "PA merges PRs and marks them ready: tell PA the PR number; /dev-status lists it"
   fi
-  if [[ "$part" == *stack* && "$part" == *gh* ]]; then
-    [[ ! "$part" =~ $stack_merge_re ]] || deny "PA merges PRs and marks them ready, a stack's too (no gh stack merge, --open or alias): tell PA the PR number; /dev-status lists it"
+  if [[ "$part" == *gh* && "$part" =~ $stack_verb_re ]]; then
+    [[ ! "$part" =~ $stack_merge_re && ! ("$part" =~ $stack_open_re && "$part" =~ $stack_link_re) ]] || deny "PA merges PRs and marks them ready, a stack's too (no gh stack merge, --open or alias): tell PA the PR number; /dev-status lists it"
     [[ ! "$part" =~ $stack_push_re ]] || deny "gh stack push, sync and submit force-push the branches of the stack, and force pushes are PA's: push each branch with git push, open each PR with \`gh pr create --draft\`, then link them with \`gh stack link <pr> <pr>\`"
+    # link pushes the branches it names, so main may only be the base.
+    text=${part//--base[[:space:]=]main/}
+    text=${text//--base[[:space:]=]master/}
+    [[ ! "$text" =~ $main_re || ! "$part" =~ $stack_link_re ]] || deny "gh stack link pushes each branch it names, and pushes to main go through a PR that PA merges: name only the stack's own branches or PRs (\`gh stack link --base main <pr> <pr>\`)"
   fi
   if [[ "$part" == *release* && "$part" =~ $release_create_re ]] && { [[ "$part" =~ $undraft_re ]] || ! creates_draft "$part"; }; then
     deny_release "create it with --draft"
