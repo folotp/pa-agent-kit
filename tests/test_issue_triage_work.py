@@ -1793,3 +1793,8 @@ class LiveReservationChainTests(unittest.TestCase):
             self.run_at(raw, lambda: adopted + work.LEASE, gh.CODEX["login"], "codex").require_stopped(recovery, chain)
         # The same client under the agent account goes on with what its retired App login recorded.
         self.run_at(raw, lambda: adopted + work.LEASE, gh.AGENT["login"]).require_stopped(recovery, chain)
+
+    def test_an_unnamed_session_keeps_what_antigravitys_retired_app_login_recorded(self):
+        run = self.run_at({}, None, gh.AGENT["login"], "agent")
+        self.assertTrue(run.is_mine({"identity": "folotp-antigravity[bot]"}))
+        self.assertFalse(run.is_mine({"identity": "folotp-claude[bot]"}))
