@@ -3049,7 +3049,9 @@ if [ -z "$literal_writes" ]; then
     nested_text="$(printf '%s' "$payload" | jq -r '.tool_input.commands
       | map(explode | map(if (. > 0 and . < 8) or . == 14 or . == 15 then 95 else . end) | implode) | join("\n\u0002\n")' 2>/dev/null)" ||
       deny "cannot read the commands of this batch: run them through the shell tool"
-  elif [[ "$shell_text" =~ ^(.*/)?(|[sS][hH][eE][lL][lL]|[a-zA-Z]{0,3}[sS][hH])$ && "$shell_text" != [pP][wW][sS][hH] ]]; then
+  # An empty value is shell code too. It is the `?` that accepts it: macOS refuses a pattern with an empty
+  # alternative, `(|…)`, and the test would then be false for every value (issue #439).
+  elif [[ "$shell_text" =~ ^(.*/)?([sS][hH][eE][lL][lL]|[a-zA-Z]{0,3}[sS][hH])?$ && "$shell_text" != [pP][wW][sS][hH] ]]; then
     nested_text=$wide_text
   fi
 fi
