@@ -292,7 +292,11 @@ def trusted_linked_pull(extra, bundle, repo):
 
 
 def newest_status_change(timeline):
-    """The newest `ProjectV2ItemStatusChangedEvent` of a timeline in any order, or None."""
+    """The newest `ProjectV2ItemStatusChangedEvent` of a timeline in any order, or None.
+
+    The live reader never returns one (#289, #459), so a local run gets None and leaves the change unattributed.
+    The attribution rules stay for the day GitHub records native status changes.
+    """
     newest = None
     for event in timeline:
         if event.get("__typename") == "ProjectV2ItemStatusChangedEvent" and (

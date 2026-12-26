@@ -164,6 +164,22 @@ class TimelineTest(unittest.TestCase):
                      "ASSIGNED_EVENT", "UNASSIGNED_EVENT", "CLOSED_EVENT", "REOPENED_EVENT", "CROSS_REFERENCED_EVENT"):
             self.assertIn(kind, query)
 
+    def test_the_query_asks_for_nothing_that_needs_a_projects_scope(self):
+        """#459: one field of a Projects type refuses the whole read for a token without `read:project`."""
+        for operation, (query, _) in GRAPHQL.items():
+            for text in (query, GRAPHQL_OF_ISSUE.get(operation, "")):
+                self.assertNotRegex(text, r"(?i)project_?v2|projectItems", operation)
+
+    def test_a_refusal_names_githubs_error_types_and_never_its_message(self):
+        errors = [{"type": "INSUFFICIENT_SCOPES", "message": "private words"}, {"type": "private words"},
+                  {"type": ["X"]}, None]
+        with self.assertRaises(Refusal) as refused:
+            reader_for({"errors": errors})[0].read("issue-timeline", REPO, number=166)
+        self.assertIn("refused the GraphQL read (INSUFFICIENT_SCOPES).", str(refused.exception))
+        self.assertNotIn("private", str(refused.exception))
+        with self.assertRaisesRegex(Refusal, r"refused the GraphQL read\. "):
+            reader_for({"errors": [{"message": "private words"}]})[0].read("issue-timeline", REPO, number=166)
+
     def test_a_hidden_cross_reference_source_keeps_the_event_and_the_other_events(self):
         payload = recorded("timeline-166")
         nodes = payload["data"]["repository"]["issue"]["timelineItems"]["nodes"]

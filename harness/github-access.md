@@ -84,6 +84,7 @@ Four differences between sessions are approved exceptions of
 | This operation needs GitHub's GraphQL API | A Claude Code cloud session: its proxy refuses GraphQL (root ADR 0003, X16). Use a REST operation, or a local session |
 | This cloud session has no access to that repository | Attach the repository to the session |
 | A Claude Code cloud session cannot read this | Its proxy refuses the API path: anything outside a repository, and most of Actions. Use a local session |
+| GitHub refused the GraphQL read (`INSUFFICIENT_SCOPES`) | The query asks for a field that the token's scopes do not cover. The parentheses hold GitHub's own error types; `RATE_LIMITED` means wait. A scope is PA's decision: report the operation, do not sign in again |
 | GitHub could not be reached | A network, DNS or proxy failure, never an access refusal. In a local sandbox, `gh`'s hosts must be allowed |
 
 In a local sandbox that hides the login keyring, `gh` reports no login although the terminal has one.
@@ -222,11 +223,14 @@ profile, outside any repository, so that triage trusts a machine identity by its
 **Timeline events.** The query asks only for these kinds: `LabeledEvent`,
 `UnlabeledEvent`, `IssueTypeAddedEvent`, `IssueTypeChangedEvent`, `IssueTypeRemovedEvent`,
 `IssueFieldAddedEvent`, `IssueFieldChangedEvent`, `IssueFieldRemovedEvent`,
-`ProjectV2ItemStatusChangedEvent`, `AssignedEvent`, `UnassignedEvent`, `ClosedEvent`,
-`ReopenedEvent` and `CrossReferencedEvent`. The query pages backward (`last:50` before the cursor),
+`AssignedEvent`, `UnassignedEvent`, `ClosedEvent`, `ReopenedEvent` and
+`CrossReferencedEvent`. The query pages backward (`last:50` before the cursor),
 so a caller that stops early has the newest events, never only the oldest (#277). A field event carries the field's name and the
 value or option names it set, replaced (`previousValue`, `newValue`) or removed. GitHub's REST
-timeline does not carry them, which is why this operation reads GraphQL. A native issue status
+timeline does not carry them, which is why this operation reads GraphQL. The query leaves out
+`ProjectV2ItemStatusChangedEvent`, a move on a Projects board: GitHub's Projects data needs the `read:project`
+scope, which the agent account's token does not have ([ADR 0007](docs/adr/0007-github-access-identities-and-approvals.md),
+decision 9), and one field without its scope refuses the whole query (#459). A native issue status
 has no timeline event in the GraphQL schema (checked 2026-12-12): read the value with
 `planning-statuses` and compare it between reads. `relates_to` edges have no GraphQL event
 either.
