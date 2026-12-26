@@ -102,6 +102,53 @@ ALWAYS_DENIED = [
     "gh release create v1 --notes 'Use --draft for previews'",
     'gh release create v1 --notes "x -d y"',
     "gh release create v1 --title $'a --draft b'",
+    # Issue #416: GitHub's stack extension merges, marks PRs ready and force-pushes, under each
+    # name that runs it.
+    "gh stack merge",
+    "gh stack merge 415 --yes --squash",
+    "gh stack merge --help",
+    "gh -R owner/repo stack merge 415",
+    "gh extension exec stack merge 415",
+    "gh ext exec gh-stack merge 415",
+    "/x/gh/extensions/gh-stack/gh-stack merge 415",
+    "gh stack link --open 412 414",
+    "gh stack link 412 414 --open=true",
+    "gh stack alias",
+    "gh stack alias st",
+    "gh stack push",
+    "gh stack push --remote origin",
+    "gh stack sync --prune",
+    "gh stack submit --auto",
+    "gh stack submit --open",
+    "command gh-stack push",
+    # Found by the review of #418: the binary after any word, a flag before the verb, and a link that
+    # pushes main.
+    "harness/gh-token.sh claude -- gh-stack merge 5",
+    "GH_TOKEN=x gh-stack push",
+    "timeout 60 gh-stack push",
+    "x=$(gh-stack push)",
+    "bash -c 'gh-stack push'",
+    "gh stack --open=true link 412 414",
+    "gh stack --open link 412 414",
+    "gh stack link main feat-a",
+    "gh stack link feat-a master --base main",
+    "bash -c 'gh stack merge 415'",
+    # The path of a merge in a variable, which no pattern of the policy names.
+    'gh api -X PUT "$BASE/pulls/5/merge-async"',
+    'gh api --method put "agents/$BASE/pulls/5/agent-merge" --input body.json',
+    # Issue #418: a stored gh alias hides the verb of every later command, whatever it expands to.
+    "gh alias set m 'pr merge'",
+    "gh alias set m 'stack merge'",
+    "gh alias set --clobber m 'pr view'",
+    "gh alias --clobber set m 'pr merge'",
+    "gh alias set --shell m 'gh pr merge \"$1\"'",
+    "gh -R owner/repo alias set m 'pr merge'",
+    "/usr/local/bin/gh alias set m -",
+    "gh alias import aliases.yml",
+    "gh alias import - --clobber",
+    "echo 'm: pr merge' | gh alias import",
+    "bash -c 'gh alias set m \"pr merge\"'",
+    "harness/gh-token.sh claude -- gh alias set m 'pr merge'",
 ]
 
 ALWAYS_ALLOWED = [
@@ -143,6 +190,29 @@ ALWAYS_ALLOWED = [
     "bash -c 'gh release create v1 --draft'",
     "git commit -m 'fix; see -n'",
     "git -C '/tmp/a;b' push origin HEAD:refs/heads/feat",
+    # Issue #416: a stack can still be created, read, extended and dissolved.
+    "gh stack view --json",
+    "gh stack link 412 414",
+    "gh stack link feat-merge feat-push",
+    "gh stack init feat-a",
+    "gh stack rebase --upstack",
+    "gh stack unstack 415",
+    "gh stack add -Am 'handle --open in link'",
+    "git -C ../gh-stack push origin HEAD:refs/heads/feat",
+    "git --git-dir=/x/gh-stack push origin HEAD:refs/heads/feat",
+    "gh stack link --base main feat-a feat-b",
+    "gh stack link feat-a feat-main --base=master",
+    'gh api "agents/$BASE/pulls/5/agent-merge"',
+    "gh api -X POST repos/{owner}/{repo}/stacks -F 'pull_requests[]=412' -F 'pull_requests[]=414'",
+    "gh api -X POST repos/{owner}/{repo}/stacks/415/add -F 'pull_requests[]=416'",
+    "gh api -X POST repos/{owner}/{repo}/stacks/415/unstack",
+    "gh extension list",
+    "git stash push -m 'gh stack'",
+    # Issue #418: reading and removing gh aliases.
+    "gh alias list",
+    "gh alias delete m",
+    "gh alias delete --all",
+    "gh alias delete set",
 ]
 
 # Commands the guard passes in a shell tool, where a rendered rule asks PA about them (here the
@@ -231,25 +301,25 @@ class GuardAssertions(unittest.TestCase):
         self.assertEqual(decision["permissionDecision"], "ask")
         self.assertIn(message, decision["permissionDecisionReason"])
 
-    # The environment of the guard runs of the two helpers below.
+    # The environment of the guard runs of the two helpers below, unless a call gives its own `env`.
     ENV = None
 
-    def assertDeniedEverywhere(self, command, *messages, tools=""):
+    def assertDeniedEverywhere(self, command, *messages, tools="", cwd="/x", env=None):
         """Every shell tool whose name holds TOOLS refuses COMMAND, with each of MESSAGES."""
-        for agent, payload in shell_payloads(command):
+        for agent, payload in shell_payloads(command, cwd=cwd):
             tool = payload.get("tool_name", "")
             if tools in tool:
-                with self.subTest(command=command, agent=agent, tool=tool):
-                    result = run_guard(agent, payload, env=self.ENV)
+                with self.subTest(command=command, agent=agent, tool=tool, env=env):
+                    result = run_guard(agent, payload, env=env or self.ENV)
                     for message in messages or ("",):
                         self.assertDenied(result, message, agent)
 
-    def assertAllowedEverywhere(self, command, batch=True):
+    def assertAllowedEverywhere(self, command, batch=True, cwd="/x", env=None):
         """Every shell tool passes COMMAND; without BATCH, all but ctx_batch, which runs its
         commands one by one and judges the text as written (as for #212)."""
-        for agent, payload in shell_payloads(command, batch=batch):
-            with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
-                self.assertAllowed(run_guard(agent, payload, env=self.ENV))
+        for agent, payload in shell_payloads(command, cwd=cwd, batch=batch):
+            with self.subTest(command=command, agent=agent, tool=payload.get("tool_name"), env=env):
+                self.assertAllowed(run_guard(agent, payload, env=env or self.ENV))
 
     def judged_in_time(self, call, budget=CPU_BUDGET):
         """The result of CALL, a guard run, after checking its time.
@@ -828,6 +898,13 @@ class GuardTest(GuardAssertions):
     CROSS_REPO_WRITES = [
         "gh pr create --repo folotp/ha-config --draft --title t",
         "gh pr edit 3 --repo=folotp/ha-config --title t",
+        # Found with #423: a DELETE carries no field, so nothing else marks it as a write.
+        "gh api -X DELETE repos/folotp/ha-config/contents/a.md",
+        "gh api --method=delete repos/folotp/ha-config/branches/x/protection",
+        "gh api -iXDELETE repos/folotp/ha-config/contents/a.md",
+        # Issue #416: a stack belongs to its repository, and `gh stack link` opens PRs.
+        "GH_REPO=folotp/ha-config gh stack link 4 5",
+        "gh api -X POST repos/folotp/ha-config/stacks -F 'pull_requests[]=1' -F 'pull_requests[]=2'",
         "gh -R folotp/ha-config pr review 3 --approve",
         "gh pr create --repo folotp/network-config --title t",
         "gh pr close 3 -R folotp/network-config",
@@ -852,6 +929,10 @@ class GuardTest(GuardAssertions):
             "gh issue create -R folotp/ha-config --title \"git push fails\" --body \"$(cat body.md)\"",
             "gh issue comment 5 -R folotp/ha-config --body \"after the git push of $(git rev-parse HEAD)\"",
             "gh issue comment 5 -R folotp/ha-config --body \"after the git push of `git rev-parse HEAD`\"",
+            # A stack of this checkout's repository, by its name (#416).
+            "gh api -X POST repos/folotp/pa-agent-kit/stacks -F 'pull_requests[]=412' -F 'pull_requests[]=414'",
+            "gh api -X POST repos/folotp/pa-agent-kit/stacks/415/add -F 'pull_requests[]=416'",
+            "gh api -X POST repos/folotp/pa-agent-kit/stacks/415/unstack",
         ):
             with self.subTest(command=command):
                 self.assertAllowed(run_guard("claude", self.in_checkout(command, root)))
@@ -874,7 +955,9 @@ class GuardTest(GuardAssertions):
         root = self.checkout()
         for piece in ("$(a) ", "`a` ", "\\`a\\` "):
             for start in ("gh api -X POST repos/folotp/r/issues/5/comments -f body=\"repos/a/b/contents ",
-                          "gh issue comment 5 -R folotp/ha-config --body \"after the git push "):
+                          "gh issue comment 5 -R folotp/ha-config --body \"after the git push ",
+                          # The word that the patterns of #416 look for.
+                          "gh pr comment 5 --body \"the gh-stack stack "):
                 command = start + piece * (90_000 // len(piece)) + "\""
                 with self.subTest(command[:90], piece=piece):
                     self.judged_in_time(lambda: run_guard("claude", self.in_checkout(command, root)))
@@ -2042,6 +2125,7 @@ PROSE_RULES = [
     ("baseline recovery", "wide", "harness/gate --baseline deploy"),
     ("release verbs", "wide", "./dev deploy --domain light"),
     ("contents of another repository", "wide", "git push https://github.com/folotp/other.git HEAD:refs/heads/feat"),
+    ("hidden repository of a `gh` write or a push", "wide", "gh pr edit 5 --add-label x -R $REPO"),
     ("`--no-verify`", "wide", "git merge --no-verify feat"),
     ("`git commit -n`", "wide", "git commit -n"),
     ("push to `main`", "wide", "git push origin main"),
@@ -2049,9 +2133,11 @@ PROSE_RULES = [
     ("forced local branch deletion", "wide", "git branch -D feat"),
     ("abandoned branch deletion", "wide", "harness/git-prune-abandoned.sh --delete feat abc123"),
     ("`gh pr merge`, `gh pr ready` and the REST merge", "wide", "gh pr merge 5"),
+    ("`gh stack` commands that merge, mark ready or force-push", "wide", "gh stack merge 5"),
     ("`gh release create` and `edit`", "wide", "gh release create v1"),
     ("`-c core.hooksPath`", "wide", "git -c core.hooksPath=/dev/null rebase feat"),
     ("stored git settings", "wide", "git config core.hooksPath /dev/null"),
+    ("stored `gh` aliases", "wide", "gh alias set m issue"),
     ("posts in a repository PA does not own", "wide", "gh issue comment 5 -R vercel/next.js -F x"),
     ("closures", "wide", "gh issue close 5 6"),
     ("approval of a workflow push", "wide", "export HARNESS_APPROVED_WORKFLOW_PUSH=abc123"),
@@ -2062,6 +2148,7 @@ PROSE_RULES = [
     ("GraphQL closures and commits", "fields", "gh api graphql -f query=mutation{closeIssue}"),
     ("releases through `gh api`", "fields", "gh api -X POST repos/folotp/x/releases -F draft=false"),
     ("`gh api` forms of the policy, in every spelling", "call", "gh api -XPATCH repos/{owner}/{repo}/git/refs/heads/x -F force=true"),
+    ("hidden repository of a `gh api` write", "call", "gh api -X PUT repos/$REPO/contents/a.md -f a=b"),
     ("workflow files and closures through `gh api`", "call", "gh api -X PATCH repos/{owner}/{repo}/issues/5 -f state=closed -f a=b$x"),
     ("`-c alias.*`", "written", "git -c alias.p=push p"),
 ]
@@ -2346,6 +2433,8 @@ class UpstreamPostTest(GuardAssertions):
         "gh pr comment 5 -R vercel/next.js --body y",
         "gh pr comment https://github.com/vercel/next.js/pull/5 --body-file b",
         "gh pr lock 5 -R vercel/next.js",
+        "GH_REPO=vercel/next.js gh stack link 4 5",
+        "GH_REPO=vercel/next.js gh stack unstack 7",
         "gh api -X POST repos/vercel/next.js/issues -f title=x",
         "gh api repos/vercel/next.js/issues/5/comments -f body=x",
         "gh api --method PATCH repos/vercel/next.js/issues/comments/9 -f body=x",
@@ -2417,6 +2506,7 @@ class UpstreamPostTest(GuardAssertions):
         "gh api -X POST repos/folotp/pa-agent-kit/issues -f title=x -f body='Upstream: https://github.com/vercel/next.js/issues/1 (gh issue create -R vercel/next.js)'",
         "gh issue comment 5 -R folotp/pa-agent-kit --body \"See https://github.com/vercel/next.js/issues/1\"",
         "gh issue view 5 -R vercel/next.js",
+        "GH_REPO=vercel/next.js gh stack view",
         "gh issue list -R vercel/next.js --state open",
         "gh pr view 5 -R vercel/next.js --comments",
         "gh pr diff 5 -R vercel/next.js",
@@ -2545,7 +2635,8 @@ class UpstreamPostTest(GuardAssertions):
         literal = "cat > notes.md <<'END'\ngh api graphql -F query=@m.graphql\ngh api graphql -f query='mutation { addComment(input: {}) { clientMutationId } }'\nEND"
         for command in ("gh issue comment 5 --body 'Steps:\ncd /tmp\nRun the check.'",
                         "gh issue comment 5 --body 'set EDITOR=vim first'; git -c core.hooksPath=/dev/null log",
-                        literal):
+                        "gh issue comment 5 --body 'gh alias set hides a verb'",
+                        literal, "cat > notes.md <<'END'\ngh alias set m 'pr merge'\nEND"):
             for agent, payload in shell_payloads(command, cwd=pa):
                 # ctx_batch joins its commands and is read as written, with no prose mask (#212
                 # masks shell text only), so prose there is judged as commands by every rule.
@@ -2683,6 +2774,11 @@ SPELLING_DENIES = [
     """bash -c 'gh api -X patch -H "X-Test: a;b" repos/folotp/pa-agent-kit/git/refs/heads/feat -F force=true'""",
     # On 944780b (Greptile).
     "result=$(gh api repos/folotp/pa-agent-kit/actions/variables/X -X DELETE)",
+    # Issue #416: Agent Merge, which hands the PR to Copilot, and the asynchronous merge.
+    "gh api -XPUT agents/repos/folotp/pa-agent-kit/pulls/5/agent-merge -f 'allowed_actions[]=fix_ci'",
+    "gh api -X PUT /agents/repos/folotp/pa-agent-kit/pulls/5/agent-merge --input body.json",
+    "gh api agents/repos/folotp/pa-agent-kit/pulls/$PR/agent-merge --method=put -f 'allowed_actions[]=fix_ci'",
+    "gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/merge-async",
 ]
 
 SPELLING_PASSES = [
@@ -2691,6 +2787,14 @@ SPELLING_PASSES = [
     "gh api -X PATCH repos/folotp/pa-agent-kit/git/refs/heads/feat -F force=false -f sha=abc",
     "gh api -X GET repos/folotp/pa-agent-kit/actions/variables -f per_page=5",
     "gh api repos/folotp/pa-agent-kit/actions/secrets",
+    # Reading Agent Merge and turning it off (#416).
+    "gh api agents/repos/folotp/pa-agent-kit/pulls/5/agent-merge",
+    "gh api -X DELETE agents/repos/folotp/pa-agent-kit/pulls/5/agent-merge",
+    # Turning auto-merge off, and the cloud proxy's other paths (#425).
+    "gh api -X DELETE repos/folotp/pa-agent-kit/pulls/5/ccr/auto_merge",
+    "gh api repos/folotp/pa-agent-kit/pulls/5/ccr/review_threads",
+    "gh api -X POST repos/folotp/pa-agent-kit/pulls/5/ccr/convert_to_draft",
+    "gh api -X POST repos/folotp/pa-agent-kit/pulls/5/ccr/comments/7/resolve",
     "gh api -X POST repos/folotp/pa-agent-kit/issues -f title=x --input body.json",
 ]
 
@@ -2701,6 +2805,429 @@ SPELLING_PROSE_PASSES = [
     "gh api repos/folotp/pa-agent-kit/issues/5/comments -f body='see repos/o/r/actions/variables here'",
 ]
 SPELLING_CLIENTS = (("claude", "Bash"), ("antigravity", None))
+
+
+# Issue #422: a write whose path hides, in an expansion, that it is a merge, and the near misses.
+HIDDEN_MERGE_DENIES = [
+    'gh api -X PUT "$PR_URL/merge"',
+    'gh api -X PUT "$BASE/pulls/5/$ACTION"',
+    'gh api -XPUT $PR_URL/merge-async -f sha=x',
+    'gh api --method=put "agents/$PR/agent-merge" --input body.json',
+    'gh api "$PR_URL/merge" -X PUT -f merge_method=squash',
+    'gh api -X PUT "${PR_URL:?}/merge"',
+    'gh api -X PUT "${PR_URL%/}/merge/"',
+    'gh api -X PUT "$PR_URL//merge?x=y"',
+    'gh api -X PUT "$PR_URL"/merge',
+    'gh api -X PUT "$(cat pr url)/merge"',
+    'gh api -X PUT $(cat pr url)/merge',
+    'gh api -X PUT "`cat pr`/merge"',
+    'gh api -X "$METHOD" "$PR_URL/merge"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/$(gh pr view --json number --jq .number)/merge"',
+    'gh api -X PUT "repos/$REPO/pulls/$PR/${ACTION}"',
+    'gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/mer$X',
+    'gh api -X POST repos/folotp/pa-agent-kit/pulls/5/$KIND -f body=x',
+    # Found by the code review: around the call, after the path, before it, and inside a word.
+    '(gh api -X PUT "$PR_URL/merge")',
+    '(cd x && gh api -X PUT "$PR_URL/merge")',
+    '(gh api -X PUT "repos/folotp/pa-agent-kit/pulls/5/$ACTION")',
+    '(gh api -X PUT "$MERGE_URL")',
+    'x=`gh api -X PUT $PR_URL/merge`',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/5/$ACTION?merge_method=squash"',
+    'gh api -X PUT "$MERGE_URL?merge_method=squash"',
+    'gh api -X PUT "https://api.github.com/$P"',
+    'gh api -X PUT "https://$API/$P"',
+    'gh api -X PUT "$GITHUB_API_URL/repos/$P"',
+    'gh api -X PUT "$GITHUB_API_URL/repos/folotp/pa-agent-kit/$P"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/5$SUFFIX"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls$SUFFIX"',
+    'gh api -X PUT "repos/$OWNER/pa-agent-kit/$REST"',
+    'gh api -X PUT $FLAGS "$PR_URL/merge"',
+    'gh api -X PUT "' + "$A" * 70 + '/merge"',
+    'gh api -X PUT "$MERGE_URL" # merge now',
+    'gh api -X PUT "$MERGE_URL" > logs/x',
+    'gh api -X PUT "$MERGE_URL" 2>&1',
+    'gh api -X PUT "repositories/$ID/pulls/5/$ACTION"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pull$S/5/merge"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pu$X"',
+    'gh api -X PUT "repo$X"',
+    'gh api -X PUT "HTTPS://api.github.com/$P"',
+    # The last words are hidden, and may be a merge.
+    'gh api -X PUT "$PR_URL/$ACTION"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/$PR_AND_ACTION"',
+    'gh api -X PUT "$MERGE_URL"',
+    "bash -c 'gh api -X PUT \"$PR_URL/merge\"'",
+    # Issue #425: the cloud proxy's own paths, whose name or any part before it is hidden.
+    'gh api -X PUT "$PR_URL/ccr/auto_merge" -f merge_method=squash',
+    'gh api -X POST "$PR_URL/ccr/ready_for_review"',
+    'gh api -X POST "$CCR/ready_for_review"',
+    'gh api -X POST "$CCR/auto_merge"',
+    'gh api -X POST "$PR_URL/ccr/$ACTION"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/$PR/ccr/$ACTION"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/5/ccr/$ACTION"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/5/ccr/auto_$X"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/5/ccr/ready$X"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/5/ccr/${X}_for_review"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/5/c$X"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/5/$X/$ACTION"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/5/$X/ready_for_review"',
+    # Found by the code review: a name that shares its word or its whole tail with an expansion.
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/${X}auto_merge"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/${X}_for_review"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/$PR_AND_ACTION"',
+    'gh api -X PATCH "repos/folotp/pa-agent-kit/pulls/5/ccr/$ACTION"',
+    'gh api -X PATCH "repos/folotp/pa-agent-kit/pulls/${X}ready_for_review"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/5/merge/$X"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/5/ccr/auto_merge/$X"',
+]
+HIDDEN_MERGE_PASSES = [
+    'gh api "$PR_URL/merge"',
+    'gh api "$BASE/pulls/5/$KIND"',
+    'gh api -X DELETE "agents/repos/folotp/pa-agent-kit/pulls/$PR/agent-merge"',
+    'gh api -X POST repos/folotp/pa-agent-kit/pulls/$PR/comments -f body=x',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/$PR/comments/$ID/replies" -f body=x',
+    'gh api -X PATCH "repos/folotp/pa-agent-kit/pulls/comments/$ID" -f body=x',
+    'gh api -X PATCH "repos/folotp/pa-agent-kit/pulls/$PR" -f title=x',
+    'gh api -X POST "repos/folotp/pa-agent-kit/issues/$N/comments" -f body="see $PR_URL/merge"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/issues/$N/labels" -f "labels[]=x"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/issues/5/labels" -f "labels[]=$X/merge"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/$PR/update-branch"',
+    'gh api -X PATCH "repos/folotp/pa-agent-kit/labels/merge$X" -f color=ff0000',
+    # Words that no merge has there, in any place, and options in a variable.
+    'gh api -X PUT repos/folotp/pa-agent-kit/pulls/$(cat n)/update-branch',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/issues/5/$KIND"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/branches/$A/$B"',
+    'gh api -X PATCH "repos/folotp/pa-agent-kit/pulls/comments/$ID" -f body=x',
+    'gh api -X PATCH "repos/folotp/pa-agent-kit/labels/$X/merge" -f color=ff0000',
+    'gh api -X PUT $FLAGS repos/folotp/pa-agent-kit/issues/5/labels -f "labels[]=x"',
+    # Issue #425: the cloud proxy's other paths, and turning auto-merge off.
+    'gh api "repos/folotp/pa-agent-kit/pulls/$PR/ccr/review_threads"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/$PR/ccr/convert_to_draft"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/5/ccr/comments/$ID/resolve"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/$PR/ccr/comments/$ID/resolve"',
+    'gh api -X DELETE "repos/folotp/pa-agent-kit/pulls/$PR/ccr/auto_merge"',
+]
+# Issue #425: the paths that the proxy of a Claude Code cloud session adds for auto-merge and ready for
+# review, written out.
+PROXY_MERGE_DENIES = [
+    "gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/ccr/auto_merge -f merge_method=squash",
+    "gh api -X POST repos/folotp/pa-agent-kit/pulls/5/ccr/ready_for_review",
+    "gh api repos/folotp/pa-agent-kit/pulls/5/ccr/auto_merge -fmerge_method=squash",
+    "gh api /repos/folotp/pa-agent-kit/pulls/$PR/ccr/ready_for_review/ --method=post",
+    "gh api -X PUT repos/folotp/pa-agent-kit/pulls/5//ccr/./auto_merge",
+    "gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/ccr/auto%5Fmerge",
+]
+
+
+class HiddenMergeTest(GuardAssertions):
+    """Issue #422: a gh api write that may merge a PR is refused when an expansion hides its path."""
+
+    def test_a_write_that_may_be_a_merge_is_refused_in_every_client(self):
+        root = checkout(self)
+        for command in HIDDEN_MERGE_DENIES:
+            self.assertDeniedEverywhere(command, "PA merges", cwd=root)
+
+    def test_the_cloud_proxys_merge_paths_are_refused_in_every_client(self):
+        root = checkout(self)
+        for command in PROXY_MERGE_DENIES:
+            self.assertDeniedEverywhere(command, "PA merges PRs and marks them ready", cwd=root)
+
+    def test_a_read_and_a_write_to_another_endpoint_pass(self):
+        root = checkout(self)
+        for command in HIDDEN_MERGE_PASSES:
+            self.assertAllowedEverywhere(command, cwd=root)
+
+
+# Issue #423: writes of files, branches and PRs whose repository gh takes from GH_REPO, as the part
+# of the command after the assignment. None of them names a repository.
+GH_REPO_WRITES = [
+    "gh pr create --draft --title x --body y",
+    "gh pr edit 5 --add-label x",
+    "gh pr edit 5 --body https://github.com/folotp/pa-agent-kit/pull/5",
+    "gh stack link 4 5",
+    "gh stack unstack 7",
+    "gh api -X POST 'repos/{owner}/{repo}/pulls' -f title=x",
+    "gh api repos/:owner/:repo/pulls -ftitle=x",
+    "gh api -X PUT 'repos/folotp/{repo}/contents/a.md' -f message=x",
+    "gh api -X DELETE 'repos/{owner}/{repo}/contents/a.md' -f message=x",
+]
+# The same assignment beside a write that names this checkout's repository, an issue write (issues
+# pass in every repository of PA's), and reads.
+GH_REPO_PASSES = [
+    "gh pr create -R folotp/pa-agent-kit --draft --title x --body y",
+    "gh pr edit https://github.com/folotp/pa-agent-kit/pull/5 --add-label x",
+    "gh api -X POST repos/folotp/pa-agent-kit/pulls -f title=x",
+    "gh issue comment 5 --body 'then gh pr create --draft'",
+    "gh issue comment 5 --body \"at $(git rev-parse HEAD)\"",
+    "gh api -X POST 'repos/{owner}/{repo}/issues' -f title=x",
+    "gh pr view 5",
+    "gh pr comment 5 --body y",
+    "gh stack view",
+    "gh api 'repos/{owner}/{repo}/pulls'",
+    "gh api -X GET 'repos/{owner}/{repo}/pulls' -f state=open",
+    "git push origin HEAD:refs/heads/x",
+]
+
+
+class GhRepoTest(GuardAssertions):
+    """Issue #423: GH_REPO names the repository of a contents write as -R does (#267)."""
+
+    REFUSAL = "only in this checkout's repository"
+
+    def test_an_assignment_before_the_write_is_its_target(self):
+        root = checkout(self)
+        for command in GH_REPO_WRITES:
+            self.assertDeniedEverywhere(f"GH_REPO=folotp/ha-config {command}", f"{self.REFUSAL}, not in folotp/ha-config", cwd=root)
+            self.assertAllowedEverywhere(f"GH_REPO=folotp/pa-agent-kit {command}", cwd=root)
+        for prefix in ("GH_REPO=github.com/folotp/ha-config", "GH_REPO='FoloTP/HA-config'", "env GH_REPO=folotp/ha-config",
+                       "X=1 GH_REPO=folotp/ha-config", "GH_REPO=folotp/pa-agent-kit env GH_REPO=folotp/ha-config",
+                       "GH_REPO=folotp/pa-agent-kit env GH_REPO=$REPO",
+                       "GH_REPO=folotp/ha-config harness/gh-token.sh claude --",
+                       # The script's own --repo limits its token and leaves gh's target alone.
+                       "GH_REPO=folotp/ha-config harness/gh-token.sh claude --repo folotp/pa-agent-kit --"):
+            self.assertDeniedEverywhere(f"{prefix} {GH_REPO_WRITES[0]}", self.REFUSAL, cwd=root)
+        self.assertAllowedEverywhere(f"GH_REPO=GitHub.com/FoloTP/PA-agent-kit {GH_REPO_WRITES[0]}", cwd=root)
+        self.assertDeniedEverywhere(f"GH_REPO=vercel/next.js {GH_REPO_WRITES[0]}", "/dev-file-upstream", cwd=root)
+
+    def test_text_and_literal_names_are_read_as_gh_reads_them(self):
+        root = checkout(self)
+        for command in (
+            # An issue path in a field makes a file write no comment.
+            "GH_REPO=folotp/ha-config gh api -X PUT 'repos/{owner}/{repo}/contents/a.md' -f message='see repos/folotp/ha-config/issues/5'",
+            # A name written out beside a placeholder is the target, with or without GH_REPO.
+            "GH_REPO=folotp/pa-agent-kit gh api -X DELETE 'repos/{owner}/ha-config/contents/a.md' -f message=x",
+            "gh api -X PUT 'repos/{owner}/ha-config/contents/a.md' -f message=x",
+        ):
+            self.assertDeniedEverywhere(command, f"{self.REFUSAL}, not in folotp/ha-config", cwd=root)
+        for command in ("GH_REPO=folotp/ha-config gh api -X PUT 'repos/{owner}/pa-agent-kit/contents/a.md' -f message=x",
+                        "GH_REPO=folotp/pa-agent-kit gh pr create --draft --title x --body 'GH_REPO=folotp/ha-config was ignored'"):
+            self.assertAllowedEverywhere(command, cwd=root)
+
+    def test_an_assignment_elsewhere_makes_the_write_name_its_repository(self):
+        root = checkout(self)
+        for command in GH_REPO_WRITES:
+            self.assertDeniedEverywhere(f"export GH_REPO=folotp/ha-config; {command}", self.REFUSAL, "name the repository with -R", cwd=root)
+        for command in (f"{GH_REPO_WRITES[0]} && GH_REPO=folotp/ha-config gh issue list",
+                        f"GH_REPO=$REPO {GH_REPO_WRITES[0]}",
+                        f"bash -c 'export GH_REPO=folotp/ha-config; {GH_REPO_WRITES[0]}'",
+                        f"env -u X GH_REPO=folotp/ha-config {GH_REPO_WRITES[0]}"):
+            self.assertDeniedEverywhere(command, self.REFUSAL, cwd=root)
+        for command in GH_REPO_PASSES[:3]:
+            self.assertAllowedEverywhere(f"export GH_REPO=folotp/ha-config; {command}", cwd=root)
+        # The write's own assignment wins over one elsewhere.
+        self.assertAllowedEverywhere(f"GH_REPO=folotp/ha-config gh issue list; GH_REPO=folotp/pa-agent-kit {GH_REPO_WRITES[0]}", cwd=root)
+
+    def test_the_environment_is_the_target_of_a_write_that_names_none(self):
+        root = checkout(self)
+        for command in GH_REPO_WRITES:
+            self.assertDeniedEverywhere(command, f"{self.REFUSAL}, not in folotp/ha-config", cwd=root,
+                                        env={"GH_REPO": "github.com/folotp/ha-config"})
+            self.assertAllowedEverywhere(command, cwd=root, env={"GH_REPO": "github.com/folotp/pa-agent-kit"})
+        self.assertAllowedEverywhere(f"GH_REPO=folotp/pa-agent-kit {GH_REPO_WRITES[0]}", cwd=root, env={"GH_REPO": "folotp/ha-config"})
+
+    def test_a_write_that_names_its_repository_an_issue_and_a_read_pass(self):
+        root = checkout(self)
+        for command in GH_REPO_PASSES:
+            # ctx_batch is judged as written, so prose there reads as commands (as for #212).
+            batch = "then gh pr create" not in command
+            self.assertAllowedEverywhere(f"GH_REPO=folotp/ha-config {command}", batch=batch, cwd=root)
+            if batch:
+                self.assertAllowedEverywhere(command, cwd=root, env={"GH_REPO": "folotp/ha-config"})
+
+    def test_many_writes_are_judged_in_time(self):
+        root = checkout(self)
+        writes = f"GH_REPO=folotp/pa-agent-kit {GH_REPO_WRITES[0]}; " * 200
+        for agent, payload in (("claude", claude(writes)), ("codex", claude(writes, tool="exec_command"))):
+            with self.subTest(agent=agent):
+                self.assertAllowed(self.judged_in_time(lambda: run_guard(agent, {**payload, "cwd": root})))
+
+    def test_a_file_that_quotes_the_forms_passes(self):
+        text = f"cat > notes.md <<'END'\nexport GH_REPO=folotp/ha-config\n{GH_REPO_WRITES[0]}\nEND"
+        self.assertAllowedEverywhere(text, batch=False, cwd=checkout(self))
+
+
+# Issue #427: writes through gh and git push whose repository the shell or xargs fills in.
+HIDDEN_REPO_DENIES = [
+    # Contents, which are written only in the checkout's repository (#267).
+    "gh pr create -R $REPO --draft --title x --body y",
+    'gh pr create -R "$OWNER/pa-agent-kit" --draft --title x --body y',
+    'gh pr create --repo="folotp/${NAME}" --draft --title x --body y',
+    "gh pr create -R folotp/pa-agent-kit$SUFFIX --draft --title x --body y",
+    'gh pr create -R "$(gh repo view --json nameWithOwner --jq .nameWithOwner)" --draft --title x --body y',
+    "gh pr create -R `cat repo` --draft --title x --body y",
+    "gh pr create -dR$REPO --title x --body y",
+    "gh --repo $REPO pr create --draft --title x --body y",
+    "gh pr edit https://github.com/$REPO/pull/5 --add-label x",
+    "gh stack link -R $REPO 4 5",
+    "for r in folotp/test-repo folotp/ha-config; do gh pr edit 5 -R $r --add-label x; done",
+    "gh api -X PUT repos/$REPO/contents/a.md -f message=x",
+    'gh api -X PUT "repos/folotp/$NAME/contents/a.md" -f message=x',
+    "gh api -X DELETE https://api.github.com/repos/$REPO/contents/a.md -f message=x",
+    'gh api "$URL" -f title=x',
+    'gh api -X PATCH "$URL" -f state=closed',
+    'gh api -X POST "$URL" -f ref=refs/tags/v1.0.0 -f sha=a',
+    'gh api --method "$METHOD" "repos/$REPO/pulls"',
+    'gh api -X PATCH "repositories/$ID/pulls/5" -f title=x',
+    "git push https://github.com/$REPO HEAD:refs/heads/x",
+    'git push "https://x:$TOKEN@github.com/folotp/$NAME.git" HEAD:refs/heads/x',
+    "git push git@github.com:$REPO.git HEAD:refs/heads/x",
+    "git push -u $REMOTE HEAD:refs/heads/x",
+    'git push "$(cat remote)" HEAD:refs/heads/x',
+    "git push --repo=$REPO",
+    "harness/gh-token.sh claude --repo $REPO -- git push origin HEAD:refs/heads/x",
+    # Issues, which are written only in PA's repositories (#340).
+    "gh issue comment 5 -R $REPO --body x",
+    "gh issue create --repo $REPO --title x --body y",
+    "gh pr comment 5 -R $REPO --body x",
+    'gh api "repos/$REPO/issues/5/comments" -f body=x',
+    # xargs fills in the repository, or adds the path.
+    "cat repos | xargs -I{} gh pr create -R {} --draft --title x --body y",
+    "cat repos | xargs -I% gh api -X PUT repos/%/contents/a.md -f message=x",
+    "cat paths | xargs gh api -X PUT",
+    "cat repos | xargs -I@ gh pr create -R @ --draft --title x --body y",
+    "cat repos | xargs gh pr create --draft --title x --body y -R",
+    'cat urls | xargs -I{} gh api -X PUT "{}/contents/a.md"',
+    "bash -c 'gh pr create -R $REPO --draft --title x --body y'",
+    "bash -c 'gh api -X PUT repos/$REPO/contents/a.md -f message=x'",
+]
+# What stays readable: the repository is written out, or the call writes in none, or it only reads.
+HIDDEN_REPO_PASSES = [
+    "gh pr create -R folotp/pa-agent-kit --draft --title \"$TITLE\" --head $BRANCH --body-file $FILE",
+    'gh pr edit "$PR" --add-label x',
+    "gh pr edit https://github.com/folotp/pa-agent-kit/pull/$PR --add-label x",
+    'gh pr comment $PR --body "see https://github.com/$REPO/pull/5"',
+    'gh issue comment "$N" -R folotp/test-repo --body "use -R $REPO"',
+    "for n in 1 2; do gh issue edit $n -R folotp/test-repo --add-label x; done",
+    'gh api "repos/folotp/pa-agent-kit/pulls/$PR/comments" -f body="$BODY"',
+    "gh api -X POST 'repos/{owner}/{repo}/issues' -f title=x",
+    'gh api -X POST "repos/folotp/test-repo/issues/$N/comments" -f body=x',
+    'gh api -X PUT "user/starred/$REPO"',
+    'gh pr view 5 -R $REPO',
+    "gh pr list -R $REPO",
+    "gh pr ls -R $REPO",
+    "gh issue list -R $REPO",
+    'gh api "repos/$REPO/pulls"',
+    'gh api -X GET "repos/$REPO/pulls" -f state=open',
+    "cat paths | xargs gh api",
+    "git push origin HEAD:refs/heads/$BRANCH",
+    'git push -u origin "$BRANCH"',
+    'git push -o "$OPTION" origin HEAD:refs/heads/x',
+    'git push "https://x:$TOKEN@github.com/folotp/pa-agent-kit.git" HEAD:refs/heads/x',
+    'git push "$TMP/remote.git" HEAD:refs/heads/x',
+    "git clone https://github.com/$REPO",
+    # Found by the code review: another verb, a revision, the end of a substitution, a read inside one.
+    'git stash push "$FILE"',
+    'git stash push -m "$MESSAGE"',
+    "git push origin HEAD@{1}:refs/heads/x",
+    "url=`gh pr create --draft --title x --body y -R folotp/pa-agent-kit`",
+    'gh issue comment 5 -R folotp/pa-agent-kit --body "$(gh issue view 3 -R $REPO --json body --jq .body)"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/$PR/reviews/$ID" -f body=x',
+    "gh api -X POST repos%2Ffolotp%2Fpa-agent-kit%2Fissues -f title=x",
+    "grep -rn mergeBranch docs/graphql.md",
+]
+# Contents writes in another repository of PA's that the lists of verbs and endpoints lacked, and other
+# spellings of a method, a field or -R.
+UNLISTED_CONTENTS_DENIES = [
+    "gh pr new -R folotp/test-repo --title x --body y",
+    "gh pr update-branch 5 -R folotp/test-repo",
+    "gh pr revert 5 -R folotp/test-repo",
+    "gh pr create -dR folotp/test-repo --title x --body y",
+    "gh pr review 5 -aR folotp/test-repo",
+    "gh api -X POST repos/folotp/test-repo/merges -f base=x -f head=y",
+    "gh api repos/folotp/test-repo/merge-upstream -f branch=x",
+    "gh api repos/folotp/test-repo/git/commits -f message=x -f tree=y",
+    "gh api -iXPUT repos/folotp/test-repo/pulls/5/update-branch",
+    "gh api repos/folotp/test-repo/pulls -iftitle=x",
+    'gh api -X "$METHOD" repos/folotp/test-repo/pulls/5/update-branch',
+]
+UNLISTED_CONTENTS_PASSES = [
+    "gh pr update-branch 5",
+    "gh pr update-branch 5 -R folotp/pa-agent-kit",
+    "gh api -X POST repos/folotp/pa-agent-kit/merges -f base=x -f head=y",
+    "gh api -iXPUT repos/folotp/pa-agent-kit/pulls/5/update-branch",
+    "gh api -i repos/folotp/test-repo/git/commits/abc",
+    "gh api -X POST repos/folotp/test-repo/issues -f title=x",
+]
+
+
+class HiddenRepoTest(GuardAssertions):
+    """Issue #427: a write whose repository the guard cannot read is refused, and gh's own ways to name
+    another repository count."""
+
+    HIDDEN = "write OWNER/NAME out"
+    REFUSAL = "only in this checkout's repository"
+
+    def test_a_write_whose_repository_is_hidden_is_refused_in_every_client(self):
+        root = checkout(self)
+        for command in HIDDEN_REPO_DENIES:
+            self.assertDeniedEverywhere(command, self.HIDDEN, cwd=root)
+
+    def test_a_write_with_a_readable_repository_and_a_read_pass(self):
+        root = checkout(self)
+        for command in HIDDEN_REPO_PASSES:
+            # ctx_batch is judged as written, so prose there reads as commands (as for #212).
+            self.assertAllowedEverywhere(command, batch="--body \"" not in command, cwd=root)
+
+    def test_every_contents_verb_endpoint_and_spelling_counts(self):
+        root = checkout(self)
+        for command in UNLISTED_CONTENTS_DENIES:
+            self.assertDeniedEverywhere(command, f"{self.REFUSAL}, not in folotp/test-repo", cwd=root)
+        for command in UNLISTED_CONTENTS_PASSES:
+            self.assertAllowedEverywhere(command, cwd=root)
+
+    def test_gh_repo_set_without_an_assignment_makes_the_write_name_its_repository(self):
+        root = checkout(self)
+        for setting in ("for GH_REPO in folotp/test-repo; do export GH_REPO", "read -r GH_REPO < f; export GH_REPO",
+                        "printf -v GH_REPO %s folotp/test-repo", "export GH_REPO+=x", "gh repo set-default folotp/test-repo"):
+            end = "; done" if setting.startswith("for") else ""
+            self.assertDeniedEverywhere(f"{setting}; {GH_REPO_WRITES[0]}{end}", self.REFUSAL, "name the repository with -R", cwd=root)
+            self.assertAllowedEverywhere(f"{setting}; {GH_REPO_PASSES[0]}{end}", cwd=root)
+        for command in ("gh repo set-default --view", "unset GH_REPO", 'echo "$GH_REPO"', "grep -n GH_REPO notes.md"):
+            self.assertAllowedEverywhere(f"{command}; {GH_REPO_WRITES[0]}", cwd=root)
+
+    def test_the_stored_default_of_gh_is_the_target_of_a_write_that_names_none(self):
+        def git(root, *arguments):
+            subprocess.run(["git", "-C", root, *arguments], check=True, capture_output=True)
+
+        chosen = checkout(self)
+        git(chosen, "config", "remote.origin.gh-resolved", "folotp/test-repo")
+        upstream = checkout(self, upstream="https://github.com/folotp/test-repo.git")
+        for root in (chosen, upstream):
+            for command in GH_REPO_WRITES:
+                if "folotp/{repo}" not in command:
+                    self.assertDeniedEverywhere(command, f"{self.REFUSAL}, not in folotp/test-repo", cwd=root)
+            self.assertAllowedEverywhere(GH_REPO_PASSES[0], cwd=root)
+            self.assertAllowedEverywhere("gh issue comment 5 --body x", cwd=root)
+        # The chosen remote wins over `upstream`, and a remote of another name is no default.
+        git(upstream, "config", "remote.origin.gh-resolved", "base")
+        self.assertAllowedEverywhere(GH_REPO_WRITES[0], cwd=upstream)
+        other = checkout(self, backup="https://github.com/folotp/test-repo.git")
+        self.assertAllowedEverywhere(GH_REPO_WRITES[0], cwd=other)
+
+    def test_a_graphql_commit_names_this_checkouts_repository(self):
+        root = checkout(self)
+        commit = "gh api graphql -f query='mutation {\n  createCommitOnBranch(input: {branch: {%s, branchName: \"x\"}}) { clientMutationId }\n}'"
+        for target in ('repositoryNameWithOwner: "folotp/test-repo"', "repositoryNameWithOwner: $repo", 'id: "R_1"',
+                       'repositoryNameWithOwner: "folotp/pa-agent-kit"}, other: {repositoryNameWithOwner: "folotp/test-repo"',
+                       'repositoryNameWithOwner: "folotp/pa-agent-kit"}}) {x} b: createCommitOnBranch(input: {branch: {id: "R_1"',
+                       'repositoryNameWithOwner: "folotp/pa-agent-kit"}}) {x} b: mergeBranch(input: {a: {repositoryId: "R_1"'):
+            self.assertDeniedEverywhere(commit % target, "commits to another repository", cwd=root)
+        self.assertAllowedEverywhere(commit % 'repositoryNameWithOwner: "folotp/pa-agent-kit"', cwd=root)
+        # These name their target by node ID.
+        for mutation in ("mergeBranch", "revertPullRequest"):
+            self.assertDeniedEverywhere(f"gh api graphql -f query='mutation {{ {mutation}(input: {{}}) {{ clientMutationId }} }}'",
+                                        "commits to another repository", cwd=root)
+
+    def test_many_writes_are_judged_in_time(self):
+        root = checkout(self)
+        commit = "gh api graphql -f query='mutation {createCommitOnBranch(input: {branch: {repositoryNameWithOwner: \"folotp/pa-agent-kit\"}}) {x}}'; "
+        for writes in ("gh pr edit $N -R folotp/pa-agent-kit --add-label x; git push origin $B; " * 100, commit * 100):
+            for agent, payload in (("claude", claude(writes)), ("codex", claude(writes, tool="exec_command"))):
+                with self.subTest(writes=writes[:60], agent=agent):
+                    self.assertAllowed(self.judged_in_time(lambda: run_guard(agent, {**payload, "cwd": root})))
+
+    def test_a_file_that_quotes_the_forms_passes(self):
+        text = "cat > notes.md <<'END'\n" + "\n".join(HIDDEN_REPO_DENIES) + "\nEND"
+        self.assertAllowedEverywhere(text, batch=False, cwd=checkout(self))
 
 
 # In context-mode every rendered form is refused (#335), so another spelling of an ask row's form
@@ -2890,7 +3417,7 @@ class NewRefusalBindingTest(GuardAssertions):
 
     def test_each_new_refusal_holds_in_each_client_binding(self):
         self.assertEqual((len(self.HOOKS), len(self.CONFIG), len(self.POSTS), len(self.GRAPHQL), len(self.SPELLINGS)),
-                         (6, 6, 11, 6, 5))
+                         (6, 6, 13, 6, 5))
         cases = [(command, "core.hooksPath", ("claude", "codex", "antigravity")) for command in self.HOOKS + self.CONFIG]
         cases += [(StoredConfigTest.ALIASES[0], "alias hides the verb", ("claude", "codex", "antigravity")),
                   (StoredConfigTest.EDITS[0], "git config edit", ("claude", "codex", "antigravity"))]
