@@ -5,6 +5,10 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/model-selection"
+GUIDE = ROOT / "harness/model-selection.md"
+EVIDENCE = ROOT / "harness/model-selection-evidence.md"
+# Leave room below context-mode's 16 KiB whole-file read limit.
+GUIDE_BYTE_BUDGET = 12 * 1024
 PLANS = (
     "harness/docs/github-access-implementation-plan.md",
     "harness/docs/issue-triage-implementation-plan.md",
@@ -61,9 +65,8 @@ def model_id(match):
     return re.sub(r"^gpt(?=\d)", "gpt-", name)
 
 
-def drift_errors(guide, plan):
+def drift_errors(guide, catalogue, plan):
     """The guide owns model choices. Diagnose stale pairs before generic duplication."""
-    catalogue = {row[0]: row[2] for row in table_rows(guide, "Model catalogue", 8)}
     codex_models = {model for model, clients in catalogue.items() if clients.startswith("Codex ")}
     lookup = {
         (row[0], effort): cell
@@ -136,18 +139,26 @@ def drift_errors(guide, plan):
 class ModelSelectionDriftTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.guide = (ROOT / "harness/model-selection.md").read_text(encoding="utf-8")
+        cls.guide = GUIDE.read_text(encoding="utf-8")
+        evidence = EVIDENCE.read_text(encoding="utf-8")
+        cls.catalogue = {row[0]: row[2] for row in table_rows(evidence, "Model catalogue", 8)}
+
+    def test_startup_guide_fits_the_read_budget(self):
+        self.assertLessEqual(
+            GUIDE.stat().st_size, GUIDE_BYTE_BUDGET,
+            f"Keep the startup guide within {GUIDE_BYTE_BUDGET} bytes. Move supporting detail to {EVIDENCE.name}.",
+        )
 
     def test_plans_and_embedded_prompts_use_profiles(self):
         for path in PLANS:
             with self.subTest(path=path):
                 plan = (ROOT / path).read_text(encoding="utf-8")
-                self.assertEqual(list(drift_errors(self.guide, plan)), [])
+                self.assertEqual(list(drift_errors(self.guide, self.catalogue, plan)), [])
 
     def test_refuses_unmapped_pair_in_prompt(self):
         prompt = (FIXTURES / "unmapped-pair.md").read_text(encoding="utf-8")
         self.assertEqual(
-            list(drift_errors(self.guide, prompt)),
+            list(drift_errors(self.guide, self.catalogue, prompt)),
             ["line 2: claude-opus-5-5: no mapping for high"],
         )
 
@@ -159,7 +170,7 @@ class ModelSelectionDriftTests(unittest.TestCase):
             'Run codex -c model_reasoning_effort=high -m "my-unlisted-model".\n'
             '`python3 -m unittest` runs tests.'
         )
-        self.assertEqual(list(drift_errors(self.guide, prompt)), [
+        self.assertEqual(list(drift_errors(self.guide, self.catalogue, prompt)), [
             "line 1: claude-opus-5-6: no mapping for high",
             "line 2: sonnet: model missing from the catalogue",
             "line 3: gpt-6-luna: use a profile from the model-selection guide",
@@ -175,7 +186,7 @@ class ModelSelectionDriftTests(unittest.TestCase):
             "Codex only. Profile D.\n\n"
             "Claude Code only. Profile A."
         )
-        self.assertEqual(list(drift_errors(self.guide, plan)), [
+        self.assertEqual(list(drift_errors(self.guide, self.catalogue, plan)), [
             "line 2: Profile A: no mapping for the Codex session",
             "line 4: Profile E: profile missing from the guide",
             "line 7: Profile A: no mapping for the Codex session",
@@ -188,7 +199,7 @@ class ModelSelectionDriftTests(unittest.TestCase):
             f"codex -c {continuation}  'model=\"unlisted-model\"'\n"
             "`codex\n-m unlisted-model`"
         )
-        self.assertEqual(list(drift_errors(self.guide, prompt)), [
+        self.assertEqual(list(drift_errors(self.guide, self.catalogue, prompt)), [
             "line 1: unlisted-model: model missing from the catalogue",
             "line 3: unlisted-model: model missing from the catalogue",
             "line 5: unlisted-model: model missing from the catalogue",
@@ -199,28 +210,28 @@ class ModelSelectionDriftTests(unittest.TestCase):
             guide = self.guide.replace("`gpt-6.2-sol` / `medium`", f"`{model}` / `medium`")
             with self.subTest(model=model):
                 self.assertEqual(
-                    list(drift_errors(guide, "Any client. Profile D.")),
+                    list(drift_errors(guide, self.catalogue, "Any client. Profile D.")),
                     [f"line 1: Profile D: invalid Codex mapping '{model}` / `medium'"],
                 )
 
     def test_launch_profile_agrees_with_its_session(self):
         plan = "**GA6. Release.** Profile B.\n\n### GA6 (#305)\n\n\nAny client. Profile C."
         self.assertEqual(
-            list(drift_errors(self.guide, plan)),
+            list(drift_errors(self.guide, self.catalogue, plan)),
             ["line 6: GA6: launch profile differs from the session declaration"],
         )
 
     def test_requires_launch_profile_even_if_session_profile_is_removed(self):
         plan = "**GA6. Release.** Any client.\n\n### GA6 (#305)\n\nAny client."
         self.assertEqual(
-            list(drift_errors(self.guide, plan)),
+            list(drift_errors(self.guide, self.catalogue, plan)),
             ["line 5: GA6: profile required in the session declaration and launch header"],
         )
 
     def test_refuses_model_missing_from_catalogue(self):
         prompt = (FIXTURES / "unknown-model.md").read_text(encoding="utf-8")
         self.assertEqual(
-            list(drift_errors(self.guide, prompt)),
+            list(drift_errors(self.guide, self.catalogue, prompt)),
             ["line 1: gpt-99-sol: model missing from the catalogue"],
         )
 
