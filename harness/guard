@@ -32,6 +32,8 @@
 #   - in ctx_execute and ctx_batch only, every command form that github-policy.json renders into
 #     the clients' shell rules (ask, pa, and a deny GitHub does not enforce), because those rules
 #     do not apply to an MCP tool (issue #335; see `policy_forms` below);
+#   - a closure or deletion of an issue or PR whose item the guard cannot name (issue #331): the
+#     refusal names the plain form, because PA could not judge the unclear one either;
 #   - without PA's approval, a change of a workflow file that no other carrier stops, the closure
 #     or deletion of an issue or PR that the agent did not open, the creation of a release tag and
 #     the publication of a release draft (`need_approval`, below): an attended Claude Code Bash call
@@ -789,6 +791,11 @@ graphql_file_re="[[:space:]](--input([[:space:]=]|$)|(-F|--field)[[:space:]=]*[^
 # (`NAME=`, `export`, `read`, `printf -v`, an interpreter), so a command that names it outside
 # prose needs PA's approval, unless it only searches or shows text.
 text_search_re="^[[:space:]]*([ef]?grep|rg|git[[:space:]]+(grep|log|show|diff|blame))[[:space:]]"
+# A plain grep, whose pattern may quote a command, and the commands that may stand beside it in the
+# same request: none of them runs text that it reads or is given, as a shell, xargs, sed's `e`,
+# `sort --compress-program`, `rg --pre` or git's pagers do.
+grep_only_re="^[[:space:]]*[ef]?grep[[:space:]]"
+runs_no_text_re="^[[:space:]]*([ef]?grep|gh|cd|ls|cat|head|tail|wc|uniq|cut|echo|jq)([[:space:]]|$)"
 # A character that starts an expansion, whose result the guard cannot read.
 expansion_re='[$`]'
 # One expansion that holds no other of its kind.
@@ -801,6 +808,8 @@ other_endpoint_re='/(issues|pulls|labels|milestones|comments|statuses|git|conten
 # Issue #331: a gh verb that closes or deletes an issue or a PR, and the GraphQL mutations.
 closure_re="${gh}(issue|pr)${flags}[[:space:]]+(close|delete)${end}"
 closure_mutation_re="(closeIssue|closePullRequest|deleteIssue)([^A-Za-z]|$)"
+# What an agent does instead of a closure that the guard refuses because it cannot name the item.
+closure_way="Close one item per command, by its number and with nothing else in the command (gh issue close <n> or gh pr close <n>, with -R OWNER/NAME when the checkout does not settle the repository): the guard then looks up who opened it, an agent's own item passes, and PA decides about any other"
 # The identities agents work or worked under: the agent account, and the retired Apps, whose issues
 # and PRs are still there (ADR 0007).
 agent_logins=" folotp-agent folotp-claude[bot] folotp-codex[bot] folotp-antigravity[bot] "
@@ -1393,7 +1402,8 @@ certain_default_repo() {
 # closure whose target is certain, or to nothing; `--help` closes nothing, so it clears
 # closure_seen. Plain means one simple
 # command, with no expansion, glob or redirection and only the options
-# listed here. Anything else could close another item than the one read here, so PA decides.
+# listed here. Anything else could close another item than the one read here, so it is refused with
+# the plain form as the way on. PA is not asked: PA could not tell what it closes either.
 # `gh pr close --delete-branch` also deletes the remote branch, which is PA's: never plain.
 read_closure_target() {
   local text="" word="" repo="" item="" named="" kind="" verb="" i=0 n=0 IFS=$' \t'
@@ -1470,15 +1480,28 @@ opened_by() {
   printf '%s' "$login"
 }
 
+# Whether every simple command of the request is one that runs no text (`runs_no_text_re`), with no
+# substitution, so that what a grep prints cannot become a command. The loops over the parts cannot tell:
+# they hold only the commands that a rule may concern, not the `sh` after a pipe.
+only_reads_text() {
+  local text="" line=""
+  text="$(printf '%s' "$cmd" | jq -Rrs "$view_text" 2>/dev/null)" || return 1
+  # shellcheck disable=SC2016 # the literal characters $ and `, not expansions
+  [[ -n "$text" && "$cmd" != *'$('* && "$cmd" != *'`'* && "$cmd" != *[\<\>]\(* ]] || return 1
+  while IFS= read -r line; do
+    [[ ! "$line" =~ [^[:space:]] || "$line" =~ $runs_no_text_re ]] || return 1
+  done < <(printf '%s\n' "$text")
+}
+
 # Decides the closures and what `need_approval` recorded. Runs last, after the agent-guard helper,
 # so that a denial wins and the lookup spends only the time the helper left. In an
 # attended Claude Code Bash call PA answers a permission prompt; elsewhere the guard cannot ask.
 settle_approvals() {
   local line="" what="" way="" login=""
+  [ -z "$closure_quoted" ] || only_reads_text || closure_seen=1
   [ -z "$closure_seen" ] || read_closure_target
   if [ -n "$closure_seen" ] && [ -z "$closure_target" ]; then
-    need_approval "this closes or deletes an issue or PR, and the guard cannot tell which one or who opened it" \
-      "close one item per command, by its number and with nothing else in the command (gh issue close <n>): the guard then looks up who opened it, and an agent's own item passes"
+    deny "this reads as closing or deleting an issue or PR, and the guard cannot tell which one or who opened it. $closure_way. If the command only quotes a closure as text, put that text in a file with the file-editing tool instead"
   elif [ -n "$closure_seen" ]; then
     login="$(opened_by "${closure_target% *}" "${closure_target#* }")"
     if [ -z "$login" ]; then
@@ -2708,7 +2731,7 @@ read_nested_code() {
 }
 
 gh_repo_assigned="" gh_repo_values="" gh_repo="" runnable="" hooks_env_seen="" default_target_read="" default_target=""
-closure_seen="" closure_target="" named_repo="" config_words=0 nested_code="" split_value="" quoted_bracket=""
+closure_seen="" closure_quoted="" closure_target="" named_repo="" config_words=0 nested_code="" split_value="" quoted_bracket=""
 api_summary="" api_method="" api_endpoint="" api_path="" api_file_input="" cd_seen="" api_seen=""
 
 # The policy's rendered forms that this tool's client cannot apply itself (#335, #338 and #390), on PART.
@@ -2843,7 +2866,12 @@ judge_prose_free_part() {
     deny_upstream "$post_target"
   fi
   ! hidden_push_target "$part" || deny_hidden_repo "git push origin …, or https://github.com/$pa_owner/<name>"
-  [[ "$part" != *gh* || ! "$part" =~ $closure_re ]] || closure_seen=1
+  # A grep for the words of a closure closes nothing, unless something beside it runs what it prints
+  # (`only_reads_text`). A closure in one of its substitutions or after its pipe is a simple command
+  # of its own, which comes through here too.
+  if [[ "$part" == *gh* && "$part" =~ $closure_re ]]; then
+    if [[ "$part" =~ $grep_only_re ]]; then closure_quoted=1; else closure_seen=1; fi
+  fi
   if [[ "$part" == *HARNESS_APPROVED* && ! "$part" =~ $text_search_re ]]; then
     need_approval "HARNESS_APPROVED_WORKFLOW_PUSH lets a push change .github/workflows/ at the commit it names"
   fi
@@ -2906,8 +2934,7 @@ judge_graphql_document() {
       deny "a GraphQL issue, comment, review or discussion write names its target by node ID, which the guard cannot resolve to a repository: in PA's repositories use the REST endpoint that names it (gh api -X POST repos/$pa_owner/<name>/issues/<n>/comments, …/pulls/<n>/comments/<id>/replies); for a repository PA does not own, /dev-file-upstream prepares the post for PA"
     fi
     if [[ "$part" =~ $closure_mutation_re ]]; then
-      need_approval "a GraphQL closure names its target by node ID, so the guard cannot tell who opened it" \
-        "use gh issue close <n> or gh pr close <n>"
+      deny "a GraphQL closure names its target by node ID, so the guard cannot tell who opened it. $closure_way"
     fi
     # Issue #305: one document can create several refs, under names that sit in variables, and a moved
     # or deleted ref is a node ID.
