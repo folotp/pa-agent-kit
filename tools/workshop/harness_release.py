@@ -1,8 +1,8 @@
 """Plan one release step of the harness core from fresh GitHub evidence and remote tag refs.
 
 The tag and the publication are printed as one exact command each, which the agent runs and the
-client's `ask` rule stops for PA. The draft between them needs no approval. A session that does not
-act as the agent account gets the same commands behind the owner wrapper, for PA's terminal."""
+client's `ask` rule stops for PA. The draft between them needs no approval. A session whose `gh` does
+not act as the agent account is refused."""
 
 import argparse
 import json
@@ -11,7 +11,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tools.workshop.plugins import WORKSHOP as REPO, WORKSHOP_URL, agent_session, ask_next, ending, tag_release
+from tools.workshop.plugins import WORKSHOP as REPO, WORKSHOP_URL, ask_next, ending, require_agent_account, tag_release
 
 ROOT = Path(__file__).resolve().parents[2]
 PAGE = f"{WORKSHOP_URL}/releases"
@@ -24,9 +24,8 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
 
 
-def inspect(tag, pr, runs, pages, latest, choice, notes_dir, expected_latest=None, owner=False):
-    """Every invocation only prints instructions. Refuse stale or inconsistent evidence. `owner` prints
-    the approved steps for PA's terminal instead of the session's own credential."""
+def inspect(tag, pr, runs, pages, latest, choice, notes_dir, expected_latest=None):
+    """Every invocation only prints instructions. Refuse stale or inconsistent evidence."""
     if not tag_release.HARNESS_TAG.fullmatch(tag):
         raise ValueError("expected harness-vX.Y")
     if pr["state"] != "MERGED" or pr["baseRefName"] != "main":
@@ -38,11 +37,9 @@ def inspect(tag, pr, runs, pages, latest, choice, notes_dir, expected_latest=Non
     matching = [r for r in runs if r["headSha"] == sha and r["event"] in RUN_EVENTS
                 and r["headBranch"] == "main" and r["workflowName"] == "Marketplace validation"]
     if not matching or max(matching, key=lambda r: r["databaseId"])["conclusion"] != "success":
-        # The bot Apps cannot start a workflow, so without the agent account PA does.
-        start = (["harness/gh-token.sh", "owner", "--"] if owner else []) + [
-            "gh", "api", "-X", "POST", f"repos/{REPO}/actions/workflows/validate.yml/dispatches", "-f", "ref=main"]
+        start = ["gh", "api", "-X", "POST", f"repos/{REPO}/actions/workflows/validate.yml/dispatches", "-f", "ref=main"]
         raise ValueError("Marketplace validation on the merge SHA must pass: while main is at that commit, "
-                         f"{'PA starts' if owner else 'start'} it with {shlex.join(start)}")
+                         f"start it with {shlex.join(start)}")
     ref = f"refs/tags/{tag}"
     objects = {name: oid for oid, name in (line.split() for line in
                git("ls-remote", "--tags", "origin", ref, ref + "^{}").splitlines())}
@@ -52,7 +49,7 @@ def inspect(tag, pr, runs, pages, latest, choice, notes_dir, expected_latest=Non
     command = f"/dev-harness-release {tag}"
     if not objects:
         tag_release.check_harness_tag(ROOT, tag, sha, "origin/main", existing=())
-        ask_next(["python3", "-B", "scripts/tag-release.py", tag, "--expect-commit", sha], owner,
+        ask_next(["python3", "-B", "scripts/tag-release.py", tag, "--expect-commit", sha],
                  f"verified merged commit {sha} and CI", command)
         return
     if objects.get(ref + "^{}") != sha:
@@ -62,10 +59,10 @@ def inspect(tag, pr, runs, pages, latest, choice, notes_dir, expected_latest=Non
     if not records:
         text = ["--notes", str(notes)] if notes.is_file() else ["--body", body]
         create = ["python3", "-B", "scripts/draft-release.py", tag, "--expect-commit", sha, *text]
-        print("draft: " + shlex.join((["harness/gh-token.sh", "owner", "--"] if owner else []) + create))
+        print("draft: " + shlex.join(create))
         print(f"Recovery: {PAGE}/new?tag={tag}. Existing tag and title: {tag}. "
               f"Body: {notes if notes.is_file() else body}. Save as draft.")
-        ending(f"verified annotated tag on {sha}", "run the printed draft command" if owner else "nothing, the agent creates the draft", command)
+        ending(f"verified annotated tag on {sha}", "nothing, the agent creates the draft", command)
         return
     release, = records
     if release["draft"]:
@@ -76,7 +73,7 @@ def inspect(tag, pr, runs, pages, latest, choice, notes_dir, expected_latest=Non
         expected = tag if make_latest else latest or "none"
         print(f"Read-back argument: --expected-latest {shlex.quote(expected)}")
         ask_next(["python3", "-B", "scripts/publish-release.py", tag, "--release-id", str(rid), "--expect-commit", sha,
-                  "--make-latest", str(make_latest).lower()], owner,
+                  "--make-latest", str(make_latest).lower()],
                  f"verified draft {rid}; current Latest is {latest or 'none'}, and this release becomes Latest: {make_latest}", command)
         return
     if release["immutable"] is not True:
@@ -97,13 +94,13 @@ def main():
     parser.add_argument("--expected-latest", help="Latest tag (or none) recorded before publication")
     args = parser.parse_args()
     try:
+        require_agent_account()
         values = [json.loads((args.evidence / f"{name}.json").read_text())
                   for name in ("pr", "runs", "releases", "latest")]
         # Release notes wait in PA's checkouts folder; a cloud session has none and uses the evidence directory.
         notes_dir = Path.home() / "Developer"
         notes_dir = notes_dir if notes_dir.is_dir() else args.evidence.resolve()
-        inspect(args.tag, *values, args.latest, notes_dir, args.expected_latest,
-                owner=not agent_session(ROOT))
+        inspect(args.tag, *values, args.latest, notes_dir, args.expected_latest)
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
         print(f"Release inspection incomplete: {exc}. Inspect {PAGE} and refresh evidence.", file=sys.stderr)
         return 1

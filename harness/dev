@@ -137,12 +137,9 @@ if [ "${1:-}" = "setup" ]; then
   exec "$self" check
 fi
 
-# The whole `update-local-repo` verb as a command for PA's terminal, run as the bot named by
-# HARNESS_BOT (a placeholder when it is unset). MAIN_CHECKOUT and CORE_DIR are what the verb found.
+# The whole `update-local-repo` verb as a command for PA's terminal, for the main checkout $1.
 update_verb_step() {
-  local bot="<bot>"
-  case "${HARNESS_BOT:-}" in claude | codex | antigravity) bot=$HARNESS_BOT ;; esac
-  terminal_step "$1" "$2/gh-token.sh $bot -- ./dev update-local-repo"
+  terminal_step "$1" "./dev update-local-repo"
 }
 
 # A write the agent sandbox refuses part-way through the fast-forward (a protected agent path such as
@@ -172,8 +169,8 @@ restore_after_refused_fast_forward() {
 # written paths back and end with the whole verb for PA's terminal, issue #184); `./dev setup`
 # (tools, hooks, then check, whose repository part is not repeated on a commit where this verb
 # already saw it pass, issue #355); prune merged
-# branches with the prune script's --all when a bot token is in GH_TOKEN (the skill runs this verb
-# under `gh-token.sh <bot> --`); without one it says so and names /dev-delete-merged-branches.
+# branches with the prune script's --all when `gh` has a login; without one it says so and names
+# /dev-delete-merged-branches.
 # A restart is asked for only when the pull changed agent files or plugins. Idempotent: a second
 # run fast-forwards nothing and says "already up to date". Runs before the mise re-run below, so a
 # pull that changes mise.lock is installed by setup rather than refused by `mise exec --locked`.
@@ -196,7 +193,7 @@ update_local_repo() {
   # reason; the refusal of single protected paths (#184) stays with the fast-forward.
   probe_directory "the main checkout" "$main_wt" 2>/dev/null ||
     die "this process cannot write the main checkout $main_wt (an agent session that has entered a linked worktree can write only there)" \
-      "$(update_verb_step "$main_wt" "$(basename "$(dirname "$self")")")" \
+      "$(update_verb_step "$main_wt")" \
       "$(handoff_note "the update" "a session inside a linked worktree can write only there"), or run it from an agent session in the main checkout (in Claude Code, leave the worktree with ExitWorktree and keep)"
   preflight_setup "$hooks_path" || die "setup configuration blocked before fetch" "$setup_step"
   git ls-remote --exit-code origin refs/heads/main >/dev/null || die "cannot reach origin/main; fetch pending" "/dev-update-local-repo"
@@ -231,7 +228,7 @@ update_local_repo() {
       left_for_pa="$left_for_pa; first check git -C $main_wt status, since the update refuses a dirty checkout"
     fi
     ending "fetch complete; fast-forward refused (${refusal#error: }); $note" "$left_for_pa" \
-      "$(update_verb_step "$main_wt" "$incoming_core")" >&2
+      "$(update_verb_step "$main_wt")" >&2
     return 1
   }
   after="$(git rev-parse HEAD)"
@@ -252,7 +249,7 @@ update_local_repo() {
     local setup_done verb_step
     printf '%s\n' "$setup_out" | grep -v -e '^done: ' -e '^left for PA: ' -e '^next: ' >&2 || true
     setup_done="$(printf '%s\n' "$setup_out" | sed -n 's/^done: //p' | tail -1)"
-    verb_step=$(update_verb_step "$main_wt" "$incoming_core")
+    verb_step=$(update_verb_step "$main_wt")
     if [ "$left" = nothing ]; then left=""; else left="$left; "; fi
     ending "$changed; setup failed${setup_done:+: $setup_done}; cleanup pending" \
       "${left}$(handoff_note "the update" "the agent sandbox cannot write mise's directories or .git/config; any other error is in the output above")" \
@@ -263,7 +260,7 @@ update_local_repo() {
   echo "update-local-repo: ./dev setup passed${reused:+ ($reused)}"
   timing="$timing, setup $((SECONDS - started))s"
   started=$SECONDS
-  if [ -n "${GH_TOKEN:-}" ]; then
+  if github_login >/dev/null; then
     local prune_rc=0
     prune_out="$("$(dirname "$self")/git-prune-merged.sh" --all 2>&1)" || prune_rc=$?
     printf '%s\n' "$prune_out" | grep -v -e '^done: ' -e '^left for PA: ' -e '^next: ' || true
@@ -287,7 +284,7 @@ update_local_repo() {
     ending "$changed; setup passed; branches: ${prune_done:-not checked}" "$left" "/dev-status"
   else
     echo "update-local-repo: timing: $timing"
-    ending "$changed; setup passed; merged branches not checked (no bot token in GH_TOKEN)" "$left" "/dev-delete-merged-branches --all (it runs as your bot)"
+    ending "$changed; setup passed; merged branches not checked (no GitHub login)" "$left" "/dev-delete-merged-branches --all, once gh api user works"
   fi
   exit 0
 }
@@ -507,7 +504,7 @@ case "$cmd" in
       run_check "$command_line" || { ending "check failed: $name" "rerun: $pending" "cd $(printf '%q' "$root") && ./dev ci" >&2; exit 1; }
     done < <(printf '%s\n' "$checks")
     echo "ci: OK"
-    ending "./dev ci passed" "nothing" "push the branch as your bot: $(basename "$(dirname "$self")")/gh-token.sh <bot> -- git push origin HEAD:refs/heads/<branch>"
+    ending "./dev ci passed" "nothing" "push the branch: git push origin HEAD:refs/heads/<branch>"
     ;;
   x)
     shift

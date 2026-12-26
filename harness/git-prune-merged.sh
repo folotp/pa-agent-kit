@@ -9,8 +9,8 @@
 # way through: it deletes a branch only when a merged PR or GitHub's main proves the work landed.
 #
 # Usage (from the main checkout, never from inside the worktree being removed):
-#   .harness/gh-token.sh <bot> -- .harness/git-prune-merged.sh [--dry-run] [BRANCH | --worktree PATH]...
-#   .harness/gh-token.sh <bot> -- .harness/git-prune-merged.sh [--dry-run] --all
+#   .harness/git-prune-merged.sh [--dry-run] [BRANCH | --worktree PATH]...
+#   .harness/git-prune-merged.sh [--dry-run] --all
 # (in the workshop the paths are harness/…). --all considers every local branch and every detached
 # linked worktree. A branch with no merged work is skipped quietly, while a refusal for a verified
 # merge is reported as for a named branch. A branch with no commits of its own, or a detached
@@ -38,8 +38,7 @@
 # Branches are handled one by one; one refusal does not stop the others. Exit 0 when nothing was
 # refused (every named branch pruned, or would be with --dry-run), 1 when at least one branch was
 # refused, 2 on a usage error or a repository it cannot read. The last three lines follow the
-# core's output rule (done: / left for PA: / next:). Needs `gh` with a token in the environment:
-# the gh-token.sh wrapper provides one.
+# core's output rule (done: / left for PA: / next:). Needs `gh` with a login.
 #
 # Local only: the branch on GitHub is never touched. GitHub deletes it at merge only when the
 # repository setting "Automatically delete head branches" is on; otherwise it stays on GitHub

@@ -90,12 +90,11 @@ def listing(reader, repo, path):
     return items
 
 
-def forms(reader, repo, public_reader=None):
+def forms(reader, repo):
     """A local form or its config suppresses the owner's entire default directory."""
     owner_repo = repo.split("/")[0] + "/.github"
     for source in dict.fromkeys((repo, owner_repo)):
-        form_reader = (public_reader or reader) if source != repo else reader
-        entries = {item["name"] for item in listing(form_reader, source, FORMS_DIR)
+        entries = {item["name"] for item in listing(reader, source, FORMS_DIR)
                    if item.get("type") == "file" and item["name"].lower().endswith((".yml", ".yaml", ".md"))
                    and item["name"].lower() != "readme.md"}
         if entries:
@@ -197,8 +196,8 @@ def inventory(reader, repo, labels):
             [(label, counts["open", label], counts["closed", label]) for label in sorted(labels & known)])
 
 
-def inspect(reader, repo, *, legacy_labels=(), load_config=config.load_remote, public_reader=None):
-    """Use the repository reader for native settings, with a public reader for the owner's forms."""
+def inspect(reader, repo, *, legacy_labels=(), load_config=config.load_remote):
+    """The repository's readiness, from one reader; the owner's default forms are read when they are public."""
     report = Report(repo)
 
     def read(operation, **options):
@@ -274,7 +273,7 @@ def inspect(reader, repo, *, legacy_labels=(), load_config=config.load_remote, p
     report.note(VARIABLE, f"{level_text}; effective autonomy: {level}",
                 step=4 if unavailable or effective.status != "set" or effective.value != "off" else None)
 
-    selected = report.read("Forms", lambda: forms(reader, repo, public_reader), step=5)
+    selected = report.read("Forms", lambda: forms(reader, repo), step=5)
     if selected is not None:
         source, entries = selected
         report.note("Forms", (f"{source}: " + ", ".join(sorted(entries))) if source else "no local or owner-wide forms",

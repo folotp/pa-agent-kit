@@ -818,7 +818,7 @@ class Scope(unittest.TestCase):
     """D9: the client writes only the run's issue and its links, assigns only PA, and never sends PUT."""
 
     def client(self):
-        return client_module.Client("t", gh.REPO, "folotp", client_module.Scope(gh.REPO, 5, steps=(6,), parent=4),
+        return client_module.Client(gh.REPO, "folotp", client_module.Scope(gh.REPO, 5, steps=(6,), parent=4),
                                     api=gh.Sim())
 
     @covers("AT-TR-17")

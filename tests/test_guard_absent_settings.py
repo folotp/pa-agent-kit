@@ -22,7 +22,7 @@ RENDERED = json.loads((ROOT / "harness/bindings/.claude/settings.json").read_tex
 def example_of(rule):
     """A command that the Claude Code rule `Bash(…)` matches."""
     command = rule[len("Bash("):-1].replace("*repos/*/", "repos/folotp/pa-agent-kit/")
-    return command.replace("*gh-token.sh", "harness/gh-token.sh").removesuffix(" *").replace("*", "x")
+    return command.removesuffix(" *").replace("*", "x")
 
 
 class AbsentSettingsCase(GuardAssertions):
@@ -45,10 +45,8 @@ class AbsentSettingsCase(GuardAssertions):
 
 class RenderedRules(AbsentSettingsCase):
     def test_every_rendered_rule_is_applied(self):
-        # Behind the token wrapper, one bot stands for the three: the forms are the same.
-        rules = [rule for key in ("ask", "deny") for rule in RENDERED[key]
-                 if "gh-token.sh codex" not in rule and "gh-token.sh antigravity" not in rule]
-        self.assertGreater(len(rules), 200)
+        rules = RENDERED["ask"] + RENDERED["deny"]
+        self.assertGreater(len(rules), 119)
         with ThreadPoolExecutor(os.cpu_count()) as pool:
             for rule, result in zip(rules, pool.map(self.judge, map(example_of, rules))):
                 with self.subTest(rule=rule):

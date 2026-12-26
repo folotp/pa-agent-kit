@@ -18,11 +18,9 @@ import os
 import re
 import subprocess
 
-from github_http import MAX_LOGIN_LENGTH, RequestFailed, is_login
+from github_http import AGENT_ACCOUNT, MAX_LOGIN_LENGTH, RequestFailed, is_login
 
 from . import vocabulary
-
-AGENT_ACCOUNT = "folotp-agent"
 
 SUPPORTED_VERSIONS = (1,)
 CONFIG_PATH = ".github/issue-triage.json"

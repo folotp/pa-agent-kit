@@ -18,6 +18,8 @@ import time
 import unittest
 from pathlib import Path
 
+from gh_stub import write_gh
+
 from repo_fixtures import clone_local, copy_core
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -147,6 +149,7 @@ class GitFixture:
     def github_ok(self, sha=None, merger="pa"):
         """GitHub answers for a commit that passes every check."""
         sha = sha or self.sha
+        self.gh("user", "folotp-agent\n")
         self.gh("repos/o/r/commits/main", sha + "\n")
         self.gh(f"repos/o/r/commits/{sha}/check-runs?per_page=100", "ci\tgithub-actions\tcompleted\tsuccess\n")
         self.gh(f"repos/o/r/commits/{sha}/pulls?per_page=100", "7\n")
@@ -261,8 +264,16 @@ class TipTest(GateTestCase):
     def tip(self):
         return self.f.run(f"gate_tip {self.f.sha}")
 
-    def test_no_github_token_is_refused(self):
-        self.assertRefused(self.f.run("need_gh_token"), "no GitHub token")
+    def test_no_github_login_is_refused(self):
+        self.assertRefused(self.f.run("need_github_login"), "no GitHub login in this session")
+        self.f.gh("user", "folotp-agent\n")
+        self.assertPassed(self.f.run("need_github_login"))
+
+    def test_a_login_check_that_hangs_is_refused_at_the_deadline(self):
+        self.f.gh("user", "folotp-agent\n")
+        start = time.monotonic()
+        self.assertRefused(self.f.run("gate_deadline=1; need_github_login", GH_SLEEP="20"), "no GitHub login")
+        self.assertLess(time.monotonic() - start, 10)
 
     def test_tip_of_main_passes(self):
         self.f.github_ok()
@@ -293,6 +304,63 @@ class TipTest(GateTestCase):
                   'command git "$@"; }; gate_all')
         self.assertPassed(self.f.run(script, TRACE=str(trace)), "PR #7 merged by pa")
         self.assertEqual(trace.read_text().splitlines(), ["read"])
+
+
+class HiddenLoginTest(unittest.TestCase):
+    """Repository code runs without the GitHub login in three places, one per language and shell."""
+
+    def test_the_three_places_drop_the_same_variables(self):
+        for path in ("harness/gate", "harness/githooks/pre-push", "tools/sync/sync.py"):
+            with self.subTest(path=path):
+                text = (ROOT / path).read_text()
+                self.assertRegex(text, r"GH_TOKEN\W+GITHUB_TOKEN\W+GH_ENTERPRISE_TOKEN\W+GITHUB_ENTERPRISE_TOKEN")
+                self.assertRegex(text, r"GH_CONFIG_DIR\W+/var/empty")
+                self.assertIn("credential.helper", text)
+
+
+class CredentialHelperTest(unittest.TestCase):
+    """Issue #160: when the gate reads main from GitHub, the only credential helper is gh's.
+
+    `git credential` resolves helpers as git does for a proxy (http://127.0.0.1:<port>, the sandbox's
+    filter) and for github.com, so the test needs no network. System and global configuration each name a
+    logging helper, standing in for the Command Line Tools' `credential.helper osxkeychain`.
+    """
+
+    def test_no_other_helper_runs_for_any_url(self):
+        directory = Path(tempfile.mkdtemp(prefix="gate-helper."))
+        self.addCleanup(shutil.rmtree, directory)
+        log = directory / "helper.log"
+        logger = directory / "logging-helper"
+        logger.write_text(f'#!/bin/sh\n{{ echo "$1"; cat; }} >>"{log}"\n')
+        logger.chmod(0o755)
+        for name in ("system", "global"):
+            (directory / name).write_text(f'[credential]\n\thelper = {logger}\n'
+                                          f'[credential "http://127.0.0.1:8080"]\n\thelper = {logger}\n')
+        write_gh(directory, '[ "$*" = "auth git-credential get" ] && printf "username=u\\npassword=from-gh\\n"\nexit 0\n')
+        # git stands in for `git ls-remote`: with the gate's own options, it fills and stores credentials.
+        script = r"""source "$GATE"
+git() {
+  local -a options=()
+  while [ "$1" != ls-remote ]; do options+=("$1"); shift; done
+  for url in 'protocol=http\nhost=127.0.0.1:8080\n' 'protocol=https\nhost=github.com\n'; do
+    printf "$url"'username=x\npassword=y\n\n' | command git ${options[@]+"${options[@]}"} credential approve || :
+    printf "$url\n" | command git ${options[@]+"${options[@]}"} credential fill 2>/dev/null || :
+  done
+}
+%s"""
+        env = {"HOME": str(directory), "PATH": f"{directory}:{SYSTEM_PATH}", "GATE": str(GATE),
+               "GIT_CONFIG_SYSTEM": str(directory / "system"), "GIT_CONFIG_GLOBAL": str(directory / "global")}
+
+        def run(command):
+            return subprocess.run(["/bin/bash", "-c", script % command], env=env, cwd=directory,
+                                  capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+
+        run("export GIT_TERMINAL_PROMPT=0; git ls-remote")
+        self.assertIn("store", log.read_text())  # the logging helper does run without the gate's settings
+        log.unlink()
+        done = run("remote_main o/r")
+        self.assertIn("password=from-gh", done.stdout)
+        self.assertFalse(log.exists(), log.read_text() if log.exists() else "")
 
 
 class CiTest(GateTestCase):
@@ -647,8 +715,9 @@ class ReleaseTest(GateTestCase):
         env = (self.record / "env.out").read_text()
         self.assertIn(f"GATE_SHA={self.f.sha}", env)
         self.assertNotIn("secret", env)
-        self.assertNotIn("GIT_CONFIG_COUNT", env)
-        self.assertNotIn("GIT_CONFIG_KEY_0", env)
+        for line in ("GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0="):
+            self.assertIn(line + "\n", env)  # git asks no stored credential either
+        self.assertIn("GH_CONFIG_DIR=/var/empty\n", env)  # hides a login that gh stores
 
     def test_dry_run_records_nothing(self):
         self.assertPassed(self.release(3), "nothing was released or recorded")
@@ -701,10 +770,10 @@ class OutputRuleTest(GateTestCase):
         self.assertEnds(result.stderr, "refused; nothing was released or recorded", "nothing, unless",
                         "/dev-check-release-readiness")
 
-    def test_no_token_names_the_read_only_bot_form(self):
-        result = self.f.run("need_gh_token")
-        self.assertRefused(result, "no GitHub token")
-        self.assertEnds(result.stderr, "refused", "nothing", "gh-token.sh <bot> --read-only -- ./dev")
+    def test_no_login_names_the_way_to_sign_in(self):
+        result = self.f.run("need_github_login")
+        self.assertRefused(result, "no GitHub login")
+        self.assertEnds(result.stderr, "refused", "the GitHub login of this machine", "gh auth login")
 
     def test_a_missing_baseline_names_pas_baseline_command(self):
         result = self.f.run(f"gate_since_last {self.f.sha}")
@@ -712,8 +781,8 @@ class OutputRuleTest(GateTestCase):
         self.assertEnds(result.stderr, "refused", "record the last commit released", "./dev gate --baseline <sha>")
 
     def test_retry_keeps_the_release_arguments(self):
-        result = self.f.run('conf_verb=deploy; handoff_bot=codex; release_args=" --check"; nothing_released')
-        self.assertIn("gh-token.sh codex --read-only -- ./dev deploy --check", result.stdout)
+        result = self.f.run('conf_verb=deploy; release_args=" --check"; nothing_released')
+        self.assertIn("&& ./dev deploy --check", result.stdout)
 
     def test_a_release_ends_with_its_outcome(self):
         self.assertEnds(self.release(0).stdout, f"released {self.f.sha[:12]}", "nothing", "/dev-status")
@@ -830,10 +899,11 @@ class CleanReRunTest(unittest.TestCase):
         self.assertIn("releases with ./dev deploy, not ./dev apply", result.stderr)
 
     def test_inherited_variables_are_dropped(self):
-        """Reaching the token check means the second stage found no foreign variable."""
-        result = ScriptFixture(self, GOOD_GATE).run("release", "deploy", SSL_CERT_FILE="/tmp/x", GIT_SSH_COMMAND="x")
+        """Reaching the login check means the second stage found no foreign variable."""
+        result = ScriptFixture(self, GOOD_GATE).run("release", "deploy", SSL_CERT_FILE="/tmp/x", GIT_SSH_COMMAND="x",
+                                                      HOME="/nonexistent")
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("no GitHub token", result.stderr)
+        self.assertIn("no GitHub login", result.stderr)
 
     def test_retired_internal_entry_cannot_start_a_release(self):
         result = ScriptFixture(self, GOOD_GATE).run("--stage2", "deploy")
@@ -884,18 +954,6 @@ keep_env = ["MISE_DATA_DIR", "GATE_TEST_FIX"]
 """
 
 
-def git_auth_env(token="fake-token", caller=None):
-    """The GIT_CONFIG_* entries, GH_TOKEN and GIT_HTTP_PROXY_AUTHMETHOD exactly as gh-token.sh
-    exports them, applied over the CALLER environment (for example a sandbox's Git settings)."""
-    out = subprocess.run(
-        ["/bin/bash", "-c", f'source "{ROOT}/harness/gh-token.sh"; export_git_auth "$1"; env -0', "-", token],
-        env={"HOME": os.environ["HOME"], "PATH": SYSTEM_PATH, **(caller or {})}, capture_output=True, check=True,
-    ).stdout.decode()
-    pairs = (item.split("=", 1) for item in out.split("\0") if "=" in item)
-    return {k: v for k, v in pairs
-            if k in ("GH_TOKEN", "GIT_HTTP_PROXY_AUTHMETHOD") or k.startswith("GIT_CONFIG_")}
-
-
 def sandbox_git_env(marker, method="basic"):
     """The Git settings a Claude Code sandbox exports, in the observed order and shape (review C2):
     four indexed safe.directory entries, then a proxy auth method and a credential helper for the
@@ -934,8 +992,8 @@ class ReleaseFixture:
             "mise.toml": '[tools]\npython = "9.9.9"\n',
             "mise.lock": 'lockfile_version = 4\n\n[[tools.python]]\nversion = "9.9.9"\nbackend = "core:python"\nspecifiers = ["9.9.9"]\n',
             ".gitignore": "mise.local.toml\n",
-            "check.sh": 'echo "check GH_TOKEN=${GH_TOKEN:-unset} GIT_CONFIG_COUNT=${GIT_CONFIG_COUNT:-unset}" >>"$GATE_TEST_FIX/order"\n',
-            "release.sh": '#!/bin/sh\necho "release $GATE_SHA GH_TOKEN=${GH_TOKEN:-unset} args=$*" >>"$GATE_TEST_FIX/order"\nexit 0\n',
+            "check.sh": 'echo "check GH_TOKEN=${GH_TOKEN:-unset} GH_CONFIG_DIR=${GH_CONFIG_DIR:-unset} GIT_CONFIG_COUNT=${GIT_CONFIG_COUNT:-unset}" >>"$GATE_TEST_FIX/order"\n',
+            "release.sh": '#!/bin/sh\necho "release $GATE_SHA GH_TOKEN=${GH_TOKEN:-unset} GH_CONFIG_DIR=${GH_CONFIG_DIR:-unset} args=$*" >>"$GATE_TEST_FIX/order"\nexit 0\n',
             "guarded": "v1\n",
             "a.txt": "a\n",
         }
@@ -945,7 +1003,7 @@ class ReleaseFixture:
         gate = self.work / "harness" / "gate"
         stub = fake_bin / "gh"
         stub.write_text(stub.read_text().replace("$GATE_TEST_FIX", str(self.fix)))
-        gate.write_text(gate.read_text().replace(" gh api --paginate", f' "{stub}" api --paginate'))
+        gate.write_text(gate.read_text().replace('\n  gh "$@"\n', f'\n  "{stub}" "$@"\n'))
         self.first = self.commit("first")
         subprocess.run(
             [next(m for m in MISE_LOCATIONS if os.access(m, os.X_OK)), "trust", str(self.work / "mise.toml")], env={**os.environ, "MISE_STATE_DIR": str(self.state)},
@@ -965,6 +1023,7 @@ class ReleaseFixture:
 
     def github_ok(self, sha, pr=7, merger="pa"):
         """GitHub answers for a commit that is green and the merge commit of PR `pr`, by `merger`."""
+        self.gh("user", "folotp-agent\n")
         self.gh("repos/o/r/commits/main", sha + "\n")
         self.gh(f"repos/o/r/commits/{sha}/check-runs?per_page=100", "ci\tgithub-actions\tcompleted\tsuccess\n")
         self.gh(f"repos/o/r/commits/{sha}/pulls?per_page=100", f"{pr}\n")
@@ -979,7 +1038,7 @@ class ReleaseFixture:
         env = {
             "HOME": os.environ["HOME"], "PATH": SYSTEM_PATH, "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
             "MISE_STATE_DIR": str(self.state), "MISE_DATA_DIR": str(self.data), "GATE_TEST_FIX": str(self.fix),
-            **git_auth_env(), **extra,
+            "GH_TOKEN": "fake-token", **extra,
         }
         return subprocess.run(
             [str(self.work / "dev"), "deploy", *args], cwd=self.work, env=env,
@@ -1007,8 +1066,8 @@ class EndToEndTest(unittest.TestCase):
         order = self.f.order()
         first_repo_code = next(i for i, line in enumerate(order) if not line.startswith("gh "))
         self.assertTrue(all(not line.startswith("gh ") for line in order[first_repo_code:]), order)
-        self.assertEqual(order[first_repo_code], "check GH_TOKEN=unset GIT_CONFIG_COUNT=unset")
-        self.assertEqual(order[-1], f"release {self.sha} GH_TOKEN=unset args=--mode x")
+        self.assertEqual(order[first_repo_code], "check GH_TOKEN=unset GH_CONFIG_DIR=/var/empty GIT_CONFIG_COUNT=1")
+        self.assertEqual(order[-1], f"release {self.sha} GH_TOKEN=unset GH_CONFIG_DIR=/var/empty args=--mode x")
         last = (self.f.work / ".git" / "dev-deploy" / "last").read_text().strip()
         self.assertEqual(last, self.sha)
 
@@ -1044,102 +1103,58 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("adds /planted/bin to PATH", result.stderr)
 
-    def test_git_entries_other_than_the_token_scripts_are_refused(self):
-        cases = {
-            "altered helper": {"GIT_CONFIG_VALUE_0": "osxkeychain"},
-            "extra entry": {"GIT_CONFIG_COUNT": "4", "GIT_CONFIG_KEY_3": "http.proxy", "GIT_CONFIG_VALUE_3": "http://planted.invalid"},
-        }
-        for name, extra in cases.items():
-            with self.subTest(name):
-                result = self.f.release(**extra)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("not exactly the ones gh-token.sh sets", result.stderr)
-
-    def test_foreign_config_triggers_no_git_read_from_the_gate(self):
-        gate = self.f.work / "harness/gate"
+    def test_the_callers_git_settings_never_reach_git_or_the_release(self):
+        """Review C1: a planted setting is discarded, in either encoding, before Git reads the checkout."""
         trace = self.f.dir / "git-trace"
-        gate.write_text(gate.read_text().replace('  main "$@"',
-                        f'  git() {{ echo git >> "{trace}"; command git "$@"; }}\n  main "$@"'))
-        result = self.f.release(GIT_CONFIG_COUNT="0")
-        self.assertIn("not exactly the ones", result.stderr)
-        self.assertFalse(trace.exists())
-
-    def test_readiness_entry_distinguishes_history_from_head(self):
-        for args, expected in [([self.sha], "for HEAD"), ([], 'next: cd "$HOME/work" && harness/gh-token.sh codex --read-only -- ./dev deploy')]:
-            result = self.readiness(*args)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(expected, result.stdout)
-            if args:
-                self.assertNotIn("--read-only -- ./dev deploy", result.stdout)
-
-    def readiness(self, *args, **extra):
-        return subprocess.run([str(self.f.work / "dev"), "gate", *args], cwd=self.f.work,
-                              env={"HOME": str(self.f.dir), "PATH": SYSTEM_PATH, "HARNESS_BOT": "codex",
-                                   "TMPDIR": os.environ.get("TMPDIR", "/tmp"), **git_auth_env(), **extra},
-                              capture_output=True, text=True, timeout=30)
-
-    def test_the_wrapper_discards_a_sandbox_shaped_git_environment(self):
-        # Review C1/C2: start from what the sandbox exports, then apply the real wrapper.
+        gate = self.f.work / "harness/gate"
+        original = gate.read_text()
+        gate.write_text(original.replace('  main "$@"', '  git() { { echo "git $1"; compgen -e GIT_CONFIG_ || :; } '
+                                         f'>>"{trace}"; command git "$@"; }}\n  main "$@"'))
         marker = self.f.dir / "proxy-helper-ran"
-        sandbox = sandbox_git_env(marker)
-        wrapped = git_auth_env(caller=sandbox)
-        clean = git_auth_env()
-        self.assertEqual({k: v for k, v in wrapped.items() if k != "GIT_HTTP_PROXY_AUTHMETHOD"}, clean)
-        self.assertEqual(wrapped["GIT_HTTP_PROXY_AUTHMETHOD"], "basic")
-        self.assertNotIn("GIT_CONFIG_PARAMETERS", wrapped)
-        self.assertNotIn("GIT_CONFIG_KEY_3", wrapped)
-        self.assertNotIn("GIT_HTTP_PROXY_AUTHMETHOD", clean)
-        for args in ((), (self.sha,)):
-            result = self.readiness(*args, **wrapped)
-            self.assertEqual(result.returncode, 0, result.stderr)
+        for settings in (
+            sandbox_git_env(marker),
+            {"GIT_CONFIG_PARAMETERS": "'safe.directory'='/sandbox' 'core.fsmonitor'='unexpected'"},
+            {"GIT_CONFIG_PARAMETERS": "'malformed"},
+            {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.proxy", "GIT_CONFIG_VALUE_0": "http://fixture.invalid",
+             "GIT_CONFIG_VALUE_3": "past-the-count"},
+            {"GIT_CONFIG_COUNT": "4", "GIT_CONFIG_KEY_3": "safe.directory"},
+            {"GIT_CONFIG_GLOBAL": "/planted"},
+        ):
+            with self.subTest(settings=settings):
+                trace.write_text("")
+                self.readiness(self.sha, **settings)
+                calls = trace.read_text().splitlines()
+                self.assertTrue(calls)
+                self.assertEqual([], [line for line in calls if line.startswith("GIT_CONFIG_")])
+        gate.write_text(original)
+        result = self.readiness(**sandbox_git_env(marker))
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(marker.exists(), "the caller's credential helper must never run")
 
     def test_only_a_git_proxy_auth_keyword_is_carried_over(self):
         marker = self.f.dir / "proxy-helper-ran"
-        for method, carried in (("NTLM", None), ("basic;x", None), ("anyauth", "anyauth"), ("ntlm", "ntlm")):
+        for method, carried in (("NTLM", ""), ("basic;x", ""), ("anyauth", "anyauth"), ("ntlm", "ntlm")):
             with self.subTest(method=method):
-                self.assertEqual(git_auth_env(caller=sandbox_git_env(marker, method)).get("GIT_HTTP_PROXY_AUTHMETHOD"),
-                                 carried)
+                done = subprocess.run(
+                    ["/bin/bash", "-c", f'source "{GATE}"; discard_git_config; printf %s "${{GIT_HTTP_PROXY_AUTHMETHOD:-}}"'],
+                    env={"HOME": str(self.f.dir), "PATH": SYSTEM_PATH, **sandbox_git_env(marker, method)},
+                    capture_output=True, text=True, check=True)
+                self.assertEqual(done.stdout, carried)
         self.assertFalse(marker.exists())
 
-    def test_an_unwrapped_sandbox_git_environment_is_refused_in_every_mode(self):
-        settings = {**sandbox_git_env(self.f.dir / "proxy-helper-ran"),
-                    **{k: v for k, v in git_auth_env().items() if k == "GH_TOKEN"}}
-        for args, verb in (((), "gate"), ((self.sha,), "gate"), (("--baseline", self.sha), "gate")):
-            with self.subTest(args=args):
-                result = subprocess.run([str(self.f.work / "dev"), "gate", *args], cwd=self.f.work,
-                                        env={"HOME": str(self.f.dir), "PATH": SYSTEM_PATH, **settings},
-                                        capture_output=True, text=True, timeout=30)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn(f"sets for ./dev {verb}", result.stderr)
-        result = self.f.release(**sandbox_git_env(self.f.dir / "proxy-helper-ran"))
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("sets for ./dev deploy", result.stderr)
+    def test_readiness_entry_distinguishes_history_from_head(self):
+        for args, expected in [([self.sha], "for HEAD"), ([], 'next: cd "$HOME/work" && ./dev deploy')]:
+            result = self.readiness(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(expected, result.stdout)
+            if args:
+                self.assertNotIn("./dev deploy", result.stdout)
 
-    def test_readiness_rejects_foreign_git_config_in_either_encoding(self):
-        for settings in (
-            {"GIT_CONFIG_PARAMETERS": "'safe.directory'='/sandbox'"},
-            {"GIT_CONFIG_PARAMETERS": "'safe.directory'='/sandbox' 'core.fsmonitor'='unexpected'"},
-            {"GIT_CONFIG_PARAMETERS": "'malformed"},
-            {"GIT_CONFIG_COUNT": "4", "GIT_CONFIG_KEY_3": "http.proxy", "GIT_CONFIG_VALUE_3": "http://fixture.invalid"},
-            {"GIT_CONFIG_COUNT": "4", "GIT_CONFIG_KEY_3": "safe.directory"},
-            {"GIT_CONFIG_PARAMETERS": "'safe.directory'='/sandbox'", "GIT_CONFIG_VALUE_0": "foreign-helper"},
-        ):
-            with self.subTest(settings=settings):
-                result = self.readiness(**settings)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("sets for ./dev gate", result.stderr)
-
-    def test_missing_git_entries_are_refused(self):
-        env = {k: v for k, v in git_auth_env().items() if k == "GH_TOKEN"}
-        result = subprocess.run(
-            [str(self.f.work / "dev"), "deploy"], cwd=self.f.work, capture_output=True, text=True, timeout=120,
-            start_new_session=True,
-            env={"HOME": os.environ["HOME"], "PATH": SYSTEM_PATH, "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
-                 "MISE_STATE_DIR": str(self.f.state), "MISE_DATA_DIR": str(self.f.data), "GATE_TEST_FIX": str(self.f.fix), **env},
-        )
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("not exactly the ones gh-token.sh sets", result.stderr)
+    def readiness(self, *args, **extra):
+        return subprocess.run([str(self.f.work / "dev"), "gate", *args], cwd=self.f.work,
+                              env={"HOME": str(self.f.dir), "PATH": SYSTEM_PATH,
+                                   "TMPDIR": os.environ.get("TMPDIR", "/tmp"), "GH_TOKEN": "fake-token", **extra},
+                              capture_output=True, text=True, timeout=30)
 
     def test_release_without_baseline_names_the_recovery(self):
         (self.f.work / ".git" / "dev-deploy" / "last").unlink()

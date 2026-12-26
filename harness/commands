@@ -23,9 +23,9 @@
 #   This Mac        ~/.claude/skills/dev-*, ~/.agents/skills/dev-*, ~/.gemini/config/skills/dev-*
 #
 # What waits for PA (`next`): offline, from local state only: git hooks not installed, local main
-# behind origin/main as of the last fetch, `gh` logged in with PA's own account, linked worktrees
-# outside the repository's Worktrees directory. With --online
-# (needs a bot token in GH_TOKEN, as `gh-token.sh <bot> --read-only --` gives): open pull requests,
+# behind origin/main as of the last fetch, linked worktrees outside the repository's Worktrees
+# directory. With --online (needs a GitHub login): `gh` acting as another account than the agents',
+# open pull requests,
 # local branches and detached worktrees whose work is merged, local branches with no upstream and no open PR, draft releases, and, in a
 # consumer, a core tag newer than .harness/VERSION (read from the public workshop, whose URL
 # HARNESS_WORKSHOP_URL overrides for tests).
@@ -35,9 +35,9 @@
 set -euo pipefail
 
 # Online status and its branch helpers share the gate's system and Homebrew tool locations.
-if [ -n "${GH_TOKEN:-}" ]; then
-  export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin
-fi
+case " $* " in
+  *" --online "* | " dependabot "*) export PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin ;;
+esac
 
 here_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 core_rel=$(basename "$here_dir") # .harness in a consumer, harness in the workshop
@@ -83,18 +83,8 @@ fi
 
 if [ "${1:-}" = dependabot ]; then
   [ "$#" -eq 1 ] || usage
-  if [ -z "${GH_TOKEN:-}" ]; then
-    printf 'commands: Dependabot triage requires the read-only bot wrapper\n' >&2
-    ending "triage refused; nothing changed" "nothing" "/dev-merge-dependabot-prs" >&2
-    exit 2
-  fi
   status=0
-  if queue=$(gh pr list --app dependabot --state open --base main --limit 100 \
-      --json number,title,url,headRefOid,createdAt,isDraft,mergeable,mergeStateStatus,reviewDecision); then
-    /usr/bin/python3 -IB "$here_dir/lib/dependabot_prs.py" < <(printf '%s\n' "$queue") || status=$?
-  else
-    status=1
-  fi
+  /usr/bin/python3 -IB "$here_dir/lib/dependabot_prs.py" "$(github_origin)" || status=$?
   case "$status" in
     0) ending "Dependabot triage complete" "review the first eligible PR at its head above, then merge it from its link" "/dev-merge-dependabot-prs" ;;
     4) ending "Dependabot triage complete; no PR eligible" "review the waiting PRs above" "/dev-merge-dependabot-prs" ;;
@@ -212,9 +202,6 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
     count=$(git rev-list --count main..origin/main)
     [ "$count" = 0 ] || wait_item "local main is $count commit(s) behind origin/main (as of the last fetch)" "/dev-update-local-repo"
   fi
-  if command -v gh >/dev/null 2>&1 && env -u GH_TOKEN -u GITHUB_TOKEN gh auth status >/dev/null 2>&1; then
-    wait_item "gh is logged in with your own account, which agents must never use" "gh auth logout"
-  fi
   rows=$("$here_dir/git-prune-abandoned.sh" --outside-worktrees 2>/dev/null) || unread worktrees
   while IFS="$TAB" read -r item worktree; do
     [ -n "$item" ] || continue
@@ -229,19 +216,23 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
   done < <(printf '%s\n' "$rows")
   [ "$1" = 1 ] || return 0
 
-  if [ -z "${GH_TOKEN:-}" ]; then
+  local login
+  if ! login=$(github_login); then
     unread "authorization"
-    wait_item "online checks skipped: no bot token in GH_TOKEN" "/dev-status"
+    # shellcheck disable=SC2154 # Assigned in lib/ending.sh.
+    wait_item "online checks skipped: $no_github_login" "gh auth login"
     return 0
   fi
+  [ "$login" = "$(agent_account)" ] ||
+    wait_item "gh acts as $login, and agents must act only as $(agent_account)" "gh auth login"
   slug=$(github_origin)
   if [ -z "$slug" ]; then
     unread "origin"
     wait_item "online checks skipped: origin is not a GitHub remote" "git remote -v"
     return 0
   fi
-  rows=$(gh pr list --repo "$slug" --state open --json number,isDraft,title,url \
-    --jq '.[] | "\(.number)\t\(.isDraft)\t\(.title)\t\(.url)"' 2>/dev/null) || unread pull-requests
+  rows=$(gh api --paginate "repos/$slug/pulls?state=open&per_page=100" \
+    --jq '.[] | "\(.number)\t\(.draft)\t\(.title)\t\(.html_url)"' 2>/dev/null) || { rows=""; unread pull-requests; }  # gh prints an error body on stdout
   while IFS="$TAB" read -r num draft title url; do
     [ -n "$num" ] || continue
     if [ "$draft" = true ]; then
@@ -274,13 +265,13 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
     wait_item "local branch $item has no current upstream and no open PR" "/dev-delete-abandoned-branches $item"
   done < <(printf '%s\n' "$rows")
 
-  rows=$(gh release list --repo "$slug" --json tagName,isDraft --jq '.[] | select(.isDraft) | .tagName' 2>/dev/null) || unread draft-releases
+  rows=$(gh api --paginate "repos/$slug/releases?per_page=100" --jq '.[] | select(.draft) | .tag_name' 2>/dev/null) || { rows=""; unread draft-releases; }
   while IFS= read -r tag; do
     [ -n "$tag" ] || continue
     if [ "$core_rel" = harness ]; then
       wait_item "draft release $tag waits to be published" "/dev-plugin-release"
     else
-      wait_item "draft release $tag waits to be published" "/dev-run-with-owner-token"
+      wait_item "draft release $tag waits to be published" "https://github.com/$slug/releases"
     fi
   done < <(printf '%s\n' "$rows")
 

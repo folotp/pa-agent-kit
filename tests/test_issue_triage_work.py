@@ -62,7 +62,7 @@ class AtomicBranchTests(unittest.TestCase):
         api.request.side_effect = [
             (json.loads((fixtures / ("v27-%s.json" % case)).read_text()), {}) for case in ("lost", "won")
         ]
-        client = WorkClient("scope", gh.REPO, gh.OWNER["login"], Scope(gh.REPO, 102), api=api)
+        client = WorkClient(gh.REPO, gh.OWNER["login"], Scope(gh.REPO, 102), api=api)
         with self.assertRaisesRegex(Refusal, "claim"):
             client.create_linked_branch(102, "I_102", "R_test", "a" * 40, "issue-102")
         client.create_linked_branch(102, "I_102", "R_test", "a" * 40, "issue-102")
@@ -88,7 +88,7 @@ class WorkFixture(unittest.TestCase):
         same time as another run passes `after=0`.
         """
         after = self.AFTER if after is None else after
-        run = work.Work(self.sim, lambda scope: WorkClient("t", gh.REPO, gh.OWNER["login"], scope, api=self.sim),
+        run = work.Work(self.sim, lambda scope: WorkClient(gh.REPO, gh.OWNER["login"], scope, api=self.sim),
                         gh.REPO, self.sim.config, identity["login"], client_name,
                         clock=lambda: self.sim.instant(after))
         self.runs.append(run)
@@ -669,7 +669,14 @@ class Commands(WorkFixture):
                     entry = {"name": "issue-triage.json", "type": "file", "sha": "config-sha"}
                     items = [entry] if path == ".github" else dict(entry, path=path, size=len(encoded), content=encoded)
                     return {"items": items}
-                return call(*args, **kwargs)
+                answer = call(*args, **kwargs)
+                if args[0] == "issue-relationships":  # the issue is one request, each list that is not empty another
+                    edges = answer["items"]
+                    for name in ("sub_issues", "blocked_by", "blocking", "parent"):
+                        if edges[name]:
+                            budget.spend()
+                    budget.spend()  # relates_to, whose total the issue does not give
+                return answer
             return read
 
         self.sim.read = metered(self.sim.read, paginate_issues=True)
@@ -1759,10 +1766,10 @@ class LiveReservationChainTests(unittest.TestCase):
 
     FIXTURE = Path(__file__).parent / "fixtures" / "issue_triage" / "reservation_chain" / "live-317.json"
 
-    def run_at(self, raw, clock, identity=gh.CLAUDE["login"]):
+    def run_at(self, raw, clock, identity=gh.CLAUDE["login"], client="claude"):
         reader = Mock()
         reader.graphql.return_value = raw
-        return work.Work(reader, Mock(), gh.REPO, gh.CONFIG, identity, "claude", clock=clock)
+        return work.Work(reader, Mock(), gh.REPO, gh.CONFIG, identity, client, clock=clock)
 
     @covers("AT-CD-17", "AT-CD-18", "AT-CD-21")
     def test_the_recorded_chain_reads_as_a_clean_stop_then_one_live_adopter(self):
@@ -1783,4 +1790,11 @@ class LiveReservationChainTests(unittest.TestCase):
             soon.require_stopped(recovery, chain)
         self.run_at(raw, lambda: adopted + work.LEASE).require_stopped(recovery, chain)
         with self.assertRaisesRegex(Refusal, "held by folotp-claude"):
-            self.run_at(raw, lambda: adopted + work.LEASE, gh.CODEX["login"]).require_stopped(recovery, chain)
+            self.run_at(raw, lambda: adopted + work.LEASE, gh.CODEX["login"], "codex").require_stopped(recovery, chain)
+        # The same client under the agent account goes on with what its retired App login recorded.
+        self.run_at(raw, lambda: adopted + work.LEASE, gh.AGENT["login"]).require_stopped(recovery, chain)
+
+    def test_an_unnamed_session_keeps_what_antigravitys_retired_app_login_recorded(self):
+        run = self.run_at({}, None, gh.AGENT["login"], "agent")
+        self.assertTrue(run.is_mine({"identity": "folotp-antigravity[bot]"}))
+        self.assertFalse(run.is_mine({"identity": "folotp-claude[bot]"}))

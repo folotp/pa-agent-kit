@@ -1,4 +1,4 @@
-"""Exercise the planner without contacting GitHub, modifying tags, or invoking owner mode."""
+"""Exercise the planner without contacting GitHub, or modifying tags."""
 
 import contextlib
 import io
@@ -36,10 +36,10 @@ class CoreReleaseTest(unittest.TestCase):
         self.check_tag = check.start()
         self.addCleanup(check.stop)
 
-    def plan(self, choice="unchanged", expected_latest=None, owner=False):
+    def plan(self, choice="unchanged", expected_latest=None):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            planner.inspect(self.tag, self.pr, self.runs, [self.releases], self.latest, choice, self.notes, expected_latest, owner)
+            planner.inspect(self.tag, self.pr, self.runs, [self.releases], self.latest, choice, self.notes, expected_latest)
         return output.getvalue()
 
     def tagged(self):
@@ -49,7 +49,6 @@ class CoreReleaseTest(unittest.TestCase):
     def test_annotated_tag_on_exact_merge(self):
         command = f"python3 -B scripts/tag-release.py {self.tag} --expect-commit {self.sha}\n"
         self.assertIn("ask: " + command, self.plan())
-        self.assertIn("harness/gh-token.sh owner -- " + command, self.plan(owner=True))
         self.check_tag.side_effect = ValueError("not a merge commit")
         with self.assertRaisesRegex(ValueError, "not a merge commit"):
             self.plan()  # never print a command that the tag script then refuses
@@ -57,8 +56,8 @@ class CoreReleaseTest(unittest.TestCase):
         self.runs[0]["event"] = "pull_request"
         with self.assertRaisesRegex(ValueError, "validation"):
             self.plan()
-        with self.assertRaisesRegex(ValueError, "PA starts it with harness/gh-token.sh owner -- gh api"):
-            self.plan(owner=True)
+        with self.assertRaisesRegex(ValueError, "start it with gh api -X POST"):
+            self.plan()
         self.runs[0]["event"] = "push"
         self.runs[0]["conclusion"] = "failure"
         with self.assertRaisesRegex(ValueError, "validation"):
@@ -75,7 +74,6 @@ class CoreReleaseTest(unittest.TestCase):
         notes.write_text("Changes reviewed for release.")
         recovery = self.plan()
         self.assertIn(f"draft: python3 -B scripts/draft-release.py {self.tag} --expect-commit {self.sha} --notes ", recovery)
-        self.assertIn("draft: harness/gh-token.sh owner -- python3 -B scripts/draft-release.py", self.plan(owner=True))
         self.assertIn(str(notes), recovery)
         self.assertIn("/new?tag=" + self.tag, recovery)
         self.releases.append(dict(tag_name=self.tag, draft=True, id=42, name=self.tag))

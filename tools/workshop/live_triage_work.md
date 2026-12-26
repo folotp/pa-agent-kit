@@ -1,14 +1,14 @@
 # Verify R5 on the disposable repository
 
-Run by hand from a checkout of `folotp/test-repo` with the Codex App
-installed. Run from the test repository so the linked-branch writes stay
+Run by hand from a checkout of `folotp/test-repo` whose `gh` is signed in as
+the agent account. Run from the test repository so the linked-branch writes stay
 in the current checkout's repository. The commands below use the R5
 worktree and the disposable verification checkout from this session.
 
 ## V27
 
 ```sh
-cd /private/tmp/triage-r5-test-239 && ~/Developer/Worktrees/pa-agent-kit/triage-r5/harness/gh-token.sh codex -- python3 -B ~/Developer/Worktrees/pa-agent-kit/triage-r5/tools/workshop/live_triage_work.py v27
+cd /private/tmp/triage-r5-test-239 && python3 -B ~/Developer/Worktrees/pa-agent-kit/triage-r5/tools/workshop/live_triage_work.py v27
 ```
 
 Two callers send the same issue, base OID and derived branch name.
@@ -23,7 +23,7 @@ From the disposable checkout, try to claim #104 with its autonomy setting
 at `off`.
 
 ```sh
-cd /private/tmp/triage-r5-test-239 && ~/Developer/Worktrees/pa-agent-kit/triage-r5/harness/gh-token.sh codex -- ~/Developer/Worktrees/pa-agent-kit/triage-r5/harness/issue-triage claim 104
+cd /private/tmp/triage-r5-test-239 && ~/Developer/Worktrees/pa-agent-kit/triage-r5/harness/issue-triage claim 104
 ```
 
 The command must refuse before creating a branch. The offline tests also
@@ -38,7 +38,7 @@ registers `take` behind the client's `ask` rule, approve the command from
 the client and read back the parent and its two steps.
 
 ```sh
-cd /private/tmp/triage-r5-test-239 && ~/Developer/Worktrees/pa-agent-kit/triage-r5/harness/github-read codex '{"operation":"issue-relationships","repo":"folotp/test-repo","number":107}'
+cd /private/tmp/triage-r5-test-239 && ~/Developer/Worktrees/pa-agent-kit/triage-r5/harness/github-read '{"operation":"issue-relationships","repo":"folotp/test-repo","number":107}'
 ```
 
 The parent should be open and Todo with a directive recorded in its
@@ -58,7 +58,7 @@ exactly one must win. The winner's fence saves the issue's summary. The
 optional argument records the chain read as a fixture.
 
 ```sh
-cd <checkout of folotp/test-repo> && TRIAGE_RECOVER_ISSUE=106 ~/Developer/Worktrees/pa-agent-kit/triage-317/harness/gh-token.sh claude --repo folotp/test-repo -- python3 -B ~/Developer/Worktrees/pa-agent-kit/triage-317/tools/workshop/live_triage_work.py recover tests/fixtures/issue_triage/reservation_chain/live-317.json
+cd <checkout of folotp/test-repo> && TRIAGE_RECOVER_ISSUE=106 python3 -B ~/Developer/Worktrees/pa-agent-kit/triage-317/tools/workshop/live_triage_work.py recover tests/fixtures/issue_triage/reservation_chain/live-317.json
 ```
 
 The chain is keyed by the issue's claim snapshot, so a second replay on the

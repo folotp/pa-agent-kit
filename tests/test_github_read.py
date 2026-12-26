@@ -34,7 +34,7 @@ def reader_for(*responses, budget=None):
     fixture = WebFixture()
     fixture.responses = [Response(200, response) if isinstance(response, (dict, list)) else response
                          for response in responses]
-    return Reader(GitHub(fixture.connect), lambda owner: "fixture-reader-only", budget), fixture
+    return Reader(GitHub(fixture.connect), budget), fixture
 
 
 def read_one(operation, name, **options):
@@ -61,75 +61,83 @@ class LabelsTest(unittest.TestCase):
         self.assertEqual(2, reader.read("labels", REPO)["next"])
 
 
+def rest_issue(number, repo=REPO, state="open", private=False, **extra):
+    """An issue as a REST relationship list returns it, cut to what the reader uses."""
+    return {"number": number, "state": state, "repository": {"full_name": repo, "private": private}, **extra}
+
+
+def subject(number=233, sub_issues=0, blocked_by=0, blocking=0, **extra):
+    return rest_issue(number, sub_issues_summary={"total": sub_issues}, **extra, issue_dependencies_summary={
+        "total_blocked_by": blocked_by, "total_blocking": blocking})
+
+
 class RelationshipsTest(unittest.TestCase):
+    """REST lists (recorded shapes of #166 and #233), so the read works where GraphQL does not."""
+
+    def read(self, *responses, number=233):
+        reader, fixture = reader_for(*responses)
+        return reader.read("issue-relationships", REPO, number=number)["items"], fixture
+
     def test_every_edge_gives_owner_repo_number_and_state(self):
-        result, fixture = read_one("issue-relationships", "relationships-233", number=233)
-        items = result["items"]
+        items, fixture = self.read(
+            subject(blocked_by=1, blocking=2, parent_issue_url="https://api.github.com/repos/folotp/pa-agent-kit/issues/166"),
+            [rest_issue(231, state="closed")], [rest_issue(241), rest_issue(234)], [], rest_issue(166))
         self.assertEqual({"ref": "folotp/pa-agent-kit#166", "state": "OPEN", "readable": True}, items["parent"])
         self.assertEqual({"ref": "folotp/pa-agent-kit#231", "state": "CLOSED", "readable": True}, items["blocked_by"][0])
         self.assertEqual(["folotp/pa-agent-kit#241", "folotp/pa-agent-kit#234"], refs(items["blocking"]))
-        self.assertEqual([], items["sub_issues"])
-        self.assertEqual([], items["relates_to"])
-        self.assertEqual([], items["truncated"])
-        self.assertEqual({"owner": "folotp", "name": "pa-agent-kit", "number": 233}, fixture.requests[0][4]["variables"])
+        self.assertEqual(([], [], []), (items["sub_issues"], items["relates_to"], items["truncated"]))
+        base = "/repos/folotp/pa-agent-kit/issues/233"
+        self.assertEqual([base, base + "/dependencies/blocked_by?per_page=100", base + "/dependencies/blocking?per_page=100",
+                          base + "/relates_to?per_page=100", base + "/parent"], [r[3] for r in fixture.requests])
 
-    def test_parent_sub_issues_and_relates_to(self):
-        items = read_one("issue-relationships", "relationships-166", number=166)[0]["items"]
+    def test_sub_issues_and_relates_to(self):
+        items, _ = self.read(subject(166, sub_issues=1), [rest_issue(177)], [rest_issue(n) for n in (1, 2, 3, 4)], number=166)
         self.assertIsNone(items["parent"])
         self.assertEqual("folotp/pa-agent-kit#177", items["sub_issues"][0]["ref"])
         self.assertEqual(4, len(items["relates_to"]))
-        self.assertEqual(["folotp/pa-agent-kit#268"], refs(items["blocking"]))
 
-    def test_a_hidden_target_is_an_explicit_unreadable_entry_beside_the_readable_ones(self):
-        payload = recorded("relationships-166")
-        issue = payload["data"]["repository"]["issue"]
-        issue["relatesTo"]["nodes"][1] = None  # the node GitHub nulls out
-        issue["issueDependenciesSummary"]["totalBlocking"] += 1  # a target the list does not return at all
-        payload["errors"] = [{"type": "FORBIDDEN", "path": ["repository", "issue", "relatesTo", "nodes", 1]}]
-        items = reader_for(payload)[0].read("issue-relationships", REPO, number=166)["items"]
-        hidden = dict(UNREADABLE)
-        self.assertEqual(hidden, items["relates_to"][1])
-        self.assertEqual(3, sum(target["readable"] for target in items["relates_to"]))
-        self.assertEqual([{"ref": "folotp/pa-agent-kit#268", "state": "OPEN", "readable": True}, hidden], items["blocking"])
-        self.assertEqual("folotp/pa-agent-kit#177", items["sub_issues"][0]["ref"])
+    def test_a_target_without_an_embedded_repository_is_read_from_its_url(self):
+        """The shape GitHub documents. Another repository's visibility is then asked once."""
+        def documented(number, repo):
+            return {"number": number, "state": "open", "repository_url": "https://api.github.com/repos/" + repo}
 
-    def test_a_hidden_parent_is_unreadable_not_absent(self):
-        payload = recorded("relationships-233")
-        payload["data"]["repository"]["issue"]["parent"] = None  # the node GitHub nulls out
-        payload["errors"] = [{"type": "FORBIDDEN", "path": ["repository", "issue", "parent"]}]
-        items = reader_for(payload)[0].read("issue-relationships", REPO, number=233)["items"]
-        self.assertEqual(UNREADABLE, items["parent"])
-        self.assertEqual("folotp/pa-agent-kit#231", items["blocked_by"][0]["ref"])
+        nodes = [documented(1, REPO), documented(2, "o/public"), documented(3, "o/public"), documented(4, "o/refused")]
+        items, fixture = self.read(subject(sub_issues=4), nodes, {"private": False}, Response(403, {"message": "x"}), [])
+        self.assertEqual([REPO + "#1", "o/public#2", "o/public#3"], refs(items["sub_issues"][:3]))
+        self.assertEqual([True, True, True, False], [target["readable"] for target in items["sub_issues"]])
+        self.assertEqual(5, len(fixture.requests))
 
     def test_a_target_the_total_counts_but_the_list_omits_is_unreadable(self):
-        payload = recorded("relationships-233")
-        payload["data"]["repository"]["issue"]["issueDependenciesSummary"]["totalBlockedBy"] = 3
-        items = reader_for(payload)[0].read("issue-relationships", REPO, number=233)["items"]
+        items, _ = self.read(subject(blocked_by=3), [rest_issue(231)], [])
         self.assertEqual([True, False, False], [target["readable"] for target in items["blocked_by"]])
+        self.assertEqual(UNREADABLE, items["blocked_by"][1])
+
+    def test_a_target_in_another_private_repository_is_unreadable(self):
+        items, _ = self.read(subject(blocked_by=2), [rest_issue(5, "folotp/secret", private=True), rest_issue(6, "o/public")], [])
+        self.assertEqual([UNREADABLE, "o/public#6"], [items["blocked_by"][0], items["blocked_by"][1]["ref"]])
+        self.assertNotIn("secret", json.dumps(items))
+        own, _ = self.read(subject(blocked_by=1, private=True), [rest_issue(7, private=True)], [])
+        self.assertEqual("folotp/pa-agent-kit#7", own["blocked_by"][0]["ref"])
+
+    def test_a_hidden_parent_is_unreadable_not_absent(self):
+        for status in (403, 404):
+            items, _ = self.read(subject(parent_issue_url="x"), [], Response(status, {}))
+            self.assertEqual(UNREADABLE, items["parent"])
+        with self.assertRaises(Refusal):
+            self.read(subject(parent_issue_url="x"), [], Response(500, {}))
+        with self.assertRaisesRegex(Refusal, "rate limited"):
+            self.read(subject(parent_issue_url="x"), [], Response(403, {}, {"retry-after": "60"}))
 
     def test_a_long_list_is_marked_truncated_rather_than_padded_with_unreadable_entries(self):
-        payload = recorded("relationships-166")
-        issue = payload["data"]["repository"]["issue"]
-        issue["subIssues"]["pageInfo"]["hasNextPage"] = True
-        issue["subIssuesSummary"]["total"] += 40
-        items = reader_for(payload)[0].read("issue-relationships", REPO, number=166)["items"]
+        first = Response(200, [rest_issue(n) for n in range(1, 4)], {"Link": '<https://example.invalid/x>; rel="next"'})
+        items, _ = self.read(subject(sub_issues=40), first, [])
         self.assertEqual(["sub_issues"], items["truncated"])
         self.assertTrue(all(target["readable"] for target in items["sub_issues"]))
-
-    def test_any_other_graphql_error_is_still_a_refusal(self):
-        payload = recorded("relationships-233")
-        payload["errors"] = [{"type": "RATE_LIMITED"}]
-        with self.assertRaisesRegex(Refusal, "refused the GraphQL read"):
-            reader_for(payload)[0].read("issue-relationships", REPO, number=233)
-        payload["errors"] = [{"type": "NOT_FOUND"}]
-        del payload["data"]
-        with self.assertRaisesRegex(Refusal, "refused the GraphQL read"):
-            reader_for(payload)[0].read("issue-relationships", REPO, number=233)
 
     def test_a_partial_error_is_still_a_refusal_for_the_other_reads(self):
         payload = recorded("statuses-233")
         payload["errors"] = [{"type": "NOT_FOUND"}]
-        with self.assertRaises(Refusal):
+        with self.assertRaisesRegex(Refusal, "refused the GraphQL read"):
             reader_for(payload)[0].read("planning-statuses", REPO, number=233)
 
 
@@ -160,7 +168,7 @@ class TimelineTest(unittest.TestCase):
         payload = recorded("timeline-166")
         nodes = payload["data"]["repository"]["issue"]["timelineItems"]["nodes"]
         index = next(i for i, event in enumerate(nodes) if event["__typename"] == "CrossReferencedEvent")
-        nodes[index]["source"] = None  # a source in a repository the App cannot read
+        nodes[index]["source"] = None  # a source in a repository the account cannot read
         payload["errors"] = [{"type": "NOT_FOUND",
                               "path": ["repository", "issue", "timelineItems", "nodes", index, "source"]}]
         result = reader_for(payload)[0].read("issue-timeline", REPO, number=166)
@@ -306,19 +314,14 @@ class RepoVariableTest(unittest.TestCase):
         self.assertEqual(self.VARIABLE, result["items"])
         self.assertIn("/repos/folotp/pa-agent-kit/actions/variables/TRIAGE_AUTONOMY", fixture.requests[0][3])
 
-    def test_the_anonymous_try_is_refused_with_401_and_the_app_token_reads_it(self):
-        reader, fixture = reader_for(Response(401, {"message": "Requires authentication"}), self.VARIABLE)
-        self.assertEqual("low", reader.read("repo-variable", REPO, name="TRIAGE_AUTONOMY")["items"]["value"])
-        self.assertEqual(2, len(fixture.requests))
-
     def test_a_variable_that_is_not_set_is_told_apart_from_one_the_reader_cannot_read(self):
-        gone = lambda: Response(404, {"message": "Not Found"})  # noqa: E731  anonymous try, then the App token
-        reader, _ = reader_for(gone(), gone(), gone(), {"variables": [], "total_count": 0})
+        gone = Response(404, {"message": "Not Found"})
+        reader, _ = reader_for(gone, {"variables": [], "total_count": 0})
         self.assertEqual({"name": "TRIAGE_AUTONOMY", "value": None, "set": False},
                          reader.read("repo-variable", REPO, name="TRIAGE_AUTONOMY")["items"])
-        no = lambda: Response(403, {"message": "Resource not accessible by integration"})  # noqa: E731
+        no = Response(403, {"message": "Resource not accessible by integration"})
         with self.assertRaises(Refusal):
-            reader_for(gone(), gone(), no(), no())[0].read("repo-variable", REPO, name="TRIAGE_AUTONOMY")
+            reader_for(gone, no)[0].read("repo-variable", REPO, name="TRIAGE_AUTONOMY")
 
     def test_the_name_is_validated_and_required(self):
         reader, _ = reader_for(self.VARIABLE)
@@ -329,7 +332,7 @@ class RepoVariableTest(unittest.TestCase):
             reader.read("repo-variable", REPO)
 
 
-class UserAndTokenTest(unittest.TestCase):
+class UserTest(unittest.TestCase):
     def test_the_user_operation_reads_one_profile_outside_the_repository_and_checks_the_login(self):
         reader, fixture = reader_for({"login": "a[bot]", "id": 3, "type": "Bot"})
         self.assertEqual(3, reader.read("user", REPO, login="a[bot]")["items"]["id"])
@@ -338,15 +341,6 @@ class UserAndTokenTest(unittest.TestCase):
             with self.assertRaises(Refusal, msg=login):
                 reader.read("user", REPO, login=login)
         self.assertEqual(1, len(fixture.requests))
-
-    def test_token_first_sends_the_token_with_the_first_rest_request(self):
-        fixture = WebFixture()
-        fixture.responses = [Response(200, {"full_name": REPO})]
-        reader = Reader(GitHub(fixture.connect), lambda owner: "fixture-reader-only", token_first=True)
-        reader.read("repository", REPO)
-        self.assertEqual(1, len(fixture.requests))
-        self.assertIn("fixture-reader-only", json.dumps(fixture.requests[0], default=str))
-        self.assertEqual(149, reader.budget.reads)
 
 
 class EditorsTest(unittest.TestCase):
@@ -414,10 +408,10 @@ class ArgumentsTest(unittest.TestCase):
             self.assertIn(f"  {operation}", text)
         self.assertIn("  issue-relationships number", text.splitlines())
         self.assertIn("  issue-fields [number]", text)
-        self.assertIn("150 reads, 10 of them searches", text)
+        self.assertIn("250 reads, 10 of them searches", text)
         self.assertNotIn(" \n", text)
-        with self.assertRaisesRegex(Refusal, "Usage: github-read BOT JSON-REQUEST"):
-            CLI.main(["claude"])
+        with self.assertRaisesRegex(Refusal, "Usage: github-read JSON-REQUEST"):
+            CLI.main([])
         with patch("sys.stdout", new_callable=io.StringIO) as out:
             self.assertEqual(0, CLI.main(["--help"]))
         self.assertEqual(text + "\n", out.getvalue())
@@ -430,8 +424,7 @@ class ArgumentsTest(unittest.TestCase):
             self.assertNotIn(refused, OPERATIONS)
 
     def test_every_new_query_only_reads(self):
-        for operation in ("issue-timeline", "issue-relationships", "issue-development", "issue-fields",
-                          "planning-statuses"):
+        for operation in ("issue-timeline", "issue-development", "issue-fields", "planning-statuses"):
             for query in (GRAPHQL[operation][0], GRAPHQL_OF_ISSUE.get(operation, "")):
                 self.assertTrue(query == "" or query.startswith("query("), operation)
                 self.assertNotIn("mutation", query)
@@ -440,7 +433,7 @@ class ArgumentsTest(unittest.TestCase):
 class BudgetTest(unittest.TestCase):
     def test_the_limits_of_the_run_are_the_adr_engineering_limits(self):
         budget = Budget()
-        self.assertEqual((150, 10), (READS_PER_RUN, SEARCHES_PER_RUN))
+        self.assertEqual((250, 10), (READS_PER_RUN, SEARCHES_PER_RUN))
         self.assertEqual((READS_PER_RUN, SEARCHES_PER_RUN), (budget.reads, budget.searches))
 
     def test_a_read_past_the_budget_is_refused_without_a_request(self):
@@ -457,11 +450,6 @@ class BudgetTest(unittest.TestCase):
         with self.assertRaises(Refusal):
             reader.read("planning-statuses", REPO)
         self.assertEqual(1, len(fixture.requests))
-
-    def test_the_retry_with_the_app_token_is_a_second_read(self):
-        reader, _ = reader_for(Response(404, {}), recorded("labels"), budget=Budget(reads=2))
-        reader.read("labels", REPO)
-        self.assertEqual(0, reader.budget.reads)
 
     def test_searches_have_their_own_smaller_limit(self):
         found = {"total_count": 0, "items": []}

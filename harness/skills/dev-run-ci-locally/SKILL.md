@@ -9,7 +9,7 @@ metadata:
 
 `./dev check` is what the pre-commit hook runs (tools under mise, the core's checksums and hooks, the core checks of pins, Dependabot and guard bindings, then the repository's own offline check). `./dev ci` is that plus every check of `harness.toml`'s `[checks]`, in order: the same command CI runs. Skipping a hook is refused by the guard; this is the way to see and fix what the hook reports.
 
-`<core>` is `.harness` in a repository that syncs the core and `harness` in the workshop (`pa-agent-kit`); run from the repository root. `<bot>` is your own GitHub App: `claude` in Claude Code, `codex` in Codex, `antigravity` in Antigravity.
+`<core>` is `.harness` in a repository that syncs the core and `harness` in the workshop (`pa-agent-kit`); run from the repository root.
 
 ## Run
 

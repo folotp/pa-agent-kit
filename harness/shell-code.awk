@@ -48,7 +48,7 @@ BEGIN {
   # Programs that run the shell code in their arguments, joined with blanks, and programs that run the
   # program their arguments name. One blank stands between two names.
   joins = " eval ssh watch parallel trap "
-  wrappers = " env sudo doas command builtin exec nohup nice ionice time timeout stdbuf setsid flock xargs find docker podman kubectl mise busybox chronic unbuffer gh-token.sh "
+  wrappers = " env sudo doas command builtin exec nohup nice ionice time timeout stdbuf setsid flock xargs find docker podman kubectl mise busybox chronic unbuffer "
   mark["("] = "\005"; mark[")"] = "\006"; mark["`"] = "\007"; mark["<"] = "\016"; mark[">"] = "\017"
   escape["a"] = 7; escape["b"] = 8; escape["e"] = 27; escape["E"] = 27; escape["f"] = 12
   escape["n"] = 10; escape["r"] = 13; escape["t"] = 9; escape["v"] = 11
