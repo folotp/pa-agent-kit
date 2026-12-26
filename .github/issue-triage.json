@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "machine_identities": ["folotp-agent", "github-actions[bot]"],
+  "types": {
+    "Bug": "defect",
+    "Incident": "defect",
+    "Feature": "change",
+    "Task": "work"
+  },
+  "priority": {
+    "field": "Priority",
+    "levels": {
+      "Urgent": "Urgent",
+      "High": "High",
+      "Medium": "Medium",
+      "Low": "Low"
+    }
+  },
+  "mode": "propose",
+  "autonomy": "off",
+  "areas": [
+    {"label": "area: harness", "paths": ["harness/", "harness.toml", "dev", "tools/", "docs/harness-core.md", ".agents/", ".claude/", ".codex/"], "description": "The harness core, its client bindings and the workshop release and sync tooling"},
+    {"label": "area: marketplace", "paths": [".claude-plugin/", ".agents/plugins/", "scripts/", "docs/marketplace-changelog.md", "docs/releases.md"], "description": "Catalog listings, installation, validation, packaging and plugin releases"},
+    {"label_pattern": "area: plugin/{name}", "from_directories": "plugins/*"}
+  ]
+}
