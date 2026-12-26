@@ -399,9 +399,16 @@ print_tools() {
 
 # A check command runs in its own bash with pipefail, so a failure early in a pipeline is not
 # hidden by a successful last command (Codex C11).
-run_check() {
-  bash -o pipefail -c "$1" </dev/null
-}
+#
+# It also runs without the variables that select a repository. Git exports GIT_DIR to a hook in a linked
+# worktree, and a test that runs `git init <directory>` with it set initializes the shared repository again,
+# as a bare one (issue #446). The list is Git's own. The GIT_CONFIG* variables only add settings, some of them
+# the session's, so they stay.
+run_check() (
+  # shellcheck disable=SC2046 # one variable name per word
+  unset $(git rev-parse --local-env-vars | grep -v '^GIT_CONFIG')
+  exec bash -o pipefail -c "$1" </dev/null
+)
 
 # The core's own checks of the repository (24g: D1 pins, D2 Dependabot, F5 guard bindings), offline text checks next to this file.
 # Each prints one line per finding and exits non-zero; every check runs, so one pass shows all of

@@ -148,6 +148,32 @@ class DispatcherTest(unittest.TestCase):
         self.assertIn("check failed: false | true", run_dev(fixture.dir, "check", env=fixture.env).stderr)
         self.assertIn("check failed: false | true", run_dev(fixture.dir, "ci", env=fixture.env).stderr)
 
+    def test_a_check_never_reaches_the_repository_of_the_hook_that_started_it(self):
+        # Issue #446: with a linked worktree's GIT_DIR, `git init <directory>` made the shared repository bare.
+        toml = ('profile = "plugin"\ntools = ["python3"]\n%s\n[checks]\n%s\n')
+        command = 'c%d = "git init -q new-%d && test -d new-%d/.git"'
+        fixture = FixtureRepo(self, toml % ((command % (1, 1, 1)).replace("c1", "check"), command % (2, 2, 2)))
+
+        def git(*args):
+            subprocess.run(["git", *args], cwd=fixture.dir, check=True, env=fixture.env, capture_output=True)
+
+        git("add", "-A")
+        git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null",
+            "commit", "-qm", "fixture")
+        linked = fixture.dir / "linked"
+        git("worktree", "add", "-q", str(linked))
+        shared = (fixture.dir / ".git/config").read_text()
+        env = dict(fixture.env, GIT_DIR=str(fixture.dir / ".git/worktrees/linked"),
+                   GIT_INDEX_FILE=str(fixture.dir / ".git/worktrees/linked/index"),
+                   MISE_TRUSTED_CONFIG_PATHS="%s:%s" % (fixture.dir, linked))
+        for verb in ("check", "ci"):  # what pre-commit and pre-push run
+            with self.subTest(verb):
+                for made in linked.glob("new-*"):
+                    shutil.rmtree(made)
+                result = run_dev(linked, verb, env=env)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual((fixture.dir / ".git/config").read_text(), shared)
+
     def test_x_runs_the_pinned_python(self):
         result = run_dev(ROOT, "x", "python3", "-c", "import sys; print(sys.version_info[:2])")
         self.assertEqual(result.returncode, 0, result.stderr)
