@@ -90,9 +90,20 @@ find_mise() {
   fixed_mise_path
 }
 
-mise_bin="$(find_mise "${1:-}")" ||
+mise_bin="$(find_mise "${1:-}")" || {
+  # A verb of fixed_mise_verbs never takes mise from PATH, so loading env.sh would not help it.
+  case " $fixed_verbs " in
+    *" ${1:-} "*) ;;
+    *)
+      if tools_env="$(beside_tools_env "$root")"; then
+        die "mise not found: this shell has not loaded the tools installed beside the checkout" \
+          "source $(printf '%q' "$tools_env"), then run the same ./dev command again"
+      fi
+      ;;
+  esac
   die "mise not found (PATH, /opt/homebrew/bin, /usr/local/bin, ~/.local/bin). A cloud session ships without mise and installs nothing by itself: see $(basename "$(dirname "$self")")/README.md, 'Cloud sessions'." \
     "install mise with its official installer, then $setup_step" "install mise on this machine, then run setup in your own terminal"
+}
 
 # The core's git hooks (pre-commit, pre-push), relative to the work tree so that every worktree
 # uses its own checkout's copy: harness/githooks in the workshop, .harness/githooks in a consumer.

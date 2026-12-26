@@ -127,7 +127,7 @@ Decision and the workshop's own exceptions: [ADR 0003](https://github.com/folotp
 
 ### Cloud sessions
 
-A cloud session has no mise: `./dev` stops with `mise not found` and installs nothing. Install mise with its official installer (it lands in `~/.local/bin`, where `./dev` looks), then run `./dev setup`. An environment whose setup field holds the workshop's one-line setup (its `docs/harness-core.md`, 'The line to paste') has mise and the base tools already: run `./dev setup` only. Where the home folder is read-only (Codex Cloud), that setup puts mise in a tools folder: source its `env.sh` before `./dev` (same document, 'Where the home folder is read-only').
+A cloud session has no mise: `./dev` stops with `mise not found` and installs nothing. Install mise with its official installer (it lands in `~/.local/bin`, where `./dev` looks), then run `./dev setup`. An environment whose setup field holds the workshop's one-line setup (its `docs/harness-core.md`, 'The line to paste') has mise and the base tools already: run `./dev setup` only. Where the home folder is read-only (Codex Cloud), that setup puts mise in a tools folder: source its `env.sh` before `./dev` (same document, 'Where the home folder is read-only'). A `./dev` that finds that file beside the checkout without having been loaded says so instead of asking for an installation.
 
 ## CI lessons
 
