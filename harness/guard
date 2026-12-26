@@ -102,6 +102,9 @@ trap '[ -n "$decided" ] || deny "the guard stopped on an error, so it judged not
 # The pipe carries the judge's process number on one line, then its stdout, its exit status and its
 # stderr, with NULs between them. Both outputs go through it: a program that outlives the judge would
 # otherwise hold the client's own pipes open, and the client would wait for it.
+#
+# Bash imports SECONDS from the environment, so an exported one would move the deadline.
+SECONDS=0
 if [ "${2:-}" != judge ]; then
   deadline=9 judge_pid="" printed="" status="" reason=""
   exec 4<&0
@@ -1484,13 +1487,13 @@ read_closure_target() {
 }
 
 # Prints the login that opened issue or PR $2 of repository $1 (one number series, so one read
-# serves both), or nothing when GitHub does not say in time: 6 seconds, or what is left of the
-# hook's first 8. The bindings give the hook 10, past which a client lets the call through, and
-# the helper that ran before may have used 8 (SECONDS counts from the judge's start). The core's read-only reader comes first; where it
-# has no credential (a cloud session), plain gh reads with the session's own.
+# serves both), or nothing when GitHub does not say in time: by the judge's 6th second, the
+# helper that ran before included. SECONDS counts ticks of the clock, so the lookup can end almost 7 s
+# after the judge's start and the deadline of 9 come after 8 (issue #432): 6 leaves a full second for
+# the verdict, 7 nothing. The core's read-only reader comes first; where it has no credential (a
+# cloud session), plain gh reads with the session's own.
 opened_by() {
-  local login="" limit=$((8 - SECONDS))
-  [ "$limit" -le 6 ] || limit=6
+  local login="" limit=$((6 - SECONDS))
   [ "$limit" -gt 0 ] || return 0
   IFS= read -r -t "$limit" login < <(
     exec 2>/dev/null </dev/null
