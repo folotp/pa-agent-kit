@@ -46,6 +46,20 @@ mkdir -p "$BIN_DIR"
 """
 
 
+# A `uv` package as pip leaves it, for install_uv: `pip install` itself does nothing. `$1` is the folder
+# pip installed into, with its `bin` and `site` folders, and `$2` the version the binary reports.
+FAKE_UV_PACKAGE = """
+fake_uv() {
+  mkdir -p "$1/bin" "$1/site/uv-$UV_VERSION.dist-info" "$BIN_DIR"
+  printf 'Name: uv\\nVersion: %s\\n' "$UV_VERSION" > "$1/site/uv-$UV_VERSION.dist-info/METADATA"
+  echo '../bin/uv,,' > "$1/site/uv-$UV_VERSION.dist-info/RECORD"
+  printf '#!/bin/sh\\necho "uv %s (test)"\\n' "$2" > "$1/bin/uv"
+  chmod +x "$1/bin/uv"
+  export PYTHONPATH="$1/site"
+}
+python3() { if [ "$1" = -m ]; then return 0; fi; command python3 "$@"; }
+"""
+
 class CloudEnvSetupTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -242,6 +256,20 @@ install_lsp_servers && cat "$BIN_DIR/pyright" "$BIN_DIR/pyright-langserver" "$BI
         self.assertEqual(result.stdout, f"{toolchain}/go\n", result.stderr)
         result = self.bash(f'GO_DIR="{self.tmp}/none"\ninstall_actionlint && echo "skipped: ${{skipped[*]}}"', PATH=path)
         self.assertIn("skipped: actionlint", result.stdout, result.stderr)
+
+    def test_the_linked_uv_is_the_one_pip_installed(self):
+        result = self.bash(FAKE_UV_PACKAGE + 'fake_uv "$HOME/pip" "$UV_VERSION"\ninstall_uv && readlink "$BIN_DIR/uv"')
+        self.assertEqual(result.stdout.splitlines()[-1], f"{self.tmp}/home/pip/bin/uv", result.stderr)
+
+    def test_a_uv_pip_put_in_the_tools_folder_is_left_in_place(self):
+        result = self.bash(FAKE_UV_PACKAGE + 'BIN_DIR="$HOME/tools/bin"\nfake_uv "$HOME/tools" "$UV_VERSION"\n'
+                           'install_uv && test ! -L "$BIN_DIR/uv"')
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_uv_of_another_version_is_a_failure(self):
+        result = self.bash(FAKE_UV_PACKAGE + 'fake_uv "$HOME/pip" 0.0.1\ninstall_uv')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("expected uv", result.stderr)
 
     def test_the_uv_pin_is_accepted_by_the_organon_plugin(self):
         pin = re.search(r'^UV_VERSION="(\S+)"$', SCRIPT.read_text(), re.M).group(1)
