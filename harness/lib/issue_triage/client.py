@@ -30,6 +30,9 @@ class WriteRefused(Refusal):
     """A write the client will not send (the write ceiling)."""
 
 
+WORKFLOW_LOGIN = "github-actions[bot]"
+
+
 def writing_account(repo, environ=None):
     """The login that a run writes to `repo` as. Only the agent account writes, or the workflow's own token in Actions.
 
@@ -40,9 +43,10 @@ def writing_account(repo, environ=None):
     triage configuration it carries. A workflow's token already reaches its own repository alone.
     """
     if (os.environ if environ is None else environ).get("GITHUB_ACTIONS") == "true":
-        return "github-actions[bot]"
+        return WORKFLOW_LOGIN
     if repo.split("/")[0].casefold() != PA:
-        raise Refusal("%s is not one of PA's repositories: only PA posts there" % repo)
+        raise Refusal("%s is not one of PA's repositories: only PA posts there. Prepare the post with the "
+                      "dev-file-upstream skill" % repo)
     return require_agent_account("writes triage")
 
 
@@ -233,3 +237,18 @@ class WorkClient(Client):
         name = ((data.get("createRef") or {}).get("ref") or {}).get("name")
         if name != ref.removeprefix("refs/heads/"):
             raise WriteRefused("the operation reservation could not be acquired")
+
+
+class ActionClient(WorkClient):
+    """The writes of one explicit issue action (`actions`)."""
+
+    def create_issue(self, title, body, type_name):
+        """A new issue of the run's repository, under the scope that the action was given."""
+        return self.create_step(self.scope.run, title, body, type_name)
+
+    def edit_text(self, number, changes):
+        """Replace the title, the body or both. No other key is accepted: labels and assignees would be replaced whole."""
+        self._check(self.repo, number)
+        if not changes or changes.keys() - {"title", "body"}:
+            raise WriteRefused("an edit changes only the title and the body")
+        return self._send(self._issue_path(number), method="PATCH", data=dict(changes))

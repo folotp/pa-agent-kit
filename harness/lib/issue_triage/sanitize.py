@@ -20,7 +20,7 @@ import re
 
 from . import phrases, reasons, vocabulary
 from .limits import SUMMARY_VERSION
-from .text import strip_comments
+from .text import markdown_lines, strip_comments
 
 ZERO_WIDTH_SPACE = "​"
 # An `@` that starts a mention: not inside a word or an e-mail address, followed by a login or a team.
@@ -30,6 +30,10 @@ CLOSING_KEYWORD = re.compile(
     r"(?i)\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?=\s*:?\s*(?:[\w.-]+/[\w.-]+)?(?:#|GH-)\d"
     r"|\s*:?\s*https?://)")
 BACKTICK_RUN = re.compile(r"`+")
+# A code span on one line. An escaped backtick opens none, and one that crosses a line is read as prose, because a
+# line that starts with `<!--` hides text whatever the backticks around it say.
+CODE_SPAN = re.compile(r"(?<![\\`])(`+)(?!`)(?:[^\n]*?[^`\n])\1(?!`)")
+KEPT = re.compile("\x00([0-9]+)\x00")
 
 
 def sanitize(text):
@@ -37,6 +41,25 @@ def sanitize(text):
     text = strip_comments(text)
     text = MENTION.sub("@" + ZERO_WIDTH_SPACE, text)
     return CLOSING_KEYWORD.sub(lambda m: m.group(1)[0] + ZERO_WIDTH_SPACE + m.group(1)[1:], text)
+
+
+def sanitize_own(text):
+    """`text` of a session, sanitized outside its code: GitHub shows code as written, so nothing there is hidden or live.
+
+    None when a comment is left open outside code: GitHub would hide the rest, and `sanitize` would drop it unsaid.
+    """
+    kept = []
+
+    def keep(code):
+        kept.append(code)
+        return "\x00%d\x00" % (len(kept) - 1)
+
+    lines = [keep(line) if fenced else CODE_SPAN.sub(lambda m: keep(m.group(0)), line)
+             for line, fenced in markdown_lines(text.replace("\x00", ""))]
+    prose = "\n".join(lines)
+    if "<!--" in re.sub(r"<!--.*?-->", "", prose, flags=re.S):
+        return None
+    return KEPT.sub(lambda m: kept[int(m.group(1))], sanitize(prose))
 
 
 def quote(text):

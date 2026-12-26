@@ -81,9 +81,20 @@
         ["harness/issue-triage", "take"], ["harness/issue-triage", "migrate"],
         ["./harness/issue-triage", "take"], ["./harness/issue-triage", "migrate"],
         [".harness/issue-triage", "take"], [".harness/issue-triage", "migrate"],
-        ["./.harness/issue-triage", "take"], ["./.harness/issue-triage", "migrate"]
+        ["./.harness/issue-triage", "take"], ["./.harness/issue-triage", "migrate"],
+        ["python3", "harness/issue-triage", "take"], ["python3", "harness/issue-triage", "migrate"],
+        ["python3", ".harness/issue-triage", "take"], ["python3", ".harness/issue-triage", "migrate"],
+        ["./dev", "x", "harness/issue-triage", "take"], ["./dev", "x", "harness/issue-triage", "migrate"],
+        ["./dev", "x", ".harness/issue-triage", "take"], ["./dev", "x", ".harness/issue-triage", "migrate"]
       ],
-      "contextual": ["All arguments to take, including --reset-claim, are covered by the command prefix."]
+      "claude": [
+        "Bash(python3 *issue-triage take *)", "Bash(python3 *issue-triage migrate *)",
+        "Bash(./dev x *issue-triage take *)", "Bash(./dev x *issue-triage migrate *)"
+      ],
+      "contextual": [
+        "All arguments to take, including --reset-claim and --reopen, are covered by the command prefix.",
+        "Every other spelling that runs either command (an absolute path, another interpreter or option, a wrapper, a nested shell, a subcommand held in an expansion): the guard asks PA in an attended Claude Code session, leaves a rendered form to its rule in a Claude Code cloud session and in Codex, and refuses elsewhere. In Antigravity, which has no rule that asks PA, it refuses every form (folotp/pa-agent-kit#404)."
+      ]
     },
     {
       "id": "merge_or_ready",

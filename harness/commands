@@ -12,9 +12,9 @@
 #   commands next [--online]   what waits for PA, one line each with the command that does it
 #
 # Places read (by path and frontmatter only, nothing is run):
-#   Core            <core>/skills/dev-*/SKILL.md (.harness/ in a consumer, harness/ in the workshop);
+#   Core            <core>/skills/*/SKILL.md (.harness/ in a consumer, harness/ in the workshop);
 #                   a skill whose frontmatter has `metadata:` / `audience: agents` is listed under
-#                   'Used by agents' instead
+#                   'Used by agents' instead, and needs no dev- prefix
 #   This repository .agents/skills/dev-*, .claude/skills/dev-* that are not links into the core,
 #                   and .claude/commands/dev-*.md
 #   Repository agent workflows  other local skills and legacy commands
@@ -315,8 +315,12 @@ check_list() {
     $1 != "repo" || $6 != ".claude/commands" {
       if ($2 != $4) printf "commands: %s (%s): name %s differs from its directory\n", $4, $6, ($2 == "" ? "(none)" : $2)
     }
-    $2 !~ /^dev-/ && ($1 == "core" || $1 == "agents") { printf "commands: core skill %s does not start with dev-\n", $4 }
+    # A skill that agents load on their own is no command of PA, so it needs no prefix (github-issues, #240).
+    $2 !~ /^dev-/ && $1 == "core" { printf "commands: core skill %s does not start with dev-\n", $4 }
     $3 == "" { printf "commands: %s (%s) has no description\n", $4, $6 }
+    # The github-issues plugin ships copies of core skills for the chat apps (#240), and a Mac can have both.
+    $1 == "plugin" && $6 == "plugin github-issues" && $4 in core { next }
+    $1 == "core" { core[$4] = 1 }
     { n = ($2 == "" ? $4 : $2); if (n in where) printf "commands: %s is defined twice: %s and %s\n", n, where[n], $6; else where[n] = $6 }
   ')
   if [ -n "$problems" ]; then

@@ -215,12 +215,6 @@ ALWAYS_ALLOWED = [
     "gh alias delete set",
 ]
 
-# Commands the guard passes in a shell tool, where a rendered rule asks PA about them (here the
-# issue-triage prefix), and refuses in context-mode, where nothing can ask.
-ALLOWED_IN_SHELL_ONLY = [
-    "harness/issue-triage take 7",
-]
-
 RELEASES = [
     "./dev deploy --domain light",
     "./dev apply",
@@ -407,7 +401,7 @@ class GuardTest(GuardAssertions):
                           "antigravity")
 
     def test_ordinary_commands_pass_everywhere(self):
-        for command in ALWAYS_ALLOWED + ALLOWED_IN_SHELL_ONLY:
+        for command in ALWAYS_ALLOWED:
             with self.subTest(command):
                 self.assertAllowed(run_guard("claude", claude(command, "bypassPermissions")))
                 self.assertAllowed(run_guard("codex", claude(command)))

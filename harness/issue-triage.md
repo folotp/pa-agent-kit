@@ -8,7 +8,7 @@ owner's move:** an issue assigned to you is waiting for you, and your
 assigned-issues list is your queue. Triage runs from a GitHub Action, and
 agents reach the installed operations through the `issue-triage` command.
 The [implementation plan](https://github.com/folotp/pa-agent-kit/blob/main/harness/docs/issue-triage-implementation-plan.md)
-tracks the remaining rollout, including the `github-issues` skill and the Actions jobs.
+tracks the remaining rollout, including the Actions jobs.
 
 ## Cheat sheet
 
@@ -17,7 +17,7 @@ tracks the remaining rollout, including the `github-issues` skill and the Action
 | See what waits for me | Open your assigned issues (`assignee:@me`), or run `issue-triage queue owner` in one repository |
 | Know why an issue is where it is | Read the first lines of its triage summary comment. If it is missing: `issue-triage preview <n>` |
 | Schedule an issue | Move it to **Todo** (the status, or drag its board card). For a parent, agents then create its steps |
-| Have it done right now | From R6, tell a session "fix issue #n now" and confirm the client’s permission prompt |
+| Have it done right now | Tell a session "fix issue #n now" and confirm the client’s permission prompt |
 | Refuse an issue | Close it as Not planned |
 | Answer a question from triage | Reply in a comment. Triage unassigns you. Or unassign yourself to say "seen, leave it" |
 | Stop scheduled work | Move it back to Backlog. Its steps follow |
@@ -136,7 +136,12 @@ States are written with `-`. Precedence runs from the top of the table.
 | `split <n>` | Creates the steps of a scheduled parent from the proposed split (R5) | New issues, links |
 | `ask <n> --question TEXT` | Ask PA a question on a managed issue | A comment, PA's assignment and the request in the summary |
 | `adopt-check [--repo OWNER/NAME] [--mapping PATH]` | Adoption report ending with the next step | No |
-| `migrate` (R6) | Convert an approved batch from a one-time mapping and verify the result | Yes, after a permission prompt |
+| `take <n> [--no-split] [--reset-claim] [--reopen]` | "Fix issue #n now": schedules the issue, creates its steps, claims the first one and prints a brief of at most 40 lines. The client asks you before it runs. `--reopen` reopens a closed issue; without it, a closed issue is refused | After your yes: status, new issues, links, the linked branch, the summary |
+| `migrate <n>… --mapping PATH` | Convert an approved batch from a one-time mapping and verify the result. The client asks you before it runs | After your yes: types, fields, labels, links |
+| `create --title TEXT --type TYPE --body-file PATH [--area …] [--priority …] [--parent M] [--blocked-by M] [--relates-to M]` | Create an issue that meets the creation contract, with its links | A new issue, its values and links |
+| `edit <n>`, `comment <n>`, `relate <n>` | Change an agent's text or fill in a value that is not set; comment; add a parent, a blocker or a related issue. They never replace a person's text or a value that is already set | The issue, a comment, links |
+| `close <n> --why TEXT`, `duplicate <n> --of M --why TEXT` | Close an agent's issue as not planned, or as an exact duplicate (D7's checks). You close what a person opened | The closure and a comment |
+| `reopen <n> --why TEXT` | Reopen what a machine closed. A closure by you is yours to undo | The reopening and a comment |
 
 If a passing `complete` moves the issue to In review but cannot save the final
 summary, retry with the same evidence. The retry reuses the recorded result and
@@ -170,7 +175,7 @@ include `--redeploy` with `complete`. Evidence can be a same-repository
 Actions run, pull request, issue comment or a blob URL pinned to a commit.
 A released branch stays available. A new claim after release uses a new
 deterministic branch name so GitHub can decide who won its creation.
-R6 adds `take --reset-claim` for recovery when a run linked a branch before
+`take --reset-claim` recovers an issue whose run linked a branch before
 it recorded its claimant. Check the active claim and any open linked PR
 before approving that reset. Step creation reserves its split revision in
 the same way, and a retry waits for a running holder in the same way. A
@@ -201,13 +206,27 @@ to that checkpoint, so more than 300 events since the claim no longer stop a
 command. The command still stops with incomplete evidence when more than six
 pages of 50 events are newer than the checkpoint.
 
+`create`, `edit`, `comment`, `relate`, `close`, `reopen` and `duplicate` accept
+`--repo OWNER/NAME` for another repository of yours; the other writes work only in
+the checkout's. In a Claude Code cloud session, where GitHub's GraphQL is
+refused, `comment`, `relate`, `close` and `reopen` still work, and so do `create` and
+`edit` without `--priority` and without a new text for an existing issue. Every other
+write stops before it starts and says why.
+
+**Your approval.** `take` and `migrate` run only after your yes to the client's
+prompt. The rendered rules ask for the usual spellings, and the guard stops every
+other one. Where the prompt cannot reach you, the session queues the request
+with `ask`: a comment and your assignment. In Antigravity both commands are
+refused, and the session queues the request
+([#404](https://github.com/folotp/pa-agent-kit/issues/404)).
+
 The `github-issues` skill covers every issue action for agents (create,
 edit, comment, relate, split, claim, release, ask you, complete, close,
 reopen, duplicate, "what is waiting for me"). In a repository of yours it
 reads that repository's configuration at runtime; for any other repository
 it hands off to `dev-file-upstream`: the agent prepares the post and you submit it. A generated
-PA Marketplace plugin carries the skill into chat clients; the check of each
-client's GitHub connector is in R6.
+PA Marketplace plugin, `github-issues`, carries both skills into chat clients. Do
+not enable it for a harness repository, which already loads them from its core.
 
 ## 3. Prerequisites
 
@@ -356,7 +375,7 @@ or value in the report:
    maps `devex`, `infra`, and `chore` to Task, `automation`, `integration`, and
    `feature` to Feature, `bug` to Bug, and P1, P2, and P3 to High, Medium, and
    Low. It can also name a decision label, an upstream label and specific
-   blocker actions. R6 will expose the command with its approval prompt. The
+   blocker actions. The client asks PA before `migrate` runs. The
    R7 workshop recipe is fixed to the disposable `folotp/test-repo`.
    - Convert the native type and priority and read them back before removing
      any corresponding label. When sources disagree, the batch lists the
@@ -390,7 +409,7 @@ the repository configuration. The summaries retain past triage writes.
 - **Answer a "YOUR MOVE":** do what the headline asks, which resolves it;
   reply by comment to a question; or unassign yourself to say "seen, leave
   it". Editing the issue alone does not count as an answer.
-- **Fix it now (R6):** tell a session "fix issue #n now". The client asks
+- **Fix it now:** tell a session "fix issue #n now". The client asks
   you before it runs `issue-triage take <n>`. In one run the command:
   - asks you in the chat what triage would have asked, and runs no model;
   - records your directive and schedules it;
@@ -571,7 +590,7 @@ the sync PR.
 ## 11. Where things are
 
 - Decisions: [`harness/docs/adr/0001-issue-triage-and-state-machine.md`](https://github.com/folotp/pa-agent-kit/blob/main/harness/docs/adr/0001-issue-triage-and-state-machine.md) (workshop).
-- Command, skill and generated plugin: `issue-triage`, `github-issues` (at
-  implementation).
+- Command: `issue-triage`. Skill: `skills/github-issues/`. Plugin for chat clients: `plugins/github-issues/`
+  (workshop), whose skills `tools/workshop/issue_plugin.py --write` generates.
 - Templates: `templates/issue-triage.json`, `templates/issue-triage.yml`,
   `templates/issue-forms/` (at implementation).

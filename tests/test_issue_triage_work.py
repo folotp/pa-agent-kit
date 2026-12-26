@@ -16,12 +16,13 @@ from issue_triage.client import Scope, WorkClient
 
 
 class CommandRegistrationTests(unittest.TestCase):
-    def test_take_requires_a_future_cli_registration(self):
+    def test_take_and_migrate_are_registered(self):
         command = Path(__file__).resolve().parents[1] / "harness" / "issue-triage"
-        result = subprocess.run([sys.executable, str(command), "take", "42"], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("Usage: issue-triage", result.stderr)
-        self.assertNotIn("|take|", result.stderr)
+        for name, option in (("take", "--reopen"), ("migrate", "--mapping")):
+            with self.subTest(name):
+                result = subprocess.run([sys.executable, str(command), name, "--help"], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(option, result.stdout)
 
 
 class AutonomyTests(unittest.TestCase):
@@ -139,7 +140,7 @@ class Commands(WorkFixture):
         self.assertEqual(self.run_work().claim(42)[0], "issue-42")
         self.assertEqual(self.sim.issues[42]["status"], "In progress")
 
-    @covers("AT-SM-30")
+    @covers("AT-CD-08", "AT-CD-11", "AT-SM-30")
     def test_directive_reopens_parent_creates_steps_and_claims_the_first(self):
         from test_issue_triage_apply import record
         self.schedule(split=[
@@ -149,7 +150,11 @@ class Commands(WorkFixture):
              "acceptance_criteria": ["Passes."]},
         ])
         self.sim.act(gh.OWNER, 42, "close", reason="not_planned")
-        brief = self.run_work().take(42)
+        writes = len(self.sim.writes())
+        with self.assertRaisesRegex(Refusal, "ask PA in the chat whether to reopen it"):
+            self.run_work().take(42)
+        self.assertEqual((len(self.sim.writes()), self.sim.issues[42]["state"]), (writes, "closed"))
+        brief = self.run_work().take(42, reopen=True)
         parent, first, second = (self.sim.issues[n] for n in (42, 43, 44))
         self.assertEqual((parent["state"], parent["status"]), ("open", "Todo"))
         self.assertEqual(parent["sub_issues"], [43, 44])
@@ -159,6 +164,34 @@ class Commands(WorkFixture):
         self.assertEqual(record(self.sim, 44)["state"], "blocked")
         self.assertIn("issue-43", brief)
         self.assertLessEqual(len(brief.splitlines()), 40)
+
+    @covers("AT-CD-08")
+    def test_a_second_directive_duplicates_nothing(self):
+        self.schedule(split=[
+            {"title": title, "scope": "The change.", "deliverable": "implementation", "acceptance_criteria": ["Runs."]}
+            for title in ("First", "Second")])
+        self.run_work().take(42)
+        numbers, links = sorted(self.sim.issues), list(self.sim.issues[42]["sub_issues"])
+        branches = self.sim.issues[43]["development"]["linked_branches"][:]
+        with self.assertRaisesRegex(Refusal, "active claim"):
+            self.run_work().take(42)
+        self.assertEqual((sorted(self.sim.issues), self.sim.issues[42]["sub_issues"]), (numbers, links))
+        self.assertEqual(self.sim.issues[43]["development"]["linked_branches"], branches)
+        self.assertEqual(self.sim.issues[44]["status"], "Todo")
+
+    @covers("AT-AU-08")
+    def test_a_directive_works_at_every_level_but_not_on_an_outsiders_issue(self):
+        for level, risk in (("off", "high"), ("low", "high"), ("high", "low")):
+            with self.subTest(level=level):
+                self.sim = gh.Sim()
+                self.sim.issue(42, type_name="Task")
+                self.schedule()
+                self.set_risk(risk)
+                self.sim.config["autonomy"] = self.sim.variable = level
+                self.assertIn("issue-42", self.run_work().take(42))
+                self.sim.issue(50, author=gh.OUTSIDER, type_name="Task")
+                with self.assertRaisesRegex(Refusal, "outsider"):
+                    self.run_work().take(50)
 
     @covers("AT-CD-05", "AT-CD-13", "AT-SM-73")
     def test_release_preserves_branch_and_next_claim_uses_the_next_ref(self):

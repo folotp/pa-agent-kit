@@ -45,6 +45,7 @@ STEP_RESERVATIONS = (
     ' refs(refPrefix:"refs/heads/",query:$query,first:100,after:$after) {'
     " nodes { name target { oid ... on Commit { message committedDate } } } pageInfo { hasNextPage endCursor } } } }"
 )
+STEP_PREFIX = "<!-- harness-triage-step:"  # the first line of a step names its source and index
 STEP_REF_PAGES = 2
 STEP_SCAN_PAGES = 2  # pages of 30 of the issue list back to the oldest unsettled step reservation
 STEP_CANDIDATES = 50  # issues read by number in one GraphQL read
@@ -533,7 +534,7 @@ class Work(apply.Writer):
                 or not isinstance(spec.get("acceptance_criteria"), list)
                 or not all(isinstance(item, str) and item.strip() for item in spec["acceptance_criteria"])):
             raise Refusal("the recorded split contains an invalid step")
-        marker = "<!-- harness-triage-step:%d:%s -->" % (parent, index)
+        marker = STEP_PREFIX + "%d:%s -->" % (parent, index)
         title = " ".join(sanitize(spec["title"]).split())[:120]
         criteria = "\n".join("- [ ] " + sanitize(" ".join(item.split())) for item in spec["acceptance_criteria"])
         # Treat generated prose as text, so an embedded heading cannot change the deliverable.
@@ -569,7 +570,7 @@ class Work(apply.Writer):
         `STEP_SCAN_PAGES`.
         """
         found, seen = {}, set()  # an issue can be both a candidate and a scanned item
-        prefix = "<!-- harness-triage-step:%d:" % source
+        prefix = STEP_PREFIX + "%d:" % source
 
         def consider(item):
             marker = (item.get("body") or "").partition("\n")[0]
@@ -1080,11 +1081,19 @@ class Work(apply.Writer):
             raise Refusal("the trusted scheduling summary is no longer visible")
         return live
 
-    def take(self, number, no_split=False, reset=False):
-        """Apply an approved directive. R6 must wire the CLI entry behind the client's ask rule."""
+    def take(self, number, no_split=False, reset=False, reopen=False):
+        """Apply a directive that PA approved at the client's `ask` prompt (D6), and return the brief.
+
+        The command cannot see that approval: the policy's `triage_take_or_migrate` row and the guard are what
+        keep an unapproved form from running. `reopen` is part of the approved command, so a closed issue stays
+        closed until PA has said yes to that.
+        """
         loaded = self.open_work(number)
         bundle, issue, _, built, record = loaded
         current = built.facts
+        if current.closed and not reopen:
+            raise Refusal("the issue is closed; ask PA in the chat whether to reopen it, then run "
+                          "`take %d --reopen`" % number)
         if record.get("scope_pending"):
             raise Refusal("scope is pending; resolve it with PA before taking this issue")
         if not current.triaged:

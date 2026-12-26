@@ -23,8 +23,8 @@ class DevCommandsTest(unittest.TestCase):
                                                   env=env, text=True)
         for skill in (CORE / "skills").iterdir():
             with self.subTest(skill=skill.name):
-                self.assertTrue(skill.name.startswith("dev-"))
                 _, metadata, body = (skill / "SKILL.md").read_text().split("---", 2)
+                self.assertTrue(skill.name.startswith("dev-") or re.search(r"(?m)^  audience: agents$", metadata))
                 self.assertIn(f"name: {skill.name}", metadata.splitlines())
                 self.assertRegex(metadata, r"(?m)^description: \S")
                 self.assertEqual(len(re.findall(r"(?m)^\s+/" + re.escape(skill.name) + r"\s", listing)), 1)

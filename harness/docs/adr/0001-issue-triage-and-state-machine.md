@@ -752,8 +752,9 @@ row of ADR 0007's policy, so the client asks PA before it runs, and that yes
 is the directive. The command holds no prompt of its own, since an agent
 that controls the terminal could answer one (#239). The recorded directive
 is the client's assertion of PA's yes, not a proof: client rules are early
-warnings (ADR 0007), as the terminal prompt was, and the rendered rule covers
-every form that runs the command (a direct path, an interpreter, `./dev`).
+warnings (ADR 0007), as the terminal prompt was. The rendered rule covers each
+form that a client's rule can express (a direct path, `python3`, `./dev x`), and
+the guard covers every other spelling (row 96).
 Where an `ask` cannot reach PA, block P's fallback applies: the session
 comments the request on the issue and assigns PA. `migrate` follows the same
 rule, and neither command is registered before its `ask` row is rendered in
@@ -1053,7 +1054,8 @@ a comment plus the assignment (D3). The writer posts no notification comment.
   - **`take` and `migrate` are `ask` rows** of ADR 0007's policy, rendered
     into each client (Antigravity: see the exception below).
   - Every other subcommand (`apply`, `claim`, `release`, `request-review`,
-    `complete`, `split`, the read-only ones) is `allow`.
+    `complete`, `split`, `ask`, the skill's `create`, `edit`, `comment`, `relate`,
+    `close`, `reopen` and `duplicate`, the read-only ones) is `allow`.
 - **No model runs locally.** A session runs the deterministic command and the
   shared issue skill, which calls the command (below).
 - **Reader operations** (ten; R1 built seven, PA's record of 2026-12-12, R2 added `user`, and #272 added the two editor reads):
@@ -1110,8 +1112,9 @@ now.
 | What an agent does there instead | It does not run `take` or `migrate`. It queues PA's request (D6: a comment and the assignment), and PA can say "fix #n now" in Claude Code or Codex. Every other subcommand is `allow`, as elsewhere |
 | Exit condition | [#404](https://github.com/folotp/pa-agent-kit/issues/404) passes: an `ask` reaches PA in Antigravity (no committed rule can carry it, root ADR 0006; a guard `force_ask` prompt is the candidate), and the live checks are done |
 
-The refusal is code, not only an instruction: R6 adds it when it registers the
-two commands (AT-CD-23), so that Antigravity never runs them without PA's yes.
+The refusal is code, not only an instruction: the guard makes it for every
+spelling of the two commands (AT-CD-23), so that Antigravity never runs them
+without PA's yes.
 
 **Actions.** The starter `issue-triage.yml` passes actionlint and
 `check-pins`. The agent installs it through a PR, since a workflow change is
@@ -1807,6 +1810,7 @@ what holds now.
 | 93 | 2026-12-20 | D5, D6 refined by the R5 finding #317: a claim transition's reservation records its run in an intent commit with a 10-minute lease and a stop marker, a stopped holder's identity adopts it through one-winner recovery refs, a resumer sends only the writes the issue does not show, and the adopter's summary save fences the holder. Pending PA's approval in the PR |
 | 94 | 2026-12-20 | D5, D6 refined by the R5 findings #318 and #319: one record shape, a checkpoint in the issue's summary. `generated` names a source's steps and the finished step reservations its lookup covered, by commit, so steps are found without a repository-wide scan, and a scan back to the oldest unsettled reservation finds an unrecorded or unconfirmed create. A stopped split is adopted. The claim's `checked` bounds the reset and reopen evidence and keeps the newest status change. Pending PA's approval in the PR |
 | 95 | 2026-12-23 | D6, D11: **triage is delivered without Antigravity**, an approved exception to the same behaviour in every client. Its checks move from R6 (#240) to #404, outside #166, and GA5 (#304) no longer blocks R6. How it holds, proposed by the session that recorded it, for PA's review in the PR: `take` and `migrate` are refused in Antigravity until #404 |
+| 96 | 2026-12-26 | D6, D11 refined by R6 (#240): `take` and `migrate` are registered behind their `ask` row. The rendered rules ask for the forms they can express, and the guard stops every other spelling: it asks PA in an attended Claude Code session and refuses elsewhere, naming the queue. `take` on a closed issue needs `--reopen` in the command that PA approves. The skill's issue actions are subcommands of `issue-triage`, so that each one gets the configuration, link and authorship checks: an agent closes only an agent's issue, never as completed, and reopens only what a machine closed. The generated plugin is `github-issues`. Pending PA's approval in the PR |
 
 ## Links
 

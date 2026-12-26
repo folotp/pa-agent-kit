@@ -53,7 +53,7 @@ Carriers:
 
 In a Claude Code session that loads no repository settings (a project's cloud thread, a cloud session with several repositories), the guard carries every **rule** entry of the Claude Code column itself, when the `harness-guard` plugin runs it (folotp/pa-agent-kit#390): a `deny` refuses, and an `ask` refuses in the cloud.
 
-Context-mode (`ctx_execute`, `ctx_batch`) is the same for every row: the guard refuses each `claude` pattern and prefix there (folotp/pa-agent-kit#335). A `contextual` form has the shell tool's carriers there too. The `allow` rows (`feature_branch`, `draft_pr`, `pr_discussion`) and `triage_take_or_migrate`, whose forms are all prefixes, need no row.
+Context-mode (`ctx_execute`, `ctx_batch`) is the same for every row: the guard refuses each `claude` pattern and prefix there (folotp/pa-agent-kit#335). A `contextual` form has the shell tool's carriers there too. The `allow` rows (`feature_branch`, `draft_pr`, `pr_discussion`) need no row.
 
 | Row | Forms | Claude Code shell | Codex shell | Open gap |
 |---|---|---|---|---|
@@ -86,3 +86,5 @@ Context-mode (`ctx_execute`, `ctx_batch`) is the same for every row: the guard r
 | `repository_administration` | `contextual`: repository, ruleset and collaborator writes; repository deletion; App installation access | GitHub permission | GitHub permission | none |
 | `actions_secrets` | `claude` and `contextual`: REST `PUT` or `DELETE …/actions/secrets/<name>` | rule (`deny`); guard, for the other spellings gh accepts (folotp/pa-agent-kit#364) | guard (folotp/pa-agent-kit#338); GitHub lets a collaborator write secrets; guard, for the other spellings (folotp/pa-agent-kit#364) | none |
 | `actions_variables` | `claude` and `contextual`: REST `POST …/actions/variables`, `PATCH` or `DELETE …/actions/variables/<name>` with a literal owner and name | rule (`deny`); guard, for the other spellings gh accepts (folotp/pa-agent-kit#364) | guard (folotp/pa-agent-kit#338), beside the `{owner}/{repo}` placeholder prefixes (rule); GitHub lets a collaborator write variables; guard, for the other spellings (folotp/pa-agent-kit#364) | none |
+| `triage_take_or_migrate` | `claude`: `python3` with options, or `./dev x` with a program, before `issue-triage take` or `migrate` | rule (`ask`) | guard (refuses) | none |
+| `triage_take_or_migrate` | `contextual`: every other spelling (an absolute path, another interpreter, a wrapper, a nested shell, a subcommand held in an expansion) | guard (asks) | guard (refuses). In Antigravity the guard refuses every form | folotp/pa-agent-kit#404 (Antigravity) |

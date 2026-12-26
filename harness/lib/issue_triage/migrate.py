@@ -17,6 +17,8 @@ from .derive import Derivation, NextActor
 MAX_BATCH = 5
 MAX_MAPPING_BYTES = 64 * 1024
 
+MARKER_PREFIX = "<!-- harness-triage: migration"  # the first line of a blocker that the migration made
+
 
 class MigrationClient(WorkClient):
     """Migration may remove one verified legacy label from a scoped issue."""
@@ -276,7 +278,7 @@ class Batch:
         """Recover a previously created local blocker using the acting account and its exact marker."""
         if isinstance(target, dict):
             kind, title = next(iter(target.items()))
-            marker = f"<!-- harness-triage: migration {kind} #{number} -->"
+            marker = f"{MARKER_PREFIX} {kind} #{number} -->"
             if self.blocker_inventory is None:
                 self.blocker_inventory, _ = evidence.read_pages(self.reader, "issues", self.repo)
             candidates = [issue for issue in self.blocker_inventory if evidence.is_issue(issue)
@@ -357,7 +359,7 @@ class Batch:
 
 
 def command(args, *, reader=None, repository=None):
-    """R6 entry point. Its caller must enforce the client's ask row before applying a batch."""
+    """`issue-triage migrate`: one batch, run only after PA's yes to the client's `ask` prompt (D13)."""
     parser = argparse.ArgumentParser(prog="issue-triage migrate")
     parser.add_argument("numbers", type=int, nargs="+")
     parser.add_argument("--mapping", required=True)

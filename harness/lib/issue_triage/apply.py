@@ -139,6 +139,11 @@ class Writer:
                 return None
             raise
 
+    @property
+    def trust(self):
+        """Whose words and acts count as PA's, as a machine's or as an outsider's (D8)."""
+        return evidence.Trust(self.owner_id, self.machine_ids)
+
     def raw_issue(self, number, repo=None):
         """The REST issue, or None when the reader cannot see it."""
         item = self.visible("issue", number, repo)
@@ -596,8 +601,7 @@ class Writer:
         issue = self.raw_issue(number, repo)
         provenance = None
         if issue is not None and repo == self.repo:
-            trust = evidence.Trust(self.owner_id, self.machine_ids)
-            provenance = trust.of(issue.get("user"))
+            provenance = self.trust.of(issue.get("user"))
         return {"repo": repo, "number": number, "issue": issue,
                 "relationships": self.relationships(number, repo) if issue is not None else None,
                 "provenance": provenance}

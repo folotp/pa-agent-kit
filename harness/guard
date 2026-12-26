@@ -39,6 +39,8 @@
 #     the publication of a release draft (`need_approval`, below): an attended Claude Code Bash call
 #     asks PA, a call that a rendered rule asks about passes to that rule (`rule_asks`), and every
 #     other call is denied (issues #330, #331 and #305);
+#   - without PA's approval, `issue-triage take` and `migrate` in every spelling, decided the same way; in
+#     Antigravity both are always refused (issue #240);
 #   - in the Codex shell tool, each `claude` pattern of a pa or deny row of github-policy.json, which
 #     Codex's literal prefix rules cannot express (issue #338);
 #   - in a Claude Code Bash call whose session loaded no repository settings, every rendered form and
@@ -435,7 +437,7 @@ def quoted_views:
       (if needs_marks and ($plain | counts_words) then marked | unmark | quoted | lines_with(test("[\u0003\u0004]")) else empty end)
   else . end;
 '
-view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|triage|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED|-release[.]py"))), ([2] | implode)'
+view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|triage|take|migrate|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED|-release[.]py"))), ([2] | implode)'
 views="$view_defs(both_views$view_lines"
 # The quote-aware view alone, for the #364 rewrite.
 views_quoted="$view_defs(quoted_views$view_lines"
@@ -456,7 +458,8 @@ view_text="${view_defs}quoted_view"
 # Everything else stays as written, so the rules still see the program, the group, the verb and
 # every other flag (`gh release create v1 --notes '…'` without --draft is still denied).
 #
-# With `--argjson ext true` the pass also masks the value of a gh api field (`-f body='…'`, `-f
+# With `--argjson ext true` the pass also masks the text options of the checkout's own `issue-triage`
+# (--question, --title and --why; `take` and `migrate` have none), the value of a gh api field (`-f body='…'`, `-f
 # 'k=…'`, `--raw-field`), a `git commit` message (`-m '…'`, `-am '…'`, `--message='…'`, through the
 # git options before the verb), and a double-quoted prose value (`--body "…"`). A double-quoted value
 # with a backtick, `$(` or `${` leaves the whole command unmasked. Every rule that judges a command
@@ -480,11 +483,15 @@ def flags:
   elif . == "notes" then ["--notes", "--title", "-n", "-t"]
   elif $ext and . == "api" then ["-f", "-F", "--field", "--raw-field"]
   elif $ext and . == "commit" then ["-m", "--message"]
+  elif $ext and . == "triagetext" then ["--question", "--title", "--why"]
   else [] end;
 def gitword($w): $w == "git" or ($w | endswith("/git"));
 def advance($w):
   if .st == "start" then
-    if $w == "gh" then "gh" elif gitword($w) then "git" else "other" end
+    if $w == "gh" then "gh" elif gitword($w) then "git"
+    elif ($w | IN("harness/issue-triage", ".harness/issue-triage", "./harness/issue-triage", "./.harness/issue-triage")) then "triage"
+    else "other" end
+  elif .st == "triage" then (if ($w | IN("ask", "create", "edit", "close", "reopen", "duplicate")) then "triagetext" else "other" end)
   elif .st == "gh" then (if $w == "issue" or $w == "pr" then "issue" elif $w == "release" then "release" elif $w == "api" then "api" else "other" end)
   elif .st == "issue" then (if $w == "review" then "review" elif ($w | IN("create", "new", "comment", "edit")) then "body" else "other" end)
   elif .st == "release" then (if ($w | IN("create", "new", "edit")) then "notes" else "other" end)
@@ -506,6 +513,7 @@ def option_ends($single):
     or test(if $st == "commit" then "^(-[asvqpeoi]+|-S.*|-[asvqpeoi]*m.+|--(all|signoff|no-signoff|verbose|quiet|patch|edit|no-edit|amend|allow-empty|allow-empty-message|no-gpg-sign|gpg-sign|dry-run|only|include|reset-author))$"
             elif $st == "api" then "^(-i+|--(include|paginate|slurp|silent|verbose)|-[XfFHqtp].+)$"
             elif $st == "notes" then "^(-[dp]|--(draft|prerelease|latest|generate-notes|verify-tag|fail-on-no-commits|notes-from-tag)|-R.+)$"
+            elif $st == "triagetext" then "^--json$"
             elif $st == "review" then "^(-[acr]|--(approve|comment|request-changes)|-R.+)$"
             else "^(-[cdefw]|--(comment|approve|request-changes|web|editor|draft|fill|fill-first|fill-verbose|edit-last|create-if-none|yes|no-maintainer-edit|dry-run|remove-milestone)|-R.+)$" end)
     end;
@@ -824,7 +832,18 @@ tag_push_re="[[:space:]](--ta[gs]*|--fol[a-z-]*|tag)${end}|[pP][uU][sS][hH][.][f
 # so every simple command that names one counts, except a program that only reads or edits the file.
 # A plain dry run or --help changes nothing.
 release_reader_re="^[[:space:]]*(cat|head|tail|less|wc|ls|sed|grep|rg|diff|cp|mv|chmod|echo|printf|test|gh|git[[:space:]]+(-C[[:space:]]+[^[:space:]]+[[:space:]]+)?(add|blame|checkout|commit|diff|grep|log|ls-files|mv|restore|rm|show|status))${end}"
+# A shell or an interpreter that a pipe of the request feeds.
+code_sink_re="[|]&?[[:space:]]*([^|;&]*[[:space:]/])?((ba|z|da|k)?sh|python[0-9.]*|perl|ruby|node|osascript|xargs|parallel|eval|source|[.])([[:space:]]|$)"
 release_dry_re="^[[:space:]]*(python[0-9.]*[[:space:]]+(-B[[:space:]]+)?)?([^[:space:]]*/)?(tag|publish|pin)-release[.]py[[:space:]]+([^[:space:]]+[[:space:]]+)*(--dry-run|--help|-h)${end}"
+# Issue #240: `issue-triage take` or `migrate`, whatever starts the command: a path, an interpreter, `./dev x`, a
+# list of arguments in another language. The second form hides the subcommand (an expansion, a glob, xargs), the
+# third the program, which counts only in a request that names `issue-`. Without that name (`harness/iss*-triage take 5`),
+# the word must stand where a program does, before what can be an issue number.
+triage_ask_re='issue-triage[][:space:],()]+(take|migrate)([^[:alnum:]_.-]|$)'
+triage_hidden_re='issue-triage[[:space:]]+[^[:space:]]*[$`*?{]|(xargs|parallel)[[:space:]](.*[[:space:]/])?issue-triage[[:space:]]*$'
+triage_program_re='[][$`*?{}][^[:space:]]*[[:space:]]+(take|migrate)([^[:alnum:]_.-]|$)'
+triage_launcher='(env|command|exec|nohup|time|bash|sh|zsh|python[0-9.]*|uv|run|mise|(\./)?dev|x|xargs|--|-[A-Za-z]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)'
+triage_glob_re="^[[:space:]]*(${triage_launcher}[[:space:]]+)*[^[:space:]]*[][\$\`*?{}][^[:space:]]*[[:space:]]+(take|migrate)([[:space:]]+[][0-9\$\`*?{\"'-]|[[:space:]]*\$)"
 workflow_run_re="${gh}workflow${flags}[[:space:]]+run${end}"
 # `gh release delete --cleanup-tag` deletes the tag too.
 cleanup_tag_re="${gh}release${flags}[[:space:]]+delete[[:space:]].*--cleanup-tag"
@@ -1146,6 +1165,14 @@ release_way="in the workshop, run the exact command that /dev-plugin-release or 
 need_tag_approval() { ask_unless_rule "$1" "this creates a release tag, or may" "$release_way; name a branch in full, HEAD:refs/heads/<branch>"; }
 need_pin_approval() { ask_unless_rule "$1" "this moves the marketplace-wide stable tag" "in the workshop, run the exact command that /dev-plugin-release <plugin> --move-stable prints"; }
 need_publish_approval() { ask_unless_rule "$1" "this publishes a release, which is permanent" "$release_way"; }
+
+# Issue #240: `issue-triage take` and `migrate` run on PA's yes alone (ADR 0001, D6). No rendered rule asks PA in
+# Antigravity, so both are always refused there.
+need_triage_approval() {
+  local what="this runs issue-triage take or migrate, or may"
+  [ "$agent" != antigravity ] || what="issue-triage take and migrate are refused in Antigravity, where no prompt reaches PA (folotp/pa-agent-kit#404)"
+  ask_unless_rule "$1" "$what" "queue the request for PA instead with \`$core/issue-triage ask <n> --question TEXT\`, which comments on the issue and assigns PA"
+}
 
 # Sets starred_text to TEXT with `*` for each whole expansion, and gh's own placeholders as plain words.
 starred_text=""
@@ -2526,7 +2553,7 @@ literal_writes=""
 if [[ "$cmd" == *"<<"* ]] && [[ "$tool" != mcp__*__ctx_batch ]] && [ -z "$control_characters" ]; then
   release_write=""
   [[ "$cmd" != *releases* ]] || release_write=1
-  if [ -n "$release_write" ] || [[ -n "$settings_absent" || "$cmd" == *gh* || "$cmd" == *git* || "$cmd" == *-release.py* ]] || [ -n "$mentions_hookspath" ]; then
+  if [ -n "$release_write" ] || [[ -n "$settings_absent" || "$cmd" == *gh* || "$cmd" == *git* || "$cmd" == *-release.py* || "$cmd" == *issue-* ]] || [ -n "$mentions_hookspath" ]; then
     literal_file_writes
     case $? in
       0) literal_writes=1 ;;
@@ -2830,12 +2857,21 @@ judge_command() {
   [[ "$part" == *graphql* && "$part" =~ $graphql_re ]] || judge_policy_forms "$part"
 }
 
+# Whether PART, one simple command, only reads or edits what it names, or sends it as text: no substitution in it
+# can run that, and no pipe of the request feeds a shell (`echo '…' | sh`). A search may hold a parenthesis or an
+# anchor, when nothing in the request is a substitution.
+only_reads() {
+  [[ "$1" =~ $release_reader_re && ! "$cmd" =~ $code_sink_re ]] || return 1
+  # shellcheck disable=SC2016 # the literal characters $ and backtick, not expansions
+  [[ "$1" == *['$`(']* ]] || return 0
+  # shellcheck disable=SC2016 # the same
+  [[ "$1" =~ $text_search_re && "$cmd" != *'$('* && "$cmd" != *'`'* && "$cmd" != *[\<\>=]'('* ]]
+}
+
 # Issue #305: asks about PART, one simple command that names a file `…-release.py`, when it may run
 # one of the workshop's three release commands; any other file passes.
 judge_release_script() {
-  # A reader that holds a substitution can still run the script.
-  # shellcheck disable=SC2016 # the literal characters $ and backtick, not expansions
-  [[ ! "$1" =~ $release_reader_re || "$1" == *['$`(']* ]] || return 0
+  ! only_reads "$1" || return 0
   # The flag counts only as the script's own argument: a comment, a quote, a redirection or an outer
   # shell can hold it where the script never sees it.
   # shellcheck disable=SC1003,SC2016 # the literal characters, not an escape or an expansion
@@ -2844,6 +2880,15 @@ judge_release_script() {
   [[ "$1" != *tag-release.py* ]] || need_tag_approval "$1"
   [[ "$1" != *publish-release.py* ]] || need_publish_approval "$1"
   [[ "$1" != *pin-release.py* ]] || need_pin_approval "$1"
+}
+
+# Issue #240: asks about PART, one simple command, when it may run `issue-triage take` or `migrate`.
+judge_triage_command() {
+  ! only_reads "$1" || return 0
+  if [[ "$1" =~ $triage_ask_re || "$1" =~ $triage_hidden_re || "$1" =~ $triage_glob_re ]] ||
+    [[ "$cmd" == *issue-* && "$1" =~ $triage_program_re ]]; then
+    need_triage_approval "$1"
+  fi
 }
 
 # The rules that a request of literal file writes only skips, because it runs no command: the printed
@@ -2878,6 +2923,7 @@ judge_prose_free_part() {
   if [[ "$part" == *push* && "$part" =~ $push_re && "$part" =~ $tag_push_re ]]; then need_tag_approval "$part"; fi
   if [[ "$part" == *release* && "$part" =~ $release_edit_re && ("$part" =~ $undraft_re || "$part" =~ --draft=[^[:space:]]*$expansion_re) ]]; then need_publish_approval "$part"; fi
   [[ "$part" != *-release.py* ]] || judge_release_script "$part"
+  if [[ "$part" == *issue-triage* || "$part" == *take* || "$part" == *migrate* ]]; then judge_triage_command "$part"; fi
   judge_workflow_run "$part"
   refuse_hooks_skip "$part"
   refuse_config_write "$part"

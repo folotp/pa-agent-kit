@@ -53,10 +53,11 @@ class RenderedRules(AbsentSettingsCase):
                     self.assertDenied(result)
 
     def test_forms_that_only_a_rule_stops_pass_when_the_session_has_the_rules(self):
-        for command in ("gh secret set X", "./harness/issue-triage take 5"):
+        # The guard itself refuses `take` in auto mode, where its rule's prompt may not reach PA (#240).
+        for command, mode in (("gh secret set X", "auto"), ("./harness/issue-triage take 5", "default")):
             with self.subTest(command=command):
-                self.assertAllowed(self.judge(command, env={"CLAUDE_CODE_REMOTE": "true"}))
-                self.assertDenied(self.judge(command))
+                self.assertAllowed(self.judge(self.payload(command, mode), env={"CLAUDE_CODE_REMOTE": "true"}))
+                self.assertDenied(self.judge(self.payload(command, mode)))
 
     def test_an_ask_reaches_pa_in_an_attended_session_and_is_refused_elsewhere(self):
         take = "./harness/issue-triage take 5"
