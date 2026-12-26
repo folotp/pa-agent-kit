@@ -2077,10 +2077,10 @@ class NestedCodeTest(GuardAssertions):
                 with self.subTest(command=command, agent=agent):
                     self.assertAllowed(run_guard(agent, payload))
 
-    def test_a_hidden_closure_reaches_pa(self):
+    def test_a_hidden_closure_is_refused(self):
         command = "gh api -H \"$(echo \"a;b\"; echo)\" -X PATCH repos/folotp/x/issues/5 -f 'state=closed' -f a=b$x"
-        self.assertAsksPA(run_guard("claude", claude(command)))
-        self.assertDenied(run_guard("codex", claude(command)))
+        for agent in ("claude", "codex"):
+            self.assertDenied(run_guard(agent, claude(command)), "Close one item per command")
 
     def test_batch_entries_are_read_one_by_one(self):
         hidden = "bash -c \"git -C '/a;b' push --force origin f\""
