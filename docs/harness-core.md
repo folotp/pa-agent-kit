@@ -257,7 +257,26 @@ These tools are for the session's own commands. A check run through `./dev` uses
 
 Run from the checkout of a repository that has `./dev` and `mise.toml`, the script also trusts `mise.toml` and runs `./dev setup`. In this repository it then runs `./dev x plugins/organon/scripts/dev prepare`, which builds the Organon gate environment (locked Python packages and tokenizer data) while the network works, so that the session runs the Organon spec and token gates offline, as `./dev x plugins/organon/scripts/dev <gate>`. Anywhere else, such as a session with several repositories, it stops after the base tools, and each checkout needs its own `./dev setup`.
 
-A failed step is named at the end and never blocks the session. Measured on 2026-12-23 in a Claude Code cloud session: about 35 seconds for the base tools from nothing, and 38 seconds for a run from this repository's checkout (locked tools and the Organon environment included, Node.js already there). Keep it well under five minutes: beyond that Claude Code does not cache the environment, and every session waits for the whole setup.
+A failed step is named at the end and never blocks the session. What needs root (the four system packages and the login shell `PATH`) is skipped, and listed as skipped, where there is neither root nor a `sudo` that asks no password; a missing `jq` or `gh` is then a failed step, since the guard and GitHub work need them. `actionlint` is skipped where there is no Go toolchain. `./dev` checks use the locked `shellcheck`, `shfmt` and `actionlint` either way. Measured on 2026-12-23 in a Claude Code cloud session: about 35 seconds for the base tools from nothing, and 38 seconds for a run from this repository's checkout (locked tools and the Organon environment included, Node.js already there). Keep it well under five minutes: beyond that Claude Code does not cache the environment, and every session waits for the whole setup.
+
+#### Where the home folder is read-only
+
+Codex Cloud runs the setup and the tasks as a user without `sudo`, whose home folder cannot be written. There the environment names a writable folder that the tasks keep, in `CLOUD_TOOLS_DIR` (an absolute path, next to the checkout). Everything the table above puts in `~/.local` or `/opt` then goes under that folder, and so does what mise, `uv`, pip, npm, Go and the Organon gates write later. The script writes the variables that point there to `$CLOUD_TOOLS_DIR/env.sh`. A task inherits nothing the setup exported, so it sources that file before it uses the tools. A verb listed in `fixed_mise_verbs`, like a release through the gate, looks for mise in fixed places only and does not run there.
+
+For a repository named `REPO`, the **Install script** is these two lines, then [the line to paste](#the-line-to-paste):
+
+```bash
+export CLOUD_TOOLS_DIR=/workspace/REPO-tools
+cd /workspace/REPO
+```
+
+And the **start skill** says to run, before any command:
+
+```bash
+cd /workspace/REPO && source /workspace/REPO-tools/env.sh
+```
+
+A change to either field reaches new tasks only after **Republish**. Rehearsed on 2026-12-26 in a Linux container, as a user without `sudo` and with a read-only home, on this repository and on a repository that copies the core: every step ran or was listed as skipped, the home folder stayed empty, and `./dev check` passed in a new shell after `source`. Not yet run in Codex Cloud itself.
 
 #### The line to paste
 
@@ -284,7 +303,7 @@ A cloud session starts from an environment that PA configures once, in the vendo
 | Where | claude.ai/code, environment selector, settings icon of the environment | Settings > Codex Cloud > Environments > … > Edit | Not on PA's plan (ADR 0007, G4): no environment to configure |
 | GitHub access | The vendor's connection, as `folotp-agent`. No token to add | The vendor's connection for git, and `GH_TOKEN` as a network secret for `gh`, with `api.github.com` and `github.com` as its allowed domains | — |
 | Commit identity | The four `GIT_*` variables in **Environment variables** | The four `GIT_*` variables in **Environment variables** | — |
-| Setup | [The line to paste](#the-line-to-paste), in **Setup script** | The same line, in **Install script** | — |
+| Setup | [The line to paste](#the-line-to-paste), in **Setup script** | The same line, in **Install script**, with [a tools folder](#where-the-home-folder-is-read-only) and a start skill that reads it | — |
 | Network | **Limited** with package managers allowed covers GitHub, nodejs.org, npm, PyPI, the Go proxy and the apt mirrors; add the tokenizer data host for the Organon gates | Package manager domains, plus `nodejs.org`, `api.github.com` and the tokenizer data host | — |
 | Takes effect | New sessions; a running one keeps the values it read | New tasks, after **Republish** | — |
 
