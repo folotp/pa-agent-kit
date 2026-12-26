@@ -323,7 +323,10 @@ class CredentialHelperTest(unittest.TestCase):
 
     `git credential` resolves helpers as git does for a proxy (http://127.0.0.1:<port>, the sandbox's
     filter) and for github.com, so the test needs no network. System and global configuration each name a
-    logging helper, standing in for the Command Line Tools' `credential.helper osxkeychain`.
+    logging helper, standing in for the Command Line Tools' `credential.helper osxkeychain`. Apple's git
+    reads that real setting even when GIT_CONFIG_SYSTEM names another file, so the system file here first
+    empties the helper list: otherwise the run without the gate's settings stores its credential in the
+    keychain of whoever runs the test, and macOS shows them a dialog.
     """
 
     def test_no_other_helper_runs_for_any_url(self):
@@ -333,8 +336,8 @@ class CredentialHelperTest(unittest.TestCase):
         logger = directory / "logging-helper"
         logger.write_text(f'#!/bin/sh\n{{ echo "$1"; cat; }} >>"{log}"\n')
         logger.chmod(0o755)
-        for name in ("system", "global"):
-            (directory / name).write_text(f'[credential]\n\thelper = {logger}\n'
+        for name, reset in (("system", "\thelper =\n"), ("global", "")):
+            (directory / name).write_text(f'[credential]\n{reset}\thelper = {logger}\n'
                                           f'[credential "http://127.0.0.1:8080"]\n\thelper = {logger}\n')
         write_gh(directory, '[ "$*" = "auth git-credential get" ] && printf "username=u\\npassword=from-gh\\n"\nexit 0\n')
         # git stands in for `git ls-remote`: with the gate's own options, it fills and stores credentials.
@@ -349,7 +352,8 @@ git() {
 }
 %s"""
         env = {"HOME": str(directory), "PATH": f"{directory}:{SYSTEM_PATH}", "GATE": str(GATE),
-               "GIT_CONFIG_SYSTEM": str(directory / "system"), "GIT_CONFIG_GLOBAL": str(directory / "global")}
+               "GIT_CONFIG_SYSTEM": str(directory / "system"), "GIT_CONFIG_GLOBAL": str(directory / "global"),
+               "GIT_TRACE": str(directory / "trace.log")}
 
         def run(command):
             return subprocess.run(["/bin/bash", "-c", script % command], env=env, cwd=directory,
@@ -357,6 +361,7 @@ git() {
 
         run("export GIT_TERMINAL_PROMPT=0; git ls-remote")
         self.assertIn("store", log.read_text())  # the logging helper does run without the gate's settings
+        self.assertNotIn("osxkeychain", (directory / "trace.log").read_text())
         log.unlink()
         done = run("remote_main o/r")
         self.assertIn("password=from-gh", done.stdout)
