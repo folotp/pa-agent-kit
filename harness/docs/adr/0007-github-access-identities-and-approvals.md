@@ -231,7 +231,7 @@ as `deny`):
 |---|---|---|---|
 | Claude Code | `.claude/settings.json`, `permissions.ask` and `permissions.deny` | `ask` rule | `deny` rule |
 | Codex | `.codex/rules/github.rules` | `prefix_rule(…, decision="prompt")` | `decision="forbidden"` |
-| Antigravity | the project scope of its rules (location **unverified**, probe G9) | Ask rule | Deny rule |
+| Antigravity | Local-only (`~/.gemini/config/projects/`, `/permissions`); no committed repository file | — (finding; guard keeps refusal) | — (finding; guard keeps refusal) |
 
 - GitHub carries what it can enforce itself: a `deny` that the collaborator level or
   a ruleset already refuses is not rendered.
@@ -685,6 +685,7 @@ Initial probes ran on 2026-12-14 by the #262 method, with the agent account `fol
 | GA10 | Codex CLI 0.179.0 on the Mac, `codex exec` in a worktree of PR #389 (2026-12-23) | With no escalation, `git var GIT_AUTHOR_IDENT` and `gh api user` gave `folotp-agent`, `api.github.com` answered 200 and `example.com` was refused as not on the allowlist. `git commit` was refused, because the sandbox keeps `.git` read-only. PA's user config set `sandbox_mode`, so the run does not show that the profile's secret-file denials apply there; `codex sandbox` 0.180.0 on Linux, without that key, refused `.env` and `.pem` reads |
 | G2 | — | Not needed: D holds |
 | F333 | `folotp-agent` through `gh`, `folotp/test-repo` (2026-12-21, #333) | PA ran the probe in a `gh` session signed in as `folotp-agent`. A sealed-box encrypted throwaway value (random, never printed) went to `PUT repos/folotp/test-repo/actions/secrets/GA_PROBE`: **201 Created**. A read-back returned 200 with the name. `DELETE` returned **204**, and a second read-back returned 404. The secret names before and after were identical (`ANTHROPIC_API_KEY` only). GitHub therefore accepts a collaborator's secret write and delete, as its REST documentation says: `actions_secrets` stays a rendered `deny` without `enforced_by` |
+| G9 | Antigravity local App & docs (`agy-customizations/docs/hooks.md`, `/permissions`) | Project-scoped permission rules (`action(target)`) live in local user/app state (`~/.gemini/config/projects/<uuid>.json`, managed via `/permissions`), not in any committed repository file (`.agents/rules/*.md` are prompt instructions only). User and workspace `PreToolUse` hooks in `.agents/hooks.json` still **fail open** on execution errors, timeouts, or invalid JSON. Because Antigravity cannot load committed permission rules, the guard retains the policy's refusals for Antigravity and a finding is filed. |
 
 ### F321 independent review in Codex Cloud
 
