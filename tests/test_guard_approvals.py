@@ -1,7 +1,8 @@
 """Tests of what the core decides by content before PA is asked (ADR 0007, block P):
 
 - the closure of an issue or a PR, by who opened it (#331): the agent's own item passes, any other
-  item, or one the guard cannot read, needs PA's approval;
+  item needs PA's approval, and a closure whose item the guard cannot name is refused, because PA
+  could not tell what it closes either;
 - a change of `.github/workflows/` (#330): the `pre-push` hook reads the pushed commits, the guard
   reads the GitHub API forms and the variable that states PA's approval of one push;
 - the creation of a release tag and the publication of a release draft (#305), in every spelling;
@@ -85,10 +86,10 @@ class ApprovalAssertions(GuardAssertions):
             for agent, payload in self.payloads(command, cwd):
                 self.assertAllowed(self.judge(agent, payload))
 
-    def assertRefused(self, command, message=""):
+    def assertRefused(self, command, message="", cwd=None):
         """No client may run it, whatever PA would say."""
         with self.subTest(command=command):
-            for agent, payload in self.payloads(command):
+            for agent, payload in self.payloads(command, cwd):
                 self.assertDenied(self.judge(agent, payload), message, agent)
 
     def reads(self):
@@ -113,8 +114,8 @@ class ClosureAuthorTest(ApprovalAssertions):
         "gh api -X PATCH 'repos/{{owner}}/{{repo}}/pulls/{n}' -F state=closed",
     ]
 
-    # Closures whose target or effect the guard cannot be sure of: PA decides, whoever opened it.
-    # Each names an item the agent opened, which a wrong reading would let pass.
+    # Closures whose target or effect the guard cannot be sure of: refused, whoever opened it, with the
+    # plain form as the way on. Each names an item the agent opened, which a wrong reading would let pass.
     UNCERTAIN = [
         "gh issue close 1; gh issue close 2",
         "gh issue close 1 && ls",
@@ -151,7 +152,30 @@ class ClosureAuthorTest(ApprovalAssertions):
         "gh api graphql -f query='mutation { deleteIssue(input: {issueId: \"I_x\"}) { clientMutationId } }'",
     ]
 
+    # A grep for the words of a closure beside something that could run what it prints, or that closes.
+    RUN_FROM_A_SEARCH = [
+        "grep 'gh issue close 1' f | sh",
+        "grep 'gh issue close 1' f | head -1 | bash",
+        "grep 'gh issue close 1' f | 'sh'",
+        "grep 'gh issue close 1' f | (sh)",
+        "grep 'gh issue close 1' f | while read l; do $l; done",
+        "grep 'gh issue close 1' f > x; . x",
+        "grep 'gh issue close 1' f | tee >(sh)",
+        "grep \"$(grep -oh 'gh issue close 1' f | sh)\" x",
+        "bash <(grep 'gh issue close 1' f)",
+        "eval \"$(grep 'gh issue close 1' f)\"",
+        "grep x $(gh issue close 1)",
+        "grep \"`gh issue close 1`\" f",
+        "grep -l x f | xargs gh issue close",
+        "grep x f; gh issue close 1",
+        "grep x f\ngh issue close 1",
+        "rg --pre 'gh issue close 1' x",
+    ]
+
     NO_CLOSURE = [
+        "grep -n 'gh issue close\\|comment N' harness/skills/github-issues/SKILL.md",
+        "grep -rn 'gh issue close' harness | head -5",
+        "gh api 'repos/folotp/ha-config/issues?state=all&per_page=100' --jq '.[].status'; grep -n 'gh pr close' f",
         "gh issue close --help",
         "gh issue view 2",
         "gh issue reopen 2",
@@ -180,7 +204,7 @@ class ClosureAuthorTest(ApprovalAssertions):
         self.assertNeedsPA(self.PLAIN[0].format(n=STRANGER), "which folotp-stranger[bot] opened")
 
     def test_an_unattended_session_is_refused_what_needs_pa(self):
-        for command in (self.PLAIN[0].format(n=PA), self.PLAIN[10].format(n=PA), self.UNCERTAIN[0], self.UNCERTAIN[-1],
+        for command in (self.PLAIN[0].format(n=PA), self.PLAIN[10].format(n=PA),
                         WorkflowFileFormsTest.CHANGES[11], WorkflowFileFormsTest.CHANGES[12],
                         "HARNESS_APPROVED_WORKFLOW_PUSH=0123abc git push origin HEAD:refs/heads/feat"):
             for mode, env in (("bypassPermissions", {}), ("dontAsk", {}), ("default", {"CLAUDE_CODE_REMOTE": "true"})):
@@ -246,20 +270,20 @@ class ClosureAuthorTest(ApprovalAssertions):
         self.assertAsksPA(self.judged_in_time(lambda: self.judge("claude", payload), budget=HOOK_TIMEOUT),
                           "GitHub did not say who opened it")
 
-    def test_a_closure_the_guard_cannot_read_needs_pa_without_a_lookup(self):
-        for command in self.UNCERTAIN:
-            self.assertNeedsPA(command)
+    def test_a_closure_the_guard_cannot_read_is_refused_without_a_lookup(self):
+        for command in self.UNCERTAIN + self.RUN_FROM_A_SEARCH:
+            self.assertRefused(command, "Close one item per command, by its number")
         self.assertEqual(self.reads(), [])
 
-    def test_an_uncertain_default_repository_needs_pa(self):
+    def test_an_uncertain_default_repository_is_refused(self):
         fork = checkout(self, upstream="https://github.com/folotp/ha-config.git")
         chosen = checkout(self)
         subprocess.run(["git", "-C", chosen, "config", "remote.origin.gh-resolved", "folotp/ha-config"], check=True,
                        env={"PATH": SYSTEM_PATH})
         for root in (fork, chosen):
-            self.assertNeedsPA("gh issue close 1", cwd=root)
+            self.assertRefused("gh issue close 1", "with -R OWNER/NAME", cwd=root)
         payload = {**claude("gh issue close 1"), "cwd": str(self.root)}
-        self.assertAsksPA(self.judge("claude", payload, env={"GH_REPO": "folotp/ha-config"}))
+        self.assertDenied(self.judge("claude", payload, env={"GH_REPO": "folotp/ha-config"}), "with -R OWNER/NAME")
         self.assertEqual(self.reads(), [])
 
     def test_other_commands_pass_without_a_lookup(self):
@@ -386,7 +410,6 @@ class ApprovalBindingTest(ApprovalAssertions):
             (f"gh issue close {APP}", None),
             (f"gh issue close {PA}", "which folotp opened"),
             (f"gh api -X PATCH repos/{{owner}}/{{repo}}/issues/{PA} -f state=closed", "which folotp opened"),
-            (ClosureAuthorTest.UNCERTAIN[-1], "by node ID"),
             (WorkflowFileFormsTest.CHANGES[0], ".github/workflows/"),
             (WorkflowFileFormsTest.CHANGES[11], "Git tree"),
             (WorkflowFileFormsTest.CHANGES[12], "GraphQL commit"),
@@ -403,6 +426,12 @@ class ApprovalBindingTest(ApprovalAssertions):
                         self.assertAsksPA(result, message)
                     else:
                         self.assertDenied(result, message, agent)
+
+    def test_a_closure_without_a_named_item_is_refused_in_each_client_binding(self):
+        for command in (ClosureAuthorTest.UNCERTAIN[-1], "gh issue close $N", "grep 'gh issue close 1' f | sh"):
+            for agent in ("claude", "codex", "antigravity"):
+                with self.subTest(command=command, agent=agent):
+                    self.assertDenied(self.through_binding(agent, command), "Close one item per command", agent)
 
 
 class WorkflowPushTest(unittest.TestCase):
