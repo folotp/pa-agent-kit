@@ -36,8 +36,17 @@ Read-only commands, reconcile (apply), and the explicit implementer commands (D4
   request-review <n> [--artifact URL] | complete <n> --result pass|fail --evidence URL [--redeploy]
   ask <n> --question TEXT
                       explicit commands, run as the agent account in the checkout's repository.
-Exit status: 0 accepted (or inactive), 1 refused, 2 misuse. Later sessions add the other operations of
-harness/issue-triage.md.
+  take <n> [--no-split] [--reset-claim] [--reopen]
+                      PA's directive on one issue (ADR D6): schedules it, creates its steps, claims the first and
+                      prints a brief. A closed issue needs --reopen.
+  migrate <n>... --mapping PATH [--preview] [--retire-label NAME] [--forms-output DIR]
+                      one batch of the label migration (ADR D13).
+                      `take` and `migrate` run only after PA's yes to the client's `ask` prompt: the row
+                      triage_take_or_migrate of github-policy.json and the guard hold them, not this program.
+  create | edit | comment | relate | close | reopen | duplicate
+                      one issue action each, for the github-issues skill (lib/issue_triage/actions.py); each takes
+                      --repo OWNER/NAME for another repository of PA's. `<action> --help` lists its options.
+Exit status: 0 accepted (or inactive), 1 refused, 2 misuse.
 """
 import argparse
 import json
@@ -49,7 +58,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from github_http import Refusal
 from issue_triage import plan as plan_module
-from issue_triage import adopt, migrate
+from issue_triage import actions, adopt, migrate
 from issue_triage import apply as writer, client, config, evidence, explain, facts, lint, preview, projection, queue, statuses, work
 
 USAGE = ("Usage: issue-triage explain [%s] | issue-triage validate [path]\n"
@@ -59,7 +68,9 @@ USAGE = ("Usage: issue-triage explain [%s] | issue-triage validate [path]\n"
          "       issue-triage adopt-check [--repo OWNER/NAME] [--mapping PATH]\n"
          "       issue-triage lint <n> [--repo OWNER/NAME] [--config PATH]\n"
          "       issue-triage apply <n> [--plan PATH] [--json] [--repo OWNER/NAME]"
-         "\n       issue-triage claim|release|split|ask|request-review|complete <n> [options]"
+         "\n       issue-triage claim|release|split|ask|request-review|complete|take <n> [options]"
+         "\n       issue-triage migrate <n>... --mapping PATH [options]"
+         "\n       issue-triage create|edit|comment|relate|close|reopen|duplicate [options]"
          % ("|".join(explain.TOPICS), "|".join(queue.VIEWS)))
 
 
@@ -299,7 +310,7 @@ def session_client(environ=None):
     return "codex" if any(name.startswith("CODEX_") for name in environ) else "agent"
 
 
-WORK_COMMANDS = ("claim", "release", "request-review", "complete", "split", "ask")
+WORK_COMMANDS = ("claim", "release", "request-review", "complete", "split", "ask", "take")
 
 
 def work_command(command, args):
@@ -313,6 +324,10 @@ def work_command(command, args):
         parser.add_argument("--result", choices=("pass", "fail"), required=True)
         parser.add_argument("--evidence", action="append", nargs="+", required=True)
         parser.add_argument("--redeploy", action="store_true")
+    if command == "take":
+        parser.add_argument("--no-split", action="store_true", help="claim the issue itself, without its recorded split")
+        parser.add_argument("--reset-claim", action="store_true", help="release a claim that its holder left behind")
+        parser.add_argument("--reopen", action="store_true", help="reopen the issue if it is closed")
     options = parser.parse_args(args)
     number = options.number
     if not 0 < number < 2**31:
@@ -347,6 +362,8 @@ def work_command(command, args):
             result = "Recorded %s on #%d." % (options.result, number)
         elif command == "split":
             result = "Steps for #%d: %s" % (number, ", ".join("#%d" % n for n in run.split(number)))
+        elif command == "take":
+            result = run.take(number, options.no_split, options.reset_claim, options.reopen)
         else:
             run.request_pa(number, options.question)
             result = "Asked PA on #%d." % number
@@ -369,10 +386,12 @@ def read_plan(path):
 def main(args):
     if args and args[0] in WORK_COMMANDS:
         return work_command(args[0], args[1:])
+    if args and args[0] in actions.COMMANDS:
+        return actions.command(args[0], args[1:])
     if args and args[0] == "validate":
         return validate(args[1:])
     handlers = {"evidence": evidence_command, "preview": preview_command, "queue": queue_command, "lint": lint_command,
-                "apply": apply_command, "adopt-check": adopt_command}
+                "apply": apply_command, "adopt-check": adopt_command, "migrate": migrate.command}
     if args and args[0] in handlers:
         return handlers[args[0]](args[1:])
     if not args or args[0] != "explain" or len(args) > 2:

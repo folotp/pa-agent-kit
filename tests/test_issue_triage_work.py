@@ -16,12 +16,13 @@ from issue_triage.client import Scope, WorkClient
 
 
 class CommandRegistrationTests(unittest.TestCase):
-    def test_take_requires_a_future_cli_registration(self):
+    def test_take_and_migrate_are_registered(self):
         command = Path(__file__).resolve().parents[1] / "harness" / "issue-triage"
-        result = subprocess.run([sys.executable, str(command), "take", "42"], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("Usage: issue-triage", result.stderr)
-        self.assertNotIn("|take|", result.stderr)
+        for name, option in (("take", "--reopen"), ("migrate", "--mapping")):
+            with self.subTest(name):
+                result = subprocess.run([sys.executable, str(command), name, "--help"], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(option, result.stdout)
 
 
 class AutonomyTests(unittest.TestCase):
@@ -78,7 +79,7 @@ class WorkFixture(unittest.TestCase):
 
     def setUp(self):
         self.sim = gh.Sim()
-        self.runs = []
+        self.runs, self.pauses = [], []
         self.sim.issue(42, type_name="Task")
 
     def run_work(self, identity=gh.CLAUDE, client_name="claude", after=None):
@@ -90,7 +91,7 @@ class WorkFixture(unittest.TestCase):
         after = self.AFTER if after is None else after
         run = work.Work(self.sim, lambda scope: WorkClient(gh.REPO, gh.OWNER["login"], scope, api=self.sim),
                         gh.REPO, self.sim.config, identity["login"], client_name,
-                        clock=lambda: self.sim.instant(after))
+                        clock=lambda: self.sim.instant(after), sleep=self.pauses.append)
         self.runs.append(run)
         return run
 
@@ -139,7 +140,7 @@ class Commands(WorkFixture):
         self.assertEqual(self.run_work().claim(42)[0], "issue-42")
         self.assertEqual(self.sim.issues[42]["status"], "In progress")
 
-    @covers("AT-SM-30")
+    @covers("AT-CD-08", "AT-CD-11", "AT-SM-30")
     def test_directive_reopens_parent_creates_steps_and_claims_the_first(self):
         from test_issue_triage_apply import record
         self.schedule(split=[
@@ -149,7 +150,11 @@ class Commands(WorkFixture):
              "acceptance_criteria": ["Passes."]},
         ])
         self.sim.act(gh.OWNER, 42, "close", reason="not_planned")
-        brief = self.run_work().take(42)
+        writes = len(self.sim.writes())
+        with self.assertRaisesRegex(Refusal, "ask PA in the chat whether to reopen it"):
+            self.run_work().take(42)
+        self.assertEqual((len(self.sim.writes()), self.sim.issues[42]["state"]), (writes, "closed"))
+        brief = self.run_work().take(42, reopen=True)
         parent, first, second = (self.sim.issues[n] for n in (42, 43, 44))
         self.assertEqual((parent["state"], parent["status"]), ("open", "Todo"))
         self.assertEqual(parent["sub_issues"], [43, 44])
@@ -159,6 +164,34 @@ class Commands(WorkFixture):
         self.assertEqual(record(self.sim, 44)["state"], "blocked")
         self.assertIn("issue-43", brief)
         self.assertLessEqual(len(brief.splitlines()), 40)
+
+    @covers("AT-CD-08")
+    def test_a_second_directive_duplicates_nothing(self):
+        self.schedule(split=[
+            {"title": title, "scope": "The change.", "deliverable": "implementation", "acceptance_criteria": ["Runs."]}
+            for title in ("First", "Second")])
+        self.run_work().take(42)
+        numbers, links = sorted(self.sim.issues), list(self.sim.issues[42]["sub_issues"])
+        branches = self.sim.issues[43]["development"]["linked_branches"][:]
+        with self.assertRaisesRegex(Refusal, "active claim"):
+            self.run_work().take(42)
+        self.assertEqual((sorted(self.sim.issues), self.sim.issues[42]["sub_issues"]), (numbers, links))
+        self.assertEqual(self.sim.issues[43]["development"]["linked_branches"], branches)
+        self.assertEqual(self.sim.issues[44]["status"], "Todo")
+
+    @covers("AT-AU-08")
+    def test_a_directive_works_at_every_level_but_not_on_an_outsiders_issue(self):
+        for level, risk in (("off", "high"), ("low", "high"), ("high", "low")):
+            with self.subTest(level=level):
+                self.sim = gh.Sim()
+                self.sim.issue(42, type_name="Task")
+                self.schedule()
+                self.set_risk(risk)
+                self.sim.config["autonomy"] = self.sim.variable = level
+                self.assertIn("issue-42", self.run_work().take(42))
+                self.sim.issue(50, author=gh.OUTSIDER, type_name="Task")
+                with self.assertRaisesRegex(Refusal, "outsider"):
+                    self.run_work().take(50)
 
     @covers("AT-CD-05", "AT-CD-13", "AT-SM-73")
     def test_release_preserves_branch_and_next_claim_uses_the_next_ref(self):
@@ -470,6 +503,45 @@ class Commands(WorkFixture):
                     run.split(42)
                 self.assertEqual(self.sim.issues[42]["sub_issues"], [43] if stop_after_link else [])
                 self.assertEqual(self.sim.issues[43]["status"], "Backlog")
+
+    @covers("AT-CD-08")
+    def test_take_waits_until_github_shows_each_new_link(self):
+        """Seen live on test-repo#107: the blocked-by link was there, but not yet in the first read after the write."""
+        self.schedule(split=[dict(title=title, scope="Scope.", deliverable="implementation",
+                                  acceptance_criteria=["Done."]) for title in ("First", "Second")])
+        run = self.run_work()
+        relationships, linked_names, late = run.relationships, run.linked_names, set()
+
+        def lagging(number, repo=None):
+            read = relationships(number, repo)
+            for edge in ("parent", "blocked_by", "blocking"):
+                if number in (43, 44) and read[edge] and (number, edge) not in late:
+                    late.add((number, edge))
+                    read = {**read, edge: None if edge == "parent" else []}
+            return read
+
+        def lagging_names(number):
+            names = linked_names(number)
+            if names and "branch" not in late:
+                late.add("branch")
+                return []
+            return names
+
+        run.relationships, run.linked_names = lagging, lagging_names
+        self.assertIn("Branch: ", run.take(42))
+        self.assertEqual({(43, "parent"), (44, "parent"), (44, "blocked_by"), (43, "blocking"), "branch"}, late)
+        self.assertEqual([43, 44], self.sim.issues[42]["sub_issues"])
+        self.assertTrue(self.pauses)
+
+    def test_a_link_that_never_shows_still_stops_the_run(self):
+        self.schedule(split=[dict(title=title, scope="Scope.", deliverable="implementation",
+                                  acceptance_criteria=["Done."]) for title in ("First", "Second")])
+        run = self.run_work()
+        relationships = run.relationships
+        run.relationships = lambda number, repo=None: {**relationships(number, repo), "blocking": []}
+        with self.assertRaisesRegex(Refusal, "relationship between #44 and #43 did not read back"):
+            run.split(42)
+        self.assertEqual(list(work.apply.STATUS_SETTLE), self.pauses)
 
     def test_split_rechecks_parent_before_dependency_write(self):
         self.schedule(split=[dict(title=title, scope="Scope.", deliverable="implementation",

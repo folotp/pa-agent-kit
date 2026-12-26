@@ -260,6 +260,18 @@ exec /usr/bin/git "$@"
         self.assertEqual(self.run_commands("list", "--check"), 0, self.out)
         self.assertEqual(self.lines[-3], "done: list --check passed: 3 command(s), no problem")
 
+    def test_check_accepts_only_the_generated_plugins_copy_of_a_core_skill(self):
+        def cached(plugin):
+            path = self.home / f".claude/plugins/cache/market/{plugin}/1.0.0/skills/dev-help/SKILL.md"
+            path.parent.mkdir(parents=True)
+            path.write_text(skill("dev-help"))
+
+        cached("github-issues")
+        self.assertEqual(self.run_commands("list", "--check"), 0, self.out)
+        cached("tools")
+        self.assertEqual(self.run_commands("list", "--check"), 1)
+        self.assertIn("commands: dev-help is defined twice: .harness/skills and plugin tools", self.out)
+
     def test_check_fails_on_each_problem(self):
         self.write(".agents/skills/dev-nodesc/SKILL.md", "---\nname: dev-nodesc\n---\n")
         self.write(".agents/skills/dev-wrong/SKILL.md", skill("dev-other"))
@@ -274,6 +286,10 @@ exec /usr/bin/git "$@"
         self.write(".harness/skills/helper/SKILL.md", skill("helper"))
         self.assertEqual(self.run_commands("list", "--check"), 1)
         self.assertIn("core skill helper does not start with dev-", self.out)
+        self.write(".harness/skills/helper/SKILL.md", skill("helper").replace("\n---\n", "\nmetadata:\n  audience: agents\n---\n", 1))
+        self.assertEqual(self.run_commands("list", "--check"), 0, self.out)
+        self.run_commands("list")
+        self.assertIn("/helper", "".join(self.group("Used by agents")))
 
     # --- next
 

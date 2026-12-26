@@ -77,7 +77,19 @@
       "Bash(gh api --method PATCH *repos/*/releases/* -F draft=false *)",
       "Bash(python3 -B scripts/tag-release.py *)",
       "Bash(python3 -B scripts/publish-release.py *)",
-      "Bash(python3 -B scripts/pin-release.py *)"
+      "Bash(python3 -B scripts/pin-release.py *)",
+      "Bash(python3 harness/issue-triage take *)",
+      "Bash(python3 harness/issue-triage migrate *)",
+      "Bash(python3 .harness/issue-triage take *)",
+      "Bash(python3 .harness/issue-triage migrate *)",
+      "Bash(./dev x harness/issue-triage take *)",
+      "Bash(./dev x harness/issue-triage migrate *)",
+      "Bash(./dev x .harness/issue-triage take *)",
+      "Bash(./dev x .harness/issue-triage migrate *)",
+      "Bash(python3 *issue-triage take *)",
+      "Bash(python3 *issue-triage migrate *)",
+      "Bash(./dev x *issue-triage take *)",
+      "Bash(./dev x *issue-triage migrate *)"
     ],
     "deny": [
       "Bash(gh pr merge *)",

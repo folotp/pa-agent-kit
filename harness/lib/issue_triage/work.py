@@ -10,6 +10,7 @@ from hashlib import sha256
 import json
 import re
 import secrets
+import time
 
 from github_http import Refusal
 from github_read import COMMENT_ACTOR, EDITOR, STATUS, repo_query
@@ -45,6 +46,7 @@ STEP_RESERVATIONS = (
     ' refs(refPrefix:"refs/heads/",query:$query,first:100,after:$after) {'
     " nodes { name target { oid ... on Commit { message committedDate } } } pageInfo { hasNextPage endCursor } } } }"
 )
+STEP_PREFIX = "<!-- harness-triage-step:"  # the first line of a step names its source and index
 STEP_REF_PAGES = 2
 STEP_SCAN_PAGES = 2  # pages of 30 of the issue list back to the oldest unsettled step reservation
 STEP_CANDIDATES = 50  # issues read by number in one GraphQL read
@@ -96,14 +98,15 @@ def branch_name(number, released):
 class Work(apply.Writer):
     """An explicit run as the agent account; `client_name` notes which client ran it."""
 
-    def __init__(self, reader, make_client, repo, configuration, identity, client_name, clock=None):
+    def __init__(self, reader, make_client, repo, configuration, identity, client_name, clock=None,
+                 sleep=time.sleep):
         self.clients = []  # every client of this run, so `writes_sent` counts each write the run sends
 
         def tracked(scope):
             self.clients.append(make_client(scope))
             return self.clients[-1]
 
-        super().__init__(reader, tracked, repo, configuration)
+        super().__init__(reader, tracked, repo, configuration, sleep=sleep)
         self.identity, self.client_name = identity.casefold(), client_name
         # The App login that this client had before GA9 (#308): it may still hold a claim or a reservation.
         # A session that says it is neither Claude Code nor Codex ("agent") is Antigravity.
@@ -378,7 +381,7 @@ class Work(apply.Writer):
         client = self.client_for(number)
         branch = branch_name(number, record.get("released") or [])
         client.create_linked_branch(number, issue["node_id"], repository, oid, branch)
-        if branch not in self.linked_names(number):
+        if not self.reads_back(lambda: branch in self.linked_names(number)):
             raise Refusal("the winning branch did not read back on the issue")
         record["claim"] = {"identity": self.identity, "client": self.client_name, "at": self.now(), "branch": branch}
         record.pop("claim_transition", None)
@@ -533,7 +536,7 @@ class Work(apply.Writer):
                 or not isinstance(spec.get("acceptance_criteria"), list)
                 or not all(isinstance(item, str) and item.strip() for item in spec["acceptance_criteria"])):
             raise Refusal("the recorded split contains an invalid step")
-        marker = "<!-- harness-triage-step:%d:%s -->" % (parent, index)
+        marker = STEP_PREFIX + "%d:%s -->" % (parent, index)
         title = " ".join(sanitize(spec["title"]).split())[:120]
         criteria = "\n".join("- [ ] " + sanitize(" ".join(item.split())) for item in spec["acceptance_criteria"])
         # Treat generated prose as text, so an embedded heading cannot change the deliverable.
@@ -569,7 +572,7 @@ class Work(apply.Writer):
         `STEP_SCAN_PAGES`.
         """
         found, seen = {}, set()  # an issue can be both a candidate and a scanned item
-        prefix = "<!-- harness-triage-step:%d:" % source
+        prefix = STEP_PREFIX + "%d:" % source
 
         def consider(item):
             marker = (item.get("body") or "").partition("\n")[0]
@@ -696,8 +699,14 @@ class Work(apply.Writer):
         if pre_write:
             pre_write()
         self.client_for(parent).add_step(parent, issue["id"])
-        relation = self.relationships(number)
-        if (((relation or {}).get("parent") or {}).get("ref") or "").casefold() != ref:
+        relation = None
+
+        def linked():
+            nonlocal relation
+            relation = self.relationships(number)
+            return (((relation or {}).get("parent") or {}).get("ref") or "").casefold() == ref
+
+        if not self.reads_back(linked):
             raise Refusal("the sub-issue link for #%d did not read back" % number)
         return relation
 
@@ -724,8 +733,8 @@ class Work(apply.Writer):
                 pre_write()
             call = getattr(self.client_for(number), "add_" + kind)
             call((self.repo, number), (self.repo, target, other["id"]))
-        if not (linked(self.relationships(number), kind, ref)
-                and linked(self.relationships(target), reverse, reciprocal)):
+        if not (self.reads_back(lambda: linked(self.relationships(number), kind, ref))
+                and self.reads_back(lambda: linked(self.relationships(target), reverse, reciprocal))):
             raise Refusal("the relationship between #%d and #%d did not read back" % (number, target))
 
     def reserve_operation(self, number, operation, resume=False):
@@ -1080,11 +1089,19 @@ class Work(apply.Writer):
             raise Refusal("the trusted scheduling summary is no longer visible")
         return live
 
-    def take(self, number, no_split=False, reset=False):
-        """Apply an approved directive. R6 must wire the CLI entry behind the client's ask rule."""
+    def take(self, number, no_split=False, reset=False, reopen=False):
+        """Apply a directive that PA approved at the client's `ask` prompt (D6), and return the brief.
+
+        The command cannot see that approval: the policy's `triage_take_or_migrate` row and the guard are what
+        keep an unapproved form from running. `reopen` is part of the approved command, so a closed issue stays
+        closed until PA has said yes to that.
+        """
         loaded = self.open_work(number)
         bundle, issue, _, built, record = loaded
         current = built.facts
+        if current.closed and not reopen:
+            raise Refusal("the issue is closed; ask PA in the chat whether to reopen it, then run "
+                          "`take %d --reopen`" % number)
         if record.get("scope_pending"):
             raise Refusal("scope is pending; resolve it with PA before taking this issue")
         if not current.triaged:

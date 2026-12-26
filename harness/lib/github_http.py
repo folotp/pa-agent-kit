@@ -169,7 +169,8 @@ class GhApi:
         if body is not None:
             command += ["--input", "-"]
         environ = {key: value for key, value in os.environ.items() if key not in self.NOISE}
-        environ.update(GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
+        # gh reports its usage to another host than GitHub's API, which the Codex network rule blocks.
+        environ.update(GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", GH_TELEMETRY="false")
         try:
             done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environ,
                                   timeout=self.timeout, check=False, **given)

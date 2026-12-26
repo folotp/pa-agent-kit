@@ -50,6 +50,14 @@
       "displayName": "Harness Guard",
       "category": "productivity",
       "tags": ["harness", "guard", "hooks", "cloud-sessions"]
+    },
+    {
+      "name": "github-issues",
+      "source": "./plugins/github-issues",
+      "description": "Every GitHub issue action in PA's repositories through one skill, and the hand-off to PA for repositories PA does not own. For chat clients; a harness repository loads the core's own copy.",
+      "displayName": "GitHub Issues",
+      "category": "productivity",
+      "tags": ["github", "issues", "triage", "harness"]
     }
   ]
 }

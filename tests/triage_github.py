@@ -44,6 +44,7 @@ STATUSES = [("IS_kgAC", "Backlog", "backlog"), ("IS_kgAD", "Todo", "planned"), (
             ("IS_kgAI", "In review", "started"), ("IS_kgAF", "Done", "completed"),
             ("IS_kgAG", "Not planned", "not_planned"), ("IS_kgAH", "Duplicate", "duplicate")]
 STATUS_ID = {name: status_id for status_id, name, _ in STATUSES}
+STATUS_CATEGORY = {name: category for _, name, category in STATUSES}
 DEFINITIONS = [{"id": i, "name": n, "category": {"key": k}} for i, n, k in STATUSES]
 PRIORITY_FIELD = {"__typename": "IssueFieldSingleSelect", "id": "IFSS_priority", "name": "Priority",
                   "options": [{"id": "IFSSO_" + n, "name": n} for n in ("Urgent", "High", "Medium", "Low")]}
@@ -158,7 +159,7 @@ class Sim:
             "closed_at": issue.get("closed_at"),
             "labels": [{"name": n} for n in issue["labels"]], "assignees": [dict(a) for a in issue["assignees"]],
             "pinned_comment": {"id": issue["pinned"]} if issue["pinned"] else None,
-            "status": {"name": issue["status"]} if issue["status"] else None}
+            "status": {"name": issue["status"], "category": STATUS_CATEGORY[issue["status"]]} if issue["status"] else None}
 
     def link_state(self, number):
         """One relationship entry; an issue in `hidden` is listed as GitHub lists one the reader cannot see."""
@@ -363,11 +364,13 @@ class Sim:
         if rest == "" and verb == "PATCH":
             if "type" in data:
                 issue["type"] = {"name": data["type"]}
+            issue.update({key: data[key] for key in ("title", "body") if key in data})
             if data.get("state") == "closed":
                 issue.update(state="closed", state_reason=data["state_reason"], closed_by=self.write_actor)
                 if data["state_reason"] == "duplicate":
                     issue["duplicate_of"] = int(self.by_id(data["duplicate_issue_id"]).rsplit("#", 1)[1])
-                issue["status"] = {"completed": "Done", "duplicate": "Duplicate"}[data["state_reason"]]
+                issue["status"] = {"completed": "Done", "duplicate": "Duplicate",
+                                   "not_planned": "Not planned"}[data["state_reason"]]
                 issue["timeline"].append({"__typename": "ClosedEvent", "actor": {"login": self.write_actor["login"]},
                                           "stateReason": data["state_reason"].upper(), "createdAt": self.now()})
             elif data.get("state") == "open":

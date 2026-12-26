@@ -139,6 +139,11 @@ class Writer:
                 return None
             raise
 
+    @property
+    def trust(self):
+        """Whose words and acts count as PA's, as a machine's or as an outsider's (D8)."""
+        return evidence.Trust(self.owner_id, self.machine_ids)
+
     def raw_issue(self, number, repo=None):
         """The REST issue, or None when the reader cannot see it."""
         item = self.visible("issue", number, repo)
@@ -165,6 +170,14 @@ class Writer:
 
     def relationships(self, number, repo=None):
         return self.visible("issue-relationships", number, repo)
+
+    def reads_back(self, seen):
+        """Whether `seen()` is true, now or after a wait: GitHub may show a write a moment after it accepted it."""
+        for pause in STATUS_SETTLE:
+            if seen():
+                return True
+            self.sleep(pause)
+        return bool(seen())
 
     def load(self, number, *, scan_duplicates=True, identities=None):
         """`(bundle, issue, extra, built, record)` of one issue: the reads every run of it starts with."""
@@ -596,8 +609,7 @@ class Writer:
         issue = self.raw_issue(number, repo)
         provenance = None
         if issue is not None and repo == self.repo:
-            trust = evidence.Trust(self.owner_id, self.machine_ids)
-            provenance = trust.of(issue.get("user"))
+            provenance = self.trust.of(issue.get("user"))
         return {"repo": repo, "number": number, "issue": issue,
                 "relationships": self.relationships(number, repo) if issue is not None else None,
                 "provenance": provenance}
@@ -919,9 +931,9 @@ class Writer:
             return "withheld: %s" % why
         self.send(client.add_blocked_by if kind == "add_blocked_by" else client.add_relates_to, subject, other)
         mine = ("%s#%d" % subject).casefold()
-        here = target in links.refs(self.relationships(subject[1], subject[0]), name)
-        there_read = self.relationships(other[1], other[0])
-        there = mine in links.refs(there_read, "blocking" if kind == "add_blocked_by" else "relates_to")
+        reverse = "blocking" if kind == "add_blocked_by" else "relates_to"
+        here = self.reads_back(lambda: target in links.refs(self.relationships(subject[1], subject[0]), name))
+        there = self.reads_back(lambda: mine in links.refs(self.relationships(other[1], other[0]), reverse))
         if here and there:
             add_to(record, "edges", "%s %s %s" % (mine, name, target))
             return "done"

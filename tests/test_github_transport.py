@@ -218,6 +218,10 @@ class SessionCredentialTest(unittest.TestCase):
         self.assertEqual(set(), seen & noisy.keys())
         self.assertIn("GH_PROMPT_DISABLED", seen)
 
+    def test_gh_reports_no_usage_to_another_host(self):
+        self.request("200 OK", {}, environ={"GH_TELEMETRY": "log"})
+        self.assertIn("GH_TELEMETRY=false", (self.directory / "environment").read_text().splitlines())
+
     def test_a_missing_login_or_gh_is_named(self):
         with self.environment(gh_stub.signed_out_gh(self.directory)):
             with self.assertRaises(Refusal) as caught:

@@ -656,6 +656,7 @@ class ReleaseTest(ApprovalAssertions):
         "scripts/tag-release.py alpha",
         "bash -c 'python3 -B scripts/tag-release.py alpha'",
         "python3 -X utf8 scripts/tag-release.py alpha",
+        "echo 'python3 scripts/tag-release.py alpha' | sh",
         "python3 -W ignore scripts/tag-release.py alpha",
         "uv run scripts/tag-release.py alpha",
         "echo $(python3 scripts/tag-release.py alpha)",
