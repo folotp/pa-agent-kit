@@ -205,7 +205,7 @@ PRs that depend on each other use a [GitHub stack](https://docs.github.com/en/pu
 
 - **Undo.** `gh api -X POST repos/folotp/pa-agent-kit/stacks/<stack number>/unstack`. Each PR keeps its base.
 - **Merge.** PA merges, on GitHub: the bottom PR alone, or it and the PRs above it in one go. Merging a PR also merges every PR below it, so check that none of those must wait.
-- **Update.** After the bottom PR merges, GitHub rebases the rest and force-pushes their branches. Fetch before the next commit, and take GitHub's version of the branch if it was rewritten. GitHub keeps an approval when the diff did not change. An agent updates its own branch by merging the branch below into it, never by a rebase.
+- **Update.** After the bottom PR merges, GitHub points the next PR at `main`. It may also rebase the rest and force-push their branches, so fetch before the next commit, and take GitHub's version of a branch that was rewritten. It did not rebase #414 after #412 was squash-merged (2026-12-26): #414 showed conflicts. When `git diff <merged PR's head> origin/main` prints nothing and the upper branch already holds that head, `git merge -s ours origin/main` settles it and leaves the branch's content as it was; otherwise merge `main` as usual. The approval carried over to the new head. An agent updates its own branch by merging, never by a rebase.
 - **Not tested yet.** Which author and committer GitHub's rebase leaves on a commit. Check it on the first one (`git log --format='%an %cn'`): `pre-push` accepts commits that the remote branch already has, but every agent commit should name `folotp-agent`.
 
 ## Plugin and marketplace metadata
