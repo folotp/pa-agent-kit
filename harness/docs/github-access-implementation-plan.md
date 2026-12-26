@@ -463,6 +463,10 @@ must not block the rest). Until PA can run it:
 - GA13 still needs both, because #298 and ADR 0007 cover the three clients. Only PA can
   change that, by approving an exception.
 
+**Since 2026-12-26** this no longer holds: PA ran GA5 (#304) and approved the missing
+Antigravity rules as exception X18 (root ADR 0006, #401). GA13 needs no rendered
+Antigravity rules.
+
 Parallel sessions that touch the same file (the generator for GA5 and GA10, the
 skills for GA6, GA7 and GA9) rebase on `main` before their PR; the later one
 resolves the conflict.

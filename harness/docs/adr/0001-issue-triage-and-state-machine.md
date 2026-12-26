@@ -1103,10 +1103,10 @@ now.
 
 | | |
 |---|---|
-| Difference | `take` and `migrate` are refused in Antigravity, since no rendered rule asks PA there (GA5, #304; #401). The skill, "fix #n now" and the connector (V31) are not checked live there |
+| Difference | `take` and `migrate` are refused in Antigravity, since no rendered rule asks PA there (root ADR 0003, row X18; #401). The skill, "fix #n now" and the connector (V31) are not checked live there |
 | Affects | Antigravity sessions only. The Actions jobs, and so all model judgment, are the same for every client |
 | What an agent does there instead | It does not run `take` or `migrate`. It queues PA's request (D6: a comment and the assignment), and PA can say "fix #n now" in Claude Code or Codex. Every other subcommand is `allow`, as elsewhere |
-| Exit condition | [#404](https://github.com/folotp/pa-agent-kit/issues/404) passes: an `ask` reaches PA in Antigravity through GA5's carrier, and the live checks are done |
+| Exit condition | [#404](https://github.com/folotp/pa-agent-kit/issues/404) passes: an `ask` reaches PA in Antigravity (no committed rule can carry it, root ADR 0006; a guard `force_ask` prompt is the candidate), and the live checks are done |
 
 The refusal is code, not only an instruction: R6 adds it when it registers the
 two commands (AT-CD-23), so that Antigravity never runs them without PA's yes.
