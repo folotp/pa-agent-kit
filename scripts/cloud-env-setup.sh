@@ -197,14 +197,23 @@ install_node() {
 }
 
 install_uv() {
-  # The image's uv can be older than the Organon plugin accepts, hence the pin and the link.
-  local installed
+  # The image's own uv can be older than the Organon plugin accepts, hence the pin and the link. It
+  # can also sit where `uv.find_uv_bin()` looks first, ahead of the one pip has just installed for
+  # this user: take the binary from the installed package's own list of files.
+  local installed version
   python3 -m pip install -q --disable-pip-version-check --break-system-packages "uv==$UV_VERSION" || return 1
-  installed="$(python3 -c 'import uv; print(uv.find_uv_bin())')" || return 1
-  if [ "$installed" != "$BIN_DIR/uv" ]; then
-    ln -sfn "$installed" "$BIN_DIR/uv" || return 1
-  fi
-  "$BIN_DIR/uv" --version
+  installed="$(python3 -c 'import os
+from importlib.metadata import files
+print(next(os.path.normpath(f.locate()) for f in files("uv") if f.name == "uv" and f.parent.name == "bin"))')" || return 1
+  # With a tools folder, pip installs straight into BIN_DIR: a link to itself would destroy it.
+  [ "$installed" -ef "$BIN_DIR/uv" ] || ln -sfn "$installed" "$BIN_DIR/uv" || return 1
+  version="$("$BIN_DIR/uv" --version)" || return 1
+  printf '%s\n' "$version"
+  case "$version " in
+    "uv $UV_VERSION "*) return 0 ;;
+  esac
+  printf 'expected uv %s\n' "$UV_VERSION" >&2
+  return 1
 }
 
 # Another program may be called `go`: take one that answers as the Go toolchain does.
