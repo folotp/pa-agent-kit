@@ -219,6 +219,14 @@ exec /usr/bin/git "$@"
         self.assertEqual(self.run_commands("check-docs", "docs"), 0, self.err)
         self.assertIn("check-docs: OK (1 files)", self.out)
 
+    def test_docs_check_reads_the_shipped_github_access_guide(self):
+        """The check skips a guide it cannot find, so a rename that misses it would pass unnoticed."""
+        guide = self.write(".harness/github-access.md", "1. Use /dev-help.\n")
+        self.assertEqual(self.run_commands("check-docs"), 0, self.err)
+        guide.write_text("1. For the recovery drill:\n   ~~~sh\n   git pull\n   ~~~\n")
+        self.assertEqual(self.run_commands("check-docs"), 1)
+        self.assertIn(".harness/github-access.md:3:", self.out)
+
     def test_unavailable_manual_source_names_the_command_to_retry(self):
         config = self.repo / "harness.toml"
         config.write_text(config.read_text() + 'operator_docs = ["missing.md"]\n')

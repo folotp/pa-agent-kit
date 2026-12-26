@@ -9,7 +9,7 @@ gh api --method GET 'repos/folotp/pa-agent-kit/releases?per_page=100' --paginate
   --jq '.[] | select((.draft | not) and (.tag_name | startswith("organon/v"))) | [.tag_name, .html_url] | @tsv'
 ```
 
-Agents use the repository's read-only GitHub token wrapper for this command. Marketplace announcements are dated entries in the [marketplace changelog](marketplace-changelog.md).
+Agents run this command with the session's own `gh` login. Marketplace announcements are dated entries in the [marketplace changelog](marketplace-changelog.md).
 
 ## Refresh the component release index
 
@@ -26,7 +26,7 @@ After publishing a plugin or harness release, regenerate the index in a feature 
 )
 ```
 
-Agents use the repository's read-only GitHub token wrapper for the `gh api` command. Include the refreshed index in a normal PR.
+Agents run it with the session's own `gh` login. Include the refreshed index in a normal PR.
 
 ## How a release happens
 

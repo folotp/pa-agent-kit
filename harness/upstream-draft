@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I -B
-"""Prepare one upstream post for PA, then read PA's post back. It only reads GitHub (gh-token.md, 'Upstream posts')."""
+"""Prepare one upstream post for PA, then read PA's post back. It only reads GitHub (github-access.md, 'Upstream posts')."""
 import argparse
 import json
 from pathlib import Path

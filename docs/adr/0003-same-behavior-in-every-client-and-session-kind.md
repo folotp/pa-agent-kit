@@ -1,6 +1,8 @@
 # 0003 — Same behavior in every client and session kind
 
-- **Status:** Accepted; Normal-tier Codex review binding amended by [0004](0004-independent-review-with-codex-subagents.md)
+- **Status:** Accepted; Normal-tier Codex review binding amended by [0004](0004-independent-review-with-codex-subagents.md);
+  exceptions and tracked differences of GitHub access, and the cloud session kinds, amended by
+  [0005](0005-github-access-exceptions.md) (rows X1, X2 and X3 removed, X16 to X20 added)
 - **Date:** 2026-12-11
 - **Deciders:** PA (repository owner)
 - **Consulted:** Claude, author of this record
@@ -82,6 +84,10 @@ PA decided each difference found on 2026-12-11.
 | X12 | The Organon MCP server answers only while PA's Mac is on and Obsidian is open | Every session | Report the connector unavailable; never use another copy of the vault | The vault is reachable without the Mac |
 | X13 | `/organon-memory-audit` audits Claude's memory stores, so it exists for Claude Code only | Codex, Antigravity | Nothing: the audit has no subject there | None. Its narrower cloud scope is a bug (#56); a name that says Claude is requested in #76 |
 | X14 | The pa-toolkit Amazon, Apple and Rogers skills reach their sources (Apple Mail, a signed-in browser, the invoice folder) through PA's linked Mac | Every session without it | Detect the missing source, stop and report it | The sources, already in iCloud for mail and invoices, are reached without the Mac |
+| X16 | GitHub operations that exist only in GraphQL are refused: Anthropic's proxy rejects every GraphQL request ([0005](0005-github-access-exceptions.md)) | Claude Code cloud | Use REST, which the harness does wherever it exists. For a GraphQL-only operation, stop with the message that names this exception and hand it to a local session | Anthropic's proxy allows GraphQL |
+| X17 | `/steward` and `/ship` do not run in a repository that uses the core: they refuse a shell hook, and the guard is one ([0005](0005-github-access-exceptions.md), #254) | Claude Code local | Follow the PR in the session, or use the PR watch of a cloud session | `/steward` accepts a hook that only denies, or the guard needs no Claude Code shell matcher |
+| X19 | The proxy refuses two REST reads of `github-read`, `user` and `repo-variable` ([0005](0005-github-access-exceptions.md), #411) | Claude Code cloud | Stop with the reader's message and hand the read to a local session | Anthropic's proxy allows both reads |
+| X20 | A session reaches only the repositories attached to it, not every repository of the agent account ([0005](0005-github-access-exceptions.md), #413) | Claude Code cloud | Ask PA to attach the repository | A session can reach every repository of the connected account |
 
 ### Tracked as issues
 
@@ -90,12 +96,10 @@ later record approves it. The issues hold the current state.
 
 | ID | Difference | Affects | Issue |
 |---|---|---|---|
-| X1 | Bot identities and `github-read` need the App keys on the Mac ([`harness/gh-token.md`](../../harness/gh-token.md)); a design flaw | Cloud | #262 |
-| X2 | Owner-token operations need PA's Keychain prompt; PA wants a solution looked for before any exception | Cloud | #262 |
-| X3 | Upstream publication is refused | Cloud | #265 |
 | X4 | The guard's unattended mode ([`docs/harness-core.md`](../harness-core.md), 'Guard') denies the release verbs, gate release and baseline recovery, though PA can answer prompts in an interactive cloud session | Cloud | #264 |
 | X5 | Abandoned-branch deletion ([harness ADR 0004](../../harness/docs/adr/0004-branch-and-worktree-cleanup-without-pas-terminal.md)) is a prompt only in local Claude Code; whether it joins the follow-up queue is to be determined | Codex, Antigravity, cloud | #264 |
 | X6 | Worktree rules are written for the Mac; cloud behavior is unspecified | Cloud | #227 |
 | X8 | The cloud toolchain comes from a hand-pasted copy of the setup script, which drifts | Cloud | #259 |
 | X11 | The workshop's three review agents exist for Claude Code only | Codex, Antigravity | #266 |
 | X15 | Nothing in a repository's `.claude/settings.json` loads in a project's cloud threads, nor in a session with several repositories. The guard runs there through the `harness-guard` plugin and applies the Bash `ask` and `deny` rules and the forwarded hook scripts itself. Still absent: PA's prompt (an `ask` is refused), the permission rules of other tools, and a hook that `.agents/hooks/agent-guard.json` does not list ([harness ADR 0008](../../harness/docs/adr/0008-guard-plugin-where-repository-hooks-do-not-load.md)) | Claude Code cloud | #390 |
+| X18 | The GitHub policy is not rendered into permission rules; the guard and the git hooks apply there ([0005](0005-github-access-exceptions.md)) | Antigravity | #304, #401 |

@@ -4,11 +4,11 @@
 
 **Review conversations.** Every review thread must be resolved before merging (`required_review_thread_resolution`, on since 2026-12-06). Read Codex's review as well as the check results; after fixing a finding, reply with the fixing commit and resolve the thread. Any protection settings change is a separate PA action, on GitHub's settings page or in PA's own terminal (`/dev-github-settings-fix-drift`).
 
-**Code owners.** `.github/CODEOWNERS` names PA (`* @folotp`) for every path. The ruleset requires code-owner review with one approval and dismisses stale approvals on push (session 25). A bot's approval does not count, so PA approves and merges every agent PR. GitHub refuses self-approval, so a PR that PA opens has no code-owner approval; PA merges it through the pull-request bypass.
+**Code owners.** `.github/CODEOWNERS` names PA (`* @folotp`) for every path. The ruleset requires code-owner review with one approval and dismisses stale approvals on push (session 25). Agents open their PRs as the agent account `folotp-agent`, which is not a code owner, so PA approves and merges every agent PR. GitHub refuses self-approval, so a PR that PA opens has no code-owner approval; PA merges it through the pull-request bypass.
 
 **Dependabot.** `.github/dependabot.yml` updates the SHA-pinned GitHub Actions only: monthly, one grouped PR, releases at least 7 days old (report 2.8). Its PRs pass the same required check as any other. The file has the same settings as the core template `harness/templates/dependabot.yml` (a test keeps them equal), which `./dev sync` writes into a consumer that has none; the core check `harness/check-dependabot` (run by `./dev check` and `./dev ci`) requires a `github-actions` entry with a cooldown of 7 days or more that covers every local action calling a remote one. **Pins.** Every `uses:` in `.github/workflows/` names a full 40-character commit SHA (a local `./` action or a `docker://` image digest excepted), because a tag or branch can be moved to other code; the core check `harness/check-pins.rb` (run by `./dev check` and `./dev ci`; tested by `PinnedActionsTest` in `tests/test_workflows.py`) fails on any other reference, in workflows and in local actions (`.github/actions/**/action.yml`), with the version in a trailing comment (`# v7.0.1`) for Dependabot. The repository setting 'Require actions to be pinned to a full-length commit SHA' (Settings, Actions, General; PA sets it) makes GitHub refuse such a job at run time as well.
 
-**Code scanning.** CodeQL default setup (Settings, Code security; PA sets it, no agent bot has Administration write) scans `actions`, `python` and `ruby`, weekly and on every push and pull request. Every language GitHub detects in the repository must be in that list and must have files CodeQL can extract, or the tool status page reports "CodeQL detected code written in <language> but could not process any of it" (issue #193). CodeQL's Ruby extractor selects files by extension (`.rb`, `Gemfile`, …) and ignores a `#!/usr/bin/env ruby` shebang, while GitHub's language detection reads the shebang: the core's one Ruby script is therefore `harness/check-pins.rb`, not an extensionless name. Give any new script in another language the extension of that language, and add the language to default setup in the same change.
+**Code scanning.** CodeQL default setup (Settings, Code security; PA sets it, the agent account has no administration access) scans `actions`, `python` and `ruby`, weekly and on every push and pull request. Every language GitHub detects in the repository must be in that list and must have files CodeQL can extract, or the tool status page reports "CodeQL detected code written in <language> but could not process any of it" (issue #193). CodeQL's Ruby extractor selects files by extension (`.rb`, `Gemfile`, …) and ignores a `#!/usr/bin/env ruby` shebang, while GitHub's language detection reads the shebang: the core's one Ruby script is therefore `harness/check-pins.rb`, not an extensionless name. Give any new script in another language the extension of that language, and add the language to default setup in the same change.
 
 ## Component labels
 
@@ -28,7 +28,7 @@ When adding a plugin, create its component label and add its Issues, Pull reques
 | `scripts/validate-marketplace.py` | Read-only structural check of both manifests against the plugin trees and the README table. No network. |
 | `.github/workflows/validate.yml` | Runs on pull requests, weekly and by hand ([Redundant runs](#redundant-runs)). Five jobs and an aggregate. `Core checks` installs the pinned mise and tools, then runs `./dev ci` (unit tests, validator, shellcheck, actionlint: the checks listed in `harness.toml`). `Changed plugins` compares the PR with its base (`git diff`, no third-party action), and a plugin's own job (`Plugin checks (<name>)`) runs only when files under `plugins/<name>/` changed; scheduled and manual runs check every plugin. `Version bump` (PRs only) runs `scripts/check-version-bump.py`: a PR that changes files under `plugins/<name>/` without changing that plugin's version fails, naming the plugin (see below). `Marketplace validation`, the required check on `main`, is the aggregate: it `needs:` every other job, runs also when one failed (`if: always()`), and passes only when `Core checks` and `Changed plugins` succeeded and every other job succeeded or was skipped. Without `if: always()` GitHub would skip the aggregate after a failed plugin job, and the ruleset counts a skipped required check as passing. Keep its display name aligned with the required check of the `main` ruleset, and add each new job to its `needs:` (`tests/test_workflows.py` fails otherwise; the same file runs the aggregate's jq rule on failed, cancelled and skipped results of every job it waits on). To add a plugin's checks, add an output to `changes`, a job gated on it, and the job to the aggregate's `needs:`. Organon's unit suite runs through `uv` (a dependency, locked by the plugin's `uv.lock`; `astral-sh/setup-uv` pinned by SHA, Linux only). Its own `scripts/dev check` assumes the plugin is the repository root and fails inside this repository, so it is not run; making it root-independent is a plugin change (session 25 decides). projectionlab and session-telemetry have no job: they hold a manifest and skill Markdown only, no code and no tests, and `./dev ci` already validates their manifests and README rows. Give them a job when one gains code or tests. harness-guard has no job either: its one script is tested by `tests/test_guard_plugin.py` and read by shellcheck, both in `Core checks`. |
 | `scripts/check-version-bump.py` | The version-bump check (session 24, K5): merging a version bump is the release and PA's installs follow `main`, so a plugin change under an old number ships unreleased content. Compares each changed plugin's version at the merge base and at the head, reading the manifest the way `release-plugins.py` does (root `plugin.json` first). A new or removed plugin passes. No escape hatch: documentation and test changes inside a plugin carry a bump too. Locally: `python3 scripts/check-version-bump.py --base origin/main`. |
-| `scripts/release-plugins.py` | `--tag`: checks a tag PA pushed against its commit, opens (or reuses) the draft release on it, builds the `.plugin` zip and the per-skill zips with `scripts/plugin_zip.py` and uploads them. `--base`: lists the tags a change calls for. It never creates a tag and never publishes. |
+| `scripts/release-plugins.py` | `--tag`: checks a pushed version tag against its commit, opens (or reuses) the draft release on it, builds the `.plugin` zip and the per-skill zips with `scripts/plugin_zip.py` and uploads them. `--base`: lists the tags a change calls for. It never creates a tag and never publishes. |
 | `scripts/tag-release.py` | Creates the reviewed version tag on the exact bump commit, through the Release write workflow, after PA's yes. Use `/dev-plugin-release` for the dry run and the exact command. |
 | `scripts/pin-release.py` | Moves the `stable` tag to the commit of a published immutable plugin release, through the same workflow, after PA's yes each time. Use `/dev-plugin-release <plugin> --move-stable` for the exact command. |
 | `.github/workflows/release.yml` | Job `release`: runs `release-plugins.py --tag` when a `<plugin>/v<version>` tag is created on a commit of `main` (by the agent after PA's yes, or by PA). Job `preview`: by hand from `main`, lists the tags a change calls for, with no write token (see `releases.md`). |
@@ -44,8 +44,9 @@ The release procedure and the `stable` pin are in [releases.md](releases.md).
 `GITHUB_TOKEN` is issued by GitHub for each job and is available as
 `github.token` and `secrets.GITHUB_TOKEN`. The inventory includes explicit
 bindings and default tokens used by actions. GitHub also supplies runner
-credentials for artifacts, caches and OIDC at run time. The only stored secret
-the current workflows read is `CLAUDE_CODE_OAUTH_TOKEN`.
+credentials for artifacts, caches and OIDC at run time. The current workflows read
+two stored secrets: `CLAUDE_CODE_OAUTH_TOKEN`, and `RELEASE_TAGS_DEPLOY_KEY` in the
+`release-tags` environment.
 
 | Workflow | Job | Triggers that reach the job | Credentials and use |
 |---|---|---|---|
@@ -151,7 +152,7 @@ A change is Prose only when every changed file is Markdown and none of these app
 
 | Reviewer | When it runs | Notes |
 |---|---|---|
-| `claude-review` | Once per PR, agent-bot PRs included (#159); triggers in the [source map](#source-map-and-contracts) | No level setting, so depth comes from the local review. |
+| `claude-review` | Once per PR, the agent account's included (#159); triggers in the [source map](#source-map-and-contracts) | No level setting, so depth comes from the local review. |
 | Codex | Each push, within the free plan's limited monthly use | The expected independent review. Once the monthly use is exhausted Codex no longer reviews, so nothing reviews a push after the first: the local reviews above carry that gap, and the PR text says "unverified by Codex". Do not add `synchronize` to `claude-review` to cover it ([Redundant runs](#redundant-runs)). |
 | Greptile Base | By hand, one credit a review, 50 credits a month | Whole-codebase context. Spend credits on Sensitive changes that cross files; do not enable it on every PR (Dependabot and prose PRs would use the credits). |
 
@@ -191,6 +192,21 @@ also run that command or Claude Code `/code-review medium` on the same pinned
 diff. If no qualifying reviewer completes the review, keep the PR in draft
 and report the independent review as unverified. Sensitive and specialist
 reviews follow their stated coverage.
+
+## Stacked pull requests
+
+PRs that depend on each other use a [GitHub stack](https://docs.github.com/en/pull-requests/reference/stacked-pull-requests) (PA, 2026-12-23). An independent PR stays out of a stack, because a stack merges from the bottom up and would make it wait.
+
+- **Create.** Open each PR on the branch of the PR below it, then link them, bottom first. This works in a Claude Code cloud session (tried on #412 and #414, 2026-12-23). It only links the PRs: their branches, bases and commits stay as they are.
+
+  ```sh
+  gh api -X POST repos/folotp/pa-agent-kit/stacks -F 'pull_requests[]=<bottom>' -F 'pull_requests[]=<next>'
+  ```
+
+- **Undo.** `gh api -X POST repos/folotp/pa-agent-kit/stacks/<stack number>/unstack`. Each PR keeps its base.
+- **Merge.** PA merges, on GitHub: the bottom PR alone, or it and the PRs above it in one go. Merging a PR also merges every PR below it, so check that none of those must wait.
+- **Update.** After the bottom PR merges, GitHub rebases the rest and force-pushes their branches. Fetch before the next commit, and take GitHub's version of the branch if it was rewritten. GitHub keeps an approval when the diff did not change. An agent updates its own branch by merging the branch below into it, never by a rebase.
+- **Not tested yet.** Which author and committer GitHub's rebase leaves on a commit. Check it on the first one (`git log --format='%an %cn'`): `pre-push` accepts commits that the remote branch already has, but every agent commit should name `folotp-agent`.
 
 ## Plugin and marketplace metadata
 

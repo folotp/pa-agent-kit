@@ -392,8 +392,8 @@ Claude Code local, Claude Code cloud, Codex local, Codex cloud, Antigravity loca
 Profile D in each. Tier Normal (only the run that fixes something opens a PR).
 
 - ADR: "Implementation outline" step 6; #298's "Done when".
-- Each run executes every operation of the GitHub access guide (GA11's rename of
-  `harness/gh-token.md`) and every GitHub skill, against `folotp/test-repo` for
+- Each run executes every operation of the GitHub access guide
+  (`harness/github-access.md`, 'Operations') and every GitHub skill, against `folotp/test-repo` for
   writes, and posts a table on #298: operation, result, identity, prompt seen. Cloud
   runs happen with the Mac off. Antigravity remote agents are not on PA's plan (G4):
   that row is the exception GA11 recorded.

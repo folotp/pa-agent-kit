@@ -21,7 +21,7 @@ In a Claude Code cloud session, every GitHub read reaches only the repositories 
 
 ## Prepare the post
 
-Write the draft as a private temporary JSON file, with the schema in the core's `gh-token.md` ('Upstream posts'). Run, from the tracking repository:
+Write the draft as a private temporary JSON file, with the schema in the core's `github-access.md` ('Upstream posts'). Run, from the tracking repository:
 
 ```sh
 <core>/upstream-draft preview DRAFT
