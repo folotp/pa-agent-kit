@@ -31,6 +31,17 @@ rulesets, and by its token's scopes, never by the harness. The client rules and 
 everything else reserved for PA is done by PA, on GitHub or in a terminal of PA's own. No agent
 session holds PA's credential.
 
+To show that GitHub itself keeps the account from a repository's settings and rulesets, read its role:
+
+```bash
+gh api repos/OWNER/NAME --jq .permissions.admin    # false
+```
+
+Do not send a settings or ruleset write to prove it: one that went through would change the repository.
+The same read serves a private repository, which has no ruleset on PA's plan. It says nothing about
+Actions secrets and variables, which GitHub lets a collaborator write: there the client rules and the
+guard refuse.
+
 ## What writes as the agent account
 
 Triage's `apply` and work commands, a core sync that opens a PR and the releasers check the login
@@ -132,7 +143,7 @@ Run the fixed reader from the checkout root with a JSON request.
 Use `./.harness/github-read` in a synced consumer. The command takes no executable, URL or GraphQL
 document from the caller: it chooses among fixed requests and sends each through `gh api`, with the
 session's login. A session with no login can read nothing, public repositories included; only the
-signed-out pages of github.com (`issue-chooser`) are fetched without one.
+signed-out pages of github.com (`issue-chooser`, `discussion-chooser`) are fetched without one.
 
 GitHub decides what the login sees. Locally that is every repository of the agent account and every
 public one. A Claude Code cloud session sees only its attached repositories and has no GraphQL, so
@@ -182,6 +193,11 @@ An abbreviated first page from `issues` looks like this.
 When `next` has a value, repeat the request with that value as `page` for REST
 (an integer) or `cursor` for GraphQL (a string). A `null` value means there is no
 next page, including for operations that do not paginate.
+
+The signed-out choosers, `issue-chooser` and `discussion-chooser`, may redirect to login, and the reader
+refuses a redirect. In that case follow steps 3 and 4 of
+[`/dev-file-upstream`](skills/dev-file-upstream/SKILL.md), which read the repository instead. Step 4
+needs `categories`, a GraphQL read that a Claude Code cloud session does not have.
 
 ### Issue triage reads
 
@@ -253,9 +269,7 @@ evidence as incomplete.
 
 GitHub can cap search results and omit inaccessible objects.
 For duplicates, narrow searches by state, author or dates. The client never follows response
-links as URLs. Repository-file operations use the default branch. The signed-out GitHub
-chooser may redirect to login. Resolve its configuration, templates and community defaults
-using repository reads in that case.
+links as URLs. Repository-file operations use the default branch.
 
 ## Upstream posts
 
