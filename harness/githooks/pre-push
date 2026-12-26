@@ -7,9 +7,12 @@
 # when it has an executable one. Bypassable with --no-verify, which the guard denies to agents:
 # a convenience, not a control (GitHub's protection of main is the control where it exists).
 # stdin, one line per ref: <local ref> <local sha> <remote ref> <remote sha>
-# Git transport uses the bot token. Sync verification hooks need only local files.
+# Git transport uses the session's GitHub login. Sync verification hooks need only local files.
 if [ "${HARNESS_SYNC_PUSH:-}" = 1 ]; then
-  unset GH_TOKEN GITHUB_TOKEN DEV_UNDER_MISE
+  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN DEV_UNDER_MISE
+  export GH_CONFIG_DIR=/var/empty # as in the gate, hide_github_login
+  count=${GIT_CONFIG_COUNT:-0}
+  export "GIT_CONFIG_KEY_$count=credential.helper" "GIT_CONFIG_VALUE_$count=" "GIT_CONFIG_COUNT=$((count + 1))"
 fi
 refs="$(cat)"
 # A pipe, not a here-document: /bin/sh (bash 3.2) writes those to a temp file outside TMPDIR,

@@ -8,7 +8,7 @@ import subprocess
 from urllib.parse import quote
 
 PA_STEP = re.compile(
-    r"\bgh-token\.sh owner --|\b(?:tag|pin)-release\.py\b|--draft=false\b|\bdraft=false\b"
+    r"\b(?:tag|pin)-release\.py\b|--draft=false\b|\bdraft=false\b"
     r"|\bgit branch -D\b|\bgit pull\b|\bcodex exec\b|\bgh workflow run\b"
 )
 DEV_COMMAND = re.compile(r"(?<![\w:/])(?:/|\$)dev-[a-z0-9]+(?:-[a-z0-9]+)*\b")
@@ -55,17 +55,15 @@ def manual_steps(paragraph):
             yield number, match[1]
 
 
-def docs_issues(path, owner_doc):
+def docs_issues(path):
     content = path.read_text(encoding="utf-8")
-    # The shipped guide names the owner-token skill once for all its wrapper recipes.
-    owner_guide = path == owner_doc and "/dev-run-with-owner-token" in content
     for paragraph in paragraphs(content):
         text = "\n".join(line for _, line, _ in paragraph)
         if DEV_COMMAND.search(text) or next(manual_steps(paragraph), None):
             continue
         for number, line, _ in paragraph:
             match = PA_STEP.search(line)
-            if match and not (owner_guide and match[0].startswith("gh-token.sh owner")):
+            if match:
                 yield number, f"operator step '{match[0]}' needs its /dev- command or a manual reason"
 
 
@@ -86,7 +84,7 @@ def main():
     parser.add_argument("--include", default="", help="additional repository paths for the default check")
     args = parser.parse_args()
     root = args.root.resolve()
-    owner_doc = Path(__file__).resolve().parents[1] / "gh-token.md"
+    github_guide = Path(__file__).resolve().parents[1] / "gh-token.md"
 
     paths = args.paths or [Path(path) for path in args.include.split()]
     patterns = []
@@ -108,13 +106,13 @@ def main():
 
     if not args.paths:
         patterns.extend(ROOT_DOCS)
-        if owner_doc.is_relative_to(root) and owner_doc.is_file():
-            patterns.append(f":(literal){owner_doc.relative_to(root)}")
+        if github_guide.is_relative_to(root) and github_guide.is_file():
+            patterns.append(f":(literal){github_guide.relative_to(root)}")
     sources = source_files(root, patterns)
 
     failed = False
     for path in sources:
-        for line, message in docs_issues(path, owner_doc):
+        for line, message in docs_issues(path):
             print(f"{path.relative_to(root)}:{line}: {message}")
             failed = True
     if not failed:

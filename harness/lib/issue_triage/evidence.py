@@ -26,8 +26,9 @@ Invariants (the trust boundary; tests prove each):
 import json
 import os
 import re
+import subprocess
 
-from github_http import RequestFailed, repo_name
+from github_http import Refusal, RequestFailed, repo_name
 from github_read import Reader
 
 from . import scorer, text
@@ -50,24 +51,28 @@ class EvidenceError(Exception):
     """The evidence cannot be built: the subject is not an issue, or GitHub's answer is not usable."""
 
 
-class NoToken(Exception):
-    """No read token or no repository in the environment: the command must run through the token wrapper."""
+GITHUB_REMOTE = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+?)(?:\.git)?")
+
+
+def checkout_repository():
+    """OWNER/NAME of the current checkout's `origin`, or a Refusal when it is not on GitHub."""
+    origin = subprocess.run(["git", "remote", "get-url", "origin"], text=True, capture_output=True, check=False)
+    match = GITHUB_REMOTE.fullmatch(origin.stdout.strip())
+    if origin.returncode or not match:
+        raise Refusal("this directory is not a checkout of a GitHub repository: name one with --repo OWNER/NAME")
+    return repo_name(match[1])
 
 
 def run_reader(repo=None, environ=None):
     """`(reader, repo)` for one evidence run: one reader, so one read budget (ADR D11).
 
-    The token is GH_TOKEN (set by `gh-token.sh <bot> --read-only --repo OWNER/NAME -- …`) or GITHUB_TOKEN
-    (Actions); the repository is `repo`, else the token's (HARNESS_BOT_REPO, GITHUB_REPOSITORY). Every
-    read carries the token from the first request, so a private repository costs one request per read.
-    Raises NoToken when either is missing, and github_http.Refusal for a malformed repository name.
+    The reads carry the session's own credential. The repository is `repo`, else the workflow's
+    (GITHUB_REPOSITORY), else the current checkout's. The run may read other repositories only when they are
+    public (`Reader.home`), because what it finds goes into this repository's issues.
     """
     environ = os.environ if environ is None else environ
-    token = environ.get("GH_TOKEN") or environ.get("GITHUB_TOKEN")
-    repo = repo or environ.get("HARNESS_BOT_REPO") or environ.get("GITHUB_REPOSITORY")
-    if not token or not repo:
-        raise NoToken()
-    return Reader(credential=lambda _owner: token, token_first=True), repo_name(repo)
+    repo = repo_name(repo or environ.get("GITHUB_REPOSITORY") or checkout_repository())
+    return Reader(home=repo), repo
 
 
 def is_machine_account(user):

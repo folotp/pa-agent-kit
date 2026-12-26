@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
 """Record the preview reads of an evidence fixture from live GitHub reads (ADR 0001, plan session R3).
 
-Run by hand, never in CI, through the read-only bot token of the disposable test repository, after
-record_triage_evidence.py has recorded the case:
+Run by hand, never in CI, from a checkout of the disposable test repository, as the
+session's own GitHub login, after record_triage_evidence.py has recorded the case:
 
-    harness/gh-token.sh claude --read-only --repo folotp/test-repo -- \\
-        tools/workshop/record_triage_preview.py CASE TODAY
+    cd <checkout of folotp/test-repo> && <workshop>/tools/workshop/record_triage_preview.py CASE TODAY
 
 It loads tests/fixtures/issue_triage/evidence/CASE.json, reads what `issue-triage preview` reads beyond the
 evidence (the status, the development links, the timeline and any linked pull request), and adds a
 `preview` key: `{today, reads, view}`. `view` is the preview built from the recorded evidence reads and
 these reads, with TODAY (YYYY-MM-DD) as the date, so the replay is the same on any day.
 tests/test_issue_triage_preview.py replays both sets of reads offline and requires the same view. The
-reader has no write operation and the token is read-only: nothing is written on GitHub.
+reader has no write operation: nothing is written on GitHub.
 """
 
 import json
@@ -26,6 +25,7 @@ sys.path.insert(0, str(ROOT / "harness" / "lib"))
 sys.path.insert(0, str(ROOT / "tools" / "workshop"))
 from datetime import date  # noqa: E402
 
+from github_http import Refusal  # noqa: E402
 from issue_triage import config, evidence, facts, preview  # noqa: E402
 from record_triage_evidence import FIXTURES, Recorder  # noqa: E402
 
@@ -38,8 +38,8 @@ def main(args):
     fixture = json.loads(target.read_text())
     try:
         reader, repo = evidence.run_reader()
-    except evidence.NoToken:
-        print("Run it through gh-token.sh <bot> --read-only --repo OWNER/NAME -- ...", file=sys.stderr)
+    except Refusal as exc:
+        print(exc, file=sys.stderr)
         return 1
     loaded = config.parse((FIXTURES / fixture["config"]).read_text())
     bundle = fixture["bundle"]

@@ -20,7 +20,7 @@ cited-paths = "python3 -B tools/workshop/check_docs.py check-paths"
 # (tools/workshop/run_tests.py, #257).
 unit-tests = "python3 -B tools/workshop/run_tests.py tests tools/new-repo"
 marketplace = "python3 -B scripts/validate-marketplace.py"
-shellcheck = "shellcheck dev harness/dev harness/templates/dev harness/gate harness/guard harness/check-dependabot harness/check-bindings harness/gh-token.sh harness/git-prune-merged.sh harness/commands harness/harness-sync harness/skill-links harness/githooks/* tools/probes/*.sh scripts/cloud-env-setup.sh plugins/harness-guard/hooks/run-guard"
+shellcheck = "shellcheck dev harness/dev harness/templates/dev harness/gate harness/guard harness/check-dependabot harness/check-bindings harness/git-prune-merged.sh harness/commands harness/harness-sync harness/skill-links harness/githooks/* tools/probes/*.sh scripts/cloud-env-setup.sh plugins/harness-guard/hooks/run-guard"
 # The workflows, and the consumers' CI skeleton (never under .github/workflows/ here).
 actionlint = "actionlint && actionlint harness/templates/ci.yml"
 

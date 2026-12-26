@@ -1,6 +1,5 @@
 """The upstream draft check, PA's link and the read-back (ADR 0007, decision 5). No network, no credential."""
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -9,6 +8,7 @@ from pathlib import Path
 from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
+from gh_stub import first_on_path, signed_out_gh
 from test_guard import antigravity, claude, run_guard
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -234,9 +234,9 @@ class UpstreamDraftTest(unittest.TestCase):
             with self.subTest(refusal=str(refusal)), self.assertRaises(RequestFailed):
                 preview(self.reader, draft, digest)
 
-    def test_the_command_needs_a_token_and_offers_no_write(self):
+    def test_the_command_needs_a_login_and_offers_no_write(self):
         self.draft()
-        env = {key: value for key, value in os.environ.items() if key not in ("GH_TOKEN", "GITHUB_TOKEN")}
+        env = first_on_path(signed_out_gh(self.path.parent / "signed-out"))
 
         def run(*args):
             return subprocess.run([sys.executable, "-IB", str(ROOT / "harness/upstream-draft"), *args],
@@ -244,7 +244,7 @@ class UpstreamDraftTest(unittest.TestCase):
 
         result = run("preview", str(self.path))
         self.assertEqual(result.returncode, 1)
-        self.assertIn("gh-token.sh <bot> --read-only", result.stderr)
+        self.assertIn("gh auth login", result.stderr)
         self.assertEqual(run("publish", str(self.path), "a" * 64).returncode, 2)
 
 
@@ -258,12 +258,6 @@ class RetiredTokenTest(unittest.TestCase):
                     self.assertEqual(run_guard("codex", claude(command)).returncode, 2)
                     self.assertEqual(run_guard("claude", claude(command)).returncode, 2)
                     self.assertIn("deny", run_guard("antigravity", antigravity(command)).stdout)
-
-    def test_the_wrapper_has_no_posting_mode(self):
-        for mode in ("publish", "identity"):
-            result = subprocess.run(["bash", str(ROOT / "harness/gh-token.sh"), "upstream-" + mode, "x"],
-                                    capture_output=True, text=True, cwd=ROOT)
-            self.assertNotEqual(result.returncode, 0)
 
 
 if __name__ == "__main__":

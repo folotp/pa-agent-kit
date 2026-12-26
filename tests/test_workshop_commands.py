@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "tools/workshop"))
 import check_docs  # noqa: E402
 import harness_review  # noqa: E402
 import plugins  # noqa: E402
+from plugins import github_http  # noqa: E402
 
 
 class JsonHookTest(unittest.TestCase):
@@ -152,36 +153,34 @@ class CreateTests(unittest.TestCase):
         self.git("config", "user.name", "Fixture", repo=self.repo)
         self.git("config", "user.email", "fixture@example.invalid", repo=self.repo)
         sha = self.git("rev-parse", "HEAD", repo=self.repo).strip()
-        args = SimpleNamespace(plugin="example", bot="codex")
+        args = SimpleNamespace(plugin="example")
         calls = []
         real_run = plugins.run
         fail_first_push = True
 
         def fake_run(*command, **kwargs):
+            nonlocal fail_first_push
             if command[0] == "./dev":
                 calls.append(command[:2])
                 return ""
-            return real_run(*command, **kwargs)
-
-        def bot(bot_name, *command, repo):
-            nonlocal fail_first_push
-            self.assertEqual(bot_name, "codex")
-            calls.append(command[:2])
             if command[:2] == ("git", "commit"):
-                return self.git(*command[1:], repo=repo)
-            if command[:2] == ("git", "push"):
-                self.assertEqual(command[2:], ("origin", "HEAD:refs/heads/bump/example-0.1.1"))
+                calls.append(command[:2])
+            if command[0] == "git" and "push" in command:
+                calls.append(("git", "push"))
+                self.assertEqual(command[1:], (*github_http.GIT_LOGIN, "push", "origin", "HEAD:refs/heads/bump/example-0.1.1"))
                 if fail_first_push:
                     fail_first_push = False
                     raise RuntimeError("fixture push failure")
                 return ""
+            if command[0] != "gh":
+                return real_run(*command, **kwargs)
+            calls.append(command[:2])
             self.assertEqual(command[:5], ("gh", "api", "-X", "POST", "repos/{owner}/{repo}/pulls"))
             self.assertIn("draft=true", command)
             self.assertIn("head=bump/example-0.1.1", command)
             return "https://example.invalid/pull/1"
 
         with mock.patch.object(plugins, "run", side_effect=fake_run), \
-                mock.patch.object(plugins, "as_bot", side_effect=bot), \
                 contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(RuntimeError, "fixture push failure"):
                 plugins.submit_bump(args, self.repo, sha, "plugins/example", "0.1.0", "0.1.1")
@@ -194,20 +193,19 @@ class CreateTests(unittest.TestCase):
 
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
-        self.args = SimpleNamespace(plugin="example", bot="codex", increment=None, open_pr=None, move_stable=False)
+        self.args = SimpleNamespace(plugin="example", increment=None, open_pr=None, move_stable=False)
         self.tag = "example/v1.2.0"
         self.sha = "a" * 40
 
-    def inspect(self, tagged=True, release=None, pr=None, increment=None, needs_bump=False, agent=False,
+    def inspect(self, tagged=True, release=None, pr=None, increment=None, needs_bump=False,
                 branch="bump/example-1.2.0", changed=(), stable=None):
-        """The planner's output. `agent`: plain gh acts as the agent account, as in a cloud session."""
+        """The planner's output, in a session whose gh acts as the agent account."""
         self.args.increment = increment
-        self.args.bot = "codex"
         pulls = [{"number": 1, "html_url": pr, "head": {"ref": branch}}] if pr else []
-        fake_run = mock.Mock(return_value=self.sha)
 
-        def bot(bot_name, *command, **kwargs):
-            self.assertEqual(bot_name, None if agent else "codex")
+        def fake_run(*command, **kwargs):
+            if command[:2] == ("git", "rev-parse"):
+                return self.sha
             if command == plugins.release_plugins.RELEASE_LIST:
                 return json.dumps([[], [release] if release else []])
             if command[:4] == ("gh", "api", "--paginate", "--slurp"):
@@ -218,8 +216,7 @@ class ReleaseTests(unittest.TestCase):
         with (
             mock.patch.object(plugins.subprocess, "run", return_value=mock.Mock(returncode=1)),
             mock.patch.object(plugins, "run", fake_run),
-            mock.patch.object(plugins, "agent_session", return_value=agent),
-            mock.patch.object(plugins, "as_bot", side_effect=bot),
+            mock.patch.object(plugins, "require_agent_account"),
             mock.patch.object(plugins.plugin_zip, "marketplace_path", return_value="plugins/example"),
             mock.patch.object(plugins.release_plugins, "version_at", return_value="1.2.0"),
             mock.patch.object(plugins.release_plugins, "release_for_tag"),
@@ -238,38 +235,41 @@ class ReleaseTests(unittest.TestCase):
     def test_waits_for_existing_pr_instead_of_creating_another(self):
         output = self.inspect(tagged=False, pr="https://example.invalid/pull/1")
         self.assertIn("https://example.invalid/pull/1", output)
-        self.assertNotIn("github-owner-token", output)
+        self.assertNotIn("ask: ", output)
         output = self.inspect(tagged=False, pr="https://example.invalid/pull/2", branch="feat/other",
                               changed=("plugins/example/plugin.json",))
         self.assertIn("https://example.invalid/pull/2", output)
         output = self.inspect(tagged=False, pr="https://example.invalid/pull/3", branch="feat/other", changed=("README.md",))
         self.assertNotIn("https://example.invalid/pull/3", output)
 
-    def test_an_agent_session_gets_exactly_the_two_commands_that_ask(self):
-        """The rendered rules match these prefixes; the owner wrapper would ask for PA's token instead."""
-        tag = self.inspect(tagged=False, agent=True)
+    def test_only_the_agent_account_plans_a_release(self):
+        for login in ("someone", "PA"):
+            with self.subTest(login=login), mock.patch.object(plugins.github_http, "session_login", return_value=login), \
+                    self.assertRaisesRegex(ValueError, "only the agent account folotp-agent releases: .*gh auth login"):
+                plugins.release_plugin(self.args)
+        with mock.patch.object(plugins.github_http, "session_login", side_effect=plugins.github_http.Refusal("no login")), \
+                self.assertRaisesRegex(ValueError, "no login"):
+            plugins.release_plugin(self.args)
+
+    def test_the_tag_and_the_publication_are_exactly_the_commands_that_ask(self):
+        """The rendered rules match these prefixes, so each command stops for PA's yes."""
+        tag = self.inspect(tagged=False)
         self.assertIn(f"ask: python3 -B scripts/tag-release.py example --expect-commit {self.sha}\n", tag)
         assets = [{"name": name, "state": "uploaded", "size": 1} for name in ("example-v1.2.0.plugin", "dummy.zip")]
-        draft = self.inspect(release={"tag_name": self.tag, "id": 123, "draft": True, "assets": assets}, agent=True)
+        draft = self.inspect(release={"tag_name": self.tag, "id": 123, "draft": True, "assets": assets})
         self.assertIn(f"ask: python3 -B scripts/publish-release.py {self.tag} --release-id 123 "
                       f"--expect-commit {self.sha}\n", draft)
         policy = json.loads((ROOT / "harness/github-policy.json").read_text())["operations"]
         for output, name in ((tag, "release_tag"), (draft, "publish_release")):
-            self.assertNotIn("gh-token.sh", output)
             command = next(line for line in output.splitlines() if line.startswith("ask: "))[len("ask: "):]
             row = next(row for row in policy if row["id"] == name)
             self.assertEqual(row["decision"], "ask")
             self.assertTrue(any(command.split()[:len(prefix)] == prefix for prefix in row["prefixes"]), command)
 
-    def test_tag_instruction_is_single_owner_operation_bound_to_dry_run_commit(self):
-        output = self.inspect(tagged=False)
-        self.assertIn(f"--expect-commit {self.sha}", output)
-        self.assertIn("Keychain dialog for github-owner-token", output)
-
     def test_untaggable_plugin_version_can_start_a_new_bump(self):
         output = self.inspect(tagged=False, needs_bump=True, increment="patch")
         self.assertIn("planned example 1.2.0 to 1.2.1", output)
-        self.assertNotIn("github-owner-token", output)
+        self.assertNotIn("ask: ", output)
 
     def test_incomplete_draft_cannot_be_published(self):
         output = self.inspect(release={"tag_name": self.tag, "id": 123, "draft": True, "assets": []})
@@ -280,7 +280,7 @@ class ReleaseTests(unittest.TestCase):
         assets = [{"name": name, "state": "uploaded", "size": 1}
                   for name in ("example-v1.2.0.plugin", "dummy.zip")]
         output = self.inspect(release={"tag_name": self.tag, "id": 123, "draft": True, "assets": assets})
-        self.assertIn(f"harness/gh-token.sh owner -- python3 -B scripts/publish-release.py {self.tag} "
+        self.assertIn(f"ask: python3 -B scripts/publish-release.py {self.tag} "
                       f"--release-id 123 --expect-commit {self.sha}", output)
 
     def test_stable_requires_an_immutable_published_release(self):
@@ -296,16 +296,15 @@ class ReleaseTests(unittest.TestCase):
         row = next(row for row in json.loads((ROOT / "harness/github-policy.json").read_text())["operations"]
                    if row["id"] == "move_stable")
         for old in (None, "b" * 40):
-            for agent in (True, False):
-                with self.subTest(old=old, agent=agent), \
-                        mock.patch.object(plugins.pin_release.tag_release, "is_ancestor", return_value=True):
-                    plan = self.inspect(release=release, agent=agent, stable=old)
-                    command = (f"python3 -B scripts/pin-release.py {self.tag} --expect-commit {self.sha} "
-                               f"--expect-stable {old or 'none'}")
-                    self.assertIn(("ask: " if agent else "harness/gh-token.sh owner -- ") + command + "\n", plan)
-                    self.assertTrue(any(command.split()[:len(prefix)] == prefix for prefix in row["prefixes"]))
-                    self.assertIn("every plugin", plan)
-        plan = self.inspect(release=release, agent=True, stable=self.sha)
+            with self.subTest(old=old), \
+                    mock.patch.object(plugins.pin_release.tag_release, "is_ancestor", return_value=True):
+                plan = self.inspect(release=release, stable=old)
+                command = (f"python3 -B scripts/pin-release.py {self.tag} --expect-commit {self.sha} "
+                           f"--expect-stable {old or 'none'}")
+                self.assertIn("ask: " + command + "\n", plan)
+                self.assertTrue(any(command.split()[:len(prefix)] == prefix for prefix in row["prefixes"]))
+                self.assertIn("every plugin", plan)
+        plan = self.inspect(release=release, stable=self.sha)
         self.assertIn("remote stable points at", plan)
         self.assertNotIn("pin-release.py", plan)
 

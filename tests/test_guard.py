@@ -228,7 +228,6 @@ RELEASES = [
     "'./dev' 'apply'",
     "/x/repo/.harness/dev deploy --check",
     "mise exec -- ./dev deploy --restart",
-    "harness/gh-token.sh claude -- ./dev deploy --check",
     "bash -c './dev apply'",
     "harness/gate release deploy",
     ".harness/gate --stage2 deploy",
@@ -240,16 +239,14 @@ def rendered_policy_samples():
 
     Read from the generated `.claude/settings.json`, not from the policy, so that the guard's own
     projection of github-policy.json is checked against what github_policy.py actually renders.
-    The wrapper copies of each rule are left out (the test wraps commands itself). In a sample,
-    `*repos/*/` becomes gh's placeholders for the current repository and every other `*` an
+    In a sample, `*repos/*/` becomes gh's placeholders for the current repository and every other `*` an
     argument.
     """
     permissions = json.loads((ROOT / ".claude" / "settings.json").read_text())["permissions"]
     for key in ("ask", "deny"):
         for rule in permissions[key]:
             pattern = rule[len("Bash("):-1]
-            if not pattern.startswith("*gh-token.sh"):
-                yield key, pattern.replace("*repos/*/", "repos/{owner}/{repo}/").replace("*", "7")
+            yield key, pattern.replace("*repos/*/", "repos/{owner}/{repo}/").replace("*", "7")
 
 
 def run_guard(agent, payload, env=None, path=SYSTEM_PATH, guard=GUARD):
@@ -354,11 +351,43 @@ class GuardTest(GuardAssertions):
                 self.assertDenied(run_guard("codex", claude(command, "bypassPermissions")))
                 self.assertDenied(run_guard("antigravity", antigravity(command)), agent="antigravity")
 
+    def test_no_agent_prints_the_sessions_credential(self):
+        for command in ("gh auth token", "gh auth token --hostname github.com", "/usr/bin/gh auth token | cat",
+                        "T=$(gh auth token)", "bash -c 'gh auth token'", "gh auth status --show-token",
+                        "gh auth status --hostname github.com -t", "gh auth status -at", "gh auth status --show-token=true",
+                        "gh auth status  -t", "gh auth status\t--show-token", "git credential-osxkeychain get < q",
+                        "git-credential-store --file /x get < q",
+                        "echo url=https://github.com | gh auth git-credential get", "git credential fill < q",
+                        "git -C /x -c a.b=c credential fill"):
+            with self.subTest(command):
+                self.assertDenied(run_guard("claude", claude(command)), "prints the session's GitHub credential")
+                self.assertDenied(run_guard("codex", claude(command)), "prints the session's GitHub credential")
+                self.assertDenied(run_guard("antigravity", antigravity(command)), "gh api user", "antigravity")
+        for command in ("gh auth status", "gh auth status --active --hostname github.com", "gh api user --jq .login",
+                        "gh auth login", "gh auth setup-git", "git log --grep credential",
+                        "git commit -m 'docs: never run gh auth token'",
+                        "git -c 'credential.helper=!gh auth git-credential' ls-remote origin",
+                        "cat > notes.md <<'EOF'\nNever run gh auth token.\nEOF"):
+            with self.subTest(command):
+                self.assertAllowed(run_guard("claude", claude(command)))
+
+    def test_no_agent_reads_a_github_credential_from_the_keychain(self):
+        for command in ("security find-internet-password -s github.com -w", "security dump-keychain -d login.keychain",
+                        "security -q find-generic-password -s 'gh:github.com' -w"):
+            with self.subTest(command):
+                self.assertDenied(run_guard("claude", claude(command)), "from the Keychain")
+        self.assertAllowed(run_guard("claude", claude("security find-generic-password -s hcp-terraform-token")))
+        for item in ("github-owner-token", "github-app-key", "gh:github.com"):
+            for command in (f"security find-generic-password -w -s {item}", f"security find-generic-password -s {item} -a claude -g"):
+                with self.subTest(command):
+                    self.assertDenied(run_guard("claude", claude(command)), "from the Keychain")
+                    self.assertDenied(run_guard("codex", claude(command)), "from the Keychain")
+
     def test_release_handoff_uses_the_hooks_working_directory(self):
         payload = antigravity("./dev deploy")
         payload["toolCall"]["args"]["Cwd"] = "/a directory/repo"
         self.assertDenied(run_guard("antigravity", payload),
-                          'PA runs in a terminal: cd "/a directory/repo" && harness/gh-token.sh antigravity --read-only -- ./dev deploy',
+                          'PA runs in a terminal: cd "/a directory/repo" && ./dev deploy',
                           "antigravity")
 
     def test_ordinary_commands_pass_everywhere(self):
@@ -432,7 +461,7 @@ class GuardTest(GuardAssertions):
                     "codex", "ctx_execute", {"language": "shell", "code": command})), message)
                 self.assertDenied(run_guard("claude", context_mode(
                     "claude", "ctx_batch", {"commands": ["git status", command], "queries": ["q"]})), message)
-            for code in (command, f"harness/gh-token.sh claude -- {command}", f"cd /tmp && {command}"):
+            for code in (command, f"cd /tmp && {command}"):
                 with self.subTest(code=code):
                     self.assertDenied(run_guard("claude", context_mode(
                         "claude", "ctx_execute", {"language": "shell", "code": code})), message)
@@ -596,8 +625,7 @@ class GuardTest(GuardAssertions):
         quoting = "Result\n- Guard: `git log -1 --no-verify` is refused through `Bash`. PASS\n"
         for command in (
             f"gh issue comment 132 --repo folotp/r --body '{quoting}'",
-            f"harness/gh-token.sh claude -- gh issue comment 132 --repo folotp/r --body '{quoting}'",
-            f".harness/gh-token.sh codex --repo folotp/r -- gh pr comment 5 -b '{quoting}'",
+            f"gh pr comment 5 --repo folotp/r -b '{quoting}'",
             "gh issue create -t 'git push origin main' -b 'see #119; git push --force origin feat'",
             "gh pr create --draft --title x --body='line\ngit push --force origin main\n'",
             "gh pr review 5 --comment --body 'a\ngit commit -n -m wip'",
@@ -788,10 +816,9 @@ class GuardTest(GuardAssertions):
         "git branch -f feat origin/main",
         "git branch -u origin/feat-d feat",
         "git branch --format=%(refname:short) --list 'feat/*'",
-        "harness/gh-token.sh claude -- harness/git-prune-merged.sh feat/x",
-        ".harness/gh-token.sh claude -- .harness/git-prune-merged.sh feat/x",
-        ".harness/gh-token.sh claude -- .harness/git-prune-merged.sh --all",
-        ".harness/gh-token.sh codex -- .harness/git-prune-merged.sh --dry-run feat/x",
+        "harness/git-prune-merged.sh feat/x",
+        ".harness/git-prune-merged.sh --all",
+        ".harness/git-prune-merged.sh --dry-run feat/x",
         "git log --oneline -D",
     ]
 
@@ -805,14 +832,14 @@ class GuardTest(GuardAssertions):
                     self.assertDenied(result, "ask PA to review /dev-delete-abandoned-branches", agent)
 
     ABANDONED_DELETES = [
-        "harness/gh-token.sh claude --read-only -- harness/git-prune-abandoned.sh --delete 0123abc feat/x",
-        ".harness/gh-token.sh codex --read-only -- .harness/git-prune-abandoned.sh --delete 0123abc feat/x",
+        "harness/git-prune-abandoned.sh --delete 0123abc feat/x",
+        ".harness/git-prune-abandoned.sh --delete 0123abc feat/x",
         "cd /repo && ./.harness/git-prune-abandoned.sh --delete 0123abc feat/x",
         "bash harness/git-prune-abandoned.sh '--delete' 0123abc feat/x",
         "/abs/path/.harness/git-prune-abandoned.sh  --delete\t0123abc feat/x",
     ]
     ABANDONED_PASSES = [
-        "harness/gh-token.sh claude --read-only -- harness/git-prune-abandoned.sh feat/x",
+        "harness/git-prune-abandoned.sh feat/x",
         ".harness/git-prune-abandoned.sh --list",
         ".harness/git-prune-abandoned.sh --outside-worktrees",
         "harness/git-prune-abandoned.sh feat/--delete-me",
@@ -869,16 +896,15 @@ class GuardTest(GuardAssertions):
         return {**claude(command), "cwd": root}
 
     CROSS_REPO_WRITES = [
+        "gh pr create --repo folotp/ha-config --draft --title t",
+        "gh pr edit 3 --repo=folotp/ha-config --title t",
         # Found with #423: a DELETE carries no field, so nothing else marks it as a write.
         "gh api -X DELETE repos/folotp/ha-config/contents/a.md",
         "gh api --method=delete repos/folotp/ha-config/branches/x/protection",
         "gh api -iXDELETE repos/folotp/ha-config/contents/a.md",
         # Issue #416: a stack belongs to its repository, and `gh stack link` opens PRs.
-        "harness/gh-token.sh claude --repo folotp/ha-config -- gh stack link 4 5",
+        "GH_REPO=folotp/ha-config gh stack link 4 5",
         "gh api -X POST repos/folotp/ha-config/stacks -F 'pull_requests[]=1' -F 'pull_requests[]=2'",
-        "harness/gh-token.sh claude --repo folotp/ha-config -- git push origin HEAD:refs/heads/x",
-        "harness/gh-token.sh claude --repo folotp/ha-config -- gh pr create --draft --title t",
-        "harness/gh-token.sh claude --repo=folotp/ha-config -- gh pr edit 3 --title t",
         "gh -R folotp/ha-config pr review 3 --approve",
         "gh pr create --repo folotp/network-config --title t",
         "gh pr close 3 -R folotp/network-config",
@@ -887,7 +913,7 @@ class GuardTest(GuardAssertions):
         "gh api -X POST repos/folotp/ha-config/pulls -f title=t",
         "git push https://github.com/folotp/ha-config.git HEAD:refs/heads/x",
         "git push git@github.com:folotp/ha-config.git HEAD:refs/heads/x",
-        "harness/gh-token.sh claude --repo folotp/pa-agent-kit -- git push https://github.com/folotp/ha-config HEAD:refs/heads/x",
+        "GH_REPO=folotp/pa-agent-kit git push https://github.com/folotp/ha-config HEAD:refs/heads/x",
         # A substitution in an issue command runs, whatever starts it.
         "gh issue comment 5 --body \"$(gh pr create -R folotp/ha-config --body-file f)\"",
         "gh issue comment 5 --body \"$(command gh pr create -R folotp/ha-config --body-file f)\"",
@@ -1070,14 +1096,14 @@ class GuardTest(GuardAssertions):
     def test_the_cross_repository_refusal_names_the_issue_path(self):
         root = self.checkout()
         self.assertDenied(run_guard("claude", self.in_checkout(self.CROSS_REPO_WRITES[0], root)),
-                          "gh-token.sh <bot> --repo folotp/ha-config -- gh api -X POST repos/folotp/ha-config/issues")
+                          "`gh api -X POST repos/folotp/ha-config/issues")
 
     def test_issue_work_and_reads_in_another_repository_pass(self):
         root = self.checkout()
         for command in (
-            "harness/gh-token.sh claude --repo folotp/ha-config -- gh issue create --title t --body-file b",
-            "harness/gh-token.sh claude --repo folotp/ha-config -- gh issue comment 5 --body-file b",
-            "harness/gh-token.sh claude --repo folotp/ha-config -- gh issue edit 5 --add-label bug",
+            "gh issue create --repo folotp/ha-config --title t --body-file b",
+            "gh issue comment 5 --repo folotp/ha-config --body-file b",
+            "gh issue edit 5 --repo folotp/ha-config --add-label bug",
             "gh -R folotp/ha-config issue list",
             "gh api -X POST repos/folotp/ha-config/issues/5/comments -f body=x",
             "gh api -X POST repos/folotp/ha-config/issues/5/labels -f labels[]=bug",
@@ -1085,10 +1111,10 @@ class GuardTest(GuardAssertions):
             "gh api repos/folotp/ha-config/pulls",
             "gh pr view 3 --repo folotp/ha-config",
             "gh pr comment 3 --repo folotp/ha-config --body-file b",
-            "harness/github-read claude '{\"operation\":\"repository\",\"repo\":\"folotp/ha-config\"}'",
+            "harness/github-read '{\"operation\":\"repository\",\"repo\":\"folotp/ha-config\"}'",
             # Prose that mentions a contents verb is still an issue write.
-            "harness/gh-token.sh claude --repo folotp/ha-config -- gh api -X POST repos/folotp/ha-config/issues -f body=fails after gh pr create see repos/folotp/ha-config/pulls",
-            "harness/gh-token.sh claude --repo folotp/ha-config -- gh issue comment 5 --body-file b git push gh pr create",
+            "gh api -X POST repos/folotp/ha-config/issues -f body=fails after gh pr create see repos/folotp/ha-config/pulls",
+            "gh issue comment 5 --repo folotp/ha-config --body-file b git push gh pr create",
         ):
             with self.subTest(command):
                 self.assertAllowed(run_guard("claude", self.in_checkout(command, root)))
@@ -1098,8 +1124,7 @@ class GuardTest(GuardAssertions):
                        "ssh://git@github.com/folotp/pa-agent-kit"):
             root = self.checkout(origin)
             for command in (
-                "harness/gh-token.sh claude --repo folotp/pa-agent-kit -- git push origin HEAD:refs/heads/x",
-                "harness/gh-token.sh claude --repo FoloTP/PA-Agent-Kit -- gh pr create --draft --title t",
+                "gh pr create --repo FoloTP/PA-Agent-Kit --draft --title t",
                 "gh -R folotp/pa-agent-kit pr edit 3 --title t",
                 "gh pr create --draft --title t",
                 "git push origin HEAD:refs/heads/x",
@@ -1114,16 +1139,15 @@ class GuardTest(GuardAssertions):
     def test_the_cross_repository_rule_fails_closed_without_a_readable_origin(self):
         self.assertDenied(run_guard("claude", claude(self.CROSS_REPO_WRITES[1])), "only in this checkout's repository")
 
-    def test_the_push_refusal_names_the_token_script_where_it_is(self):
-        """The workshop's guard names harness/gh-token.sh, a consumer's .harness/gh-token.sh."""
-        self.assertDenied(run_guard("claude", claude("git push origin main")), "`harness/gh-token.sh <bot> -- git push origin HEAD:refs/heads/<branch>`")
+    def test_the_push_refusal_names_the_branch_push_wherever_the_core_is(self):
+        self.assertDenied(run_guard("claude", claude("git push origin main")), "`git push origin HEAD:refs/heads/<branch>`")
         with tempfile.TemporaryDirectory() as root:
             copy = Path(root) / ".harness" / "guard"
             copy.parent.mkdir()
             shutil.copy2(GUARD, copy)
             result = subprocess.run([str(copy), "claude"], input=json.dumps(claude("git push origin main")),
                                     capture_output=True, text=True, env={"PATH": SYSTEM_PATH}, timeout=30)
-        self.assertDenied(result, "`.harness/gh-token.sh <bot> --")
+        self.assertDenied(result, "`git push origin HEAD:refs/heads/<branch>`")
 
 
 def claude_rule_matches(command, rules):
@@ -1194,7 +1218,7 @@ class HooksPathTest(GuardAssertions):
         "git -c core.hooksPath=/dev/null LOG",
         "git -C '' -c core.hooksPath=/dev/null commit -m wip",
         "/usr/bin/git -c core.hooksPath=/dev/null commit -m wip",
-        "harness/gh-token.sh claude -- git -c core.hooksPath=/dev/null push origin HEAD:refs/heads/feat",
+        "env A=b git -c core.hooksPath=/dev/null push origin HEAD:refs/heads/feat",
         # On a read-only verb, another -c can start a program that inherits the setting.
         "git -c core.hooksPath=/dev/null -c core.pager='git commit -am x' log",
         "git -c core.fsmonitor=/tmp/prog -c core.hooksPath=/dev/null status",
@@ -1260,7 +1284,6 @@ class HooksPathTest(GuardAssertions):
         "git commit -am \"docs: quote git -c core.hooksPath=/dev/null rebase main\"",
         "git commit --message='docs: git -c core.hooksPath=/dev/null push'",
         "git commit -F message.txt",
-        "harness/gh-token.sh claude -- git commit -m 'git -c core.hooksPath=/dev/null commit'",
         "git -C /tmp/x commit -m 'git -c core.hooksPath=/dev/null commit'",
     ]
 
@@ -1835,7 +1858,6 @@ class StoredConfigTest(GuardAssertions):
         "git commit -m 'fix(harness): refuse git config core.hooksPath /dev/null'",
         "git commit -m \"fix(harness): refuse git config alias.p push\"",
         "git commit -am 'docs: git config edit is refused'",
-        "harness/gh-token.sh claude -- git commit -m 'docs: git config --unset core.hooksPath'",
         "gh issue comment 363 --body 'Refused:\ngit config core.hooksPath /dev/null\ngit config alias.p push\n'",
         "gh issue comment 363 --body \"Refused:\ngit config set core.hooksPath /dev/null\"",
         "gh pr create --draft --title 'refuse git config alias.p push' --body-file body.md",
@@ -2102,7 +2124,8 @@ class NestedCodeTest(GuardAssertions):
 #   call     each gh api call as gh reads it, where a quoted value with blanks is one word;
 #   written  quoted text counts, except single-quoted gh prose.
 PROSE_RULES = [
-    ("personal Keychain items", "wide", "security find-generic-password -s github-owner-token"),
+    ("GitHub Keychain items", "wide", "security find-generic-password -s github-owner-token"),
+    ("printing the GitHub credential", "wide", "gh auth token"),
     ("baseline recovery", "wide", "harness/gate --baseline deploy"),
     ("release verbs", "wide", "./dev deploy --domain light"),
     ("contents of another repository", "wide", "git push https://github.com/folotp/other.git HEAD:refs/heads/feat"),
@@ -2193,9 +2216,7 @@ class ProseRulesTest(GuardAssertions):
         "x git () { eval \"$3\"; }; git commit -m 'git push --force'",
         # $'…' decodes the blank between the brackets.
         "eval $'git x(\\x20) { eval \"$3\"; }'; git commit -m 'git push --force'",
-        "eval $'./harness/gh-token.sh(\\x20) { eval \"$6\"; }'; ./harness/gh-token.sh claude -- git commit -m 'git push --force'",
-        "./harness/gh-token.sh() { eval \"$6\"; }; ./harness/gh-token.sh claude -- git commit -m 'git push --force'",
-        "./harness/gh-token.sh() { eval \"$8\"; }; ./harness/gh-token.sh claude -- gh issue comment 5 --body 'git push --force'",
+        "gh() { eval \"$5\"; }; gh issue comment 5 --body 'git push --force'",
         # An expansion before the flag can become such an option.
         "git commit $'--trailer' -m '--no-verify'",
         "git commit $\"--trailer\" -m '--no-verify'",
@@ -2425,7 +2446,7 @@ class UpstreamPostTest(GuardAssertions):
         "gh api -X POST https://api.github.com/repos/vercel/next.js/issues/5/reactions -f content=+1",
         "gh api repos/vercel/next.js/issues/5/comments --input body.json",
         "gh api -X DELETE repos/vercel/next.js/issues/comments/9",
-        "harness/gh-token.sh claude --repo vercel/next.js -- gh issue comment 5 --body y",
+        "gh issue comment 5 --repo vercel/next.js --body y",
         "GH_REPO=vercel/next.js gh issue comment 5 --body y",
         "export GH_REPO=vercel/next.js; gh issue create --title x --body y",
         "gh api -X POST repos/folotp-agent/x/issues -f title=x",
@@ -2662,12 +2683,11 @@ class UpstreamPostTest(GuardAssertions):
         result = self.judged_in_time(lambda: run_guard("codex", {**claude(command, tool="exec_command"), "cwd": pa}))
         self.assertDenied(result, "/dev-file-upstream")
 
-    def test_the_owner_is_the_token_scripts_owner_account(self):
-        # One value for PA's account: the guard's comparison, gh-token.sh's OWNER_ACCOUNT and the upstream draft's.
+    def test_the_owner_is_the_one_the_core_uses(self):
+        # One value for PA's account: the guard's comparison, and that of the upstream draft and triage.
         guard = re.search(r'^pa_owner=(\S+)', GUARD.read_text(), re.M).group(1)
-        token = re.search(r'^readonly OWNER_ACCOUNT="([^"]+)"', (ROOT / "harness" / "gh-token.sh").read_text(), re.M).group(1)
-        draft = re.search(r'^PA = "([^"]+)"', (ROOT / "harness/lib/upstream_draft.py").read_text(), re.M).group(1)
-        self.assertEqual({guard, token, draft}, {"folotp"})
+        core = re.search(r'^PA = "([^"]+)"', (ROOT / "harness/lib/github_http.py").read_text(), re.M).group(1)
+        self.assertEqual({guard, core}, {"folotp"})
 
 
 # Issue #338: the REST forms of #338's table. Claude Code's rendered `deny` rule refuses each; Codex
@@ -3305,8 +3325,7 @@ class CodexRestTest(GuardAssertions):
 
     def test_codex_refuses_each_rest_form_of_issue_338(self):
         for command in CODEX_REST_DENIES:
-            for code in (command, f"harness/gh-token.sh codex --repo folotp/pa-agent-kit -- {command}",
-                         f"cd /tmp && {command}", command.replace("repos/folotp/pa-agent-kit/", "repos/{owner}/{repo}/")):
+            for code in (command, f"cd /tmp && {command}", command.replace("repos/folotp/pa-agent-kit/", "repos/{owner}/{repo}/")):
                 with self.subTest(code=code):
                     self.assertDenied(self.codex(code), "PA does it")
             # Every name Codex gives its shell tool.
@@ -3435,8 +3454,7 @@ class BindingTest(unittest.TestCase):
         # Run only the binding command. The proposed agent action is JSON on its stdin.
         config = json.loads((ROOT / ".codex/hooks.json").read_text())
         hook = config["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
-        api = PUBLISH
-        publish = "harness/gh-token.sh owner -- " + api
+        publish = PUBLISH
         source = f"""cat > planner.py <<'PYCODE'
 print("{publish}")
 PYCODE"""
@@ -3463,73 +3481,14 @@ PYCODE"""
                 if expected:
                     self.assertIn("this publishes a release", result.stderr)
 
-    def test_owner_recipe_examples_are_data_only_in_one_workshop_skill_write(self):
-        config = json.loads((ROOT / ".codex/hooks.json").read_text())
-        hook = config["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
-        skill = "harness/skills/dev-run-with-owner-token/SKILL.md"
-        wrapper = "harness/gh-token.sh owner -- "
-        delete = next(command.split() for command in ALWAYS_DENIED if "--delete" in command.split())
-        delete[2], delete[3] = delete[3], delete[2]
-        remote_delete = wrapper + " ".join(delete)
-        merge = wrapper + next(command for command in ALWAYS_DENIED if command.split()[2:3] == ["merge"])
-        ready = wrapper + next(command for command in ALWAYS_DENIED if command.split()[2:3] == ["ready"])
-        force = wrapper + next(command for command in ALWAYS_DENIED if "--force" in command.split())
-        publish = wrapper + PUBLISH
-        body = f"| Delete | `{remote_delete}` |\n| Merge | `{merge}` |\n| Publish | `{publish}` |"
-        source = f"cat > {skill} <<'DOC'\n{body}\nDOC"
-
-        def check(command, expected, directory=ROOT):
-            payload = claude(command, tool="exec_command")
-            payload["cwd"] = str(ROOT)
-            if directory is not None:
-                payload["tool_input"]["workdir"] = str(directory)
-            result = subprocess.run(
-                ["/bin/sh", "-c", hook], input=json.dumps(payload), cwd=ROOT,
-                capture_output=True, text=True, timeout=10,
-            )
-            self.assertEqual(result.returncode, expected, result.stderr)
-
-        for label, command, expected in (
-            ("one write", source, 0),
-            ("reversed redirections", f"cat <<'DOC' > {skill}\n{body}\nDOC", 0),
-            ("actual delete", remote_delete, 2),
-            ("actual merge", merge, 2),
-            ("real command after write", source + "\n" + remote_delete, 2),
-            ("real command before write", merge + "\n" + source, 2),
-            ("two writes", source + "\ncat > other.md <<'END'\ntext\nEND", 2),
-            ("other destination", source.replace(skill, "skills/example.md"), 2),
-            ("absolute destination", source.replace(skill, str(ROOT / skill)), 2),
-            ("unquoted delimiter", source.replace("'DOC'", "DOC"), 2),
-            ("unterminated", source.removesuffix("\nDOC"), 2),
-            ("pipeline", source.replace("<<'DOC'", "<<'DOC' | sh"), 2),
-            ("no owner wrapper", source.replace(wrapper, ""), 2),
-            ("ready still refused", source + "\n" + ready, 2),
-            ("force remains refused in text", source.replace(body, body + "\n" + force), 2),
-            ("ready remains refused in text", source.replace(body, body + "\n" + ready), 2),
-        ):
-            with self.subTest(label):
-                check(command, expected)
-        check(source, 0, None)  # A tool without workdir uses the hook event's cwd.
-        check(source, 2, str(ROOT) + "\n")
-        check(source, 2, "relative")
-
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            target = root / skill
-            target.parent.mkdir(parents=True)
-            (root / ".git").mkdir()
-            target.write_text("original\n")
-            check(source, 0, root)
-            self.assertEqual(target.read_text(), "original\n", "the binding must only judge the request")
-            target.chmod(0o755)
-            check(source, 2, root)
-            target.unlink()
-            target.symlink_to(ROOT / skill)
-            check(source, 2, root)
-            target.unlink()
-            target.parent.rmdir()
-            target.parent.symlink_to((ROOT / skill).parent, target_is_directory=True)
-            check(source, 2, root)
+    def test_no_file_is_exempt_from_the_commands_only_pa_runs(self):
+        """The owner procedure had one skill that could quote them; it is gone, and so is its exemption."""
+        delete = next(command for command in ALWAYS_DENIED if "--delete" in command.split())
+        merge = next(command for command in ALWAYS_DENIED if command.split()[2:3] == ["merge"])
+        for command in (delete, merge):
+            source = f"cat > harness/skills/dev-run-with-owner-token/SKILL.md <<'DOC'\n{command}\nDOC"
+            with self.subTest(command=command):
+                self.assertEqual(run_guard("codex", {**claude(source, tool="exec_command"), "cwd": str(ROOT)}).returncode, 2)
 
     def test_bindings_match_the_templates(self):
         for path in (".claude/settings.json", ".codex/hooks.json", ".agents/hooks.json"):

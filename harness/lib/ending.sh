@@ -8,6 +8,19 @@ ending() {
   printf 'done: %s\nleft for PA: %s\nnext: %s\n' "$1" "$2" "$3"
 }
 
+# The account that GitHub sees for this session, whichever way `gh` holds its login; fails without one.
+# `gh auth status` cannot tell: it calls the placeholder of a Claude Code cloud session invalid,
+# although every request with it works.
+github_login() {
+  gh api user --jq .login 2>/dev/null
+}
+# shellcheck disable=SC2034 # Read by the scripts that source this file.
+no_github_login="no GitHub login in this session (gh api user --jq .login): locally, sign gh in as the agent account with gh auth login; in a cloud session, connect the client's GitHub integration"
+# The only account that agents act as on GitHub: the one that signs their commits.
+agent_account() {
+  git config -f "$(dirname "${BASH_SOURCE[0]}")/../agent-identity" user.name
+}
+
 # Name the agent sandbox this process runs in, for a message; print nothing outside one. Claude
 # Code sets SANDBOX_RUNTIME=1 inside its Bash sandbox and Codex sets CODEX_SANDBOX inside its own;
 # neither is set in a call that runs with the sandbox off (probed 2026-12-07 in Claude Code on

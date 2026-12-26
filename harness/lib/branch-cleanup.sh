@@ -10,8 +10,8 @@
 # owner/name for the repository whose PRs the operator can act on.
 github_origin() {
   local expression='s#^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+)/?$#\2#p'
-  # Preserve the merged entry point's older standalone URL grammar. The bot
-  # wrapper and abandoned/status paths retain their stricter origin contract.
+  # Preserve the merged entry point's older standalone URL grammar. The
+  # abandoned, status and Dependabot paths keep the stricter origin contract.
   if [ "${1:-}" = merged ]; then
     expression='s#^.*github\.com[:/]([^/]+/[^/]+)$#\1#p'
   fi
@@ -480,12 +480,10 @@ remove_cleanup_worktree() {
 
 # Shared exact-command renderer; callers retain their distinct approval rules.
 cleanup_command() {
-  local top=$1 core=$2 script=$3 bot="<bot>" args="" arg read_only=""
+  local top=$1 core=$2 script=$3 args="" arg
   shift 3
-  case "${HARNESS_BOT:-}" in claude | codex | antigravity) bot=$HARNESS_BOT ;; esac
   for arg in "$@"; do args="$args $(printf '%q' "$arg")"; done
-  [ "$script" != git-prune-abandoned.sh ] || read_only=" --read-only"
-  terminal_step "$top" "${core##*/}/gh-token.sh $bot$read_only -- ${core##*/}/$script$args"
+  terminal_step "$top" "${core##*/}/$script$args"
 }
 
 cleanup_handoff_note() {
@@ -535,8 +533,8 @@ cleanup_inspection_step() {
 #
 # One request per branch and one per merged PR made cleanup cost branches x merged PRs.
 # These readers return the same facts in a few GraphQL requests. They decide nothing:
-# the caller owns the proof. Any failed request is a failure of the whole read. They run on the
-# token already in GH_TOKEN; the fixed reader (lib/github_read.py) mints its own per request.
+# the caller owns the proof. Any failed request is a failure of the whole read. GraphQL
+# only: a Claude Code cloud session cannot run them, and has no lasting checkout to clean either.
 
 # jq: a PR's commits, oldest first, comma-joined; "-" when one page does not hold them all.
 pr_commits_graphql='commits(first:100){totalCount nodes{commit{oid}}}'

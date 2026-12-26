@@ -1,51 +1,66 @@
-# gh-token.sh — agent GitHub identities and PA's prompted token
+# GitHub access of an agent session
 
-Agents (Claude, Codex, Antigravity) act on GitHub as their own GitHub App, so
-their PRs and comments show as `<slug>[bot]`. Their commits carry the agent
-account `folotp-agent` instead (harness ADR 0007, Identity). PA's own token (the
-owner token) is not held by any agent shell: it is released through a Keychain
-prompt, for one command at a time. Design: harness report §2.3 item 6.
+`gh` and `git` in every session act on GitHub as the agent account, `folotp-agent`, with a login the
+session already has. The harness holds no credential, mints none, and never reads, prints or stores
+the one it uses. Design: [ADR 0007](docs/adr/0007-github-access-identities-and-approvals.md).
 
-The script is part of the harness core. The examples below run from the root of
-a repository that syncs the core, where it is `.harness/gh-token.sh`; in the
-workshop (`pa-agent-kit`) the same script is `harness/gh-token.sh`. It moved
-from `ha-config/scripts/` in session 20; until each live repository syncs the
-core, its own copy stays (with the old `pa` mode).
+The commands below run from the root of a repository that syncs the core, where the core is
+`.harness/`; in the workshop (`pa-agent-kit`) it is `harness/`.
 
-## What each identity can do
+## Where the login comes from
 
-| Identity | Rights | Lifetime | Released by |
-|---|---|---|---|
-| `<app>[bot]` (claude, codex, antigravity) | The [App permission baseline](#app-permission-baseline): Contents, Pull requests, Issues read and write, the listed reads, and each App's reviewed additions. No write scope beyond the three; no Workflows, no Secrets, no Actions write | One hour, one repository, revoked when the wrapped command ends | The App key in the Keychain, no prompt |
-| owner (PA) | Everything PA's token carries (merge, settings, workflow files, direct push to `main`) | The one wrapped command | Keychain prompt on every read |
+| Session | Login | Set up by |
+|---|---|---|
+| Local, any client | `gh`'s own login, which `gh auth git-credential` gives to git | PA, once per Mac: `gh auth login --hostname github.com --git-protocol https`, signed in as `folotp-agent`, then `gh auth setup-git` |
+| Claude Code cloud | The vendor's connection. The `GH_TOKEN` in the session is a placeholder that the proxy replaces | PA connects GitHub once, as `folotp-agent` |
+| Codex Cloud | The vendor's connection for git, a network secret for `gh` | PA, in the environment's settings |
+| GitHub Actions | The job's token | The workflow's `permissions` |
 
-A bot cannot push a change to `.github/workflows/` (no Workflows permission;
-GitHub rejects the push, tested 2026-11-13). Contents write still lets a bot
-merge a PR or push to `main` on Free private repositories: agents must not, PA
-merges, and the guard refuses both early.
-
-Read back an App's real permissions after any change on its settings page:
+Check it with:
 
 ```bash
-.harness/gh-token.sh claude --info
-.harness/gh-token.sh claude --repo OWNER/NAME --info
+gh api user --jq .login    # folotp-agent
 ```
 
-A changed permission takes effect only once PA accepts the App's pending permission
-request on each installation; until then `--info` still shows the old level.
+`gh auth status` is not a check: in a Claude Code cloud session it calls the working placeholder
+invalid.
+
+What the agent account may do is set by its role in each repository, by the `main` and `release-tags`
+rulesets, and by its token's scopes, never by the harness. The client rules and the guard
+([github-policy.md](github-policy.md)) ask PA or refuse on top of that. A merge, a settings change and
+everything else reserved for PA is done by PA, on GitHub or in a terminal of PA's own. No agent
+session holds PA's credential.
+
+## What writes as the agent account
+
+Triage's `apply` and work commands, a core sync that opens a PR and the releasers check the login
+first and refuse any other account. In Actions the job's token writes instead.
+
+## Failures
+
+| Message | Cause and next step |
+|---|---|
+| GitHub has no credential in this session | No login. Locally, PA runs `gh auth login` as above; in a cloud session, PA connects GitHub |
+| gh acts as someone, and only the agent account … | `gh` is signed in as someone else. PA switches it with `gh auth switch --user folotp-agent` |
+| This operation needs GitHub's GraphQL API | A Claude Code cloud session: its proxy refuses GraphQL (the exception in root ADR 0003). Use a REST operation, or a local session |
+| This cloud session has no access to that repository | Attach the repository to the session |
+| A Claude Code cloud session cannot read this | Its proxy refuses the API path: anything outside a repository, and most of Actions. Use a local session |
+| GitHub could not be reached | A network, DNS or proxy failure, never an access refusal. In a local sandbox, `gh`'s hosts must be allowed |
+
+In a local sandbox that hides the login keyring, `gh` reports no login although the terminal has one.
+Request the client's escalation once for the same command. If that is refused, stop and give PA the
+command.
 
 ## App permission baseline
 
-Reviewed with PA on 2026-12-08 ([#224](https://github.com/folotp/pa-agent-kit/issues/224)),
-on every repository that uses the core. An App's permissions are the same on every
-repository it is installed on. This section is the one place the baseline is defined:
-harness ADR 0001 (D14), `issue-triage.md` and `adopt-check` refer to it. Least privilege
-is the default. A scope kept beyond the common baseline names its use here, or says that
-PA kept it without one.
+The harness's Apps no longer act for an agent session. Their permissions matter only where a workflow
+still uses one (issue triage in Actions). Reviewed with PA on 2026-12-08
+([#224](https://github.com/folotp/pa-agent-kit/issues/224)). Least privilege is the default: a scope
+kept beyond the common baseline names its use here, or says that PA kept it without one.
 
 ### Common baseline (claude, codex, antigravity)
 
-| Level | Scopes (`--info` names) |
+| Level | Scopes |
 |---|---|
 | Read and write | Contents (`contents`), Pull requests (`pull_requests`), Issues (`issues`) |
 | Read | Metadata (`metadata`), Actions (`actions`), Actions variables (`actions_variables`; every App since PA's change of 2026-12-12), Checks (`checks`), Commit statuses (`statuses`), Dependabot alerts (`vulnerability_alerts`), Code scanning alerts (`security_events`), Code quality (`code_quality`) |
@@ -54,7 +69,7 @@ PA kept it without one.
 
 | App | Scope | Level | Reason |
 |---|---|---|---|
-| claude | `administration` | read | Kept by PA on 2026-12-08. Read as the bot: branch protection and ruleset details for the merge-readiness check ([#218](https://github.com/folotp/pa-agent-kit/issues/218)); the repository settings `adopt-check` reports (harness ADR 0001, D14); the settings read-back of `tools/new-repo` without the owner token |
+| claude | `administration` | read | Kept by PA on 2026-12-08. Branch protection and ruleset details for the merge-readiness check ([#218](https://github.com/folotp/pa-agent-kit/issues/218)); the repository settings `adopt-check` reports (harness ADR 0001, D14) |
 | claude | `agent_tasks`, `agent_variables`, `artifact_metadata`, `attestations`, `codespaces`, `codespaces_lifecycle_admin`, `codespaces_metadata`, `copilot_agent_settings`, `deployments`, `discussions`, `license_compliance_alerts`, `merge_queues`, `packages`, `repository_custom_properties`, `repository_hooks`, `repository_license_policy` | read | Kept by PA on 2026-12-08, with no operation using them yet. All read; none writes |
 | codex | `discussions` | read | Set by PA on 2026-12-08 (it was write, with no use on PA's repositories). PA posts upstream discussions, never the App |
 | antigravity | — | — | The common baseline only |
@@ -65,8 +80,8 @@ above every App's baseline.
 
 ### Vendor Apps, outside the baseline
 
-Two Apps that PA installed are not agent bots of the harness. `gh-token.sh` cannot read
-them; their permissions are on each installation page. Their vendor sets the permissions:
+Two Apps that PA installed are not Apps of the harness. Their permissions are on each
+installation page. Their vendor sets the permissions:
 PA accepts them as requested and can only change which repositories the installation
 covers, or uninstall it. Read on their installation pages on 2026-12-08:
 
@@ -75,220 +90,41 @@ covers, or uninstall it. Read on their installation pages on 2026-12-08:
 | Claude (`claude[bot]`, the Claude Code workflows) | Administration, Commit statuses, Dependabot alerts, Merge queues, Metadata | Actions, Checks, Contents, Discussions, Issues, Pull requests, Repository creation, Repository hooks, Workflows |
 | ChatGPT Codex Connector (Codex reviews) | Checks, Commit statuses, Metadata | Actions, Contents, Issues, Pull requests, Workflows |
 
-Both hold Workflows write, which no agent bot holds. `adopt-check` reports them as not
+Both hold Workflows write, which no App of the harness holds. `adopt-check` reports them as not
 checked and does not fail on them.
-
-## Run a command as an agent
-
-One command per call; a push and a PR creation are two calls.
-
-```bash
-# Current repository (from the origin remote):
-.harness/gh-token.sh claude -- git push origin HEAD:refs/heads/<branch>
-.harness/gh-token.sh claude -- gh pr create --draft --base main --head <branch> --fill
-
-# Another repository:
-.harness/gh-token.sh claude --repo OWNER/NAME -- gh pr create -R OWNER/NAME --draft --fill
-
-# Several steps under one token:
-.harness/gh-token.sh claude -- bash -c '…'
-```
-
-Push with the explicit refspec, not `git push -u`: `-u` writes the upstream
-into `.git/config`, which the agent sandbox refuses. A commit needs no wrapper:
-the session environment already names the agent account as author and committer.
-
-The wrapper mints a token for that one repository (`--repo`, default the current checkout), sets the agent account of
-[`agent-identity`](agent-identity) as git author and committer (as every client's session does, harness ADR 0007), names the App's
-bot in `HARNESS_BOT_LOGIN`, points git and `gh` at the token (no credential helper other
-than the bot's runs for any URL, so a stored credential such as osxkeychain is
-neither read nor written, a sandbox proxy's own credential included;
-`git@github.com:` remotes are rewritten to HTTPS, and every Git
-setting the caller passed in the environment, such as a sandbox's proxy
-credential helper, is discarded so that none runs with the token; only a proxy
-authentication keyword carries over as `GIT_HTTP_PROXY_AUTHMETHOD`), runs the command,
-then revokes the token. The revocation is an exit trap set right after the
-token is minted, so a failing command, an error of the script or Ctrl-C revoke
-it too; the command's exit status is kept.
-
-Other modes:
-
-```bash
-.harness/gh-token.sh claude --read-only -- ./dev deploy   # every permission narrowed to read: the release gate's call
-.harness/gh-token.sh claude --info      # expiry, permissions and scope as JSON; the token is revoked, never printed
-.harness/gh-token.sh claude --print     # prints a one-hour token on stdout, for a tool that needs it raw; not revoked
-```
-
-With no mode (`gh-token.sh claude` alone) the script prints its usage and
-exits 2: printing a token is asked for by name, never a default (session 24c,
-finding K24). Prefer the `--` form: the token never reaches the agent's
-transcript. `--read-only` asks GitHub for every permission the installation
-holds at level read; `--info --read-only` shows the result.
-
-## Cleanup after a merge
-
-PA merges with a squash, so the local branch never looks merged to git, and the
-guard refuses `git branch -D`. Use `/dev-delete-merged-branches`: it runs
-
-```bash
-.harness/gh-token.sh claude -- .harness/git-prune-merged.sh <branch>
-```
-
-which deletes the local branch (and its worktree, when clean) only when GitHub
-shows a merged PR with the same tip or verified equivalent commit changes, regardless of the PR's head branch name,
-or when the tip is already in `origin/main` and no PR is open from the branch.
-
-## Run one command as the owner
-
-```bash
-.harness/gh-token.sh owner -- gh pr merge 123 --squash
-```
-
-`/dev-run-with-owner-token` holds the recipes. macOS shows a Keychain dialog
-for `github-owner-token`. PA clicks **Allow** (never **Always Allow**). A
-failed value read exits 1 before the command starts. Agents ask PA before running
-this form, naming the exact command and why; local Codex requests per-command escalation as described in the shared block of `AGENTS.md`. PA answers the dialog.
-
-**Reach of owner mode.** The script exports PA's token (`GH_TOKEN` and the git
-credential entries) to the command and to everything that command starts, for
-as long as they run. Nothing here narrows or revokes it: it is PA's long-lived
-token, so the command must be a single, named operation (`gh pr merge 123`),
-never a shell (`bash -c …`) or a tool that runs other code (a build, a test
-suite, `./dev`).
-
-The mode was called `pa` until session 24h; `gh-token.sh pa -- …` is now
-refused with one line naming `owner`.
-
-## Owner token
-
-The owner token lives in the Keychain item `github-owner-token` (account
-`folotp`), created so that every read prompts (`-T ""`). For initial setup, PA runs this command once in Terminal; with no value after `-w`, `security` prompts for the
-token, which never shows:
-
-```bash
-security add-generic-password -U -s github-owner-token -a folotp -T "" -w
-```
-
-**Moving from the old owner item.** PA performs the migration in a private terminal. Keep the old item and its GitHub credential available throughout verification.
-
-1. Create a replacement credential on GitHub with the approved owner scope. Enter it at the hidden prompt of the command above. Supply the value only at that prompt.
-2. Run `harness/gh-token.sh owner -- gh api user --jq .login` in the workshop. Choose **Allow** once. Verify the expected owner login. Repeat the read and verify that it prompts again. In the GitHub credential settings, compare the replacement’s repository selection and granted permissions with the approved owner prerequisite. An identity read alone verifies only the login. If either check fails, keep the old credential and repair the new item's account, access controls or scope.
-3. After verification, retire the old credential on GitHub and remove the old item in Keychain Access. Keep the verified `github-owner-token` item.
-
-## One-time setup of the App keys (PA)
-
-Agent App keys, one Keychain item each, readable without a prompt:
-
-```bash
-security add-generic-password -U -s github-app-key -a claude -T /usr/bin/security \
-  -w "$(base64 -i ~/Downloads/<app-slug>.<date>.private-key.pem)"
-rm -P ~/Downloads/<app-slug>.<date>.private-key.pem
-```
-
-Client IDs are recorded in `app_client_id()` in the script (public values from
-each App's settings page).
-
-## Failure behaviour
-
-A failed App key read triggers one metadata lookup for the same account. Owner
-mode checks metadata first and requests the value only when the item is visible.
-A lookup failure reports the shell exit statuses and suppresses Keychain output.
-A failed metadata lookup describes what this process can see. Compare the
-metadata-only Terminal command in the error before considering any item change.
-If metadata succeeds but the value read fails, check access to that specific
-item. For owner mode, establish whether PA saw and approved the one-time prompt.
-
-### Local Codex on macOS
-
-Use the per-command approval recipe in the shared block of `AGENTS.md`.
-Resolve the tracked wrapper in the checkout first. Run its
-`codex --read-only --info` form with escalation and verify that it reports the
-intended repository with read-only permissions. Confirm access with a separate
-escalated repository read, such as
-`harness/gh-token.sh codex --read-only -- gh repo view --json nameWithOwner`
-in the workshop. In a consumer checkout, use `.harness/gh-token.sh`.
-
-To compare launch contexts, run this metadata-only command with the same
-account in interactive Terminal, in the default Codex command sandbox and in
-an escalated Codex command. Record the launch context and the exit status.
-The command discards all Keychain output.
-
-```sh
-/usr/bin/security find-generic-password -s github-app-key -a codex >/dev/null 2>&1
-printf 'Keychain metadata lookup exit %s\n' "$?"
-```
-
-During the issue #144 investigation, interactive Terminal found the item and
-the scoped wrapper check succeeded. One local Codex session reached the
-wrapper after escalation and reported exit 44 for both metadata and value
-lookup. A later local Codex session using the same account reported metadata
-exit 44 in the default sandbox and exit 0 after escalation. In that session,
-the escalated scope check and an issue read succeeded as the repository's
-Codex bot. The results establish that visibility can differ across execution
-contexts. The reason for the earlier escalated failure remains unknown.
-
-If a wrapper call in the default sandbox cannot see the item, request
-escalation once for the same authorized operation. If escalation is refused
-or unavailable, stop. A tool approval refusal happens before the wrapper
-starts. If the escalated wrapper runs and reports a lookup failure, stop and
-report both exit statuses. Give PA the checkout path and the one pending
-wrapped command to run in interactive Terminal.
-
-In Terminal, PA checks the same item's metadata with the command above. If
-it succeeds, PA verifies the repository and read-only scope with
-`harness/gh-token.sh codex --read-only --info` from the workshop checkout
-(`.harness/gh-token.sh codex --read-only --info` in a consumer checkout).
-PA then runs the supplied wrapped command from that checkout if the scope
-matches and the operation is still authorized. If either Terminal check
-fails, stop there and report its result. Keep the existing Keychain item in
-place. Share only exit statuses and sanitized wrapper output.
-
-GitHub API failures report the request, HTTP status and GitHub message. For
-example, HTTP 404 on the repository installation lookup can indicate the App
-is not installed on that repository.
-
-## Renewal
-
-App keys do not expire. Rotate one by generating a new key on the App page,
-storing it with the same command (`-U` updates the item), then deleting the old
-key on GitHub. The owner token is renewed the same way: the prompting command
-of 'Owner token' with `-U` replaces the value.
 
 ## Standing GitHub research
 
-Run the fixed reader from the checkout root with your own bot and a JSON request.
+Run the fixed reader from the checkout root with a JSON request.
 
 ```sh
-./harness/github-read codex '{"operation":"repository","repo":"vercel/next.js"}'
+./harness/github-read '{"operation":"repository","repo":"vercel/next.js"}'
 ```
 
-Use `./.harness/github-read` in a synced consumer. The command mints a read-only token
-using the existing App key, verifies its one-repository scope, passes it over a pipe
-to a fixed reader and revokes it at exit. It takes no executable, URL or GraphQL document
-from the caller. Public REST starts anonymously. Authenticated public GraphQL and private
-reads use an App token: for a repository owned by PA, the read-only token minted for that
-repository (`{"repo":"folotp/ha-config",…}` reads it from any of PA's checkouts, private
-included); for any other owner, the current checkout's grant. GitHub also applies the grant's
-permission levels, and a PA repository where the App is not installed is refused at the
-installation lookup. A bot key
-must already have noninteractive Keychain access. No additional credential is needed.
+Use `./.harness/github-read` in a synced consumer. The command takes no executable, URL or GraphQL
+document from the caller: it chooses among fixed requests and sends each through `gh api`, with the
+session's login. A session with no login can read nothing, public repositories included; only the
+signed-out pages of github.com (`issue-chooser`) are fetched without one.
 
-In a trusted Codex checkout, the repository exec policy allows only the named reader
-and bot prefix. In Claude Code, the corresponding Bash permission and command-specific
-sandbox exclusion apply. In Antigravity, grant only the fixed reader command and its
-unsandboxed counterpart through the project's /permissions. Keep the general wrapper
-and any other shell command under their existing policies. Trust applies to the tracked
-code in the checkout. See [Antigravity permissions](https://antigravity.google/docs/permissions/).
+GitHub decides what the login sees. Locally that is every repository of the agent account and every
+public one. A Claude Code cloud session sees only its attached repositories and has no GraphQL, so
+`issue-timeline`, `issue-editor`, `issue-comment-editors`, `issue-development`, `issue-fields`,
+`planning-statuses` and the discussion reads refuse there, by name. Its proxy also refuses the paths of `user`
+and `repo-variable`.
 
-The reader also works inside an agent sandbox that refuses direct DNS and egress, as
-Claude Code's does, so it does not depend on that exclusion taking effect. The Python
-transport (`harness/lib/github_http.py`, shared with issue triage and `upstream-draft`) tunnels through
-the `http://` CONNECT proxy named in `https_proxy` or `HTTPS_PROXY`, unless `no_proxy` or
-`NO_PROXY` exempts the GitHub host. A `user:password` in that proxy URL is sent only to the
-proxy as `Proxy-Authorization`. The GitHub credential stays inside the TLS session, which is
-verified against the GitHub host. A SOCKS or `https://` proxy is refused rather than bypassed.
-"GitHub could not be reached" means a network, DNS or proxy failure, not an access refusal.
-The message never includes the proxy address.
+An answer that comes from another repository than the one asked is refused as a redirect: a renamed
+repository or a transferred issue is reported, never followed silently.
+
+In a trusted Codex checkout, the repository exec policy allows only the named reader. In Claude Code,
+the corresponding Bash permission and command-specific sandbox exclusion apply. In Antigravity, grant
+only the fixed reader command and its unsandboxed counterpart through the project's /permissions.
+Trust applies to the tracked code in the checkout. See
+[Antigravity permissions](https://antigravity.google/docs/permissions/).
+
+`gh` finds a sandbox's proxy itself. For the signed-out pages, the Python transport
+(`harness/lib/github_http.py`) tunnels through the `http://` CONNECT proxy named in `https_proxy` or
+`HTTPS_PROXY`, unless `no_proxy` or `NO_PROXY` exempts the host, and refuses a SOCKS or `https://` proxy
+rather than bypassing it. No message includes the proxy address.
 
 On success, the reader prints one JSON object with two top-level keys, `items` and
 `next`. The operation determines the shape of `items`.
@@ -372,10 +208,9 @@ accepted with the ordinary GraphQL call on 2026-12-12. A status definition is `{
 **Claims.** A claim is the issue's linked branch (D6): read it from `linked_branches` of
 `issue-development`.
 
-**Read budget.** One run may make 150 requests, of which 10 may be searches
+**Read budget.** One run may make 250 requests, of which 10 may be searches
 (ADR 0001, engineering limits; `READS_PER_RUN` and `SEARCHES_PER_RUN` in
-`harness/lib/github_read.py`). A `Reader` counts every request its transport sends, including
-the retry with the App token. Each `github-read` command is a new process with a new
+`harness/lib/github_read.py`). A `Reader` counts every request its transport sends. Each `github-read` command is a new process with a new
 `Reader`, so the command line does not carry a count from one call to the next: the budget
 binds a caller that holds one `Reader` across its run (the evidence step of R2 and the
 Actions jobs). A session that makes its own calls keeps its own count. A request past the budget is refused
@@ -400,15 +235,14 @@ Only PA posts in a repository PA does not own
 ([ADR 0007](docs/adr/0007-github-access-identities-and-approvals.md), decision 5). The harness holds
 no credential for it. `/dev-file-upstream` prepares the post, PA submits it in GitHub from a link, and
 the agent reads it back and links it on the local tracker. `upstream-draft` does the checks. It only
-reads GitHub, with the session's token (`GH_TOKEN`: the bot wrapper's locally, the connection's
-placeholder in a Claude Code cloud session).
+reads GitHub, with the session's login.
 
 ```sh
-harness/gh-token.sh codex --read-only -- harness/upstream-draft preview DRAFT
-harness/gh-token.sh codex --read-only -- harness/upstream-draft find DRAFT SHA256 [PERMALINK]
+harness/upstream-draft preview DRAFT
+harness/upstream-draft find DRAFT SHA256 [PERMALINK]
 ```
 
-Use `.harness/` in a consumer. In a Claude Code cloud session, run `upstream-draft` without the wrapper.
+Use `.harness/` in a consumer.
 
 ### Draft
 
@@ -432,8 +266,6 @@ YAML form's field ids to text and is optional. A Markdown template takes the dra
 
 `"rehearsal": true` points a draft at one of PA's own repositories, private included, to try the flow.
 Without it, a destination in PA's namespace is refused.
-Locally the wrapper's token reads one repository, so track the rehearsal of a private repository on an
-issue of that same repository.
 
 ### What preview returns
 

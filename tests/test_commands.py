@@ -18,28 +18,23 @@ from repo_fixtures import install_gh_graphql_stub
 ROOT = Path(__file__).resolve().parent.parent
 HARNESS = ROOT / "harness"
 
-# The stub answers from files named by the environment; each file already holds the --jq result.
+# The stub answers from files named by the environment. Most hold the --jq result; for `gh api --include`
+# (lib/github_http.py) $GH_REST holds one JSON answer per path under the repository, `/` written as `-`.
 GH_STUB = """#!/usr/bin/env bash
-case "$1 $2" in
-  "auth status") [ -n "${GH_LOGGED_IN:-}" ] ;;
-  "pr list")
-    if [ "$3" = --app ] && [ "$4" = dependabot ]; then
-      [ "${GH_DEPENDABOT_FAIL:-}" = 1 ] && { printf '[]'; exit 1; }
-      cat "$GH_DEPENDABOT"
-      exit
-    fi
-    head=""; state=""
-    while [ $# -gt 0 ]; do
-      case "$1" in --head) head="$2" ;; --state) state="$2" ;; esac
-      shift
-    done
-    if [ -n "$head" ]; then
-      [ "$head" != "${GH_FAIL_HEAD:-}" ] || exit 1
-      awk -v h="$head" '$1==h{print $2; exit}' "$GH_OPEN_HEADS"; exit
-    fi
-    cat "$GH_OPEN_PRS" ;;
-  "api graphql") exec "$(dirname "$0")/gh-graphql" "$@" ;;
-  "release list") cat "$GH_RELEASES" ;;
+[ -s "$GH_LOGIN" ] || exit 4
+case "$*" in
+  "api user --jq .login") cat "$GH_LOGIN" ;;
+  "api graphql "*) exec "$(dirname "$0")/gh-graphql" "$@" ;;
+  "api -X GET repos/example/demo/pulls -f state=open -f head=example:"*)
+    head="${8#head=example:}"
+    [ "$head" != "${GH_FAIL_HEAD:-}" ] || exit 1
+    awk -v h="$head" '$1==h{print $2; exit}' "$GH_OPEN_HEADS" ;;
+  "api --paginate repos/example/demo/pulls?state=open"*) cat "$GH_OPEN_PRS" 2>/dev/null || { echo '{"message":"Not Found"}'; exit 1; } ;;
+  "api --paginate repos/example/demo/releases?"*) cat "$GH_RELEASES" 2>/dev/null || { echo '{"message":"Not Found"}'; exit 1; } ;;
+  "api --hostname github.com --include --method GET /repos/example/demo/"*)
+    path="${7#/repos/example/demo/}"; path="${path%%\\?*}"
+    printf 'HTTP/2.0 200 OK\\r\\n\\r\\n'
+    cat "$GH_REST/${path//\\//-}" ;;
   *) echo "stub gh: unexpected $*" >&2; exit 1 ;;
 esac
 """
@@ -70,13 +65,16 @@ class CommandsTest(unittest.TestCase):
             "GH_MERGED_PRS": str(self.work / "merged"), "GH_OPEN_PRS": str(self.work / "open_prs"),
             "GH_OPEN_HEADS": str(self.work / "open_heads"),
             "GH_RELEASES": str(self.work / "releases"),
-            "GH_DEPENDABOT": str(self.work / "dependabot"),
+            "GH_REST": str(self.work / "rest"), "GH_LOGIN": str(self.work / "login"),
         }
+        (self.work / "rest").mkdir()
+        (self.work / "login").write_text("folotp-agent\n")
         self.repo = self.work / "repo"
         core = self.repo / ".harness"
         (core / "skills").mkdir(parents=True)
         shutil.copytree(HARNESS / "lib", core / "lib")
-        for name in ("commands", "harness-sync", "git-prune-merged.sh", "git-prune-abandoned.sh", "conf.awk"):
+        for name in ("commands", "harness-sync", "git-prune-merged.sh", "git-prune-abandoned.sh", "conf.awk",
+                     "agent-identity"):
             shutil.copy2(HARNESS / name, core / name)
         # The production script uses a fixed search path. In the copied fixture that
         # path names the stub; callers can still pass an unrelated PATH to the test.
@@ -135,7 +133,7 @@ exec /usr/bin/git "$@"
 
     def run_abandoned(self, *args, **extra_env):
         result = subprocess.run([str(self.repo / ".harness/git-prune-abandoned.sh"), *args],
-                                cwd=self.repo, env={**self.env, "GH_TOKEN": "fixture", **extra_env},
+                                cwd=self.repo, env={**self.env, **extra_env},
                                 capture_output=True, text=True, timeout=60)
         self.out = result.stdout + result.stderr
         return result.returncode
@@ -277,15 +275,14 @@ exec /usr/bin/git "$@"
         self.git("commit", "-q", "--allow-empty", "-m", "ahead on origin")
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.git("reset", "-q", "--hard", "HEAD~1")
-        self.assertEqual(self.run_commands("next", GH_LOGGED_IN="1"), 0)
-        self.assertEqual(self.lines[2:5], [
+        self.assertEqual(self.run_commands("next"), 0)
+        self.assertEqual(self.lines[2:4], [
             f'  - the core\'s git hooks are not installed in this clone: cd "{self.repo.resolve()}" && ./dev setup',
             "  - local main is 1 commit(s) behind origin/main (as of the last fetch): /dev-update-local-repo",
-            "  - gh is logged in with your own account, which agents must never use: gh auth logout",
         ])
         self.assertEqual(self.lines[-3:], [
-            "done: 3 item(s) wait for PA",
-            "left for PA: the 3 item(s) under 'Waiting for you'",
+            "done: 2 item(s) wait for PA",
+            "left for PA: the 2 item(s) under 'Waiting for you'",
             f'next: cd "{self.repo.resolve()}" && ./dev setup',
         ])
 
@@ -294,17 +291,25 @@ exec /usr/bin/git "$@"
         self.assertEqual(self.lines, ["local checks only; /dev-status asks GitHub", "Waiting for you", "  nothing", "done: nothing waits for PA",
                                       "left for PA: nothing", "next: /dev-help"])
 
-    def test_online_without_a_token_says_so(self):
+    def test_online_without_a_login_says_so(self):
+        (self.work / "login").unlink()
         self.assertEqual(self.run_commands("next", "--online"), 1)
-        self.assertIn("online checks skipped: no bot token in GH_TOKEN: /dev-status", self.out)
+        self.assertIn("online checks skipped: no GitHub login in this session", self.out)
+        self.assertIn("gh auth login", self.out)
+
+    def test_online_warns_when_gh_acts_as_another_account_than_the_agents(self):
+        (self.work / "login").write_text("someone\n")
+        self.assertEqual(self.run_commands("next", "--online"), 0, self.err)
+        self.assertIn("  - gh acts as someone, and agents must act only as folotp-agent: gh auth login", self.lines)
 
     def test_partial_status_keeps_verified_pull_requests(self):
         (self.work / "open_prs").write_text("7\ttrue\tReview me\thttps://example.invalid/7\n")
         (self.work / "releases").unlink()
-        self.assertEqual(self.run_commands("next", "--online", GH_TOKEN="fixture"), 1)
+        self.assertEqual(self.run_commands("next", "--online"), 1)
         self.assertIn("PR #7", self.out)
         self.assertIn("draft-releases", self.out)
         self.assertNotIn("nothing waits", self.out)
+        self.assertNotIn("Not Found", self.out)  # gh prints an error's body on stdout: it is no row
 
     def test_online_items(self):
         (self.work / "open_prs").write_text("7\ttrue\tWork in progress\thttps://github.com/example/demo/pull/7\n"
@@ -319,12 +324,12 @@ exec /usr/bin/git "$@"
         self.git("tag", "harness-v1.10")
         self.git("tag", "harness-v1.9")
         self.git("push", "-q", str(self.workshop), "--tags")
-        self.assertEqual(self.run_commands("next", "--online", GH_TOKEN="x"), 0, self.err)
+        self.assertEqual(self.run_commands("next", "--online"), 0, self.err)
         self.assertEqual(self.lines[1:6], [
             '  - PR #7 "Work in progress" is a draft: mark it ready on GitHub once its work is done: https://github.com/example/demo/pull/7',
             '  - PR #8 "Done work" is ready: review and merge it on GitHub: https://github.com/example/demo/pull/8',
             "  - local branches and detached worktrees whose work is merged: feat/merged: /dev-delete-merged-branches feat/merged",
-            "  - draft release tool/v1.2.0 waits to be published: /dev-run-with-owner-token",
+            "  - draft release tool/v1.2.0 waits to be published: https://github.com/example/demo/releases",
             "  - core harness-v1.10 is out; this repository has harness-v1.0: /dev-harness-sync harness-v1.10",
         ])
         self.assertTrue(self.git("rev-parse", "--verify", "feat/merged"))  # a dry run deleted nothing
@@ -354,7 +359,7 @@ exec /usr/bin/git "$@"
         self.git("branch", "leftover")
         for path in (self.repo / ".git/worktrees/spare-copy/HEAD", self.repo / ".git/refs/heads/leftover"):
             os.utime(path, (0, 0))  # past the window in which --all leaves a new checkout alone
-        self.assertEqual(self.run_commands("next", "--online", GH_TOKEN="fixture"), 0, self.err)
+        self.assertEqual(self.run_commands("next", "--online"), 0, self.err)
         path = str(spare.resolve()).replace(" ", "\\ ")
         named = f"--worktree {path} leftover"
         self.assertIn(f"whose work is merged: {named}: /dev-delete-merged-branches {named}\n", self.out)
@@ -362,7 +367,7 @@ exec /usr/bin/git "$@"
         # With a commit of its own it waits for PA's decision instead.
         self.git("commit", "-q", "--allow-empty", "-m", "only here", cwd=spare)
         os.utime(self.repo / ".git/worktrees/spare-copy/HEAD", (0, 0))
-        self.assertEqual(self.run_commands("next", "--online", GH_TOKEN="fixture"), 0, self.err)
+        self.assertEqual(self.run_commands("next", "--online"), 0, self.err)
         self.assertIn(f"detached worktree kept, for your decision: {path}: "
                       f"/dev-delete-merged-branches --dry-run --worktree {path}\n", self.out)
 
@@ -374,7 +379,7 @@ exec /usr/bin/git "$@"
         self.git("config", "branch.gone.remote", "origin")
         self.git("config", "branch.gone.merge", "refs/heads/gone")
         (self.work / "open_heads").write_text("open 7\n")
-        self.assertEqual(self.run_commands("next", "--online", GH_TOKEN="fixture", GH_FAIL_HEAD="unavailable"), 1)
+        self.assertEqual(self.run_commands("next", "--online", GH_FAIL_HEAD="unavailable"), 1)
         self.assertIn("/dev-delete-abandoned-branches no-upstream", self.out)
         self.assertIn("/dev-delete-abandoned-branches gone", self.out)
         for name in ("tracked", "open", "unavailable", "main"):
@@ -395,10 +400,8 @@ exec /usr/bin/git "$@"
         # permission prompt, which the guard asks for, or PA's own terminal).
         self.assertIn("runs only on PA's approval of the exact command", self.out)
         self.assertIn(f'next: to delete: cd "{self.repo.resolve()}" && '
-                      f".harness/gh-token.sh <bot> --read-only -- .harness/git-prune-abandoned.sh "
+                      f".harness/git-prune-abandoned.sh "
                       f"--delete {tip} rehearsal", self.out)
-        self.assertEqual(self.run_abandoned("rehearsal", HARNESS_BOT="codex"), 0, self.out)
-        self.assertIn(".harness/gh-token.sh codex --read-only -- ", self.out)
         self.assertNotEqual(self.run_abandoned("--delete", tip[:7], "rehearsal"), 0)
         self.assertIn("approved tip", self.out)
         self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
@@ -418,7 +421,7 @@ exec /usr/bin/git "$@"
         self.assertEqual(self.git("rev-parse", "refs/heads/rehearsal"), tip)
 
         self.git("update-ref", tracking, tip)
-        self.assertEqual(self.run_commands("next", "--online", GH_TOKEN="fixture"), 0, self.err)
+        self.assertEqual(self.run_commands("next", "--online"), 0, self.err)
         self.assertIn("/dev-delete-abandoned-branches rehearsal", self.out)
         self.assertNotIn(tracking, self.git("for-each-ref", "--format=%(refname)", "refs/remotes/"))
 
@@ -614,7 +617,7 @@ if [ "$1 $2" = "worktree remove" ]; then
   exit 1
 fi
 ''' + original_stub.removeprefix("#!/bin/bash\n"))
-        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal", HARNESS_BOT="codex"), 1, self.out)
+        self.assertEqual(self.run_abandoned("--delete", tip, "rehearsal"), 1, self.out)
         self.assertIn("git worktree remove failed", self.out)
         self.assertIn("PA's per-branch approval is still required", self.out)
         self.assertIn(f"--delete {tip} rehearsal", self.out)
@@ -862,55 +865,76 @@ fi
         other.mkdir()
         (other / "gh").write_text("#!/bin/bash\nexit 99\n")
         (other / "gh").chmod(0o755)
-        (self.work / "dependabot").write_text("[]")
+        self.dependabot([])
         for args in (("dependabot",), ("next", "--online")):
             with self.subTest(args=args):
                 self.assertEqual(
-                    self.run_commands(*args, GH_TOKEN="fixture", PATH=f"{other}:/usr/bin:/bin"), 0,
+                    self.run_commands(*args, PATH=f"{other}:/usr/bin:/bin"), 0,
                     self.out + self.err,
                 )
 
+    def dependabot(self, queue):
+        """Serve `queue`: one full REST pull request each, with its `reviews` answered at their own path."""
+        rest = Path(self.env["GH_REST"])
+        (rest / "pulls").write_text(json.dumps(queue))
+        for pr in queue:
+            (rest / f"pulls-{pr['number']}").write_text(json.dumps(pr))
+            (rest / f"pulls-{pr['number']}-reviews").write_text(json.dumps(pr.get("reviews", [])))
+
+    @staticmethod
+    def pull_request(number, **changes):
+        return {
+            "number": number, "title": f"Bump fixture {number}", "user": {"login": "dependabot[bot]"},
+            "html_url": f"https://example.invalid/pull/{number}", "head": {"sha": "a" * 40},
+            "created_at": f"2026-11-{number:02d}T12:00:00Z", "draft": False,
+            "mergeable": True, "mergeable_state": "clean", **changes,
+        }
+
     def test_dependabot_queue_orders_only_reviewable_heads(self):
-        queue = [
-            {
-                "number": number, "title": f"Bump fixture {number}",
-                "url": f"https://example.invalid/pull/{number}", "headRefOid": "a" * 40,
-                "createdAt": f"2026-11-{number:02d}T12:00:00Z", "isDraft": number == 1,
-                "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED" if number == 2 else "CLEAN",
-                "reviewDecision": "",
-            }
-            for number in (5, 1, 4, 2, 3)
-        ]
-        Path(self.env["GH_DEPENDABOT"]).write_text(json.dumps(queue))
+        def review(state, who="folotp"):
+            return {"user": {"login": who}, "state": state}
+
+        self.dependabot([
+            self.pull_request(5, reviews=[review("CHANGES_REQUESTED"), review("APPROVED"), review("COMMENTED")]),
+            self.pull_request(1, draft=True), self.pull_request(4),
+            self.pull_request(2, mergeable_state="blocked"), self.pull_request(3),
+            self.pull_request(6, reviews=[review("CHANGES_REQUESTED"), review("COMMENTED"), review("APPROVED", "x")]),
+            self.pull_request(7, mergeable=None, mergeable_state="unknown"),
+            self.pull_request(8, user={"login": "someone"}),
+        ])
         before = self.git("status", "--short")
-        self.assertEqual(self.run_commands("dependabot", GH_TOKEN="fixture"), 0, self.err)
+        self.assertEqual(self.run_commands("dependabot"), 0, self.err)
         self.assertEqual([line.split()[0] for line in self.group("Review in this order")],
                          ["#3", "#4", "#5"])
         self.assertIn("head " + "a" * 40, self.group("Review in this order")[0])
-        self.assertIn("draft", self.group("Waiting")[0])
-        self.assertIn("merge state blocked", self.group("Waiting")[1])
+        waiting = self.group("Waiting")
+        self.assertEqual([line.split()[0] for line in waiting], ["#1", "#2", "#6", "#7"])
+        for line, reason in zip(waiting, ("draft", "merge state blocked", "changes requested", "mergeability unknown")):
+            self.assertIn(reason, line)
         self.assertEqual(self.lines[-1], "next: /dev-merge-dependabot-prs")
         self.assertEqual(self.git("status", "--short"), before)
 
     def test_dependabot_queue_handles_missing_auth_and_partial_data(self):
-        self.assertEqual(self.run_commands("dependabot"), 2)
-        self.assertIn("requires the read-only bot wrapper", self.err)
-        self.assertEqual(self.run_commands("dependabot", GH_TOKEN="fixture", GH_DEPENDABOT_FAIL="1"), 1)
+        (self.work / "login").unlink()
+        self.assertEqual(self.run_commands("dependabot"), 1)
+        self.assertIn("gh auth login", self.err)
+        (self.work / "login").write_text("folotp-agent\n")
+        self.assertEqual(self.run_commands("dependabot"), 1)  # no answer at all
         self.assertIn("triage incomplete", self.err)
-        data = Path(self.env["GH_DEPENDABOT"])
-        data.write_text(json.dumps([{}] * 100))
-        self.assertEqual(self.run_commands("dependabot", GH_TOKEN="fixture"), 1)
+        self.dependabot([self.pull_request(3)])
+        (self.work / "rest/pulls-3-reviews").unlink()
+        self.assertEqual(self.run_commands("dependabot"), 1)
+        self.assertNotIn("#3", self.out)
+        (self.work / "rest/pulls").write_text(json.dumps([{}] * 100))
+        self.assertEqual(self.run_commands("dependabot"), 1)
         self.assertIn("unexpected or incomplete queue", self.err)
-        data.write_text("[]")
-        self.assertEqual(self.run_commands("dependabot", GH_TOKEN="fixture"), 0)
+        self.dependabot([])
+        self.assertEqual(self.run_commands("dependabot"), 0)
         self.assertEqual(self.lines[-3:], [
             "done: no open Dependabot PRs on main", "left for PA: nothing", "next: /dev-help",
         ])
-        data.write_text(json.dumps([{
-            "number": 1, "isDraft": True, "title": "Draft update",
-            "url": "https://example.invalid/pull/1", "createdAt": "2026-11-20T12:00:00Z",
-        }]))
-        self.assertEqual(self.run_commands("dependabot", GH_TOKEN="fixture"), 0)
+        self.dependabot([self.pull_request(1, draft=True)])
+        self.assertEqual(self.run_commands("dependabot"), 0)
         self.assertIn("triage complete; no PR eligible", self.out)
 
     def test_usage_errors(self):

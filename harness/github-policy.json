@@ -135,7 +135,7 @@
     },
     {
       "id": "force_push",
-      "operation": "Only PA can authorize a destructive ref update through the owner procedure.",
+      "operation": "Only PA makes a destructive ref update.",
       "decision": "deny",
       "prefixes": [
         ["git", "push", "--force"], ["git", "push", "-f"], ["git", "push", "--force-with-lease"],

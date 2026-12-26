@@ -1,7 +1,7 @@
-# CI skeleton of the harness core (.harness/templates/ci.yml). `./dev sync` never writes it (a bot
-# cannot push a workflow file, so the sync PR would become unpushable); it reports when no workflow
-# runs `./dev ci`. To adopt it: copy it to .github/workflows/ci.yml, PA pushes that commit with the
-# owner token (/dev-run-with-owner-token), then makes `Core checks` a required check of `main`.
+# CI skeleton of the harness core (.harness/templates/ci.yml). `./dev sync` never writes it (each push
+# of a workflow file needs PA's yes, so every sync PR would wait for one); it reports when no workflow
+# runs `./dev ci`. To adopt it: copy it to .github/workflows/ci.yml, push that commit after PA's yes,
+# which the pre-push hook asks for, then PA makes `Core checks` a required check of `main`.
 #
 # One job: the pinned mise (its version and sha256 are kept equal to the workshop's validate.yml by
 # a test), `./dev setup` (the tools of mise.toml), `./dev ci` (the checks of harness.toml). No

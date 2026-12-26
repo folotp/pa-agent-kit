@@ -32,7 +32,7 @@ Agents use the repository's read-only GitHub token wrapper for the `gh api` comm
 
 Use /dev-help to find the workshop release command. Run `/dev-plugin-release <plugin>` in Claude Code or invoke the same skill by name in Codex or Antigravity. Run it again after each checkpoint.
 
-1. Start a new bump with `/dev-plugin-release <plugin> patch` (or `minor` or `major`). The command plans the manifest and README bump. After explicit approval it opens a draft PR as the bot. PA reviews, marks it ready and merges it when checks pass. Use `/dev-status` to find the PR.
+1. Start a new bump with `/dev-plugin-release <plugin> patch` (or `minor` or `major`). The command plans the manifest and README bump. After explicit approval it opens a draft PR as the agent account. PA reviews, marks it ready and merges it when checks pass. Use `/dev-status` to find the PR.
 2. After the merge, `/dev-plugin-release <plugin>` dry-runs the tag plan against `origin/main`, then the agent runs [the tag script](../scripts/tag-release.py), pinned to the full bump commit SHA. The client asks PA first: **this is PA's first yes**. The script checks the plan, starts the [Release write workflow](../.github/workflows/release-write.yml) on `main`, waits for it and reads the tag back. The workflow runs the same checks again and pushes the tag. The `release-tags` ruleset lets only PA and the workflow's deploy key create `*/v*`, `harness-v*` and `stable` tags.
 3. The new tag starts the [release workflow](../.github/workflows/release.yml). It opens a draft, builds the plugin archive and one zip per skill from the tagged commit using [the packaging script](../scripts/plugin_zip.py), and attaches them.
 4. `/dev-plugin-release <plugin>` checks for all expected uploaded assets, then the agent runs [the publish script](../scripts/publish-release.py) with the release ID and the approved commit. The client asks PA again: **this is PA's second yes**. The script checks the draft, its tag, its commit and its archives once more, has the same workflow publish by ID and reads the release back. It supplies `tag_name` with the edit so GitHub keeps the draft associated with the correct tag.
@@ -42,7 +42,7 @@ Those two prompts are the only ones of a release; [moving `stable`](#pin-your-ow
 
 **Where the prompt reaches PA.** The client's rendered rule asks (`release_tag`, `publish_release` and `move_stable` in [the GitHub policy](../harness/github-policy.md)): in Claude Code local sessions, in Claude Code cloud sessions in default or Accept Edits mode, and in local Codex with `approvals_reviewer` set to `user`. Anywhere else the command is refused, or must not be run: follow ["When an ask cannot reach PA"](../harness/github-policy.md#when-an-ask-cannot-reach-pa).
 
-**Which session can tag.** Only one that acts as `folotp-agent` (`gh api user --jq .login`), which a cloud session does. Until harness session GA9 (#308) gives local sessions the same credential, the skill prints the same commands behind the owner wrapper there, and PA runs them in the terminal with `/dev-run-with-owner-token`.
+**Which session can tag.** Any that acts as `folotp-agent` (`gh api user --jq .login`), local or cloud. The scripts refuse any other account.
 
 **Why a workflow.** A Claude Code cloud session can write neither a tag nor a release: its GitHub proxy answers 403. It can start a workflow, so every client uses that path (issue #398). The workflow does not know whether PA approved. The approval is the client's prompt on the tag and publish scripts, and the guard refuses a direct start of the workflow (`start_release_write`).
 
@@ -60,7 +60,7 @@ The harness core has no Release run, so [its draft](../scripts/draft-release.py)
 
 **When a run fails.** The script prints the run's link. Read its log, then run the inspection again: the tag or the release on GitHub decides, not the run. If a tag stands without a draft, start the Release workflow on that tag.
 
-Draft read-back uses the session's normal token and the releases list or release ID. The wrapper's `--read-only` token cannot see drafts. Use the release ID or list for drafts because the tag lookup endpoints, including `gh release view <tag>`, can omit them. [GitHub REST release endpoints](https://docs.github.com/en/rest/releases/releases#list-releases).
+Draft read-back uses the session's normal token and the releases list or release ID. Use the release ID or list for drafts because the tag lookup endpoints, including `gh release view <tag>`, can omit them. [GitHub REST release endpoints](https://docs.github.com/en/rest/releases/releases#list-releases).
 
 For a local preview, run `./dev x python3 scripts/release-plugins.py --base <commit> --head <branch>` to list tags, or `./dev x python3 scripts/release-plugins.py --tag <plugin>/v<version> --head <commit> --dry-run` to check a tag. The workflow's manual Preview job is available under Actions. 
 
