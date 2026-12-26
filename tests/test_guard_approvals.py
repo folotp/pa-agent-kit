@@ -243,6 +243,12 @@ class ClosureAuthorTest(ApprovalAssertions):
         (self.core / "agent-guard").write_text("#!/bin/sh\ncat >/dev/null\nexec sleep 5\n")
         (self.root / ".agents/hooks").mkdir(parents=True)
         (self.root / ".agents/hooks/agent-guard.json").write_text("{}")
+        # The worst case (issue #432): a tick of the clock between the start of the guard and that of its
+        # judge takes a second from the deadline only. A real one falls there in about one run of a
+        # hundred, so the guard's clock starts at 1 here, as after such a tick.
+        text, start = self.guard.read_text(), "  deadline=9 judge_pid="
+        self.assertEqual(text.count(start), 1)
+        self.guard.write_text(text.replace(start, "  SECONDS=1\n" + start))
         payload = {**claude(f"gh issue close {HANGS}"), "cwd": str(self.root)}
         self.assertAsksPA(self.judged_in_time(lambda: self.judge("claude", payload), budget=HOOK_TIMEOUT),
                           "GitHub did not say who opened it")

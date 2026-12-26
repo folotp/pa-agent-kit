@@ -1016,6 +1016,10 @@ class GuardTest(GuardAssertions):
             broken.write_text(source.replace('"$BASH" "$0" "$agent" judge', "sleep 25"))
             self.denied_before_the_timeout("claude", claude("git status"), guard=broken)
 
+    def test_an_exported_clock_does_not_move_the_deadline(self):
+        # Bash imports SECONDS: 50 would refuse every call, and a negative value would undo the deadline.
+        self.assertAllowed(run_guard("claude", claude("git status"), env={"SECONDS": "50"}))
+
     def test_a_payload_that_never_ends_is_given_up_before_the_hook_timeout(self):
         guard = subprocess.Popen(["/bin/bash", str(GUARD), "claude"], env={"PATH": SYSTEM_PATH}, text=True,
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
