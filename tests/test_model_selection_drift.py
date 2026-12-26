@@ -5,7 +5,15 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/model-selection"
-GUIDE = ROOT / "harness/model-selection.md"
+GUIDE_DIR = ROOT / "harness/model-selection"
+PLANNING_GUIDE = GUIDE_DIR / "plan-sessions-across-ai-clients.md"
+GUIDES = (
+    ROOT / "harness/model-selection.md",
+    PLANNING_GUIDE,
+    GUIDE_DIR / "choose-a-model-for-codex.md",
+    GUIDE_DIR / "choose-a-model-for-claude-code.md",
+    GUIDE_DIR / "choose-a-model-for-antigravity.md",
+)
 EVIDENCE = ROOT / "harness/model-selection-evidence.md"
 # Leave room below context-mode's 16 KiB whole-file read limit.
 GUIDE_BYTE_BUDGET = 12 * 1024
@@ -139,15 +147,25 @@ def drift_errors(guide, catalogue, plan):
 class ModelSelectionDriftTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.guide = GUIDE.read_text(encoding="utf-8")
+        cls.guide = PLANNING_GUIDE.read_text(encoding="utf-8")
         evidence = EVIDENCE.read_text(encoding="utf-8")
         cls.catalogue = {row[0]: row[2] for row in table_rows(evidence, "Model catalogue", 8)}
 
-    def test_startup_guide_fits_the_read_budget(self):
-        self.assertLessEqual(
-            GUIDE.stat().st_size, GUIDE_BYTE_BUDGET,
-            f"Keep the startup guide within {GUIDE_BYTE_BUDGET} bytes. Move supporting detail to {EVIDENCE.name}.",
-        )
+    def test_guides_fit_the_read_budget(self):
+        for guide in GUIDES:
+            with self.subTest(guide=guide.name):
+                self.assertLessEqual(
+                    guide.stat().st_size, GUIDE_BYTE_BUDGET,
+                    f"Keep {guide.name} within {GUIDE_BYTE_BUDGET} bytes. Move supporting detail to {EVIDENCE.name}.",
+                )
+
+    def test_shared_instructions_name_each_guide_directly(self):
+        instructions = (ROOT / "harness/templates/AGENTS.shared.md").read_text(encoding="utf-8")
+        for guide in GUIDES[1:]:
+            workshop = guide.relative_to(ROOT).as_posix()
+            with self.subTest(guide=guide.name):
+                self.assertIn(f"`{workshop}`", instructions)
+                self.assertIn(f"`.{workshop}`", instructions)
 
     def test_plans_and_embedded_prompts_use_profiles(self):
         for path in PLANS:

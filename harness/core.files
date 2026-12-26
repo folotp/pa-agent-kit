@@ -22,6 +22,7 @@ upstream-draft
 issue-triage
 issue-triage.md
 model-selection.md
+model-selection/
 model-selection-evidence.md
 reader-bindings/
 git-prune-merged.sh

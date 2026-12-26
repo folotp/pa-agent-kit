@@ -236,7 +236,7 @@ The next session in the same window resumes the draft PR before anything else.
 
 ### 2.5 Models and effort
 
-Each session names a profile from the [model-selection guide](../model-selection.md#profiles)
+Each session names a profile from the [cross-client planning guide](../model-selection/plan-sessions-across-ai-clients.md#profiles)
 and its review tier. Use the guide to configure the named client.
 
 ### 2.6 Skills

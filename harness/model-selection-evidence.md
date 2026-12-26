@@ -1,8 +1,9 @@
 # Model selection evidence
 
-The [model-selection guide](model-selection.md) defines the session profiles,
-client lookup tables, and fallback rules. This companion records the model
-catalogue, dated benchmark and cost comparisons, and source references.
+The [model-selection index](model-selection.md) points to the client guides and
+the [cross-client planning guide](model-selection/plan-sessions-across-ai-clients.md).
+This companion records the model catalogue, dated benchmark and cost
+comparisons, and source references used by those guides.
 
 ## Model catalogue
 
