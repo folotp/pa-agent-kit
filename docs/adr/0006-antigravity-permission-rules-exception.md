@@ -5,7 +5,8 @@
 - **Deciders:** PA (repository owner)
 - **Consulted:** Claude, author of this record
 - **Amends:** [0003](0003-same-behavior-in-every-client-and-session-kind.md): row X18
-  moves from its tracked differences to its approved exceptions;
+  moves from its tracked differences to its approved exceptions, and row X21
+  (#450) joins the tracked differences;
   [0005](0005-github-access-exceptions.md): X18 is no longer "A difference that
   stays a defect"
 
@@ -61,7 +62,7 @@ Neither option changes what happens when the hook itself fails: the command runs
 The approval is about the guard's refusals in Antigravity's shell tool.
 
 - context-mode's code-running tools, which Antigravity calls through `call_mcp_tool`,
-  skip the guard's shell policy. That stays a defect:
+  skip the guard's shell policy. That is a defect, row X21 of 0003:
   [#450](https://github.com/folotp/pa-agent-kit/issues/450), under
   [#262](https://github.com/folotp/pa-agent-kit/issues/262).
 - `issue-triage take` and `migrate` are not built yet, and the guard does not refuse

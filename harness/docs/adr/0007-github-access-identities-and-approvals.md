@@ -231,7 +231,7 @@ as `deny`):
 |---|---|---|---|
 | Claude Code | `.claude/settings.json`, `permissions.ask` and `permissions.deny` | `ask` rule | `deny` rule |
 | Codex | `.codex/rules/github.rules` | `prefix_rule(…, decision="prompt")` | `decision="forbidden"` |
-| Antigravity | Local-only (`~/.gemini/config/projects/`, `/permissions`); no committed repository file | — (exception X18; guard refuses) | — (exception X18; guard keeps refusal) |
+| Antigravity | Local-only (`~/.gemini/config/projects/`, `/permissions`); no committed repository file | — (exception X18; guard refuses; `take` and `migrate` from #240) | — (exception X18; guard keeps refusal) |
 
 - GitHub carries what it can enforce itself: a `deny` that the collaborator level or
   a ruleset already refuses is not rendered.
@@ -728,7 +728,7 @@ The standalone authentication failure remains part of the F321 evidence.
 The first run of `release-write.yml` (#305's rehearsal) must show that a tag pushed with
 the deploy key starts the Release workflow. The committed `ask`
 rule in a Claude Code cloud session and on PA's phone (block P) is done (GA1).
-G9 runs with GA5. **G11** asks whether a rendered `ask` rule prompts PA in a local
+G9 is done (GA5). **G11** asks whether a rendered `ask` rule prompts PA in a local
 Claude Code session in every mode, auto included, and in local Codex with and without
 `approvals_reviewer = "auto_review"`, with no classifier or reviewer agent answering it
 ([0005](0005-chat-approval-before-an-unsandboxed-handoff.md)). Any mode where it does
