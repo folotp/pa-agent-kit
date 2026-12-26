@@ -325,6 +325,47 @@ class DispatcherTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("mise not found", result.stderr)
 
+    def tools_beside(self, checkout):
+        """The tools folder that the cloud setup script leaves beside a checkout."""
+        tools = Path(f"{checkout}-tools")
+        self.addCleanup(shutil.rmtree, tools, True)
+        (tools / "bin").mkdir(parents=True)
+        (tools / "env.sh").write_text("")
+        (tools / "bin" / "mise").write_text("#!/bin/sh\n")
+        (tools / "bin" / "mise").chmod(0o755)
+        return tools
+
+    def test_only_a_tools_folder_with_mise_is_offered_to_source(self):
+        fixture = FixtureRepo(self, 'profile = "plugin"\ntools = ["python3"]\n')
+        ask = ["bash", "-c", 'source "$1"; beside_tools_env "$2"', "bash", str(ROOT / "harness" / "lib" / "mise.sh")]
+        offered = lambda: subprocess.run([*ask, str(fixture.dir)], capture_output=True, text=True).stdout
+        self.assertEqual(offered(), "")
+        tools = self.tools_beside(fixture.dir)
+        self.assertEqual(offered(), f"{tools}/env.sh\n")
+        worktree = Path(tempfile.mkdtemp(prefix="dev-worktree.")).resolve() / "task"
+        self.addCleanup(shutil.rmtree, worktree.parent, True)
+        git = ["git", "-C", str(fixture.dir), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        for args in (["commit", "-q", "--allow-empty", "-m", "start"], ["worktree", "add", "-q", str(worktree)]):
+            subprocess.run([*git, *args], check=True, env=fixture.env)
+        from_worktree = subprocess.run([*ask, str(worktree)], capture_output=True, text=True, env=fixture.env)
+        self.assertEqual(from_worktree.stdout, f"{tools}/env.sh\n")
+        (tools / "bin" / "mise").unlink()
+        self.assertEqual(offered(), "")
+
+    @unittest.skipIf(
+        any(os.access(p, os.X_OK) for p in MISE_LOCATIONS),
+        "mise is installed in a location the dispatcher searches",
+    )
+    def test_missing_mise_with_tools_beside_the_checkout_names_the_file_to_source(self):
+        fixture = FixtureRepo(self, 'profile = "plugin"\ntools = ["python3"]\n')
+        tools = self.tools_beside(fixture.dir)
+        home = Path(tempfile.mkdtemp(prefix="dev-home."))
+        self.addCleanup(shutil.rmtree, home, True)
+        result = run_dev(fixture.dir, "check", env={"HOME": str(home), "PATH": MINIMAL_PATH})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"source {tools}/env.sh", result.stderr)
+        self.assertNotIn("official installer", result.stderr)
+
 
 class VerbsAndCheckTest(unittest.TestCase):
     """The repository's own verbs ([verbs]) and its offline `check` command (harness.toml)."""

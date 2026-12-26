@@ -290,7 +290,7 @@ cd /workspace/REPO && source /workspace/REPO-tools/env.sh && ./dev check
 
 The install log ends with `Setup finished.`. Its `Skipped:` line is expected: the login shell `PATH`, and whatever the image lacks and only root or Go could add (`shellcheck`, `shfmt` and `actionlint` on 2026-12-26).
 
-**If a task says `mise not found`**, it did not source `env.sh`, or its snapshot never ran the install script. Where `/workspace/REPO-tools/env.sh` is missing, run the install script in the setup session, publish, and start a new task. Do not install `mise` by hand, whatever the message suggests.
+**If a task says `mise not found`**, it did not source `env.sh`, or its snapshot never ran the install script. In the first case `./dev` names the file to source, and sources nothing itself. Where `/workspace/REPO-tools/env.sh` is missing, run the install script in the setup session, publish, and start a new task. Do not install `mise` by hand, whatever the message suggests.
 
 Rehearsed on 2026-12-26 in a Linux container, as a user without `sudo` and with a read-only home, on this repository and on a repository that copies the core: every step ran or was listed as skipped, the home folder stayed empty, and `./dev check` passed in a new shell after `source`. The same day, this repository's Codex environment passed the setup and `./dev check` when its setup agent ran them; a task started after publishing was not yet checked.
 
