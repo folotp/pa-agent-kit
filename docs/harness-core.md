@@ -276,7 +276,23 @@ And the **start skill** says to run, before any command:
 cd /workspace/REPO && source /workspace/REPO-tools/env.sh
 ```
 
-A change to either field reaches new tasks only after **Republish**. Rehearsed on 2026-12-26 in a Linux container, as a user without `sudo` and with a read-only home, on this repository and on a repository that copies the core: every step ran or was listed as skipped, the home folder stayed empty, and `./dev check` passed in a new shell after `source`. Not yet run in Codex Cloud itself.
+**To have Codex write both fields**, paste this to the environment's setup agent. It works for every repository:
+
+```text
+Set up this environment as the section "Where the home folder is read-only" says, in https://raw.githubusercontent.com/folotp/pa-agent-kit/main/docs/harness-core.md. Use the shared setup script it names: do not copy it, write your own env.sh or install mise yourself. REPO is the name of this repository's folder under /workspace. Then run the install script, run the check the section gives in a new shell, and save the environment as a draft. Do not change repository files. If a step or the check fails, show me the lines and stop.
+```
+
+**Then publish and check.** Saving the fields installs nothing: a new task starts from the files that the setup session had when the environment was published. So let the setup agent run the install script, then **Publish** (**Republish** after any later change to either field). In a new task:
+
+```bash
+cd /workspace/REPO && source /workspace/REPO-tools/env.sh && ./dev check
+```
+
+The install log ends with `Setup finished.`. Its `Skipped:` line is expected: the login shell `PATH`, and whatever the image lacks and only root or Go could add (`shellcheck`, `shfmt` and `actionlint` on 2026-12-26).
+
+**If a task says `mise not found`**, it did not source `env.sh`, or its snapshot never ran the install script. Where `/workspace/REPO-tools/env.sh` is missing, run the install script in the setup session, publish, and start a new task. Do not install `mise` by hand, whatever the message suggests.
+
+Rehearsed on 2026-12-26 in a Linux container, as a user without `sudo` and with a read-only home, on this repository and on a repository that copies the core: every step ran or was listed as skipped, the home folder stayed empty, and `./dev check` passed in a new shell after `source`. The same day, this repository's Codex environment passed the setup and `./dev check` when its setup agent ran them; a task started after publishing was not yet checked.
 
 #### The line to paste
 
