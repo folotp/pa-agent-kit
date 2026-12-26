@@ -159,7 +159,7 @@ The merge is PA's and is never part of a goal's condition.
 
 ### 2.4 Models and effort
 
-Each session names a profile from the [model-selection guide](../model-selection.md#profiles)
+Each session names a profile from the [cross-client planning guide](../model-selection/plan-sessions-across-ai-clients.md#profiles)
 and its review tier. Follow the guide when a required client's mapping is missing.
 
 ### 2.5 Overflow

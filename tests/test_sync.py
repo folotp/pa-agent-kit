@@ -75,7 +75,12 @@ class SyncTest(unittest.TestCase):
         agent = "{} <{}>".format(*agent_identity())
         self.assertEqual(git(self.consumer, "log", "-1", "--format=%an <%ae>|%cn <%ce>").strip(), f"{agent}|{agent}")
         for name in ("dev", "conf.awk", "gate", "guard", "agent-guard", "core.files", "agent-identity",
-                     "bindings/.claude/settings.json", "templates/AGENTS.shared.md", "lib/operator_docs.py"):
+                     "bindings/.claude/settings.json", "templates/AGENTS.shared.md", "lib/operator_docs.py",
+                     "model-selection.md", "model-selection-evidence.md",
+                     "model-selection/choose-a-model-for-codex.md",
+                     "model-selection/choose-a-model-for-claude-code.md",
+                     "model-selection/choose-a-model-for-antigravity.md",
+                     "model-selection/plan-sessions-across-ai-clients.md"):
             self.assertEqual((self.consumer / ".harness" / name).read_bytes(), (ROOT / "harness" / name).read_bytes(), name)
         self.assertTrue(os.access(self.consumer / ".harness" / "dev", os.X_OK))
         self.assertFalse((self.consumer / ".harness" / "scripts").exists(), "a file core.files does not name is not core")

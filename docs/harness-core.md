@@ -23,7 +23,9 @@ The workshop ships the shared dispatcher, checks, release gate, guard, Git hooks
 | `harness/skill-links` | Install or check skill discovery links. |
 | `harness/harness-sync` | Select a workshop tag and open a consumer sync PR as the agent account. |
 | `harness/README.md`, `harness/templates/` | Consumer operating guide, starter files and CI skeleton. |
-| `harness/model-selection.md` | Session profiles, PA's lookup, and dated model and cost evidence. The shared agent instructions point to the installed copy. |
+| `harness/model-selection.md` | Index of model selection and planning guides. |
+| `harness/model-selection/` | Client guides for model and effort judgment when an AI launches a session or subagent, plus the cross-client planning guide with the profiles and PA's approved lookup. The shared instructions name each file directly. The workshop check limits each guide to 12 KiB. |
+| `harness/model-selection-evidence.md` | Model catalogue, dated benchmark and cost evidence, and source references for the guide. |
 | `harness/core.files` | Inventory read at the selected Git revision. |
 | `harness.toml`, `mise.toml`, `mise.lock` | Settings and pins, per repository. |
 
