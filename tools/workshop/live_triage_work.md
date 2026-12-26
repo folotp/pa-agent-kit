@@ -37,6 +37,11 @@ disposable parent, run the recipe with `prepare` in place of `v27`. Once R6
 registers `take` behind the client's `ask` rule, approve the command from
 the client and read back the parent and its two steps.
 
+The command names no repository: run it from a clone of test-repo that no
+other session uses, through a `harness` link to the branch under test. Tell
+PA what the prompt will do before it appears. On a closed parent, the
+command is `harness/issue-triage take 107 --reopen`.
+
 ```sh
 cd /private/tmp/triage-r5-test-239 && ~/Developer/Worktrees/pa-agent-kit/triage-r5/harness/github-read '{"operation":"issue-relationships","repo":"folotp/test-repo","number":107}'
 ```
@@ -44,7 +49,13 @@ cd /private/tmp/triage-r5-test-239 && ~/Developer/Worktrees/pa-agent-kit/triage-
 The parent should be open and Todo with a directive recorded in its
 summary. The first step should be In progress with one linked branch and a
 claim record. The second should be Todo, blocked by the first. The brief
-should name the first step and its branch.
+should name the first step and its branch, in at most 40 lines. Run the same
+command again: it should refuse because the first step is claimed, and the
+parent should still have two steps.
+
+R6 ran this on 2026-12-26. The first run made both steps and stopped at a
+link that GitHub showed a moment late, which the read-backs now wait for. The
+second run found both steps and claimed #133. The third refused.
 
 ## Reservation recovery (#317)
 

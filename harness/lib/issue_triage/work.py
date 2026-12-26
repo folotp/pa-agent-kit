@@ -10,6 +10,7 @@ from hashlib import sha256
 import json
 import re
 import secrets
+import time
 
 from github_http import Refusal
 from github_read import COMMENT_ACTOR, EDITOR, STATUS, repo_query
@@ -97,14 +98,15 @@ def branch_name(number, released):
 class Work(apply.Writer):
     """An explicit run as the agent account; `client_name` notes which client ran it."""
 
-    def __init__(self, reader, make_client, repo, configuration, identity, client_name, clock=None):
+    def __init__(self, reader, make_client, repo, configuration, identity, client_name, clock=None,
+                 sleep=time.sleep):
         self.clients = []  # every client of this run, so `writes_sent` counts each write the run sends
 
         def tracked(scope):
             self.clients.append(make_client(scope))
             return self.clients[-1]
 
-        super().__init__(reader, tracked, repo, configuration)
+        super().__init__(reader, tracked, repo, configuration, sleep=sleep)
         self.identity, self.client_name = identity.casefold(), client_name
         # The App login that this client had before GA9 (#308): it may still hold a claim or a reservation.
         # A session that says it is neither Claude Code nor Codex ("agent") is Antigravity.
@@ -379,7 +381,7 @@ class Work(apply.Writer):
         client = self.client_for(number)
         branch = branch_name(number, record.get("released") or [])
         client.create_linked_branch(number, issue["node_id"], repository, oid, branch)
-        if branch not in self.linked_names(number):
+        if not self.reads_back(lambda: branch in self.linked_names(number)):
             raise Refusal("the winning branch did not read back on the issue")
         record["claim"] = {"identity": self.identity, "client": self.client_name, "at": self.now(), "branch": branch}
         record.pop("claim_transition", None)
@@ -697,8 +699,14 @@ class Work(apply.Writer):
         if pre_write:
             pre_write()
         self.client_for(parent).add_step(parent, issue["id"])
-        relation = self.relationships(number)
-        if (((relation or {}).get("parent") or {}).get("ref") or "").casefold() != ref:
+        relation = None
+
+        def linked():
+            nonlocal relation
+            relation = self.relationships(number)
+            return (((relation or {}).get("parent") or {}).get("ref") or "").casefold() == ref
+
+        if not self.reads_back(linked):
             raise Refusal("the sub-issue link for #%d did not read back" % number)
         return relation
 
@@ -725,8 +733,8 @@ class Work(apply.Writer):
                 pre_write()
             call = getattr(self.client_for(number), "add_" + kind)
             call((self.repo, number), (self.repo, target, other["id"]))
-        if not (linked(self.relationships(number), kind, ref)
-                and linked(self.relationships(target), reverse, reciprocal)):
+        if not (self.reads_back(lambda: linked(self.relationships(number), kind, ref))
+                and self.reads_back(lambda: linked(self.relationships(target), reverse, reciprocal))):
             raise Refusal("the relationship between #%d and #%d did not read back" % (number, target))
 
     def reserve_operation(self, number, operation, resume=False):

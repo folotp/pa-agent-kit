@@ -65,6 +65,6 @@ The message says what is missing and who can clear it. Do that, or tell PA. What
 
 ## In a chat without a shell
 
-There is no command here, so use the client's GitHub connector, and only for what it offers. Read .github/issue-triage.json first, follow 'Before you create', and say which values and links you could not set. The repository's Actions jobs triage the issue afterwards.
+There is no command here, so use the client's GitHub connector, and only for what it offers. Read .github/issue-triage.json first, follow 'Before you create', and say which values and links you could not set. Claude's connector sets the type and the priority. ChatGPT's sets neither (checked 2026-12-26): give both values in your reply, for PA or a session to set. The repository's Actions jobs triage the issue afterwards.
 
 Do not claim, split, take, complete, close or mark a duplicate through a connector: those need the command's checks. Say so, and suggest a Claude Code or Codex session.

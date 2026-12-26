@@ -79,7 +79,7 @@ class WorkFixture(unittest.TestCase):
 
     def setUp(self):
         self.sim = gh.Sim()
-        self.runs = []
+        self.runs, self.pauses = [], []
         self.sim.issue(42, type_name="Task")
 
     def run_work(self, identity=gh.CLAUDE, client_name="claude", after=None):
@@ -91,7 +91,7 @@ class WorkFixture(unittest.TestCase):
         after = self.AFTER if after is None else after
         run = work.Work(self.sim, lambda scope: WorkClient(gh.REPO, gh.OWNER["login"], scope, api=self.sim),
                         gh.REPO, self.sim.config, identity["login"], client_name,
-                        clock=lambda: self.sim.instant(after))
+                        clock=lambda: self.sim.instant(after), sleep=self.pauses.append)
         self.runs.append(run)
         return run
 
@@ -503,6 +503,45 @@ class Commands(WorkFixture):
                     run.split(42)
                 self.assertEqual(self.sim.issues[42]["sub_issues"], [43] if stop_after_link else [])
                 self.assertEqual(self.sim.issues[43]["status"], "Backlog")
+
+    @covers("AT-CD-08")
+    def test_take_waits_until_github_shows_each_new_link(self):
+        """Seen live on test-repo#107: the blocked-by link was there, but not yet in the first read after the write."""
+        self.schedule(split=[dict(title=title, scope="Scope.", deliverable="implementation",
+                                  acceptance_criteria=["Done."]) for title in ("First", "Second")])
+        run = self.run_work()
+        relationships, linked_names, late = run.relationships, run.linked_names, set()
+
+        def lagging(number, repo=None):
+            read = relationships(number, repo)
+            for edge in ("parent", "blocked_by", "blocking"):
+                if number in (43, 44) and read[edge] and (number, edge) not in late:
+                    late.add((number, edge))
+                    read = {**read, edge: None if edge == "parent" else []}
+            return read
+
+        def lagging_names(number):
+            names = linked_names(number)
+            if names and "branch" not in late:
+                late.add("branch")
+                return []
+            return names
+
+        run.relationships, run.linked_names = lagging, lagging_names
+        self.assertIn("Branch: ", run.take(42))
+        self.assertEqual({(43, "parent"), (44, "parent"), (44, "blocked_by"), (43, "blocking"), "branch"}, late)
+        self.assertEqual([43, 44], self.sim.issues[42]["sub_issues"])
+        self.assertTrue(self.pauses)
+
+    def test_a_link_that_never_shows_still_stops_the_run(self):
+        self.schedule(split=[dict(title=title, scope="Scope.", deliverable="implementation",
+                                  acceptance_criteria=["Done."]) for title in ("First", "Second")])
+        run = self.run_work()
+        relationships = run.relationships
+        run.relationships = lambda number, repo=None: {**relationships(number, repo), "blocking": []}
+        with self.assertRaisesRegex(Refusal, "relationship between #44 and #43 did not read back"):
+            run.split(42)
+        self.assertEqual(list(work.apply.STATUS_SETTLE), self.pauses)
 
     def test_split_rechecks_parent_before_dependency_write(self):
         self.schedule(split=[dict(title=title, scope="Scope.", deliverable="implementation",
