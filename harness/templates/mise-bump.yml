@@ -1,8 +1,8 @@
 # Mise bump job of the harness core (.harness/templates/mise-bump.yml). Dependabot cannot update
 # `mise.toml` or `mise.lock`, so this job does for the mise pins what Dependabot does for the
-# actions. The first local sync can seed it at .github/workflows/mise-bump.yml. A bot sync
-# reports a missing workflow for separate adoption. PA pushes the workflow through
-# /dev-run-with-owner-token. From then on it is the repository's file.
+# actions. The first local sync can seed it at .github/workflows/mise-bump.yml. A sync PR
+# reports a missing workflow for separate adoption. An agent pushes the workflow after PA's
+# yes, which the pre-push hook asks for. From then on it is the repository's file.
 #
 # Two kinds, one PR each, never more than one open PR per kind:
 #   version   monthly. `mise upgrade --bump` with a minimum release age of 7 days (the cooldown of
@@ -14,7 +14,7 @@
 #
 # The mise binary itself (MISE_VERSION, MISE_SHA256 here and in the other workflows, `min_version`
 # in mise.toml) is only reported in the PR body or the job summary when a release at least 7 days
-# old is newer: a workflow-file change needs PA's token, which a bot job never holds.
+# old is newer: a workflow-file change needs PA's yes, which no job can ask for.
 #
 # The prepare job installs tools and verifies the new lock with a read-only token. It transfers
 # a patch and reports through an artifact of this run. The publish job checks out the same
@@ -298,7 +298,7 @@ jobs:
             echo
             echo "Done by the job: the new lock installs (\`./dev setup\` ran from it, which ends with \`./dev check\`). \`./dev ci\` has not run on the new tools yet; it runs as this PR's own required check."
             echo
-            echo "Left for PA: review the pin changes and the required check. For a held run, use \`/dev-run-with-owner-token\` to find its approval page."
+            echo "Left for PA: review the pin changes and the required check. If GitHub holds the run for approval, approve it from the checks of this PR."
             echo
             echo "Next step: use \`/dev-status\` to open and review this PR after its required check passes. PA merges on GitHub."
           } > "$RUNNER_TEMP/body.md"

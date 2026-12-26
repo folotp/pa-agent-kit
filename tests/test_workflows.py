@@ -374,7 +374,7 @@ class MiseBumpTemplateTest(unittest.TestCase):
         body = last[last.index("Done by the job:"):last.index('} > "$RUNNER_TEMP/body.md"')]
         self.assertLess(body.index("Done by the job:"), body.index("Left for PA:"))
         self.assertLess(body.index("Left for PA:"), body.index("Next step:"))
-        self.assertIn("/dev-run-with-owner-token", body)
+        self.assertIn("approve it from the checks of this PR", body)
         self.assertEqual(body.count("Next step:"), 1)
         self.assertIn("/dev-status", body[body.index("Next step:"):])
 

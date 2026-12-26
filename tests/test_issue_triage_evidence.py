@@ -633,6 +633,11 @@ class EvidenceCommandTest(unittest.TestCase):
                 self.assertEqual("", done.stdout)
 
     def test_the_checkout_names_the_repository_of_a_command_without_repo(self):
+        # A git hook in a linked worktree exports GIT_DIR, which would turn the calls below onto the real repository.
+        own = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        patched = mock.patch.dict(os.environ, own, clear=True)
+        patched.start()
+        self.addCleanup(patched.stop)
         subprocess.run(["git", "init", "-q", str(self.directory)], check=True)
         done = self.run_command("5", cwd=self.directory)
         self.assertEqual(1, done.returncode)
