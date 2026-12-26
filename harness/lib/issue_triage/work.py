@@ -106,7 +106,9 @@ class Work(apply.Writer):
         super().__init__(reader, tracked, repo, configuration)
         self.identity, self.client_name = identity.casefold(), client_name
         # The App login that this client had before GA9 (#308): it may still hold a claim or a reservation.
-        self.identities_of_client = {self.identity, "%s-%s[bot]" % (repo.split("/")[0].casefold(), client_name)}
+        # A session that says it is neither Claude Code nor Codex ("agent") is Antigravity.
+        app = "antigravity" if client_name == "agent" else client_name
+        self.identities_of_client = {self.identity, "%s-%s[bot]" % (repo.split("/")[0].casefold(), app)}
         self.identities = None
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.held = []  # reservations this run won: number, ref, intent commit, repository id, writes at the win
