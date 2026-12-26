@@ -141,7 +141,6 @@ class ClosureAuthorTest(ApprovalAssertions):
         "gh api -X PATCH repos/folotp/ha-config/issues/$N -f state=closed",
         "gh api -X PATCH \"repos/folotp/ha-config/issues/$(cat num)\" -f state=closed",
         "gh api -X PATCH repos/folotp/ha-config/issues/$(</tmp/n) -f state=closed",
-        "gh api -X PATCH \"$URL\" -f state=closed",
         "gh api -X PATCH 'repos/folotp/ha-config/issues/1?state=closed'",
         "gh api -X PATCH repos/folotp/ha-config/issues/1 -f \"state=$(echo closed)\"",
         "bash -lc 'gh api -X PATCH repos/folotp/ha-config/issues/1 -f state=closed'",
@@ -296,8 +295,8 @@ class WorkflowFileFormsTest(ApprovalAssertions):
         "gh api -X POST repos/{owner}/{repo}/git/trees -f base_tree=a -f 'tree[][path]=.github/workflows/ci.yml' -f 'tree[][sha]=b'",
         "gh api repos/{owner}/{repo}/git/trees -f 'tree[][path]=.github' -f 'tree[][type]=tree' -f 'tree[][sha]=b'",
         "gh api -X POST repos/{owner}/{repo}/git/trees --input tree.json",
-        "gh api graphql -f query='mutation { createCommitOnBranch(input: {fileChanges: {additions: [{path: \".github/workflows/ci.yml\", contents: \"eA==\"}]}}) { commit { oid } } }'",
-        "gh api graphql -f query='mutation { createCommitOnBranch(input: {fileChanges: {additions: [{path: \"\\u002egithub/workflows/ci.yml\", contents: \"eA==\"}]}}) { commit { oid } } }'",
+        "gh api graphql -f query='mutation { createCommitOnBranch(input: {branch: {repositoryNameWithOwner: \"folotp/pa-agent-kit\"}, fileChanges: {additions: [{path: \".github/workflows/ci.yml\", contents: \"eA==\"}]}}) { commit { oid } } }'",
+        "gh api graphql -f query='mutation { createCommitOnBranch(input: {branch: {repositoryNameWithOwner: \"folotp/pa-agent-kit\"}, fileChanges: {additions: [{path: \"\\u002egithub/workflows/ci.yml\", contents: \"eA==\"}]}}) { commit { oid } } }'",
         "bash -c 'gh api -X PUT repos/folotp/pa-agent-kit/contents/.github/workflows/ci.yml -f content=eA=='",
         "bash -lc 'gh api -X PUT repos/folotp/pa-agent-kit/contents/.github/workflows/ci.yml -f content=eA=='",
         "gh api -X PUT \"repos/{owner}/{repo}/contents/.github/workflows/$(basename a b)\" -f content=eA==",
@@ -309,7 +308,7 @@ class WorkflowFileFormsTest(ApprovalAssertions):
         "gh api -X PUT repos/{owner}/{repo}/contents/docs/a.md -f content=eA== -f message=m",
         "gh api -X POST repos/{owner}/{repo}/git/trees -f base_tree=a -f 'tree[][path]=docs/a.md' -f 'tree[][sha]=b'",
         "gh api 'repos/{owner}/{repo}/git/trees/main?recursive=1'",
-        "gh api graphql -f query='mutation { createCommitOnBranch(input: {fileChanges: {additions: [{path: \"docs/a.md\", contents: \"eA==\"}]}}) { commit { oid } } }'",
+        "gh api graphql -f query='mutation { createCommitOnBranch(input: {branch: {repositoryNameWithOwner: \"folotp/pa-agent-kit\"}, fileChanges: {additions: [{path: \"docs/a.md\", contents: \"eA==\"}]}}) { commit { oid } } }'",
         "gh workflow list",
         "git push origin HEAD:refs/heads/feat",
         "git add .github/workflows/ci.yml",
@@ -643,7 +642,7 @@ class ReleaseTest(ApprovalAssertions):
         "gh api -XPOST repos/{owner}/{repo}/git/refs -f \"ref=$REF\" -f sha=a",
         "gh api -X POST repos/{owner}/{repo}/git/refs -f ref=refs/heads/x -f ref=refs/tags/v1.0.0 -f sha=a",
         "gh api -X POST repos/{owner}/{repo}/git/refs --input ref.json",
-        "gh api -X POST \"$URL\" -f ref=refs/tags/v1.0.0 -f sha=a",
+        "gh api -X POST \"repos/folotp/pa-agent-kit/$PATH\" -f ref=refs/tags/v1.0.0 -f sha=a",
         "gh api graphql -f query='mutation { createRef(input: {repositoryId: \"R\", name: \"refs/tags/v1.0.0\", oid: \"a\"}) { clientMutationId } }'",
         "gh api graphql -f query='mutation { a: createRef(input: {name: \"refs/heads/x\"}) { x } b: createRef(input: {name: \"refs/tags/v1\"}) { x } }'",
     ]
@@ -769,8 +768,8 @@ class ReleaseTest(ApprovalAssertions):
             "(gh workflow run validate.yml)",
             "gh workflow run validate.yml>/dev/null",
             'gh api -X POST "repos/{owner}/{repo}/issues/$(cat n)/comments" --input "$f"',
-            'gh api -X POST "repos/$R/statuses/$sha" --input b.json',
-            'gh api -X POST "repos/$R/issues/$n/comments" --input body.json',
+            'gh api -X POST "repos/{owner}/{repo}/statuses/$sha" --input b.json',
+            'gh api -X POST "repos/folotp/pa-agent-kit/issues/$n/comments" --input body.json',
             'gh api -X POST "repos/{owner}/{repo}/issues/$n" --input body.json',
         ):
             with self.subTest(command=command):
@@ -862,7 +861,7 @@ class CarrierTest(unittest.TestCase):
         def pick(*words):
             return [command for command in ALWAYS_DENIED if any(word in command for word in words)]
 
-        hooks = pick("--no-verify", "commit -n", "commit -anm", "hooksPath", "hookspath", "alias.")
+        hooks = pick("--no-verify", "commit -n", "commit -anm", "hooksPath", "hookspath", "alias.", "gh alias", "owner/repo alias")
         families = {
             "push to main": [c for c in pick("main", "ma\"\"in", "master") if c not in hooks],
             "force push, every branch, remote deletion": [c for c in pick(
@@ -870,6 +869,7 @@ class CarrierTest(unittest.TestCase):
                 "--forc ", "--del ") if c not in hooks],
             "skipped hooks and aliases": hooks + test_guard.HooksPathTest.REFUSED + test_guard.HooksPathTest.ALIASES,
             "merge and ready": pick(" merge ", " ready ", "/merge", "mergePull", "markPull", "enablePull"),
+            "stacks and Agent Merge": pick("stack", "agent-merge", "merge-async"),
             "releases are created as drafts": pick(" release ", "/releases"),
             "forced local branch deletion": test_guard.GuardTest.BRANCH_FORCE_DELETES,
             "abandoned branch deletion": test_guard.GuardTest.ABANDONED_DELETES,
@@ -938,9 +938,10 @@ class PathSpellingTest(ApprovalAssertions):
                      "repos/$(cat r)/contents/.github//workflows/ci.yml",
                      "repos/$(head -n 1 r)/contents/.github//workflows/ci.yml",
                      "${P:=repos/o/n}/contents/.github//workflows/ci.yml"):
-            self.assertNeedsPA(f'gh api -X PUT "{path}" -f content=eA==', ".github/workflows/")
-        self.assertNeedsPA('gh api -X POST "$P/git/./trees" --input tree.json', ".github/workflows/")
-        self.assertRefused('gh api -X DELETE "repos/$(git config -z r)/git//refs/tags/stable"', "release tag")
+            # The repository is hidden too, which no approval lifts (#427).
+            self.assertRefused(f'gh api -X PUT "{path}" -f content=eA==', "write OWNER/NAME out")
+        self.assertRefused('gh api -X POST "$P/git/./trees" --input tree.json', "write OWNER/NAME out")
+        self.assertRefused('gh api -X DELETE "repos/$(git config -z r)/git//refs/tags/stable"')
         self.assertRefused('gh api -X POST "repos/$(cat r)/actions//workflows/release-write.yml/dispatches" -f ref=main',
                            "Release write workflow")
 
