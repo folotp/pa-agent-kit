@@ -63,7 +63,7 @@ LC_ALL=C
 agent="${1:-}"
 
 # The core directory this guard runs from (`.harness` in a consumer, `harness` in the workshop):
-# messages name the token script by the path the agent can run.
+# messages name its files by the path the agent can run.
 guard_dir="$(dirname "$0")"
 core="$(basename "$guard_dir")"
 case "$core" in harness | .harness) ;; *) core=.harness ;; esac
@@ -102,6 +102,9 @@ trap '[ -n "$decided" ] || deny "the guard stopped on an error, so it judged not
 # The pipe carries the judge's process number on one line, then its stdout, its exit status and its
 # stderr, with NULs between them. Both outputs go through it: a program that outlives the judge would
 # otherwise hold the client's own pipes open, and the client would wait for it.
+#
+# Bash imports SECONDS from the environment, so an exported one would move the deadline.
+SECONDS=0
 if [ "${2:-}" != judge ]; then
   deadline=9 judge_pid="" printed="" status="" reason=""
   exec 4<&0
@@ -1452,12 +1455,12 @@ read_closure_target() {
 }
 
 # Prints the login that opened issue or PR $2 of repository $1 (one number series, so one read
-# serves both), or nothing when GitHub does not say in time: 6 seconds, or what is left of the
-# hook's first 8. The bindings give the hook 10, past which a client lets the call through, and
-# the helper that ran before may have used 8 (SECONDS counts from the judge's start).
+# serves both), or nothing when GitHub does not say in time: by the judge's 6th second, the
+# helper that ran before included. SECONDS counts ticks of the clock, so the lookup can end almost 7 s
+# after the judge's start and the deadline of 9 come after 8 (issue #432): 6 leaves a full second for
+# the verdict, 7 nothing. gh reads with the session's own login.
 opened_by() {
-  local login="" limit=$((8 - SECONDS))
-  [ "$limit" -le 6 ] || limit=6
+  local login="" limit=$((6 - SECONDS))
   [ "$limit" -gt 0 ] || return 0
   IFS= read -r -t "$limit" login < <(
     exec 2>/dev/null </dev/null
@@ -2108,7 +2111,7 @@ gh_repo_written() {
   fi
   if [[ "$text" =~ $contents_pr_re ]] || { writes_stack "$text" && [[ "$text" =~ $stack_write_re ]]; }; then
     # gh takes -R, then a URL argument, before GH_REPO; other_repo_written judges those. Only the text
-    # from gh on counts: the token script takes a --repo of its own, which leaves gh's target alone.
+    # from gh on counts: a program before it can take a --repo of its own, which leaves gh's target alone.
     bound_match
     cut_at "$text" "${BASH_REMATCH[0]}"
     [[ ! "${BASH_REMATCH[0]}$after_match" =~ $repo_flag_re && ! "$after_match" =~ $url_argument_re ]] || return 1

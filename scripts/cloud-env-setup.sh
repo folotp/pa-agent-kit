@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Cloud environment setup script, for Claude Code cloud and Codex Cloud, in any repository.
 #
-# Purpose:   give every cloud session the same base tools, and a session on a repository with the
-#            harness core the locked tools CI uses, so that red CI is caught before a push.
+# Purpose:   give every cloud session the same base tools. Started in a checkout of a repository
+#            with the harness core, also install the locked tools CI uses, so that red CI is
+#            caught before a push. A session that starts elsewhere, such as one on several
+#            repositories, runs `./dev setup` in each checkout.
 # Usage:     the environment's setup field holds one line that downloads this file and runs it
 #            (docs/harness-core.md, 'The line to paste'). No repository is required: this file
 #            reads nothing next to it. Run it again from a checkout that has `./dev` and
