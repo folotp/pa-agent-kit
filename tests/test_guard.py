@@ -307,9 +307,9 @@ class GuardAssertions(unittest.TestCase):
     # The environment of the guard runs of the two helpers below.
     ENV = None
 
-    def assertDeniedEverywhere(self, command, *messages, tools=""):
+    def assertDeniedEverywhere(self, command, *messages, tools="", cwd="/x"):
         """Every shell tool whose name holds TOOLS refuses COMMAND, with each of MESSAGES."""
-        for agent, payload in shell_payloads(command):
+        for agent, payload in shell_payloads(command, cwd=cwd):
             tool = payload.get("tool_name", "")
             if tools in tool:
                 with self.subTest(command=command, agent=agent, tool=tool):
@@ -317,10 +317,10 @@ class GuardAssertions(unittest.TestCase):
                     for message in messages or ("",):
                         self.assertDenied(result, message, agent)
 
-    def assertAllowedEverywhere(self, command, batch=True):
+    def assertAllowedEverywhere(self, command, batch=True, cwd="/x"):
         """Every shell tool passes COMMAND; without BATCH, all but ctx_batch, which runs its
         commands one by one and judges the text as written (as for #212)."""
-        for agent, payload in shell_payloads(command, batch=batch):
+        for agent, payload in shell_payloads(command, cwd=cwd, batch=batch):
             with self.subTest(command=command, agent=agent, tool=payload.get("tool_name")):
                 self.assertAllowed(run_guard(agent, payload, env=self.ENV))
 
@@ -2774,6 +2774,94 @@ SPELLING_PROSE_PASSES = [
     "gh api repos/folotp/pa-agent-kit/issues/5/comments -f body='see repos/o/r/actions/variables here'",
 ]
 SPELLING_CLIENTS = (("claude", "Bash"), ("antigravity", None))
+
+
+# Issue #422: a write whose path hides, in an expansion, that it is a merge, and the near misses.
+HIDDEN_MERGE_DENIES = [
+    'gh api -X PUT "$PR_URL/merge"',
+    'gh api -X PUT "$BASE/pulls/5/$ACTION"',
+    'gh api -XPUT $PR_URL/merge-async -f sha=x',
+    'gh api --method=put "agents/$PR/agent-merge" --input body.json',
+    'gh api "$PR_URL/merge" -X PUT -f merge_method=squash',
+    'gh api -X PUT "${PR_URL:?}/merge"',
+    'gh api -X PUT "${PR_URL%/}/merge/"',
+    'gh api -X PUT "$PR_URL//merge?x=y"',
+    'gh api -X PUT "$PR_URL"/merge',
+    'gh api -X PUT "$(cat pr url)/merge"',
+    'gh api -X PUT $(cat pr url)/merge',
+    'gh api -X PUT "`cat pr`/merge"',
+    'gh api -X "$METHOD" "$PR_URL/merge"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/$(gh pr view --json number --jq .number)/merge"',
+    'gh api -X PUT "repos/$REPO/pulls/$PR/${ACTION}"',
+    'gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/mer$X',
+    'gh api -X POST repos/folotp/pa-agent-kit/pulls/5/$KIND -f body=x',
+    # Found by the code review: around the call, after the path, before it, and inside a word.
+    '(gh api -X PUT "$PR_URL/merge")',
+    '(cd x && gh api -X PUT "$PR_URL/merge")',
+    '(gh api -X PUT "repos/folotp/pa-agent-kit/pulls/5/$ACTION")',
+    '(gh api -X PUT "$MERGE_URL")',
+    'x=`gh api -X PUT $PR_URL/merge`',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/5/$ACTION?merge_method=squash"',
+    'gh api -X PUT "$MERGE_URL?merge_method=squash"',
+    'gh api -X PUT "https://api.github.com/$P"',
+    'gh api -X PUT "https://$API/$P"',
+    'gh api -X PUT "$GITHUB_API_URL/repos/$P"',
+    'gh api -X PUT "$GITHUB_API_URL/repos/folotp/pa-agent-kit/$P"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/5$SUFFIX"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls$SUFFIX"',
+    'gh api -X PUT "repos/$OWNER/pa-agent-kit/$REST"',
+    'gh api -X PUT $FLAGS "$PR_URL/merge"',
+    'gh api -X PUT "' + "$A" * 70 + '/merge"',
+    'gh api -X PUT "$MERGE_URL" # merge now',
+    'gh api -X PUT "$MERGE_URL" > logs/x',
+    'gh api -X PUT "$MERGE_URL" 2>&1',
+    'gh api -X PUT "repositories/$ID/pulls/5/$ACTION"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pull$S/5/merge"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pu$X"',
+    'gh api -X PUT "repo$X"',
+    'gh api -X PUT "HTTPS://api.github.com/$P"',
+    # Only a PUT merges, so a PUT whose last words are hidden is refused where they may be a merge.
+    'gh api -X PUT "$PR_URL/$ACTION"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/$PR_AND_ACTION"',
+    'gh api -X PUT "$MERGE_URL"',
+    "bash -c 'gh api -X PUT \"$PR_URL/merge\"'",
+]
+HIDDEN_MERGE_PASSES = [
+    'gh api "$PR_URL/merge"',
+    'gh api "$BASE/pulls/5/$KIND"',
+    'gh api -X DELETE "agents/$PR/agent-merge"',
+    'gh api -X POST repos/folotp/pa-agent-kit/pulls/$PR/comments -f body=x',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/$PR/comments/$ID/replies" -f body=x',
+    'gh api -X PATCH "repos/folotp/pa-agent-kit/pulls/comments/$ID" -f body=x',
+    'gh api -X PATCH "repos/folotp/pa-agent-kit/pulls/$PR" -f title=x',
+    'gh api -X POST "repos/folotp/pa-agent-kit/issues/$N/comments" -f body="see $PR_URL/merge"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/issues/$N/labels" -f "labels[]=x"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/issues/5/labels" -f "labels[]=$X/merge"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/$PR/update-branch"',
+    'gh api -X PATCH "repos/$REPO/labels/merge" -f color=ff0000',
+    # Words that no merge has there, in any place, and options in a variable.
+    'gh api -X PUT repos/folotp/pa-agent-kit/pulls/$(cat n)/update-branch',
+    'gh api -X PUT "$BASE/pulls/$PR/update-branch"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/issues/5/$KIND"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/branches/$A/$B"',
+    'gh api -X PATCH "repos/folotp/pa-agent-kit/pulls/comments/$ID" -f body=x',
+    'gh api -X PATCH "repos/folotp/pa-agent-kit/labels/$X/merge" -f color=ff0000',
+    'gh api -X PUT $FLAGS repos/folotp/pa-agent-kit/issues/5/labels -f "labels[]=x"',
+]
+
+
+class HiddenMergeTest(GuardAssertions):
+    """Issue #422: a gh api write that may merge a PR is refused when an expansion hides its path."""
+
+    def test_a_write_that_may_be_a_merge_is_refused_in_every_client(self):
+        root = checkout(self)
+        for command in HIDDEN_MERGE_DENIES:
+            self.assertDeniedEverywhere(command, "PA merges", cwd=root)
+
+    def test_a_read_and_a_write_to_another_endpoint_pass(self):
+        root = checkout(self)
+        for command in HIDDEN_MERGE_PASSES:
+            self.assertAllowedEverywhere(command, cwd=root)
 
 
 # In context-mode every rendered form is refused (#335), so another spelling of an ask row's form

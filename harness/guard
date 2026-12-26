@@ -757,7 +757,7 @@ text_search_re="^[[:space:]]*([ef]?grep|rg|git[[:space:]]+(grep|log|show|diff|bl
 expansion_re='[$`]'
 # One expansion that holds no other of its kind.
 # shellcheck disable=SC2016 # the pattern matches the literal characters
-whole_expansion_re='\$\{[^{}]*\}|\$\([^()]*\)|`[^`]*`|\$[A-Za-z0-9_@*#?!-]+'
+whole_expansion_re='\$\{[^{}]*\}|\$\([^()]*\)|`[^`]*`|\$[A-Za-z_][A-Za-z0-9_]*|\$[0-9@*#?!-]'
 # A word that is, or whose name is, an expansion (`$F`, `$K=x`).
 expansion_name_re='[[:space:]][^=[:space:]]*[$`]'
 # A literal segment that no workflow dispatch endpoint has.
@@ -913,11 +913,12 @@ deny_upstream() {
 # a force field with any value but false or 0, or for an --input body, which the guard cannot
 # read. PART comes from the quote-aware view, where a quoted argument with blanks is one word
 # holding \001: it becomes `_`, so prose in a body is not read as the call. Past 512 words the
-# guard denies rather than run past the hook timeout.
+# guard denies rather than run past the hook timeout. api_path is the endpoint as the command writes it,
+# for hidden_merge.
 canonical_api_call() {
-  local lead="" inner="" global="" after="" word="" value="" method="" force="" field="" i=0 n=0 IFS=$' \t'
-  api_method="" api_endpoint="" api_file_input=""
-  local -a words options positional fields
+  local lead="" inner="" global="" after="" word="" value="" method="" force="" field="" i=0 j=0 n=0 IFS=$' \t'
+  api_method="" api_endpoint="" api_path="" api_file_input=""
+  local -a words raw_words options positional fields
   api_canonical=""
   [[ "$1" =~ $api_cmd_re ]] || return 0
   bound_match
@@ -936,8 +937,10 @@ canonical_api_call() {
   # A quoted argument with blanks (\001 in this view) is prose, never a form's word, unless the
   # blanks only end it (`"force=true "`). A `)` or backtick that ends a word closes a command
   # substitution: it is the shell's, not gh's.
+  raw_words=()
   for ((i = 0; i < n; i++)); do
     word=${words[i]}
+    raw_words+=("$word")
     if [[ "$word" == *$'\001'* ]]; then
       # Not one character at a time: that copies a long word for each blank it ends with.
       value=${word%%$'\001'*}
@@ -968,7 +971,19 @@ canonical_api_call() {
       -H | --header | -q | --jq | -t | --template | --hostname | --cache | -p | --preview)
         options+=("$word" "$value") i=$((i + 2)); continue ;;
       -*) options+=("$word") i=$((i + 1)); continue ;;
-      *) positional+=("$word") i=$((i + 1)); continue ;;
+      *)
+        # gh api takes one argument, so a lone expansion right before another one holds options, or
+        # nothing. A comment or a redirection is no argument.
+        if [ "${#positional[@]}" -eq 0 ] ||
+          [[ "${#positional[@]}" -eq 1 && "$api_path" =~ ^($whole_expansion_re)$ && "${raw_words[i]}" == [A-Za-z/\$\`]* ]]; then
+          api_path=${raw_words[i]}
+          # An unquoted command substitution with blanks goes on in the next words.
+          for ((j = i + 1; j < n; j++)); do
+            unfinished_substitution "$api_path" || break
+            api_path+=" ${raw_words[j]}"
+          done
+        fi
+        positional+=("$word") i=$((i + 1)); continue ;;
     esac
     field=1
     # A typed field (-F, --field) reads a value starting with @ from a file.
@@ -1093,6 +1108,58 @@ need_tag_approval() { ask_unless_rule "$1" "this creates a release tag, or may" 
 need_pin_approval() { ask_unless_rule "$1" "this moves the marketplace-wide stable tag" "in the workshop, run the exact command that /dev-plugin-release <plugin> --move-stable prints"; }
 need_publish_approval() { ask_unless_rule "$1" "this publishes a release, which is permanent" "$release_way"; }
 
+# Sets starred_text to TEXT with `*` for each whole expansion, and gh's own placeholders as plain words.
+starred_text=""
+star_expansions() {
+  starred_text=${1//\{owner\}/owner}
+  starred_text=${starred_text//\{repo\}/repo}
+  while [[ "$starred_text" =~ $whole_expansion_re ]]; do starred_text=${starred_text/"${BASH_REMATCH[0]}"/*}; done
+}
+# Whether TEXT opens a `$(` or a backtick that it does not close.
+unfinished_substitution() {
+  local opened closed ticks
+  [[ "$1" == *\$\(* || "$1" == *\`* ]] || return 1
+  opened=${1//[!\(]/} closed=${1//[!\)]/} ticks=${1//[!\`]/}
+  [[ "${#opened}" -gt "${#closed}" || $((${#ticks} % 2)) -eq 1 ]]
+}
+# Issue #422: whether a write with api_method to api_path may merge a PR, as far as its expansions hide it.
+# Each expansion counts as `*`, any text with its slashes. The literal text before the first one must
+# begin a merge's path, the text after the last one must end such a path, and no word between them may
+# belong to another endpoint (after `repos/$REPO/`, a repository of that name reads as the endpoint). GitHub merges with PUT, so a POST or PATCH, which often ends in an ID that
+# is a variable, counts only where the path names the merge or the word after `pulls/<n>/` is hidden.
+merge_name_re='(merge|merge-async|agent-merge)'
+merge_start_re='^((r|re|rep[a-z]*|a[a-z]*|h[a-z]*|[A-Za-z]+:/?/?[^/]*)?|repos/[^/]*|repos/[^/]+/[^/]*|repositories/[0-9]*|(repos/[^/]+/[^/]+|repositories/[0-9]+)/(p|pu|pul|pull|pulls|pulls/[0-9]*|pulls/[0-9]+/([a-z-]*))?)$'
+merge_end_re="(^|/)(pulls/)?[0-9]*/$merge_name_re$"
+no_merge_re='/(issues|labels|milestones|comments|statuses|git|contents|releases|deployments|check-runs|check-suites|runs|actions|branches|rulesets|environments|collaborators|hooks|keys|pages|topics|subscription|starred|teams|members|memberships)(/|$)'
+hidden_merge() {
+  local path=$api_path start="" rest="" last="" marks="" name=""
+  [[ "$path" =~ $expansion_re ]] || return 1
+  marks=${path//[!\$\`]/}
+  [[ "${#path}" -le 4096 && "${#marks}" -le 64 ]] || return 0
+  star_expansions "$path"
+  # What is left of a nested or unfinished expansion may stand for anything that follows.
+  path=${starred_text%%[\$\`]*}
+  [ "$path" = "$starred_text" ] || path+="*"
+  path=${path%%[?#]*}
+  # The end of a subshell or a command substitution around the call.
+  while [[ "$path" == *\) ]]; do path=${path%?}; done
+  path=${path%/}
+  [[ ! "$path" =~ ^[A-Za-z]+://[^/]*/ ]] || path=${path#"${BASH_REMATCH[0]}"}
+  path=${path#/}
+  path=${path#agents/}
+  [[ "$path" == *\** ]] || return 1
+  start=${path%%\**} rest=${path#*\*} last=${path##*\*}
+  [[ "$start" =~ $merge_start_re ]] || return 1
+  # Of `pulls/<n>/<word>`, the literal beginning of the word.
+  name=${BASH_REMATCH[5]:-}
+  [[ merge == "$name"* || merge-async == "$name"* || agent-merge == "$name"* ]] || return 1
+  [[ ! "$rest" =~ $no_merge_re ]] || return 1
+  [[ ! "$last" =~ $merge_end_re ]] || return 0
+  # The end of the name itself, after an expansion that holds its beginning or all of it.
+  [[ merge == *"$last" || merge-async == *"$last" || agent-merge == *"$last" ]] || return 1
+  case $api_method in POST | PATCH) [[ "$path" =~ (^|/)pulls/[^/]+/[^/]*$ ]] ;; esac
+}
+
 # Whether NAME may be the Release write workflow: anything but a plain name that is not its own. An ID,
 # a glob, an expansion or a redirection hides the name.
 release_write_named() {
@@ -1109,9 +1176,8 @@ hidden_dispatch() {
   local text=$1 last=""
   [[ "$text" =~ $expansion_re ]] || return 1
   [ "${#text}" -le 4096 ] || return 0
-  text=${text//\{owner\}/owner}
-  text=${text//\{repo\}/repo}
-  while [[ "$text" =~ $whole_expansion_re ]]; do text=${text/"${BASH_REMATCH[0]}"/*}; done
+  star_expansions "$text"
+  text=$starred_text
   # What is left of a nested or unfinished expansion may stand for anything, and so may `..`.
   [[ "$text" != *[\$\`\(\)\{\}]* && "$text" != *..* ]] || return 0
   text=${text%%[?#]*}
@@ -1174,8 +1240,11 @@ judge_api_content() {
   fi
   # Issue #416: the policy's patterns need a literal `repos/`, which a variable can hold. DELETE turns
   # Agent Merge off.
-  if [ "$api_method" != DELETE ] && [[ "$path" =~ /pulls/[^/]+/(merge|merge-async|agent-merge)$end ]]; then
+  if [ "$api_method" != DELETE ] && [[ "$path" =~ /pulls/[^/]+/$merge_name_re$end ]]; then
     deny "PA merges PRs and marks them ready, through Agent Merge too: tell PA the PR number; /dev-status lists it"
+  fi
+  if [ "$api_method" != DELETE ] && hidden_merge; then
+    deny "PA merges PRs, and this gh api call may be a merge: an expansion hides its path. Write the path out; to have a PR merged, tell PA its number; /dev-status lists it"
   fi
   # Every spelling of the fields, and the query string; the last value of a field wins, so only
   # a call whose every state is `open` closes nothing.
@@ -2328,8 +2397,8 @@ read_narrow_text() {
 #   - percent-encoded letters, digits and `-._~/` are decoded;
 #   - `//` and `/./` become `/`, a leading `./` and a final `/` or `/.` go;
 #   - the `#fragment`, which gh does not send, goes.
-# An expansion stays as written (unlike whole_expansion_re, `$x-y` ends at the name here: the rest is
-# literal text of the path). A `..` stays too, and judge_api_content refuses it in a write.
+# An expansion stays as written (`$x-y` ends at the name: the rest is literal text of
+# the path). A `..` stays too, and judge_api_content refuses it in a write.
 # \010 stands around the number of an expansion that is set aside; GitHub accepts no path that holds one.
 # shellcheck disable=SC2016 # awk program, not shell
 plain_paths_awk='
@@ -2443,7 +2512,7 @@ read_nested_code() {
 
 gh_repo_assigned="" gh_repo_values="" hooks_env_seen="" default_target_read="" default_target=""
 closure_seen="" closure_target="" named_repo="" config_words=0 nested_code="" split_value="" quoted_bracket=""
-api_summary="" api_method="" api_endpoint="" api_file_input="" cd_seen="" api_seen=""
+api_summary="" api_method="" api_endpoint="" api_path="" api_file_input="" cd_seen="" api_seen=""
 
 # The policy's rendered forms that this tool's client cannot apply itself (#335, #338 and #390), on PART.
 judge_policy_forms() {
