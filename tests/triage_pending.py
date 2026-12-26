@@ -10,11 +10,6 @@ The sessions are R1 to R10 of harness/docs/issue-triage-implementation-plan.md.
 from triage_ids import pending
 
 pending(
-    "R6",
-    "AT-SK-04",
-)
-
-pending(
     "R8",
     "AT-AC-01", "AT-AC-03", "AT-AC-04", "AT-AC-06", "AT-AC-07", "AT-AC-15", "AT-AC-16", "AT-AC-17", "AT-AC-18",
     "AT-AC-19", "AT-BA-01",

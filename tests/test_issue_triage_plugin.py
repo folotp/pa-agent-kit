@@ -63,6 +63,15 @@ class SkillTest(unittest.TestCase):
     def setUp(self):
         self.text = SKILL.read_text()
 
+    @covers("AT-SK-04")
+    def test_the_connector_check_is_recorded_and_its_limits_are_in_the_skill(self):
+        """PA checked both chat clients on 2026-12-26 (folotp/test-repo#131 and #132)."""
+        chat = " ".join(self.text.split("## In a chat without a shell")[1].split())
+        self.assertIn("Claude's connector sets the type and the priority. ChatGPT's sets neither", chat)
+        decisions = (ROOT / "harness/docs/adr/0001-issue-triage-and-state-machine.md").read_text()
+        row = next(line for line in decisions.splitlines() if line.startswith("| V31 |"))
+        self.assertIn("Checked by PA (R6, 2026-12-26", row)
+
     @covers("AT-SK-01")
     def test_every_action_is_in_the_skill_and_no_vocabulary_is(self):
         for action in (*actions.COMMANDS, "split", "claim", "release", "ask", "complete", "request-review", "take", "queue"):
