@@ -2770,6 +2770,11 @@ SPELLING_PASSES = [
     # Reading Agent Merge and turning it off (#416).
     "gh api agents/repos/folotp/pa-agent-kit/pulls/5/agent-merge",
     "gh api -X DELETE agents/repos/folotp/pa-agent-kit/pulls/5/agent-merge",
+    # Turning auto-merge off, and the cloud proxy's other paths (#425).
+    "gh api -X DELETE repos/folotp/pa-agent-kit/pulls/5/ccr/auto_merge",
+    "gh api repos/folotp/pa-agent-kit/pulls/5/ccr/review_threads",
+    "gh api -X POST repos/folotp/pa-agent-kit/pulls/5/ccr/convert_to_draft",
+    "gh api -X POST repos/folotp/pa-agent-kit/pulls/5/ccr/comments/7/resolve",
     "gh api -X POST repos/folotp/pa-agent-kit/issues -f title=x --input body.json",
 ]
 
@@ -2826,11 +2831,33 @@ HIDDEN_MERGE_DENIES = [
     'gh api -X PUT "repos/folotp/pa-agent-kit/pu$X"',
     'gh api -X PUT "repo$X"',
     'gh api -X PUT "HTTPS://api.github.com/$P"',
-    # Only a PUT merges, so a PUT whose last words are hidden is refused where they may be a merge.
+    # The last words are hidden, and may be a merge.
     'gh api -X PUT "$PR_URL/$ACTION"',
     'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/$PR_AND_ACTION"',
     'gh api -X PUT "$MERGE_URL"',
     "bash -c 'gh api -X PUT \"$PR_URL/merge\"'",
+    # Issue #425: the cloud proxy's own paths, whose name or any part before it is hidden.
+    'gh api -X PUT "$PR_URL/ccr/auto_merge" -f merge_method=squash',
+    'gh api -X POST "$PR_URL/ccr/ready_for_review"',
+    'gh api -X POST "$CCR/ready_for_review"',
+    'gh api -X POST "$CCR/auto_merge"',
+    'gh api -X POST "$PR_URL/ccr/$ACTION"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/$PR/ccr/$ACTION"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/5/ccr/$ACTION"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/5/ccr/auto_$X"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/5/ccr/ready$X"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/5/ccr/${X}_for_review"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/5/c$X"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/5/$X/$ACTION"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/5/$X/ready_for_review"',
+    # Found by the code review: a name that shares its word or its whole tail with an expansion.
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/${X}auto_merge"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/${X}_for_review"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/$PR_AND_ACTION"',
+    'gh api -X PATCH "repos/folotp/pa-agent-kit/pulls/5/ccr/$ACTION"',
+    'gh api -X PATCH "repos/folotp/pa-agent-kit/pulls/${X}ready_for_review"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/5/merge/$X"',
+    'gh api -X PUT "repos/folotp/pa-agent-kit/pulls/5/ccr/auto_merge/$X"',
 ]
 HIDDEN_MERGE_PASSES = [
     'gh api "$PR_URL/merge"',
@@ -2852,6 +2879,22 @@ HIDDEN_MERGE_PASSES = [
     'gh api -X PATCH "repos/folotp/pa-agent-kit/pulls/comments/$ID" -f body=x',
     'gh api -X PATCH "repos/folotp/pa-agent-kit/labels/$X/merge" -f color=ff0000',
     'gh api -X PUT $FLAGS repos/folotp/pa-agent-kit/issues/5/labels -f "labels[]=x"',
+    # Issue #425: the cloud proxy's other paths, and turning auto-merge off.
+    'gh api "repos/folotp/pa-agent-kit/pulls/$PR/ccr/review_threads"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/$PR/ccr/convert_to_draft"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/5/ccr/comments/$ID/resolve"',
+    'gh api -X POST "repos/folotp/pa-agent-kit/pulls/$PR/ccr/comments/$ID/resolve"',
+    'gh api -X DELETE "repos/folotp/pa-agent-kit/pulls/$PR/ccr/auto_merge"',
+]
+# Issue #425: the paths that the proxy of a Claude Code cloud session adds for auto-merge and ready for
+# review, written out.
+PROXY_MERGE_DENIES = [
+    "gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/ccr/auto_merge -f merge_method=squash",
+    "gh api -X POST repos/folotp/pa-agent-kit/pulls/5/ccr/ready_for_review",
+    "gh api repos/folotp/pa-agent-kit/pulls/5/ccr/auto_merge -fmerge_method=squash",
+    "gh api /repos/folotp/pa-agent-kit/pulls/$PR/ccr/ready_for_review/ --method=post",
+    "gh api -X PUT repos/folotp/pa-agent-kit/pulls/5//ccr/./auto_merge",
+    "gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/ccr/auto%5Fmerge",
 ]
 
 
@@ -2862,6 +2905,11 @@ class HiddenMergeTest(GuardAssertions):
         root = checkout(self)
         for command in HIDDEN_MERGE_DENIES:
             self.assertDeniedEverywhere(command, "PA merges", cwd=root)
+
+    def test_the_cloud_proxys_merge_paths_are_refused_in_every_client(self):
+        root = checkout(self)
+        for command in PROXY_MERGE_DENIES:
+            self.assertDeniedEverywhere(command, "PA merges PRs and marks them ready", cwd=root)
 
     def test_a_read_and_a_write_to_another_endpoint_pass(self):
         root = checkout(self)

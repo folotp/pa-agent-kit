@@ -1175,10 +1175,16 @@ unfinished_substitution() {
 # Issue #422: whether a write with api_method to api_path may merge a PR, as far as its expansions hide it.
 # Each expansion counts as `*`, any text with its slashes. The literal text before the first one must
 # begin a merge's path, the text after the last one must end such a path, and no word between them may
-# belong to another endpoint (after `repos/$REPO/`, a repository of that name reads as the endpoint). GitHub merges with PUT, so a POST or PATCH, which often ends in an ID that
-# is a variable, counts only where the path names the merge or the word after `pulls/<n>/` is hidden.
-merge_name_re='(merge|merge-async|agent-merge)'
-merge_start_re='^((r|re|rep[a-z]*|a[a-z]*|h[a-z]*|[A-Za-z]+:/?/?[^/]*)?|repos/[^/]*|repos/[^/]+/[^/]*|repositories/[0-9]*|(repos/[^/]+/[^/]+|repositories/[0-9]+)/(p|pu|pul|pull|pulls|pulls/[0-9]*|pulls/[0-9]+/([a-z-]*))?)$'
+# belong to another endpoint (after `repos/$REPO/`, a repository of that name reads as the endpoint).
+# A PATCH, which merges nothing on GitHub and often ends in an ID that is a variable (`pulls/$N`), counts
+# only where the path names the merge or the word after `pulls/<n>/` is hidden.
+# Issue #425: the proxy of a Claude Code cloud session adds two endpoints of its own under `pulls/<n>/ccr/`,
+# which turn on auto-merge and mark a PR ready. They count as merges, with any method but DELETE, as the
+# methods that the proxy takes are its own; so a POST is judged as a PUT is, once `pulls/`, `ccr/`
+# or the end of a name shows.
+merge_names='merge|merge-async|agent-merge|ccr/auto_merge|ccr/ready_for_review'
+merge_name_re="($merge_names)"
+merge_start_re='^((r|re|rep[a-z]*|a[a-z]*|h[a-z]*|[A-Za-z]+:/?/?[^/]*)?|repos/[^/]*|repos/[^/]+/[^/]*|repositories/[0-9]*|(repos/[^/]+/[^/]+|repositories/[0-9]+)/(p|pu|pul|pull|pulls|pulls/[0-9]*|pulls/[0-9]+/([a-z_/-]*))?)$'
 merge_end_re="(^|/)(pulls/)?[0-9]*/$merge_name_re$"
 no_merge_re='/(reviews|requested_reviewers|issues|labels|milestones|comments|statuses|git|contents|releases|deployments|check-runs|check-suites|runs|actions|branches|rulesets|environments|collaborators|hooks|keys|pages|topics|subscription|starred|teams|members|memberships)(/|$)'
 hidden_merge() {
@@ -1188,15 +1194,20 @@ hidden_merge() {
   path=$starred_path
   [[ "$path" == *\** ]] || return 1
   start=${path%%\**} rest=${path#*\*} last=${path##*\*}
+  # A POST that shows nothing of a merge's path is left to the rules for a hidden repository, a release
+  # tag and a dispatch, which judge it by more than its path.
+  [[ "$api_method" != POST || -n "$last" || "$path" == *pulls/* || "$path" == *ccr/* ]] || return 1
   [[ "$start" =~ $merge_start_re ]] || return 1
-  # Of `pulls/<n>/<word>`, the literal beginning of the word.
+  # Of `pulls/<n>/<name>`, the literal beginning of the name.
   name=${BASH_REMATCH[5]:-}
-  [[ merge == "$name"* || merge-async == "$name"* || agent-merge == "$name"* ]] || return 1
+  # A whole name, then an expansion that may be empty: a slash at the end changes nothing.
+  if [[ "$name" =~ ^$merge_name_re/$ && -z "${rest//\*/}" ]]; then return 0; fi
+  [[ "|$merge_names" == *"|$name"* ]] || return 1
   [[ ! "$rest" =~ $no_merge_re ]] || return 1
   [[ ! "$last" =~ $merge_end_re ]] || return 0
   # The end of the name itself, after an expansion that holds its beginning or all of it.
-  [[ merge == *"$last" || merge-async == *"$last" || agent-merge == *"$last" ]] || return 1
-  case $api_method in POST | PATCH) [[ "$path" =~ (^|/)pulls/[^/]+/[^/]*$ ]] ;; esac
+  [[ "$merge_names|" == *"$last|"* ]] || return 1
+  [[ "$api_method" != PATCH || -n "$last" || "$path" =~ (^|/)pulls/[^/]+/(ccr/)?[^/]*$ ]]
 }
 # Sets starred_path to the path of the gh api call that canonical_api_call has read, without the server,
 # `agents/` and the query string, and with `*` for each expansion. Fails when it is too long to read in time.
@@ -1321,9 +1332,9 @@ judge_api_content() {
     deny "this gh api call writes to a path that holds \`..\`, which may be another endpoint than it looks: write the path out"
   fi
   # Issue #416: the policy's patterns need a literal `repos/`, which a variable can hold. DELETE turns
-  # Agent Merge off.
+  # Agent Merge or auto-merge off.
   if [ "$api_method" != DELETE ] && [[ "$path" =~ /pulls/[^/]+/$merge_name_re$end ]]; then
-    deny "PA merges PRs and marks them ready, through Agent Merge too: tell PA the PR number; /dev-status lists it"
+    deny "PA merges PRs and marks them ready, through Agent Merge and the cloud proxy's own paths too: tell PA the PR number; /dev-status lists it"
   fi
   if [ "$api_method" != DELETE ] && hidden_merge; then
     deny "PA merges PRs, and this gh api call may be a merge: an expansion hides its path. Write the path out; to have a PR merged, tell PA its number; /dev-status lists it"
