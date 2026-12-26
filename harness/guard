@@ -13,12 +13,13 @@
 #     push, a remote branch deletion, a git hook skipped (--no-verify, commit -n, -c
 #     core.hooksPath= on a verb that can run hooks, issue #345), a git alias defined on the command
 #     line, a stored `git config` change of core.hooksPath or alias.* and `git config edit` (issue
-#     #363), a PR merged, marked ready or set to auto-merge (PA's actions), a release created other
-#     than as a draft, a release tag moved or deleted (issue #305), a local branch deleted by force (`git branch -D`, `-d -f`,
+#     #363), a stored gh alias (`gh alias set` or `import`, issue #418), a PR merged, marked ready
+#     or set to auto-merge (PA's actions), a release created other than as a draft, a release tag
+#     moved or deleted (issue #305), a local branch deleted by force (`git branch -D`, `-d -f`,
 #     `--delete --force`: nothing checked that it was merged; the core's prune script deletes only
-#     what GitHub shows merged), and the deletion mode of git-prune-abandoned.sh (it removes commits
-#     that exist nowhere else, so PA runs it in a terminal after the preview; review C3), except
-#     that an attended Claude Code Bash call asks PA in a permission prompt instead;
+#     what GitHub shows merged), and the deletion mode of git-prune-abandoned.sh (it removes
+#     commits that exist nowhere else, so PA runs it in a terminal after the preview; review C3),
+#     except that an attended Claude Code Bash call asks PA in a permission prompt instead;
 #   - where nobody answers a prompt (a Claude Code cloud session, a permission mode that does not
 #     ask, or a mode the hook cannot see): the release verbs and baseline recovery.
 #   - a contents write (git push, a PR written, a gh api write on contents, refs, pulls or branches)
@@ -687,6 +688,9 @@ stack_link_re="${stack}[[:space:]]+link${end}"
 stack_write_re="${stack}[[:space:]]+(link|unstack|delete)${end}"
 stack_open_re="[[:space:]]--open(=|${end})"
 stack_push_re="${stack}[[:space:]]+(push|sync|submit)${end}"
+# Issue #418: gh storing an alias, from the command or from a file. Whatever it expands to is refused,
+# because `import` and `set <name> -` read text that the command does not show.
+gh_alias_re="${gh}alias${flags}[[:space:]]+(set|import)${end}"
 # Issue #267: contents (files, branches, PRs) are written only in the current checkout's repository.
 # A command that writes contents and names another repository (--repo or -R, which gh-token.sh and gh
 # both take, or a GitHub URL after git push) is refused; issue commands and reads pass.
@@ -2550,9 +2554,10 @@ judge_release_script() {
 
 # The rules that a request of literal file writes only skips, because it runs no command: the
 # repository-owner rule (#340), the closures (#331), the approval of a workflow push (#330), of a
-# release tag and of a publication (#305), the core.hooksPath rule (#345) and the git config rule
-# (#363), on PART, one simple command of wide_text. They need every simple command read first: a GH_REPO assignment, a `cd` or a
-# program-naming variable anywhere in the request counts.
+# release tag and of a publication (#305), the core.hooksPath rule (#345), the git config rule (#363)
+# and the gh alias rule (#418), on PART, one simple command of wide_text. They need every simple
+# command read first: a GH_REPO assignment, a `cd` or a program-naming variable anywhere in the
+# request counts.
 judge_prose_free_part() {
   local part=$1
   ! foreign_post_target "$part" || deny_upstream "$post_target"
@@ -2566,6 +2571,9 @@ judge_prose_free_part() {
   judge_workflow_run "$part"
   refuse_hooks_skip "$part"
   refuse_config_write "$part"
+  if [[ "$part" == *gh*alias* && "$part" =~ $gh_alias_re ]]; then
+    deny "a stored gh alias is refused: an alias hides the verb of every later command; run the plain gh command (\`gh alias list\` reads the aliases, \`gh alias delete <name>\` removes one)"
+  fi
 }
 
 # The GraphQL rules of judge_field_values that a request of literal file writes skips, on the same PART.
