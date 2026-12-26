@@ -82,10 +82,12 @@ ISSUE_REF = "number state repository { nameWithOwner isPrivate }"
 # `__typename` lets the reader restore the `[bot]` suffix GraphQL drops from an App's bot (#290).
 ACTOR = "createdAt actor { __typename login }"
 ASSIGNEE = "assignee { __typename ... on User { login } ... on Bot { login } }"
+# No Projects event: GitHub gives its fields only to a token with a `project` scope, which the agent account does
+# not hold, and refuses the whole query otherwise (#459). It would add nothing: a native status leaves none (#289).
 TIMELINE_EVENTS = (
     "LABELED_EVENT", "UNLABELED_EVENT", "ISSUE_TYPE_ADDED_EVENT", "ISSUE_TYPE_CHANGED_EVENT",
     "ISSUE_TYPE_REMOVED_EVENT", "ISSUE_FIELD_ADDED_EVENT", "ISSUE_FIELD_CHANGED_EVENT",
-    "ISSUE_FIELD_REMOVED_EVENT", "PROJECT_V2_ITEM_STATUS_CHANGED_EVENT", "ASSIGNED_EVENT",
+    "ISSUE_FIELD_REMOVED_EVENT", "ASSIGNED_EVENT",
     "UNASSIGNED_EVENT", "CLOSED_EVENT", "REOPENED_EVENT", "CROSS_REFERENCED_EVENT",
 )
 FIELD_NAME = "issueField { ... on IssueFieldCommon { name } }"
@@ -106,7 +108,6 @@ TIMELINE = repo_query(
     f"... on IssueFieldChangedEvent {{ {ACTOR} {FIELD_NAME} previousValue newValue "
     f"previousOptions {OPTION_NAMES} newOptions {OPTION_NAMES} }} "
     f"... on IssueFieldRemovedEvent {{ {ACTOR} {FIELD_NAME} options {OPTION_NAMES} }} "
-    f"... on ProjectV2ItemStatusChangedEvent {{ {ACTOR} previousStatus status wasAutomated }} "
     f"... on AssignedEvent {{ {ACTOR} {ASSIGNEE} }} "
     f"... on UnassignedEvent {{ {ACTOR} {ASSIGNEE} }} "
     f"... on ClosedEvent {{ {ACTOR} stateReason }} "
@@ -243,6 +244,16 @@ def hide_private(data, repo):
             and str(home.get("nameWithOwner")).lower() != repo.lower():
         return dict(UNREADABLE)
     return {key: hide_private(value, repo) for key, value in data.items()}
+
+
+def error_types(errors):
+    """GitHub's own error types as ` (A, B)`, or "" when it gave none.
+
+    Only a type that looks like a constant is repeated, never a message: a message can quote private content.
+    """
+    types = [error.get("type") for error in errors if isinstance(error, dict)]
+    named = sorted({kind for kind in types if isinstance(kind, str) and re.fullmatch(r"[A-Z][A-Z_]{0,49}", kind)})
+    return f" ({', '.join(named)})" if named else ""
 
 
 def mark_unreadable(data, errors):
@@ -459,7 +470,7 @@ class Reader:
         hidden_only = partial_ok and payload.get("data") and all(
             isinstance(error, dict) and error.get("type") in {"NOT_FOUND", "FORBIDDEN"} for error in errors)
         if errors and not hidden_only:
-            raise Refusal("GitHub refused the GraphQL read. Check the reader's access and rate limit.")
+            raise Refusal(f"GitHub refused the GraphQL read{error_types(errors)}. Check the reader's access and rate limit.")
         data = descend(payload, ("data",))
         if errors:
             mark_unreadable(data, errors)

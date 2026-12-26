@@ -409,7 +409,9 @@ Attribution stays as the guard for autonomy:
   `matches_record` cannot hold. The writer finds a move back to Backlog (row
   6) by comparing the status with the one its summary recorded
   (`status_seen`), and counts it as the owner's only at autonomy `off`, as for
-  an unexplained Todo. A local run does not attribute a native status change:
+  an unexplained Todo. The reader does not ask for the timeline's Projects event
+  either: it needs a scope the agent account does not hold, and carries no native
+  status (#459). A local run does not attribute a native status change:
   attribution comes only from the Actions `status_changed` sender (R8, if V24
   holds), the writer's own records and GitHub's documented automations (the
   `AssignedEvent` link). Above `off`, an unexplained move is left alone.
