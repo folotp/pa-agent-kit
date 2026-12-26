@@ -1,6 +1,7 @@
 # 0005 — GitHub access: gaps closed and exceptions left
 
-- **Status:** Accepted
+- **Status:** Accepted; "A difference that stays a defect" (row X18) amended by
+  [0006](0006-antigravity-permission-rules-exception.md)
 - **Date:** 2026-12-23
 - **Deciders:** PA (repository owner)
 - **Consulted:** Claude, author of this record

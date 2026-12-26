@@ -231,7 +231,7 @@ as `deny`):
 |---|---|---|---|
 | Claude Code | `.claude/settings.json`, `permissions.ask` and `permissions.deny` | `ask` rule | `deny` rule |
 | Codex | `.codex/rules/github.rules` | `prefix_rule(…, decision="prompt")` | `decision="forbidden"` |
-| Antigravity | Local-only (`~/.gemini/config/projects/`, `/permissions`); no committed repository file | — (finding; guard keeps refusal) | — (finding; guard keeps refusal) |
+| Antigravity | Local-only (`~/.gemini/config/projects/`, `/permissions`); no committed repository file | — (exception X18; guard refuses) | — (exception X18; guard keeps refusal) |
 
 - GitHub carries what it can enforce itself: a `deny` that the collaborator level or
   a ruleset already refuses is not rendered.
@@ -241,7 +241,7 @@ as `deny`):
   matches. GA4 (#303) measured the guard's suite against the rendered rules: no family of
   refusals could leave, because Claude Code's and Codex's rules both miss options before
   the verb, short-flag clusters and abbreviations, and Antigravity has no rendered rule
-  before GA5. A test compares them, so that a family leaves once every client carries it.
+  (root ADR 0003, row X18). A test compares them, so that a family leaves once every client carries it.
 - `./dev check` fails when a rendered file drifts from the policy.
 - In Claude Code's two lists the core owns only the entries it generates, not the lists
   (PA, #342). A repository keeps its own `ask` and `deny` rules beside them: a sync removes
@@ -523,7 +523,9 @@ Free, autonomous merging rests on the agents following the policy.
   ([`/steward` and the guard](#steward-and-the-guard)); exit condition: `/steward`
   accepts a hook that only denies, or block P leaves the guard no Claude Code shell
   matcher (G6 is re-run after the policy work). Antigravity remote agents join the
-  cloud session kind; PA's plan does not include them (G4).
+  cloud session kind; PA's plan does not include them (G4). Root
+  [ADR 0006](../../../docs/adr/0006-antigravity-permission-rules-exception.md) approves
+  one more (PA, 2026-12-26): Antigravity has no committed permission rules (row X18, #401).
 - **Harness ADR 0001** (Proposed, edited in place): "No new credentials" (Appendix
   A, row 45) gains the agent account's token and loses the owner token; "Where loops
   run" names the agent account in cloud sessions.
