@@ -140,7 +140,7 @@ States are written with `-`. Precedence runs from the top of the table.
 
 If a passing `complete` moves the issue to In review but cannot save the final
 summary, retry with the same evidence. The retry reuses the recorded result and
-recovers the bot's review assignment when the issue timeline confirms it.
+recovers the review assignment when the issue timeline confirms it.
 When PA has returned the verification to In progress, record fresh evidence.
 If GitHub's native status history cannot tell whether PA requested rework,
 the command leaves the result pending.
@@ -164,8 +164,8 @@ writes, so that save stops it if it resumes. A
 takeover costs at most 9 reads more than a fresh reservation: one read of
 the reservation's refs, one more per lost race, and the summary save.
 
-Run the work commands from the issue repository's checkout through its local
-App wrapper. To add a Redeploy operation after a failed verification,
+Run the work commands from the issue repository's checkout, with the session's
+own GitHub login. To add a Redeploy operation after a failed verification,
 include `--redeploy` with `complete`. Evidence can be a same-repository
 Actions run, pull request, issue comment or a blob URL pinned to a commit.
 A released branch stays available. A new claim after release uses a new
@@ -268,7 +268,7 @@ names are compared without case.
   "version": 1,
   "mode": "propose",
   "autonomy": "off",
-  "machine_identities": ["<owner>-claude[bot]", "<owner>-codex[bot]"],
+  "machine_identities": ["folotp-agent", "github-actions[bot]"],
   "types": {"Bug": "defect", "Incident": "defect", "Feature": "change", "Task": "work"},
   "priority": {"field": "Priority", "levels": {"Urgent": "Urgent", "High": "High", "Medium": "Medium", "Low": "Low"}},
   "areas": [

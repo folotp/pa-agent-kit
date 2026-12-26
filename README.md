@@ -25,7 +25,7 @@ Codex: `codex plugin marketplace add folotp/pa-agent-kit`, then `codex plugin ad
 
 ## Plugin sources
 
-Every plugin lives under `plugins/<name>/` of this repository. The Claude catalog lists all four by relative path, and the Codex catalog lists the reviewed plugins: `"source": "./plugins/<name>"` for Claude Code, `{"source": "local", "path": "./plugins/<name>"}` for Codex. The version lives in the plugin's `plugin.json`; bump it on each meaningful change so users get an Update notification (`/dev-plugin-release <name> <patch|minor|major>`).
+Every plugin lives under `plugins/<name>/` of this repository. The Claude catalog lists all of them by relative path, and the Codex catalog lists the reviewed plugins: `"source": "./plugins/<name>"` for Claude Code, `{"source": "local", "path": "./plugins/<name>"}` for Codex. The version lives in the plugin's `plugin.json`; bump it on each meaningful change so users get an Update notification (`/dev-plugin-release <name> <patch|minor|major>`).
 
 **Single source of truth for version.** Per the [official docs](https://code.claude.com/docs/en/plugin-marketplaces#version-resolution-and-release-channels), Claude Code resolves a plugin's version from the first of these set: `version` in `plugin.json` -> `version` in the marketplace entry -> the source's commit SHA. **Don't set `version` in both `plugin.json` and the marketplace entry** — `plugin.json` always wins silently, so a stale duplicate can mask a real bump. This marketplace keeps `version` in `plugin.json` only.
 
@@ -68,6 +68,10 @@ README.md
 ```
 
 Skills, commands, agents, and hooks are auto-discovered from their conventional folders inside each plugin — no explicit declaration in `plugin.json` required.
+
+## GitHub access of the agents
+
+Agent sessions, local and cloud, act on GitHub as the account `folotp-agent`, with the login that the client already has. This repository holds no key or token for them. A person reviews and merges. See the [GitHub access guide](harness/github-access.md) and [which actions need approval](harness/github-policy.md).
 
 ## Adding a new plugin
 

@@ -36,13 +36,41 @@ session holds PA's credential.
 Triage's `apply` and work commands, a core sync that opens a PR and the releasers check the login
 first and refuse any other account. In Actions the job's token writes instead.
 
+## Operations
+
+Every GitHub operation of the harness and where it is described. The decision of each one (proceed, ask
+PA, leave it to PA) is in [github-policy.md](github-policy.md), and is the same in every client.
+
+| Operation | How |
+|---|---|
+| Read a repository, an issue, a PR, a file, a discussion | `github-read` ([below](#standing-github-research)), or `gh api` |
+| Read the log of a failed Actions run | `/dev-read-github-actions-log` |
+| Create, edit, comment on, label or link an issue, in any of PA's repositories | `gh api -X POST repos/OWNER/NAME/issues -f title=… -f body=…`, then `…/issues/N/comments`, `…/issues/N/labels` |
+| Triage an issue | [issue-triage.md](issue-triage.md) |
+| Push a feature branch, in the current checkout's repository | `git push`. A push that changes a workflow file needs PA's yes first |
+| Open or edit a draft PR, in the current checkout's repository | `gh api -X POST repos/OWNER/NAME/pulls -f title=… -f head=… -f base=main -f body=… -F draft=true` |
+| Tag, draft and publish a release, move `stable` | The workshop's `/dev-plugin-release` and `/dev-harness-release` |
+| Update the core in a repository | `/dev-harness-sync` |
+| Post in a repository PA does not own | PA posts, from a link that `/dev-file-upstream` prepares ([below](#upstream-posts)) |
+| Merge, mark a PR ready, change a setting, a secret or a ruleset | PA, on GitHub or in a terminal of PA's own |
+
+Four differences between sessions are approved exceptions of
+[root ADR 0003](https://github.com/folotp/pa-agent-kit/blob/main/docs/adr/0003-same-behavior-in-every-client-and-session-kind.md):
+
+- A Claude Code cloud session has no GraphQL (X16). `gh pr` and `gh issue` use it, so call `gh api` with a
+  REST path, in every client.
+- A local Claude Code session cannot run `/steward` or `/ship` in a repository that uses the core (X17). In
+  a cloud session, ask Claude Code to watch the PR.
+- A Claude Code cloud session cannot read a user's profile or an Actions variable (X19).
+- A Claude Code cloud session reaches only its attached repositories (X20). Ask PA to attach another one.
+
 ## Failures
 
 | Message | Cause and next step |
 |---|---|
 | GitHub has no credential in this session | No login. Locally, PA runs `gh auth login` as above; in a cloud session, PA connects GitHub |
 | gh acts as someone, and only the agent account … | `gh` is signed in as someone else. PA switches it with `gh auth switch --user folotp-agent` |
-| This operation needs GitHub's GraphQL API | A Claude Code cloud session: its proxy refuses GraphQL (the exception in root ADR 0003). Use a REST operation, or a local session |
+| This operation needs GitHub's GraphQL API | A Claude Code cloud session: its proxy refuses GraphQL (root ADR 0003, X16). Use a REST operation, or a local session |
 | This cloud session has no access to that repository | Attach the repository to the session |
 | A Claude Code cloud session cannot read this | Its proxy refuses the API path: anything outside a repository, and most of Actions. Use a local session |
 | GitHub could not be reached | A network, DNS or proxy failure, never an access refusal. In a local sandbox, `gh`'s hosts must be allowed |
@@ -110,7 +138,7 @@ GitHub decides what the login sees. Locally that is every repository of the agen
 public one. A Claude Code cloud session sees only its attached repositories and has no GraphQL, so
 `issue-timeline`, `issue-editor`, `issue-comment-editors`, `issue-development`, `issue-fields`,
 `planning-statuses` and the discussion reads refuse there, by name. Its proxy also refuses the paths of `user`
-and `repo-variable`.
+and `repo-variable` (root ADR 0003, X19).
 
 An answer that comes from another repository than the one asked is refused as a redirect: a renamed
 repository or a transferred issue is reported, never followed silently.

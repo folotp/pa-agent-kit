@@ -10,7 +10,7 @@ The workshop ships the shared dispatcher, checks, release gate, guard, Git hooks
 | `harness/gate` | The release gate ('Gate wrapper'). |
 | `harness/githooks/` | The core git hooks, `pre-commit` and `pre-push` ('Git hooks'). |
 | `harness/guard`, `harness/bindings/` | The pre-tool-use guard and its three binding templates ('Guard'). |
-| `harness/gh-token.md` | How agents reach GitHub: the session's own login, the reader and upstream posts ('GitHub login'). |
+| `harness/github-access.md` | How agents reach GitHub: the session's own login, the reader and upstream posts ('GitHub login'). |
 | `harness/check-pins.rb` | Check workflow and composite-action references. |
 | `harness/check-dependabot` | Check the Actions cooldown and directory coverage for local actions. |
 | `harness/check-bindings` | Verify each client's guard command, matcher and failure handling. |
@@ -429,7 +429,7 @@ Each refusal is one line, `dev: refused: …`, exit 1. `tests/test_gate.py` has 
 | Re-run | the other release verb or a retired internal entry; unexpected `GIT_CONFIG_*` entries; a variable or `PATH` entry added by a mise configuration (repository, parent directory, global) |
 | Lock | another release or baseline change of this clone is running |
 | 1. Tree | `git ls-files -v` fails; an `assume-unchanged` or `skip-worktree` entry; a modified or untracked file; an ignored file mise loads (`mise.local.toml`, `.tool-versions`, `.config/`); an ignored file matching `loaded` |
-| Token | no `GH_TOKEN` |
+| GitHub login | `gh` has no working login in the session |
 | 2. Tip | the origin ref cannot be read within the deadline; `HEAD` is not `origin/main`; GitHub's `main` differs or cannot be read |
 | 3. CI | runs cannot be read; no run; a run not completed; a run neither green, neutral nor skipped, on any page; a required run missing, or from another App |
 | 4. Merged by | PRs cannot be read; not the merge commit of a PR into `main`; several PRs; merged by anyone but `merger`; the PR cannot be read |
@@ -484,6 +484,8 @@ Sessions 26 and 27 must enumerate every repository check and release entry, sour
 **Approvals by content** (issues #330, #331 and #305). For the "Without PA's approval" rows the guard answers `ask` in an attended Claude Code Bash call, so PA decides in the permission prompt, and denies every other call with the way to avoid the approval, or the approval queue. These rules run last, so a denial of any other rule wins. In a Claude Code cloud session in default or Accept Edits mode, a workflow-file write, a release tag or a publication in the policy's own spelling is left to the rendered `ask`, which prompts there (probe GA1). Codex's rules prompt for literal prefixes, so in its shell tool a request that is exactly one plain command starting with a rendered `ask` prefix is left to the rule; the two release scripts are such prefixes, which gives a release the same two commands in both clients.
 
 To know who opened an item, the guard must be sure which item gh would close. It looks the item up only when the whole request is one plain command: `gh`, the options `-R`, `--repo`, `-c`, `--comment`, `-r`, `--reason` and `--yes`, and one number or `github.com` URL; or a `gh api` call on `repos/OWNER/NAME/issues/<n>` or `…/pulls/<n>`. The repository is the one named, or the only GitHub repository among the checkout's remotes. A second command, an expansion, a glob, another option, a branch name, `gh pr close --delete-branch` (which also deletes the remote branch), `GH_REPO`, or repository names that disagree leave the item uncertain, and PA decides. The lookup is one `gh api` read, and gives up 6 seconds after the judge started, the `agent-guard` helper, which runs first, included (see Deadline below). No answer, an answer about another number or an unreadable item needs PA's approval too. Context-mode refuses every closure, as every form of the policy.
+
+**No `/steward` or `/ship` in a local Claude Code session** (issue [#254](https://github.com/folotp/pa-agent-kit/issues/254)). Both refuse to start in a checkout whose `.claude/settings.json` sets a `PreToolUse` or `PermissionRequest` hook on shell commands, because such a hook could allow or change a call while nobody watches. The guard is that hook in every repository that uses the core, and PA chose to keep it ([harness ADR 0007](../harness/docs/adr/0007-github-access-identities-and-approvals.md#steward-and-the-guard); [ADR 0005](adr/0005-github-access-exceptions.md), X17). In a cloud session, the platform's own PR watch does that job.
 
 **Why each refusal is still here** (issue #303). A refusal can leave the guard only when a rendered rule refuses the same commands in every client. `CarrierTest` in `tests/test_guard_approvals.py` compares each family of refusals in the guard's suite with the rendered rules. On 2026-12-22 none could leave: of the 65 commands of `ALWAYS_DENIED`, each read as one simple command, Claude Code's rules match 15 and Codex's 14, both miss options before the verb (`git -C <dir> push origin master`, `gh -R o/r pr merge 5`), short-flag clusters (`-fu`) and abbreviations (`--forc`), and Antigravity has no rendered rule before GA5. The test fails when the rules of Claude Code or Codex carry a whole family, which is the signal to look at it again.
 
@@ -679,7 +681,7 @@ Delivery, checked by hand on 2026-11-17 (session 20) with `git push --dry-run or
 
 ## GitHub login
 
-`gh` and `git` use the login the session already has: the agent account's `gh auth login` on PA's Mac, the vendor's connection in a cloud session, the job's token in Actions (harness ADR 0007). The harness holds no credential and mints none. `harness/lib/github_http.py` sends every API request through `gh api`. Every writer checks the login first and refuses any account but the agent account. The guard refuses a command that prints the credential or reads one from the Keychain. Setup, checks and failures: `harness/gh-token.md`.
+`gh` and `git` use the login the session already has: the agent account's `gh auth login` on PA's Mac, the vendor's connection in a cloud session, the job's token in Actions (harness ADR 0007). The harness holds no credential and mints none. `harness/lib/github_http.py` sends every API request through `gh api`. Every writer checks the login first and refuses any account but the agent account. The guard refuses a command that prints the credential or reads one from the Keychain. Setup, operations, checks and failures: `harness/github-access.md`.
 
 This replaced the App token wrapper and its owner mode in session GA9 ([#308](https://github.com/folotp/pa-agent-kit/issues/308)); the refusals they carried live in the guard, the gate, the writers and their tests.
 
@@ -824,4 +826,4 @@ to caller-supplied commands. Trust applies to the reviewed local worktree.
 
 Sync installs the Codex rule as a root template and adds the narrow Claude entries to
 retained settings with a working guard. Cross-repository issue work and reads follow [harness ADR 0006](../harness/docs/adr/0006-cross-repository-issue-work-and-reads.md): issues in any of PA's repositories, contents only in the current checkout (guard rule).
-See [the core token guide](../harness/gh-token.md#upstream-posts) for the draft format.
+See [the GitHub access guide](../harness/github-access.md#upstream-posts) for the draft format.

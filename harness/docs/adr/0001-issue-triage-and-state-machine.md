@@ -205,11 +205,9 @@ Facts that shaped it:
     escalation, and only the `ask` rows of the core's GitHub policy prompt.
     Until then, Codex needs one approval per wrapped command.
   - The reader uses the session's own credential (ADR 0007's effect on
-    [0006](0006-cross-repository-issue-work-and-reads.md)); until GA9, its
-    private grant covers the repository the request names when PA owns it,
-    and the current checkout's otherwise.
+    [0006](0006-cross-repository-issue-work-and-reads.md)).
   - **A Claude Code cloud session sends no GraphQL** (ADR 0007, G1; root
-    ADR 0003's approved exception). The reader's evidence operations and the
+    ADR 0003's exception X16). The reader's evidence operations and the
     claim's `createLinkedBranch` are GraphQL, so **triage's commands refuse
     there**, naming that exception, and write nothing; the skill keeps its
     REST actions (create, comment, relate). This is the only statement of
@@ -1049,9 +1047,7 @@ a comment plus the assignment (D3). The writer posts no notification comment.
 - Reads use the session's own credential within the core's read budget.
   "Evidence incomplete" withholds dependent writes.
 - Writes run as the agent account through the session's credential, with no
-  wrapper (ADR 0007). Until GA9 they run as one wrapped command,
-  `gh-token.sh <bot> -- issue-triage apply …`, with `apply` allowlisted
-  exactly.
+  wrapper (ADR 0007).
   - **`take` and `migrate` are `ask` rows** of ADR 0007's policy, rendered
     into each client (Antigravity: see the exception below).
   - Every other subcommand (`apply`, `claim`, `release`, `request-review`,
