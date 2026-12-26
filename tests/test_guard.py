@@ -276,6 +276,22 @@ def context_mode(agent, tool, args, mode="default"):
     return {"tool_name": CONTEXT_MODE[agent] + tool, "tool_input": args, "permission_mode": mode, "cwd": "/x"}
 
 
+def empty_alternatives(source):
+    """The numbers of the lines of a bash script where a regular expression (after `=~`, or in a `…_re` variable)
+    has an empty alternative: `(|`, `|)`, `()` or `||`."""
+    found = []
+    for number, line in enumerate(source.splitlines(), 1):
+        match = re.search(r"(?:=~\s+|\b\w+_re=)(.*)", line)
+        if line.lstrip().startswith("#") or not match:
+            continue
+        pattern = re.sub(r"\\.", "x", match[1])
+        pattern = re.sub(r"\[\^?\]?(?:\[:\w+:\]|[^\]])*\]", "x", pattern)  # a bracket expression holds no operator
+        pattern = re.split(r"\s(?:&&|\|\||\]\])(?:\s|$)", pattern)[0]
+        if re.search(r"\((?:\||\))|\|(?:\||\))", pattern):
+            found.append(number)
+    return found
+
+
 class GuardAssertions(unittest.TestCase):
     def assertDenied(self, result, message="", agent="claude"):
         if agent == "antigravity":
@@ -2084,6 +2100,13 @@ class NestedCodeTest(GuardAssertions):
     def test_other_languages_are_not_read_as_shell(self):
         code = "x = \"$(git -C \" + '\"/a;b\" push --force origin f)'"
         self.assertAllowed(run_guard("claude", context_mode("claude", "ctx_execute", {"language": "python", "code": code})))
+
+    def test_no_pattern_has_an_empty_alternative(self):
+        """Issue #439: macOS refuses `(|a)` in a regular expression, and bash then takes the test as false. Linux
+        accepts it, so only this look at the source finds one in GitHub Actions."""
+        self.assertEqual(empty_alternatives('[[ "$a" =~ ^(|b)$ && c ]]\nx_re="(a|)b"\n[[ $a =~ a||b ]]'), [1, 2, 3])
+        self.assertEqual(empty_alternatives('[[ $a =~ ^(b|[(|]|\\(\\|)?$ || c ]]\nx_re="(a|b)" || y'), [])
+        self.assertEqual(empty_alternatives((ROOT / "harness" / "guard").read_text()), [])
 
     def test_a_missing_or_failing_reader_denies(self):
         with tempfile.TemporaryDirectory() as scratch:
