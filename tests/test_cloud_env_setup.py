@@ -19,6 +19,7 @@ RAW_URL = "https://raw.githubusercontent.com/folotp/pa-agent-kit/main/scripts/cl
 
 # Every install step succeeds without doing anything; a test then redefines the one it is about.
 NO_INSTALLS = """
+has_root() { :; }
 write_login_path() { :; }
 install_apt_tools() { :; }
 install_node() { :; }
@@ -162,7 +163,7 @@ install_lsp_servers && cat "$BIN_DIR/pyright" "$BIN_DIR/pyright-langserver" "$BI
 
     def test_only_missing_packages_are_installed_and_one_failure_leaves_the_others(self):
         result = self.bash(
-            'as_root() { echo "$*" >> "$CALLS"; case "$*" in *absent-one) return 1 ;; esac; }\n'
+            'has_root() { :; }\nas_root() { echo "$*" >> "$CALLS"; case "$*" in *absent-one) return 1 ;; esac; }\n'
             'install_apt_tools bash absent-one absent-two\necho "failed: ${failures[*]}"')
         self.assertEqual([call.split()[-1] for call in self.recorded()], ["-qq", "absent-one", "absent-two"])
         self.assertIn("failed: absent-one\n", result.stdout)
@@ -178,6 +179,69 @@ install_lsp_servers && cat "$BIN_DIR/pyright" "$BIN_DIR/pyright-langserver" "$BI
             'install_mise || exit 1\necho changed > "$BIN_DIR/mise"\n! install_mise')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.recorded(), ["curl"])
+
+    def test_a_tools_folder_takes_every_install_and_leaves_the_home_folder_alone(self):
+        tools = self.tmp / "tools with space"
+        self.add_repository()
+        result = self.bash(NO_INSTALLS + "main", CLOUD_TOOLS_DIR=str(tools))
+        self.assertIn("Setup finished.", result.stdout, result.stderr)
+        self.assertTrue((tools / "bin" / "mise").is_file())
+        self.assertEqual(list((self.tmp / "home").iterdir()), [])
+        self.assertEqual(self.recorded(), ["mise trust mise.toml", "dev setup"])
+
+    def test_the_session_reads_the_tools_folder_from_env_sh(self):
+        tools = self.tmp / "tools with space"
+        self.bash(NO_INSTALLS + "main", CLOUD_TOOLS_DIR=str(tools))
+        session = self.run_isolated("bash", "-c", '. "$1" && env', "bash", str(tools / "env.sh"))
+        variables = dict(line.split("=", 1) for line in session.stdout.splitlines() if "=" in line)
+        self.assertTrue(variables["PATH"].startswith(f"{tools}/bin:"), session.stderr)
+        # pip's commands land in "$PYTHONUSERBASE/bin", which is the folder on PATH.
+        self.assertEqual(variables["PYTHONUSERBASE"], str(tools))
+        for name in ("MISE_DATA_DIR", "MISE_CACHE_DIR", "MISE_STATE_DIR", "MISE_CONFIG_DIR", "UV_CACHE_DIR",
+                     "ORGANON_DEV_ENV_DIR", "XDG_CACHE_HOME", "XDG_STATE_HOME", "npm_config_cache", "GOPATH"):
+            self.assertTrue(variables.get(name, "").startswith(f"{tools}/"), name)
+
+    def test_a_relative_tools_folder_installs_nothing_and_does_not_fail_the_session(self):
+        result = self.bash(NO_INSTALLS + "main", CLOUD_TOOLS_DIR="tools")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"1 failed step\(s\): tools folder")
+        self.assertNotIn("==> Node.js", result.stdout)
+        self.assertEqual(list(self.cwd.iterdir()), [])
+
+    def test_without_root_the_steps_that_need_it_are_skipped_and_not_failed(self):
+        result = self.bash(NO_INSTALLS + 'has_root() { false; }\nwrite_login_path() { echo login >> "$CALLS"; }\nmain')
+        self.assertIn("Skipped: login shell PATH\n", result.stdout, result.stderr)
+        self.assertIn("Setup finished.", result.stdout)
+        self.assertEqual(self.recorded(), [])
+
+    def test_missing_packages_are_left_out_without_root(self):
+        result = self.bash('has_root() { false; }\nas_root() { echo "$*" >> "$CALLS"; }\n'
+                           'install_apt_tools bash absent-one\necho "failed: ${failures[*]}; skipped: ${skipped[*]}"')
+        self.assertIn("failed: ; skipped: absent-one\n", result.stdout)
+        self.assertEqual(self.recorded(), [])
+
+    def test_without_root_a_missing_jq_is_a_failure(self):
+        result = self.bash('has_root() { false; }\ncommand() { return 1; }\n'
+                           'install_apt_tools jq shfmt\necho "failed: ${failures[*]}; skipped: ${skipped[*]}"')
+        self.assertIn("failed: jq; skipped: shfmt\n", result.stdout, result.stderr)
+
+    def test_a_writable_folder_needs_no_root_for_node(self):
+        result = self.bash(FAKE_NODE_ARCHIVE + 'as_root() { return 1; }\ninstall_node')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["fake-node"])
+
+    def test_another_program_called_go_is_not_run_as_the_go_toolchain(self):
+        # Fake programs only: a real `go` writes under HOME from a background process.
+        other, toolchain = self.tmp / "other" / "bin", self.tmp / "goroot" / "bin"
+        for directory, output in ((other, "Go: Unknown option: version"), (toolchain, "go version go1.0 linux/amd64")):
+            directory.mkdir(parents=True)
+            (directory / "go").write_text(f'#!/bin/sh\necho "{output}"\n')
+            (directory / "go").chmod(0o755)
+        path = f"{other}:{os.environ['PATH']}"
+        result = self.bash(f'GO_DIR="{toolchain.parent}"\nfind_go', PATH=path)
+        self.assertEqual(result.stdout, f"{toolchain}/go\n", result.stderr)
+        result = self.bash(f'GO_DIR="{self.tmp}/none"\ninstall_actionlint && echo "skipped: ${{skipped[*]}}"', PATH=path)
+        self.assertIn("skipped: actionlint", result.stdout, result.stderr)
 
     def test_the_uv_pin_is_accepted_by_the_organon_plugin(self):
         pin = re.search(r'^UV_VERSION="(\S+)"$', SCRIPT.read_text(), re.M).group(1)
