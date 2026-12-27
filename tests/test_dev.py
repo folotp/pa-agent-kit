@@ -600,6 +600,34 @@ class HooksTest(unittest.TestCase):
         result = run_dev(self.clone, "check", env=self.env)
         self.assertIn("core.hooksPath is '/elsewhere/hooks'", result.stderr)
 
+    def test_setup_removes_a_hooks_path_that_the_worktrees_own_config_sets(self):
+        """Issue #476: a worktree's config.worktree wins over the shared config, and `git worktree
+        add` copies it, so setup must remove it rather than only write the shared value."""
+        self.assertEqual(run_dev(self.clone, "setup", env=self.env).returncode, 0)
+        linked = self.dir / "linked worktree"
+        self.git(self.clone, "worktree", "add", "--detach", str(linked))
+        self.git(self.clone, "config", "extensions.worktreeConfig", "true")
+        wrong = str(self.clone / "harness/githooks")
+        self.git(linked, "config", "--worktree", "core.hooksPath", wrong)
+
+        # What /dev-status offers PA: the worktree itself while it overrides, else the primary.
+        script = 'source "$1/harness/lib/ending.sh"; hooks_setup_step "$1" harness/githooks'
+        for checkout, target in ((linked, linked), (self.clone, self.clone)):
+            step = subprocess.check_output(["bash", "-c", script, "bash", str(checkout.resolve())],
+                                           env=self.env, text=True)
+            self.assertEqual(step, f'cd "{target.resolve()}" && ./dev setup')
+
+        refused = run_dev(linked, "check", env=self.env)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(f"this worktree's own config sets core.hooksPath to '{wrong}'", refused.stderr)
+        self.assertIn(f'cd "{linked.resolve()}" && ./dev setup', refused.stderr)
+
+        result = run_dev(linked, "setup", env=self.env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("removed this worktree's own core.hooksPath", result.stdout)
+        scoped = self.git(linked, "config", "--show-scope", "--get-all", "core.hooksPath").stdout
+        self.assertEqual(scoped, "local\tharness/githooks\n")
+
 
 class UpdateLocalRepoTest(unittest.TestCase):
     """`./dev update-local-repo` (24i row I5d), from a clone of a bare origin: refuses, changing

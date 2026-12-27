@@ -37,15 +37,29 @@ preflight_worktree() {
     probe_directory "worktree destination" "$(dirname "$destination")"
 }
 
-preflight_setup() {
-  local expected=$1 common
-  [ "$(git config --get core.hooksPath || true)" != "$expected" ] || return 0
-  common=$(git rev-parse --path-format=absolute --git-common-dir) || return 1
-  if [ -e "$common/config.lock" ]; then
-    echo "blocked: existing Git config lock: $common/config.lock" >&2
+# Refuse before setup writes a Git configuration file that this process cannot write. FILE is
+# inside DIRECTORY.
+probe_git_config() {
+  local directory=$1 file=$2
+  if [ -e "$directory/$file.lock" ]; then
+    echo "blocked: existing Git config lock: $directory/$file.lock" >&2
     return 1
   fi
-  probe_directory "setup Git configuration" "$common"
+  probe_directory "setup Git configuration" "$directory"
+}
+
+# Probes only what setup will write: the shared config, this worktree's own, or both.
+preflight_setup() {
+  local expected=$1 common own
+  [ "$(git config --get core.hooksPath || true)" != "$expected" ] || return 0
+  if [ "$(git config --local --get core.hooksPath || true)" != "$expected" ]; then
+    common=$(git rev-parse --path-format=absolute --git-common-dir) || return 1
+    probe_git_config "$common" config || return 1
+  fi
+  if worktree_hooks_override "$expected"; then
+    own=$(git rev-parse --absolute-git-dir) || return 1
+    probe_git_config "$own" config.worktree || return 1
+  fi
 }
 
 check_endpoint() {
