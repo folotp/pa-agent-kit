@@ -37,8 +37,8 @@ QUEUE = "When an ask cannot reach PA"
 ALONE = "PA is asked only about a command that does this and nothing else"
 # What makes a command of these tests one that PA is not asked about: an operation chained to another,
 # or held in a substitution, a here-document or an argument that a program runs. Read without its
-# single-quoted text.
-NOT_ALONE = re.compile(r"; |\$\(|<<|\bbash -|python3 -c")
+# single-quoted text and a leading `cd DIR && `.
+NOT_ALONE = re.compile(r"; |&&|\||\$\(|<<|<\(|\bbash -|python3 -c")
 RENDERED_ASK = json.loads((ROOT / ".claude/settings.json").read_text())["permissions"]["ask"]
 # Issue numbers of the stand-in `gh`, by who opened them.
 APP, PA, FAILS, HANGS, AGENT, OTHER_NUMBER, STRANGER = 1, 2, 3, 4, 5, 6, 7
@@ -81,7 +81,7 @@ class ApprovalAssertions(GuardAssertions):
         Codex and Antigravity are refused."""
         with self.subTest(command=command):
             for agent, payload in self.payloads(command, cwd):
-                if agent == "claude" and NOT_ALONE.search(re.sub("'[^']*'", "", command)):
+                if agent == "claude" and NOT_ALONE.search(re.sub(r"'[^']*'|^cd \S+ && ", "", command)):
                     self.assertDenied(self.judge(agent, payload), message, agent)
                     self.assertDenied(self.judge(agent, payload), ALONE, agent)
                 elif agent == "claude":
@@ -769,7 +769,9 @@ class ReleaseTest(ApprovalAssertions):
                     result = self.judge("claude", {**claude(command, mode), "cwd": str(self.root)})
                     self.assertDenied(result, "release tag")
                     self.assertDenied(result, ALONE)
-        self.assertNeedsPA("cd /tmp && git push origin alpha/v1.0.0", "release tag")
+        for command in ("cd /tmp && git push origin alpha/v1.0.0", "git push origin alpha/v1.0.0 2>&1",
+                        "git push origin alpha/v1.0.0 > push.log 2>&1", "git push origin alpha/v1.0.0 &> push.log"):
+            self.assertNeedsPA(command, "release tag")
 
     def test_the_prompt_says_what_to_do_when_it_is_unclear(self):
         payload = {**claude("git push origin alpha/v1.0.0"), "cwd": str(self.root)}

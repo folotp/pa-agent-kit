@@ -1531,7 +1531,8 @@ only_reads_text() {
 # be the content of a file that the command writes, and the prompt would ask PA about nothing real.
 stands_alone() {
   local text="" line="" count=0
-  text="$(printf '%s' "$cmd" | jq -Rrs "$view_text" 2>/dev/null)" || return 1
+  # The marked view keeps the & of a redirection (`2>&1`) from ending the command.
+  text="$(printf '%s' "$cmd" | jq -Rrs "$view_defs"'if has_view_syntax then marked | quoted else . end' 2>/dev/null)" || return 1
   # shellcheck disable=SC2016 # the literal characters $ and `, not expansions
   [[ -n "$text" && "$cmd" != *'$('* && "$cmd" != *'`'* && "$cmd" != *'<<'* && "$cmd" != *[\<\>]\(* ]] || return 1
   while IFS= read -r line; do

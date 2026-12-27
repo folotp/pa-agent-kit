@@ -19,7 +19,12 @@ Same text in every repository that uses the harness core; copied from `harness/t
 - What only PA may do on GitHub (a merge, a settings change), PA does on GitHub or in a terminal of PA's own; no agent holds PA's credential. Only PA posts in a repository PA does not own: prepare the post with /dev-file-upstream.
 - Apply the core's `github-policy.md` for GitHub approval decisions. Its section 'When an ask cannot reach PA' gives the handoff.
 - Ask PA only what PA can judge. Before a command that asks PA, say in the chat or thread, in plain words: what will happen and to which item, why now, what a mistake would cost and whether it can be undone, and what you recommend. Repeat the first point in the call's description, and put nothing else in that command. If you cannot explain it so, do not ask: use a form that the guard can judge, or stop and say why. See 'Asking PA' in `github-policy.md`.
-- Pick the session's model and effort from `harness/model-selection.md` in the workshop or `.harness/model-selection.md` in a consumer.
+- Keep the model and effort the user selected for the session they started.
+- When you choose the model and effort for a session or subagent you launch, read the guide for its target client, weigh the trade-offs for the task, and verify the chosen pair in the launcher. If the child session reports a different pair, correct its configuration or ask the user whether to continue with the reported pair.
+  - Codex uses `harness/model-selection/choose-a-model-for-codex.md` in the workshop or `.harness/model-selection/choose-a-model-for-codex.md` in a consumer.
+  - Claude Code uses `harness/model-selection/choose-a-model-for-claude-code.md` in the workshop or `.harness/model-selection/choose-a-model-for-claude-code.md` in a consumer.
+  - Antigravity uses `harness/model-selection/choose-a-model-for-antigravity.md` in the workshop or `.harness/model-selection/choose-a-model-for-antigravity.md` in a consumer.
+- When preparing a plan or launch prompts for sessions that may run in different clients, use `harness/model-selection/plan-sessions-across-ai-clients.md` in the workshop or `.harness/model-selection/plan-sessions-across-ai-clients.md` in a consumer.
 - Run `./dev check` before committing and `./dev ci` before pushing. Do not run a bumper or deploy command against real files merely to test it.
 - Never open secret files (`.env`, key, state or credential files, local settings); check for patterns only. Never print, log or store a token.
 - Keep hostnames, addresses and personal details out of commits, PR text and docs.
