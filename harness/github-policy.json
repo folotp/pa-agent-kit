@@ -34,13 +34,11 @@
       "id": "workflow_file",
       "operation": "Change a file under .github/workflows/ only after PA approves.",
       "decision": "ask",
-      "prefixes": [
-        ["harness/push-workflow"],
-        ["./harness/push-workflow"],
-        [".harness/push-workflow"],
-        ["./.harness/push-workflow"]
-      ],
       "claude": [
+        "Bash(harness/push-workflow *)",
+        "Bash(./harness/push-workflow *)",
+        "Bash(.harness/push-workflow *)",
+        "Bash(./.harness/push-workflow *)",
         "Bash(gh api -X PUT *repos/*/contents/.github/workflows/*)",
         "Bash(gh api -X DELETE *repos/*/contents/.github/workflows/*)",
         "Bash(gh api --method PUT *repos/*/contents/.github/workflows/*)",
@@ -50,8 +48,8 @@
       ],
       "contextual": [
         "git push origin HEAD:refs/heads/<feature> when the new commits change .github/workflows/: the core pre-push hook refuses it, whoever approved it, and names push-workflow. ADR 0007 decision 4 (folotp/pa-agent-kit#330).",
-        "push-workflow <full commit SHA> <branch> is the core's command for such a push: both clients' rules ask for it by its prefix, so PA can also approve it in a Claude Code cloud session on one repository, in default and Accept Edits mode (folotp/pa-agent-kit#445). It gives the hook the approval of that one commit.",
-        "Every other form that may run push-workflow (another path, an interpreter, an expansion in place of the commit or the branch), and a command that sets the hook's approval variable HARNESS_APPROVED_WORKFLOW_PUSH: the guard refuses it in every client and names the plain form, because PA could not judge it.",
+        "push-workflow <full commit SHA> <branch> is the core's command for such a push: Claude Code's rule asks PA, also in a cloud session on one repository in default or Accept Edits mode, if the session started on a branch that has the rule; the guard refuses it elsewhere (folotp/pa-agent-kit#445). It gives the hook the approval of that one commit.",
+        "Every other form that the guard can read as one that may run push-workflow (another path, an interpreter, an expansion in place of the commit or the branch), and a command that sets the hook's approval variable HARNESS_APPROVED_WORKFLOW_PUSH: the guard refuses it in every client and names the plain form, because PA could not judge it.",
         "gh api -X PUT 'repos/{owner}/{repo}/contents/.github/workflows/<file>' --input <file>",
         "gh api -X DELETE 'repos/{owner}/{repo}/contents/.github/workflows/<file>' --input <file>",
         "gh api -X POST 'repos/{owner}/{repo}/git/trees' with a workflow file in the tree before moving a ref",

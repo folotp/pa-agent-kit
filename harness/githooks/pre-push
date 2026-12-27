@@ -116,10 +116,12 @@ printf '%s\n' "$refs" | while read -r _ local_sha remote_ref remote_sha; do
   printf '%s\n' "$changed" >&2
   # The prompt comes from the client's rule for push-workflow, so the message names that command and not the variable.
   core="$(basename "$(cd "${0%/*}/.." && pwd)")"
-  case "$remote_ref" in refs/heads/*) branch="${remote_ref#refs/heads/}" ;; *) branch="<branch>" ;; esac
+  # The guard takes a branch name that needs no quotes in a shell.
+  branch="${remote_ref#refs/heads/}"
+  case "$branch" in refs/* | -* | *[!A-Za-z0-9._/@+%=,-]*) branch="<another branch, of letters, digits and ._/@+%=,- only>" ;; esac
   printf '%s\n' "  Explain the change to PA, then run this as one command of its own, from the top of the repository:" \
     "    $core/push-workflow $local_sha $branch" \
-    "  It pushes to origin once PA approves. PA is asked in Claude Code on PA's Mac, in a Claude Code cloud session on this repository alone (Default or Accept Edits mode), and in Codex on PA's Mac. Any other session is refused: follow 'When an ask cannot reach PA' in $core/github-policy.md." >&2
+    "  It pushes to origin once PA approves. PA is asked in Claude Code on PA's Mac, and in a Claude Code cloud session on this repository alone (Default or Accept Edits mode). Any other session is refused: follow 'When an ask cannot reach PA' in $core/github-policy.md." >&2
   exit 1
 done || exit 1
 root="$(git rev-parse --show-toplevel)" || exit 1

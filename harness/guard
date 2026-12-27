@@ -437,7 +437,7 @@ def quoted_views:
       (if needs_marks and ($plain | counts_words) then marked | unmark | quoted | lines_with(test("[\u0003\u0004]")) else empty end)
   else . end;
 '
-view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|triage|take|migrate|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED|push-|harness/|-release[.]py"))), ([2] | implode)'
+view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|triage|take|migrate|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED|push-|harness/|[0-9a-f]{40}|xargs|parallel|pu[^ ]*[*?\\[]|^[ \t\"({!]*[^ \t]*[$`*?\\[]|-release[.]py"))), ([2] | implode)'
 views="$view_defs(both_views$view_lines"
 # The quote-aware view alone, for the #364 rewrite.
 views_quoted="$view_defs(quoted_views$view_lines"
@@ -849,13 +849,14 @@ triage_program_re='[][$`*?{}][^[:space:]]*[[:space:]]+(take|migrate)([^[:alnum:]
 triage_launcher='(env|command|exec|nohup|time|bash|sh|zsh|python[0-9.]*|uv|run|mise|(\./)?dev|x|xargs|--|-[A-Za-z]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)'
 triage_glob_re="^[[:space:]]*(${triage_launcher}[[:space:]]+)*[^[:space:]]*[][\$\`*?{}][^[:space:]]*[[:space:]]+(take|migrate)([[:space:]]+[][0-9\$\`*?{\"'-]|[[:space:]]*\$)"
 # Issue #445: push-workflow, the one command that pushes a workflow change on PA's yes. PA can judge it only
-# when it shows the commit and the branch, so every other form that may run it is refused: the name beside
-# a commit, an expansion or xargs, and a program in the core's folder, or one called push-…, whose name an
-# expansion or a glob hides.
-workflow_push_form='^[[:space:]]*(\./)?\.?harness/push-workflow [0-9a-f]{40} [A-Za-z0-9][A-Za-z0-9._/-]*[[:space:]]*$'
+# when it shows the commit and the branch, so the guard refuses every other form it can read that may run it
+# (judge_workflow_push). The branch takes the characters that need no quotes in a shell.
+workflow_push_form='^[[:space:]]*(\./)?\.?harness/push-workflow [0-9a-f]{40} [A-Za-z0-9._@+%=,][A-Za-z0-9._/@+%=,-]*[[:space:]]*$'
+full_sha_re='(^|[^0-9a-f])[0-9a-f]{40}([^0-9a-f]|$)'
 # shellcheck disable=SC2016 # the literal characters, not an expansion
-workflow_push_args_re='(^|[^0-9a-f])[0-9a-f]{40}([^0-9a-f]|$)|[$`*?{]|(^|[[:space:]/])(xargs|parallel)[[:space:]]'
-workflow_push_hidden_re="^[[:space:]]*(${triage_launcher}[[:space:]]+)*([^[:space:]]*/)?(\.?harness/|push-)[^[:space:]/]*[][\$\`*?{}][^[:space:]]*[[:space:]]+[\"']?([0-9a-f]{40}|[\$\`])"
+workflow_push_args_re="$full_sha_re"'|[$`*?{]|(^|[[:space:]/])(xargs|parallel)[[:space:]]'
+# Words that may stand before the program that a command runs.
+before_program_re='^(if|then|elif|else|do|while|until|!|[({]|env|command|builtin|exec|nohup|time|timeout|nice|ionice|setsid|stdbuf|sudo|watch|flock|xargs|parallel|eval|(ba|z|da|k)?sh|python[0-9.]*|uv|run|mise|(\./)?dev|x|-.*|[0-9]+[smhd]?|[A-Za-z_][A-Za-z0-9_]*=.*)$'
 workflow_run_re="${gh}workflow${flags}[[:space:]]+run${end}"
 # `gh release delete --cleanup-tag` deletes the tag too.
 cleanup_tag_re="${gh}release${flags}[[:space:]]+delete[[:space:]].*--cleanup-tag"
@@ -2997,15 +2998,80 @@ judge_triage_command() {
   fi
 }
 
+# Issue #445: whether WORD, which an expansion or a glob hides, may name push-workflow. Sets hidden_whole when
+# nothing of the name shows.
+hidden_whole=""
+may_be_push_workflow() {
+  local word=${1//[\"\']/} name=""
+  [[ "$word" == *[\$\`*?{[]* && "$word" != "[" && "$word" != "[[" ]] || return 1
+  star_expansions "$word"
+  name=${starred_text##*/}
+  # What a brace, a bracket or a nested expansion makes of the rest is not read.
+  [ "$name" = "${name%%[\$\`({[]*}" ] || name="${name%%[\$\`({[]*}*"
+  hidden_whole=""
+  [[ -n "${name//\*/}" || "$word" == *harness/* ]] || hidden_whole=1
+  # shellcheck disable=SC2053 # the right side is a pattern
+  [[ push-workflow == $name ]]
+}
+
+# Issue #445: whether the program that PART, one simple command, runs may be push-workflow under a name
+# that does not show. A name of which nothing shows (`$p`) counts only beside a commit, or beside an
+# expansion in a request that names the script.
+hides_push_workflow() {
+  local word="" program="" fed="" names=""
+  local -a words
+  [[ "$1" == *[\$\`*?{[]* ]] || return 1
+  set -f
+  # shellcheck disable=SC2206 # word splitting on blanks is the point; globbing is off
+  words=(${1:0:4096})
+  set +f
+  for word in ${words[@]+"${words[@]}"}; do
+    if [ -n "$program" ]; then
+      [ -n "$hidden_whole" ] || return 0
+      if [[ "$word" =~ $full_sha_re ]] || [[ -n "$names" && "$word" == *[\$\`]* ]]; then return 0; fi
+      continue
+    fi
+    # find runs what follows -exec.
+    if [ "$fed" = find ]; then
+      [[ "$word" != -exec* && "$word" != -ok* ]] || fed=exec
+      continue
+    fi
+    case $word in find | */find) fed=find; continue ;; xargs | parallel) fed=1 ;; esac
+    [[ ! "$word" =~ $before_program_re ]] || continue
+    may_be_push_workflow "$word" || return 1
+    program=$word
+    [[ "$cmd" != *push-w* && "$cmd" != *harness/p* ]] || names=1
+  done
+  # xargs adds the commit and the branch.
+  [[ -n "$program" && "$fed" = 1 ]] && [[ -z "$hidden_whole" || -n "$names" || "$cmd" =~ $full_sha_re ]]
+}
+
+# Issue #445: whether the rendered `ask` rule for push-workflow was committed when this cloud session's
+# client started. The client reads the rules only then (ADR 0007, probe GA1), while the guard reads the
+# checkout as it is now: after a merge of main or a core sync, a rule may be there that never prompts.
+# HEAD of the main worktree is read one minute after the start, because the platform may still be cloning.
+asks_since_start() {
+  local age="" start=""
+  age="$(ps -o etimes= -p "${CLAUDE_PID:-0}" 2>/dev/null)" || return 1
+  age=${age//[[:space:]]/}
+  [[ "$age" =~ ^[0-9]+$ ]] || return 1
+  if [ "$age" -gt 60 ]; then age=$((age - 60)); else age=0; fi
+  start="$(git -C "$guard_dir" rev-parse --verify --quiet "main-worktree/HEAD@{$age seconds ago}" 2>/dev/null)" || return 1
+  [[ "$(git -C "$guard_dir" show "$start:.claude/settings.json" 2>/dev/null)" == *"\"Bash($core/push-workflow *)\""* ]]
+}
+
 # Issue #445: asks about PART, one simple command, when it is push-workflow in its plain form, and refuses
 # any other command that may run it.
 judge_workflow_push() {
   if [[ "$1" =~ $workflow_push_form ]]; then
+    if [ "${CLAUDE_CODE_REMOTE:-}" = true ] && rule_asks "$1" && ! asks_since_start; then
+      deny "this cloud session started before its branch had the rule that asks PA about push-workflow, so no prompt would come. Commit the change and tell PA: PA starts a new cloud session on a branch that has the rule, or follow 'When an ask cannot reach PA' (\`$core/github-policy.md\`)"
+    fi
     ask_unless_rule "$1" "this pushes a commit that changes .github/workflows/, whose files GitHub then runs with access to the repository"
     return
   fi
   ! only_reads "$1" || return 0
-  if [[ "$1" == *push-workflow* && "$1" =~ $workflow_push_args_re ]] || [[ "$1" =~ $workflow_push_hidden_re ]]; then
+  if [[ "$1" == *push-workflow* && "$1" =~ $workflow_push_args_re ]] || hides_push_workflow "$1"; then
     deny "this may push a workflow change in a form that PA cannot judge. $workflow_push_way"
   fi
 }
@@ -3043,7 +3109,7 @@ judge_prose_free_part() {
   if [[ "$part" == *HARNESS_APPROVED* && ! "$part" =~ $text_search_re ]]; then
     deny "HARNESS_APPROVED_WORKFLOW_PUSH states PA's approval of a push, so only push-workflow sets it. $workflow_push_way"
   fi
-  if [[ "$part" == *push-* || "$part" == *harness/* ]]; then judge_workflow_push "$part"; fi
+  judge_workflow_push "$part"
   if [[ "$part" == *push* && "$part" =~ $push_re && "$part" =~ $tag_push_re ]]; then need_tag_approval "$part"; fi
   if [[ "$part" == *release* && "$part" =~ $release_edit_re && ("$part" =~ $undraft_re || "$part" =~ --draft=[^[:space:]]*$expansion_re) ]]; then need_publish_approval "$part"; fi
   [[ "$part" != *-release.py* ]] || judge_release_script "$part"

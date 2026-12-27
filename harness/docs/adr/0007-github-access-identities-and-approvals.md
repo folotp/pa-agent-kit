@@ -313,12 +313,15 @@ Why, beyond the [scores](#scoring):
    2026-12-20, option 1 of #330). The core's `pre-push` hook makes the check (GA4, #303),
    because git gives it the exact commits in every client, while the guard sees only the
    command's text. A hook cannot ask, so the core's `push-workflow <full commit SHA>
-   <branch>` makes the push: a rendered `ask` rule prompts PA for that command, and the
-   script then gives the hook the approval of that one commit. The rule prompts wherever a
-   rendered `ask` does, a Claude Code cloud session on one repository included (PA,
-   2026-12-26, #445; until then the guard asked before a command set the hook's variable,
-   which it could not do in the cloud). The guard refuses every other form of the command,
-   and every command that sets the variable, because PA could not judge it
+   <branch>` makes the push: a rendered `ask` rule of Claude Code prompts PA for that
+   command, and the script then gives the hook the approval of that one commit. So PA can
+   approve the push in a Claude Code cloud session on one repository too (PA, 2026-12-26,
+   #445; until then the guard asked before a command set the hook's variable, which it
+   could not do in the cloud). Claude Code reads its rules only when it starts (GA1), so in
+   the cloud the guard lets the command through only when the session started on a commit
+   that has the rule. It refuses the command in every other client, as before, the other
+   forms of it that it can read, and every command that sets the variable, because PA could
+   not judge them
    ([block P](#building-block-p-one-approval-policy-rendered-into-each-client)). The
    guard also asks for the forms that meet no hook: a Git data API tree, a GraphQL commit
    and, in every client, a direct REST write to `contents/.github/workflows/`, which stays a

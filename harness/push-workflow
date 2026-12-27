@@ -4,8 +4,8 @@
 #
 # Usage: <core>/push-workflow FULL-COMMIT-SHA BRANCH
 #
-# The approval happens before this script starts: the client's rendered `ask` rule for this command
-# prompts PA, or the guard refuses the command where no prompt reaches PA (github-policy.md). So the
+# The approval happens before this script starts: Claude Code's rendered `ask` rule for this command
+# prompts PA, and the guard refuses the command where no prompt reaches PA (github-policy.md). So the
 # command is the whole request, and it names what PA approves: the exact commit and the branch.
 #
 # The script then runs a plain `git push` with the variable that the core's pre-push hook requires,
@@ -22,6 +22,8 @@ refuse() {
   exit 2
 }
 
+# The rule and the guard know the command by its name, so a copy or a link under another name would ask nobody.
+case "$0" in */push-workflow) ;; *) refuse "run it by its own name, <core>/push-workflow" ;; esac
 [ "$#" -eq 2 ] || refuse "it takes a commit and a branch"
 commit=$1
 branch=$2

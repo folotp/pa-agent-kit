@@ -28,15 +28,15 @@ What to tell PA about each operation:
 | `move_stable` | Changes the plugin versions that every installation following `stable` gets | Yes, by moving it again; not what was installed meanwhile |
 | `publish_release` | Makes a checked release draft public | No |
 
-For a push that changes a workflow file, run `<core>/push-workflow <full commit SHA> <branch>`, with both written out, from the top of the repository. A plain `git push` of such a commit is refused by the `pre-push` hook, which prints that command. PA's yes covers that one commit. PA is asked where the client's rule prompts:
+For a push that changes a workflow file, run `<core>/push-workflow <full commit SHA> <branch>`, with both written out, from the top of the repository. A plain `git push` of such a commit is refused by the `pre-push` hook, which prints that command. PA's yes covers that one commit. PA is asked only where Claude Code's rule prompts:
 
 | Session | What happens |
 |---|---|
 | Claude Code on PA's Mac | The prompt reaches PA |
 | Claude Code cloud, on this repository alone, default or Accept Edits mode | The prompt reaches PA, on the computer or the phone |
+| The same, when the session started on a branch that did not have the rule yet (it merged `main` or synced the core later) | Refused, because Claude Code reads the rules only when it starts: PA starts a new cloud session on a branch that has the rule |
 | Claude Code cloud in auto mode, in a project thread, or with several repositories | Refused: [queue it](#when-an-ask-cannot-reach-pa), or PA starts a cloud session on the repository alone |
-| Codex on PA's Mac | The prompt reaches PA, unless an automatic reviewer answers prompts there |
-| Codex cloud, Antigravity, non-interactive runs | Refused: [queue it](#when-an-ask-cannot-reach-pa) |
+| Codex, Antigravity, non-interactive runs | Refused: [queue it](#when-an-ask-cannot-reach-pa) |
 
 To mention the command or the hook's variable in an issue, a comment or a file, write that text with the file-editing tool and pass the file (`gh api … -F body=@FILE`): in a shell command the guard cannot always tell text from use.
 
@@ -91,7 +91,7 @@ Context-mode (`ctx_execute`, `ctx_batch`) is the same for every row: the guard r
 | Row | Forms | Claude Code shell | Codex shell | Open gap |
 |---|---|---|---|---|
 | `workflow_file` | `claude`: REST `PUT` or `DELETE` on `contents/.github/workflows/` | rule (`ask`); guard (asks), in every spelling | guard (asks: refuses) | none |
-| `workflow_file` | `prefixes`: `<core>/push-workflow <full commit SHA> <branch>`, the command for a push whose commits change `.github/workflows/` (folotp/pa-agent-kit#445) | rule (`ask`), also in a cloud session on one repository in default and Accept Edits mode; guard (asks) behind it, and refuses any other spelling of the command | rule (`prompt`); guard refuses any other spelling | none |
+| `workflow_file` | `claude`: `<core>/push-workflow <full commit SHA> <branch>`, the command for a push whose commits change `.github/workflows/` (folotp/pa-agent-kit#445) | rule (`ask`), also in a cloud session on one repository in default and Accept Edits mode; guard (asks) behind it, and refuses the other spellings and a cloud session that started without the rule | guard (asks: refuses) | none |
 | `workflow_file` | `contextual`: any other push whose commits change `.github/workflows/`, and a command that sets the variable of the `pre-push` hook, which states PA's approval | pre-push (refuses the push and names `push-workflow`); guard (refuses the variable) | pre-push; guard (refuses the variable) | none |
 | `workflow_file` | `contextual`: a Git data API tree with a workflow file or a file the guard cannot read; GraphQL `createCommitOnBranch` with a workflow path | guard (asks) | guard (asks: refuses) | none |
 | `close_or_delete` | `guard`: `gh issue close`, `gh issue delete`, `gh pr close`; REST `state=closed` on an issue or a PR | guard: the agent's own item passes, any other asks, and a closure whose item the guard cannot name is refused with the plain form to use | guard: the agent's own item passes, any other, or an uncertain one, is refused | none |
