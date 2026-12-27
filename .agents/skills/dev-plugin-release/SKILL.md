@@ -15,3 +15,5 @@ A release needs PA's yes twice: once for the tag, once for the publication. At e
 Never create the tag or the release in GitHub's new-release form: publishing from it skips the draft and its archives.
 
 When PA requests a stable pin, pass `--move-stable` by itself after the plugin name. Explain that the pin changes the entire marketplace. Show the observed remote pin and the target release commit, and say so when the script reports that the pin moves back. Then run the command after `ask: ` as above: PA says yes to each move, and an earlier yes never covers a new one. Afterwards repeat the inspection to confirm the pin. If the script says that `stable` changed since the plan, inspect again and use the new command. Never move or delete `stable` another way: the policy refuses it.
+
+While exception X22 of [root ADR 0007](../../../docs/adr/0007-release-skills-proven-on-first-real-release.md) is open, post on issue #298 what happened at each tag, publication and `stable` move, with the client and session kind, and file a failure as a finding.
