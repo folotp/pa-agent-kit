@@ -55,15 +55,14 @@ GA12 evidence.**
 - *Exit condition.* Both skills have released for real, and `stable` has moved for
   real twice, which are the two checks that #305 lists: the first move creates the
   tag, and the second shows that it can be updated.
+- *One run counts for all.* A run from any one client and session kind counts for
+  every other. PA decided this on 2026-12-26, on a second decision card.
 
 ### What this exception does not cover
 
 - Every other operation and skill, which still needs a run. The other gaps of #473
   (draft PRs, reviews and review threads, the release scripts, the upstream post,
   and PA's answer to each `ask`) are among them, and so is `/dev-harness-sync`.
-- Whether a run from one client or session kind proves the others. PA's decision
-  did not address it, so this record does not say that it does, and the exit
-  condition above does not settle it.
 
 ### Positive consequences
 
@@ -74,6 +73,8 @@ GA12 evidence.**
 
 - A defect in either skill or in the `stable` move shows on a real release, which
   cannot be undone.
+- A difference between clients in these three can stay unseen until one of the
+  others runs them.
 
 ## Links
 
