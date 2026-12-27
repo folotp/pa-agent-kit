@@ -943,7 +943,8 @@ pass otherwise (D16). It no longer counts as written by PA (row 92).
     removal endpoints, reads every write back, and records status and field
     writes as `pending`, then `done`, in the summary. A value already live is
     not written again. An error answer is not the result: the read-back is
-    (GitHub answers HTTP 500 to assignee writes it makes, #291).
+    (GitHub answers HTTP 500 to assignee writes it makes, #291; seen again in R8 with
+    `GITHUB_TOKEN` and the agent account).
   - **Assignees.** The only assignee it ever writes is PA (D3). It never
     assigns anyone else.
 
@@ -1575,16 +1576,16 @@ Probe numbers are never reused; a number that is missing was retired.
 | V5 | Apps read and write fields | **Done** (Claude App). Open: `GITHUB_TOKEN`; fallback: reported, done locally |
 | V7 | The event for a changed field value (community: events may collapse) | Unattributable values are human-set |
 | V8, V9 | Field definitions and visibility readable; per-field writes | **Done** |
-| V10 | A form `type` on a user repository, with the author as actor | Triage proposes the type |
-| V11 | The automatic statuses and the `status_changed` sender, including the status after the writer's own assignment of PA | **Documented.** Probe the sender per row; until then, no scheduling without attribution. Live (R4): the move to Todo after an assignment happens, and no timeline or REST event records any native status change (#289) |
+| V10 | A form `type` on a user repository, with the author as actor | **Passed** (R8, test-repo#144): the form's type is set, with the author as actor |
+| V11 | The automatic statuses and the `status_changed` sender, including the status after the writer's own assignment of PA | **Passed** (R8). The owner's move reaches the run as `status_changed` with the owner as sender (run 52145987805), and the writer's own assignment is restored to Backlog (test-repo#144). A delivery that another update overtakes while its run is queued is stale, and the owner must move the status again (run 52133346406). GitHub keeps no timeline or REST event for a native status change (#289) |
 | V12 | Manual links and the Apps' PRs in `closedByPullRequestsReferences`; `state_reason` on merge | Manual links documented; fallback: timeline events |
 | V13 | `createLinkedBranch` with the App tokens, then with the agent account's token | Passed for the Codex App on folotp/test-repo in V27. The agent-account probe is pending. |
-| V14 | A `GITHUB_TOKEN` dispatch starts a run | **Documented** |
+| V14 | A `GITHUB_TOKEN` dispatch starts a run | **Passed** (R8): the dispatch made with the workflow token started run 52131289444 |
 | V15 | The auto-close setting is on | `adopt-check` |
-| V21 | `claude-code-action` runs with D16's flags from `$RUNNER_TEMP`, with no tools, in two turns (the structured output is the second) | A pinned CLI. Live (R8, test-repo#142, run 52129097155): with `--max-turns 1` the model returned `success` after 2 turns and the pinned action failed the step, so the limit is 2 |
-| V22 | `queue: max` keeps every pending run | The reconcile count plus a margin |
-| V23 | `GITHUB_TOKEN` with `contents: read` sets the type | Read-back failure; set locally |
-| V24 | `typed`, `untyped`, `status_changed` and `assigned` fire for `GITHUB_TOKEN` and App writes | Runs from #218's dispatch and the owner's comments |
+| V21 | `claude-code-action` runs with D16's flags from `$RUNNER_TEMP`, with no tools, in two turns (the structured output is the second) | **Passed** at a limit of 2 (R8). With `--max-turns 1` the model returned `success` after 2 turns and the pinned action failed the step, so the limit is 2 |
+| V22 | `queue: max` keeps every pending run | **Passed** (R8): three events queued for test-repo#144 all ran |
+| V23 | `GITHUB_TOKEN` with `contents: read` sets the type | **Passed** (R8, run 52131289639): the type was set and cleared, both HTTP 200 |
+| V24 | `typed`, `untyped`, `status_changed` and `assigned` fire for `GITHUB_TOKEN` and App writes | **Passed for App and agent-account writes; not for `GITHUB_TOKEN`** (R8): the workflow token's writes start no run, which GitHub documents, so the writer's own writes need no later run |
 | V25 | Status descriptions and saved views can be set by API | The owner sets them in the UI; the guide gives the text |
 | V26 | Each cloud session kind reads a repository variable as the agent account (REST) | Cloud loops stay off in that kind |
 | V27 | **An atomic linked-branch claim:** two concurrent `createLinkedBranch` calls for one issue and one branch name give exactly one winner, and no second branch links to the issue | Passed on folotp/test-repo #102. One returned `issue-102`, the other returned `linkedBranch: null`. The read-back found one linked branch. |
