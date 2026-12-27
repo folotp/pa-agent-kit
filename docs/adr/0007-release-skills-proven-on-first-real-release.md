@@ -47,11 +47,14 @@ GA12 evidence.**
 
 - *What is missing.* No GA12 run executes these three. They count as proven when
   they work on the first real release.
-- *What happens instead.* The release scripts are rehearsed on `test-repo`. On the
-  first real release, the agent runs each skill as written and posts the result on
-  #298. A failure is a finding.
-- *Exit condition.* Both skills have released for real, and `stable` has moved once
-  for real, with the two checks of that move that #305 lists.
+- *What happens instead.* The tag and publication scripts are rehearsed on
+  `test-repo`. The move of `stable` and the draft of a core release are not: they
+  run for the first time on the real thing. While this exception is open, each
+  release skill has the agent post what happened on #298, and a failure is a
+  finding.
+- *Exit condition.* Both skills have released for real, and `stable` has moved for
+  real twice, which are the two checks that #305 lists: the first move creates the
+  tag, and the second shows that it can be updated.
 
 ### What this exception does not cover
 
@@ -59,7 +62,8 @@ GA12 evidence.**
   (draft PRs, reviews and review threads, the release scripts, the upstream post,
   and PA's answer to each `ask`) are among them, and so is `/dev-harness-sync`.
 - Whether a run from one client or session kind proves the others. PA's decision
-  did not address it, so this record does not say that it does.
+  did not address it, so this record does not say that it does, and the exit
+  condition above does not settle it.
 
 ### Positive consequences
 
