@@ -9,6 +9,27 @@ The core's `github-policy.json` records each GitHub operation class and its deci
 | `pa` | Prepare the exact target and content for PA to run as PA. |
 | `deny` | Stop. PA does it, on GitHub or in a terminal of PA's own. |
 
+## Asking PA
+
+A permission prompt shows PA a raw command and, at best, one line of reason. PA cannot judge that (PA, 2026-12-26), so the agent explains first and asks for real decisions only.
+
+1. Before the command, tell PA in the chat or thread, in plain words: what will happen and to which item, why now, what a mistake would cost and whether it can be undone, and what you recommend.
+2. Run the operation as one command, with nothing chained to it but a leading `cd DIR &&`, and say what it does in the call's description, which Claude Code shows in the prompt. The guard refuses what it would ask about in a longer command, a here-document, a substitution or code held in an argument (`bash -c`): there, the operation is often only text that the command writes to a file.
+3. If you cannot explain it that way, do not ask. Use a form that the guard can judge, or stop and say what blocks you.
+
+What to tell PA about each operation:
+
+| Operation | What a yes does | Can it be undone? |
+|---|---|---|
+| `workflow_file` | Changes what GitHub runs by itself, with access to the repository | Yes, with another change; not what a run did meanwhile |
+| `close_or_delete` | Closes, or deletes, an issue or PR that no agent opened | A closure, yes; a deletion, no |
+| `triage_take_or_migrate` | `take` starts work on one issue: it schedules it, creates its steps and claims the first. `migrate` relabels a batch of issues | Only by hand, issue by issue |
+| `release_tag` | Fixes the version that a release is built from | No: an agent never moves or deletes a release tag |
+| `move_stable` | Changes the plugin versions that every installation following `stable` gets | Yes, by moving it again; not what was installed meanwhile |
+| `publish_release` | Makes a checked release draft public | No |
+
+An operation that PA could not judge even when explained does not become an `ask`: the guard refuses it and names a form it can judge. Closures whose item the guard cannot name work this way, and so do the help pages of `issue-triage take` and `migrate`, which the rendered `ask` rule cannot tell from the real commands.
+
 ## When an ask cannot reach PA
 
 Stop the operation. On the issue for the work, post a comment with the exact operation and target, why it needs approval, and what a yes would authorize. Assign the issue to PA. Keep the work pending until PA approves that request. If the target or operation changes, ask again. Approval from an automated reviewer or classifier does not count.
