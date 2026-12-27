@@ -34,7 +34,7 @@ from github_http import Refusal, RequestFailed
 
 from . import assignment, autonomy, derive, evidence, facts as facts_module, links, lint, plan as plan_module, preview, projection, reconcile, rules
 from . import statuses, summary as summary_module
-from .client import OutOfScope, Scope, WriteRefused
+from .client import WORKFLOW_LOGIN, OutOfScope, Scope, WriteRefused
 from .rules import HUMAN, SCHEDULED, TRIAGE, Event, Outcome, Write
 from .sanitize import sanitize, stub_summary
 from .vocabulary import MACHINE, OUTSIDER, OWNER
@@ -245,11 +245,13 @@ class Writer:
             record.pop("pa_assigned_by_writer", None)
         status_event = self.actions_status(actions_event, issue, built.facts.status, record, bundle)
         seen_status = status_event or built.schedule_event or {}
-        if (self.in_actions and report.state_before == "ready-for-implementation"
-                and not built.facts.scheduled_recorded and seen_status.get("to") != built.facts.status):
-            # The native status alone does not establish the owner's scheduling act. Leave
-            # the last verified summary in place while the status delivery is still outstanding.
-            report.withheld.append("scheduling: the live Todo has no attributable owner act")
+        if (self.in_actions and built.facts.status == "Todo" and not derive.has_claim(built.facts)
+                and not built.facts.scheduled_recorded
+                and (seen_status.get("to") != "Todo" or seen_status.get("from") not in (None, "Backlog"))):
+            # Keep the last verified summary. A queued status delivery can settle this;
+            # if its snapshot is stale, the owner must make a fresh status move.
+            report.withheld.append("scheduling: the live Todo has no attributable owner act. "
+                                   "A current owner status change is required.")
             report.state_after = report.state_before
             return report
         if model_input is not None and plan_raw is not None:
@@ -337,6 +339,7 @@ class Writer:
         tracked = self.track(outcomes, record)  # D9: record prospective writes before sending them
         if model_input is not None and validated is not None and self.triaged_now.get(number):
             record["plan_retry"] = validated.plan["task"]
+            record["plan_retry_comment_after"] = projection.comment_after(bundle)
             checkpoint = dict(record, revision=triaged_before)
             self.upsert(client, number, bundle, self.render(bundle, built, checkpoint, derivation, final, report),
                         report)
@@ -364,10 +367,12 @@ class Writer:
             record["revision"] = triaged_before  # a failed classification write: the revision stays to triage
             self.triaged_now[number] = False
             report.withheld.append("triage: a write of the plan failed, so the revision stays to triage")
-        if model_input is not None and validated is not None and complete and not report.failed:
+        if (model_input is not None and validated is not None and complete
+                and self.triaged_now.get(number) and not report.failed):
             record["input_hash"] = model_input["hashes"]
             record.pop("model_skip", None)
             record.pop("plan_retry", None)
+            record.pop("plan_retry_comment_after", None)
         if record.get("scope_pending") and self.triaged_now.get(number) and not report.failed:
             resolved_scope = (validated.plan.get("scope") if validated else None) or (
                               bundle["issue"]["sections"].get("Scope"))
@@ -434,7 +439,8 @@ class Writer:
 
     def actions_status(self, event, issue, current, record, bundle):
         """Use a status sender only when the delivered status still matches the live snapshot."""
-        if not event or event.get("action") not in ("status_changed", "assigned"):
+        # An assignment payload alone cannot prove it caused a status transition.
+        if not event or event.get("action") != "status_changed":
             return None
         sender, delivered = event.get("sender") or {}, event["issue"]
         login, sender_id = sender.get("login"), sender.get("id")
@@ -446,33 +452,26 @@ class Writer:
                 or delivered["updated_at"] != issue.get("updated_at")):
             return None
         owner_id = bundle["trust"]["owner_id"]
-        via_assignment = event["action"] == "assigned"
-        if via_assignment:
-            assignee_id = (event.get("assignee") or {}).get("id")
-            if (sender_id != owner_id or current != "Todo" or record.get("status_seen") != "Backlog"
-                    or not assignee_id or not any(a.get("id") == assignee_id for a in issue["assignees"])):
-                return None
-            previous = "Backlog"
-        else:
-            target = event.get("status") or {}
-            change = (event.get("changes") or {}).get("status") or {}
-            if target.get("id") != live["id"] or "from" not in change:
-                return None
-            before = change["from"]
-            previous = statuses.BY_CATEGORY.get((before or {}).get("category"))
-            if (before or {}).get("category") == "started" and record.get("status_seen") in statuses.STARTED_ORDER:
-                previous = record["status_seen"]
-            if before and not previous:
-                return None
+        target = event.get("status") or {}
+        change = (event.get("changes") or {}).get("status") or {}
+        if target.get("id") != live["id"] or "from" not in change:
+            return None
+        before = change["from"]
+        previous = statuses.BY_CATEGORY.get((before or {}).get("category"))
+        if (before or {}).get("category") == "started" and record.get("status_seen") in statuses.STARTED_ORDER:
+            previous = record["status_seen"]
+        if before and not previous:
+            return None
         actor = (OWNER if sender_id == owner_id else MACHINE if
                  sender_id in bundle["trust"]["machine_identities"].values() else HUMAN)
-        own_assignment = (actor == MACHINE and record.get("pa_assigned_by_writer") is True
+        own_assignment = (actor == MACHINE and login.casefold() == WORKFLOW_LOGIN
+                          and record.get("pa_assigned_by_writer") is True
                           and previous == "Backlog" and current == "Todo")
         if own_assignment:
             actor = "writer"
         record["status_event_sender"] = {"login": login, "id": sender_id, "from": previous, "to": current}
-        return {"actor": actor, "login": login, "from": previous, "to": current,
-                "via_assignment": via_assignment, "matches_record": own_assignment, "actions": True}
+        return {"actor": actor, "login": login, "from": previous, "to": current, "at": delivered["updated_at"],
+                "via_assignment": False, "matches_record": own_assignment, "actions": True}
 
     def detect(self, number, bundle, built, extra, issue, record, steps, machines, *, status_event=None):
         """`(outcomes, resolution)`: D4's rows for what happened since the summary was written."""
@@ -521,6 +520,8 @@ class Writer:
         if attributed:
             event = attributed["event"] or {}
             outcome = attributed["outcome"]
+            if event.get("actions") and event["actor"] != OWNER and not outcome.refused:
+                record.pop("scheduling", None)
             writes = tuple(Write(w.kind, dict(w.value, scheduling_event=event)) if w.kind == "summary"
                            and (w.value or {}).get("scheduled_by") else w for w in outcome.writes)
             found.append(("status set to %s by %s" % (facts.status, event.get("actor", "someone")),

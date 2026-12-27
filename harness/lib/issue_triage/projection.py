@@ -55,12 +55,21 @@ def candidate_text(candidate):
                          JUDGE_CANDIDATE_BYTES)
 
 
+def comment_after(bundle):
+    """The comment cutoff stays fixed while a model decision is being retried."""
+    summary = bundle["summary"] or {}
+    before_retry = (summary.get("data") or {}).get("plan_retry_comment_after")
+    if type(before_retry) is int and before_retry >= 0:
+        return before_retry
+    return summary.get("comment_id") or 0
+
+
 def project(bundle, areas):
     """The judgment projection of `bundle`, or None for an outsider's issue. `areas` is the configuration's."""
     issue = bundle["issue"]
     if issue["author"]["provenance"] not in TRUSTED:
         return None
-    since = (bundle["summary"] or {}).get("comment_id") or 0
+    since = comment_after(bundle)
     candidates = []
     for candidate in bundle["candidates"]:
         if candidate["band"] == JUDGE and candidate["provenance"] in TRUSTED:

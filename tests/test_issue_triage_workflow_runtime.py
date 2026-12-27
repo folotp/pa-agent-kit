@@ -96,23 +96,24 @@ class ActionsTest(unittest.TestCase):
         event = {"action": "status_changed", "issue": dict(issue), "status": {"id": 3},
                  "changes": {"status": {"from": {"id": 2, "category": "backlog"}}},
                  "sender": {"id": 1, "login": "owner"}}
-        bundle = {"trust": {"owner_id": 1, "machine_identities": {"worker[bot]": 2}}}
+        bundle = {"trust": {"owner_id": 1, "machine_identities": {"worker[bot]": 2, "github-actions[bot]": 3}}}
         record = {}
         seen = writer.actions_status(event, issue, "Todo", record, bundle)
         self.assertEqual(seen["actor"], "owner")
         self.assertEqual(record["status_event_sender"]["id"], 1)
         live = dict(issue, status={"id": 5})
         self.assertIsNone(writer.actions_status(event, live, "In review", {}, bundle))
+        updated = dict(issue, updated_at="2026-12-26T12:00:01Z")
+        self.assertIsNone(writer.actions_status(event, updated, "Todo", {}, bundle))
         event["sender"] = {"id": 2, "login": "worker[bot]"}
+        seen = writer.actions_status(event, issue, "Todo", {"pa_assigned_by_writer": True}, bundle)
+        self.assertEqual((seen["actor"], seen["matches_record"]), ("machine", False))
+        event["sender"] = {"id": 3, "login": "github-actions[bot]"}
         seen = writer.actions_status(event, issue, "Todo", {"pa_assigned_by_writer": True}, bundle)
         self.assertEqual((seen["actor"], seen["matches_record"]), ("writer", True))
         issue["assignees"] = [{"id": 9}]
         event.update(action="assigned", sender={"id": 1, "login": "owner"}, assignee={"id": 9})
-        seen = writer.actions_status(event, issue, "Todo", {"status_seen": "Backlog"}, bundle)
-        self.assertEqual((seen["actor"], seen["via_assignment"]), ("owner", True))
-        event["sender"] = {"id": 2, "login": "worker[bot]"}
         self.assertIsNone(writer.actions_status(event, issue, "Todo", {"status_seen": "Backlog"}, bundle))
-
 
     @covers("AT-CO-10")
     def test_usage_reads_only_result_counters_and_sums_them_per_model(self):
@@ -152,6 +153,7 @@ class ActionsTest(unittest.TestCase):
     def test_partial_plan_failure_keeps_a_machine_issue_eligible_for_judgment(self):
         sim = gh.Sim(mode="apply")
         issue = sim.issue(10, type_name=None)
+        sim.act(gh.OWNER, 10, "comment", body="The export must include the header row.")
         values = {"type": {"value": "Bug", "confidence": "HIGH", "rationale": "observed failure"},
                   "priority": {"value": "High", "confidence": "HIGH", "rationale": "important impact"}}
 
@@ -184,10 +186,13 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(issue["type"]["name"], "Bug")
         self.assertEqual(record(sim, 10)["plan_retry"], "CLASSIFY")
         bundle, retry = evidence_and_metadata()
+        self.assertEqual([item["body"] for item in projection.project(bundle, sim.config["areas"])["comments"]],
+                         ["The export must include the header row."])
         self.assertEqual(workflow.model_task(bundle, sim.config).name, "CLASSIFY")
         report = writer().apply(10, plan(10, **values), model_input=retry)
         self.assertFalse(report.failed)
         self.assertNotIn("plan_retry", record(sim, 10))
+        self.assertNotIn("plan_retry_comment_after", record(sim, 10))
 
     @covers("AT-CO-06")
     def test_schema_repair_runs_once_and_keeps_the_cost_of_a_token_stop(self):
@@ -249,6 +254,54 @@ class ActionsTest(unittest.TestCase):
         run = apply.Writer(sim, lambda scope: client.Client(gh.REPO, gh.OWNER["login"], scope, api=sim),
                            gh.REPO, sim.config, sleep=lambda _: None, in_actions=True)
         report = run.apply(42)
-        self.assertIn("scheduling: the live Todo has no attributable owner act", report.withheld)
+        self.assertTrue(any("the live Todo has no attributable owner act" in item for item in report.withheld),
+                        report.withheld)
         self.assertEqual(record(sim, 42), before)
         self.assertNotEqual(before["state"], "ready-for-implementation")
+
+    def test_actions_do_not_publish_readiness_for_an_untriaged_unattributed_todo(self):
+        sim = gh.Sim(mode="apply")
+        issue = sim.issue(42, author=gh.OWNER)
+        issue["status"] = "Todo"
+        writer = apply.Writer(sim, lambda scope: client.Client(gh.REPO, gh.OWNER["login"], scope, api=sim),
+                              gh.REPO, sim.config, sleep=lambda _: None, in_actions=True)
+        bundle = evidence.gather(sim, gh.REPO, 42, sim.config)
+        projected = projection.for_model(bundle, sim.config["areas"], types=sim.config["types"])
+        result = writer.apply(42, plan(42, task="JUDGE"),
+                              model_input={"task": "JUDGE", "hashes": projected["input_hash"]})
+        self.assertIn("A current owner status change is required.", result.withheld[0])
+        self.assertEqual(issue["comments"], [])
+
+    def test_new_nonowner_move_cannot_reuse_a_recorded_owner_approval(self):
+        sim = gh.Sim(mode="apply")
+        issue = sim.issue(42)
+        sim.run(42)
+        sim.act(gh.OWNER, 42, "status", to="Todo")
+        sim.run(42)
+        self.assertEqual(record(sim, 42)["scheduling"]["by"], "owner")
+        sim.act(gh.OWNER, 42, "status", to="Backlog")
+        sim.act(gh.CODEX, 42, "status", to="Todo")
+        app_event = {"actor": "machine", "from": "Backlog", "to": "Todo", "login": gh.CODEX["login"],
+                     "via_assignment": False, "matches_record": False, "actions": True}
+        writer = apply.Writer(sim, lambda scope: client.Client(gh.REPO, gh.OWNER["login"], scope, api=sim),
+                              gh.REPO, sim.config, sleep=lambda _: None, in_actions=True)
+        with patch.object(writer, "actions_status", return_value=app_event):
+            result = writer.apply(42)
+        self.assertFalse(result.failed)
+        self.assertEqual(issue["status"], "Backlog")
+        self.assertNotIn("scheduling", record(sim, 42))
+        self.assertEqual(record(sim, 42)["request"]["reason"], "unauthorized-schedule")
+
+    def test_a_plan_deferred_by_an_owner_request_is_not_cached(self):
+        sim = gh.Sim(mode="apply")
+        sim.issue(42)
+        sim.run(42)
+        sim.act(gh.CODEX, 42, "status", to="Todo")
+        sim.run(42)
+        writer = apply.Writer(sim, lambda scope: client.Client(gh.REPO, gh.OWNER["login"], scope, api=sim),
+                              gh.REPO, sim.config, sleep=lambda _: None, in_actions=True)
+        bundle = evidence.gather(sim, gh.REPO, 42, sim.config)
+        projected = projection.for_model(bundle, sim.config["areas"], types=sim.config["types"])
+        result = writer.apply(42, plan(42), model_input={"task": "CLASSIFY", "hashes": projected["input_hash"]})
+        self.assertEqual(result.state_after, "waiting-pa")
+        self.assertNotIn("input_hash", record(sim, 42))

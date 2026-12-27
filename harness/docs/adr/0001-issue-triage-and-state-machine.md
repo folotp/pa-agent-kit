@@ -389,8 +389,10 @@ scheduling act is recorded only when it comes from one of these:
 
 Attribution stays as the guard for autonomy:
 
-- In Actions, the actor is the `status_changed` sender or the `assigned`
-  actor.
+- In Actions, use the current `status_changed` sender. An assignment counts
+  only when evidence ties it to GitHub's resulting status transition. When an
+  unrelated update makes the status delivery stale and the sender can no
+  longer be verified, a fresh owner status move is required.
 - Locally, the issue timeline names the actor of the newest status change.
   GitHub's own move (`wasAutomated`) is attributed to the `AssignedEvent`
   stamped within a minute of it: the owner's assignment makes it the owner's

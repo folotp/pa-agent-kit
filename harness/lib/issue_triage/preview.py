@@ -23,7 +23,12 @@ def schedule_attribution(built, configuration, *, status_event=None, in_actions=
     why (D11, #277).
     """
     facts = built.facts
-    if facts.closed or facts.status not in SCHEDULED or facts.scheduled_recorded or "timeline" in built.incomplete:
+    if facts.closed or facts.status not in SCHEDULED or "timeline" in built.incomplete:
+        return None
+    # A current new transition by someone else cannot reuse an older approval for the same revision.
+    superseded = (status_event and status_event["from"] in (None, "Backlog")
+                  and status_event["to"] == facts.status and status_event["actor"] != "owner")
+    if facts.scheduled_recorded and not superseded:
         return None
     seen = status_event or built.schedule_event
     above_off = configuration["autonomy"] != "off"
