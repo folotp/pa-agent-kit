@@ -89,7 +89,11 @@
       "Bash(python3 *issue-triage take *)",
       "Bash(python3 *issue-triage migrate *)",
       "Bash(./dev x *issue-triage take *)",
-      "Bash(./dev x *issue-triage migrate *)"
+      "Bash(./dev x *issue-triage migrate *)",
+      "Bash(harness/push-workflow *)",
+      "Bash(./harness/push-workflow *)",
+      "Bash(.harness/push-workflow *)",
+      "Bash(./.harness/push-workflow *)"
     ],
     "deny": [
       "Bash(gh pr merge *)",

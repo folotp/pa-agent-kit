@@ -274,8 +274,8 @@ as `deny`):
   guard's own refusals already applied there, #135).
 - Two approvals depend on content, so the guard asks for them itself: in an attended Claude
   Code Bash call it answers `ask`, and everywhere else it refuses and names the queue below.
-  They are a workflow-file change (decision 4) and the closure of an item the agent did not
-  open (#331). The policy's `guard` key lists the forms that the guard decides in place of a
+  They are a workflow-file change through the Git data API or GraphQL (decision 4) and the
+  closure of an item the agent did not open (#331). The policy's `guard` key lists the forms that the guard decides in place of a
   rendered rule. The guard's own `ask` in a Claude Code cloud session is **unverified**, so
   it refuses there; GA12 can check it.
 - Where an `ask` cannot reach PA, use the core's [approval queue instruction](../../github-policy.md#when-an-ask-cannot-reach-pa)
@@ -312,9 +312,16 @@ Why, beyond the [scores](#scoring):
    content check refuses the push unless PA approved that push in the session (PA,
    2026-12-20, option 1 of #330). The core's `pre-push` hook makes the check (GA4, #303),
    because git gives it the exact commits in every client, while the guard sees only the
-   command's text. A hook cannot ask, so the approval is a variable that names the pushed
-   commit (`HARNESS_APPROVED_WORKFLOW_PUSH=<sha>`), and the guard makes setting it a prompt
-   for PA in an attended Claude Code session and refuses it elsewhere
+   command's text. A hook cannot ask, so the core's `push-workflow <full commit SHA>
+   <branch>` makes the push: a rendered `ask` rule of Claude Code prompts PA for that
+   command, and the script then gives the hook the approval of that one commit. So PA can
+   approve the push in a Claude Code cloud session on one repository too (PA, 2026-12-26,
+   #445; until then the guard asked before a command set the hook's variable, which it
+   could not do in the cloud). Claude Code reads its rules only when it starts (GA1), so in
+   the cloud the guard lets the command through only when the session started on a commit
+   that has the rule. It refuses the command in every other client, as before, the other
+   forms of it that it can read, and every command that sets the variable, because PA could
+   not judge them
    ([block P](#building-block-p-one-approval-policy-rendered-into-each-client)). The
    guard also asks for the forms that meet no hook: a Git data API tree, a GraphQL commit
    and, in every client, a direct REST write to `contents/.github/workflows/`, which stays a
@@ -688,6 +695,7 @@ Initial probes ran on 2026-12-14 by the #262 method, with the agent account `fol
 | G7 | Claude Code cloud, Accept Edits | `touch` ran with no prompt: without an `ask` rule, the cloud session does not ask |
 | GA1 | Claude Code cloud, rules committed on the starting branch | `.claude/settings.json` held one `ask` rule, `Bash(touch probe-ask*)`, and one `deny` rule, `Bash(touch probe-deny*)`. **Accept Edits**: `touch probe-ask-1` raised a prompt ("Claude wants to run a command", rule source `projectSettings`) on the Claude desktop app, the iPhone app, claude.ai on the web and Claude Duet at once; PA chose Allow once and the command ran; `touch probe-deny-1` was refused with no prompt ("Permission to use Bash with command touch probe-deny-1 has been denied"). **Default mode**: the same: `touch probe-ask-2` prompted on every surface (Allow once, ran) and `touch probe-deny-2` was refused with no prompt. The session's own message to another session also prompted on every surface. Not checked: whether a push notification was sent. Caveats: the sessions were created by a coordinating session with the start revision set to the probe branch, not from the phone's own picker; and an earlier run that copied the same rules into a running session (default mode, checked out after the session started) was enforced neither way, so the rules must be committed on the branch the session starts from |
 | G11 | Local Claude Code and local Codex, rules rendered by `github_policy.py` in the GA3 worktree (2026-12-19) and the workshop checkout (2026-12-21) | Each case was a fresh session started in the worktree and asked to run exactly `gh issue close --help` (prints help, changes no issue) through its shell tool. No other allow rule, in the project or in PA's settings, matches the command. **Claude Code 2.1.353, default** (`--permission-mode default`): prompt "Rule Bash(gh issue close *) from shared project settings says to ask", with only Yes and No; PA answered Yes and the help printed. **Accept Edits** (`acceptEdits`): the same prompt; PA answered, the command ran. **Auto** (`auto`): prompt "Rule Bash(gh issue close *) from shared project settings overrides auto mode"; the classifier did not answer it; PA answered Yes and the command ran. **Codex CLI 0.179.0, `-a on-request`, `approvals_reviewer = "user"`**: Terminal asked PA to approve `gh issue close --help` (prompt paraphrased). PA selected Yes and the command displayed help and exited 0. **`approvals_reviewer = "auto_review"`**: Terminal showed PA no approval prompt. The review log recorded the automatic reviewer’s allow decision, and the command displayed help and exited 0. The workshop’s `codex execpolicy check --rules .codex/rules/github.rules gh issue close --help` selected the rendered `prompt` rule. See #329. |
+| F445 | Claude Code cloud, project thread, `folotp/test-repo` (2026-12-23, read back on 2026-12-27 for #445) | Anthropic's proxy accepts a `git push` that changes a workflow file. The session (environment `anthropic_cloud`) created branch `claude/project-thread-srhyp7` at 04:46 UTC with commit `7500ff4`, which adds `.github/workflows/release.yml`; GitHub's activity log names `folotp-agent` as the actor ([test-repo#116](https://github.com/folotp/test-repo/pull/116)). `GET /user` in a cloud session lists the `workflow` scope |
 | G10 | Phone | The pre-filled release and issue links (a 3,000-character body) opened with every field filled |
 | GA10 | Codex CLI 0.179.0 on the Mac, `codex exec` in a worktree of PR #389 (2026-12-23) | With no escalation, `git var GIT_AUTHOR_IDENT` and `gh api user` gave `folotp-agent`, `api.github.com` answered 200 and `example.com` was refused as not on the allowlist. `git commit` was refused, because the sandbox keeps `.git` read-only. PA's user config set `sandbox_mode`, so the run does not show that the profile's secret-file denials apply there; `codex sandbox` 0.180.0 on Linux, without that key, refused `.env` and `.pem` reads |
 | G2 | — | Not needed: D holds |

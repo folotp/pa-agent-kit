@@ -19,6 +19,10 @@
       "Bash(./.harness/github-read *)"
     ],
     "ask": [
+      "Bash(harness/push-workflow *)",
+      "Bash(./harness/push-workflow *)",
+      "Bash(.harness/push-workflow *)",
+      "Bash(./.harness/push-workflow *)",
       "Bash(gh api -X PUT *repos/*/contents/.github/workflows/*)",
       "Bash(gh api -X DELETE *repos/*/contents/.github/workflows/*)",
       "Bash(gh api --method PUT *repos/*/contents/.github/workflows/*)",

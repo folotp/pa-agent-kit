@@ -1,0 +1,43 @@
+#!/bin/sh
+# Push one commit that changes .github/workflows/ to a branch of origin, after PA's approval (ADR 0007,
+# decision 4; issues #330 and #445).
+#
+# Usage: <core>/push-workflow FULL-COMMIT-SHA BRANCH
+#
+# The approval happens before this script starts: Claude Code's rendered `ask` rule for this command
+# prompts PA, and the guard refuses the command where no prompt reaches PA (github-policy.md). So the
+# command is the whole request, and it names what PA approves: the exact commit and the branch.
+#
+# The script then runs a plain `git push` with the variable that the core's pre-push hook requires,
+# which names that commit. The hook still makes its own checks (the agent account's identity, no push to
+# main, `./dev check`). The push goes to origin of the repository that holds this script, whatever
+# the current directory is. It never forces: git refuses a push that is not a fast-forward.
+#
+# Exit status: 2 for wrong arguments (nothing was pushed), else that of `git push`.
+set -eu
+
+refuse() {
+  echo "push-workflow: refused: $1" >&2
+  echo "  usage: push-workflow FULL-COMMIT-SHA BRANCH" >&2
+  exit 2
+}
+
+# The rule and the guard know the command by its name, so a copy or a link under another name would ask nobody.
+case "$0" in */push-workflow) ;; *) refuse "run it by its own name, <core>/push-workflow" ;; esac
+[ "$#" -eq 2 ] || refuse "it takes a commit and a branch"
+commit=$1
+branch=$2
+case "$commit" in *[!0-9a-f]*) refuse "the commit is not a full SHA in lower case" ;; esac
+[ "${#commit}" -eq 40 ] || refuse "the commit is not a full SHA of 40 characters"
+case "$branch" in
+  main | master) refuse "changes reach $branch through a pull request that PA merges" ;;
+  refs/*) refuse "name the branch without refs/heads/" ;;
+esac
+
+cd "$(dirname "$0")"
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+git check-ref-format "refs/heads/$branch" || refuse "'$branch' is not a branch name"
+git cat-file -e "$commit^{commit}" 2>/dev/null || refuse "this repository holds no commit $commit"
+
+HARNESS_APPROVED_WORKFLOW_PUSH="$commit" exec git push origin "$commit:refs/heads/$branch"

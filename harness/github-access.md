@@ -58,7 +58,7 @@ PA, leave it to PA) is in [github-policy.md](github-policy.md), and is the same 
 | Read the log of a failed Actions run | `/dev-read-github-actions-log` |
 | Create, edit, comment on, label or link an issue, in any of PA's repositories | `gh api -X POST repos/OWNER/NAME/issues -f title=… -f body=…`, then `…/issues/N/comments`, `…/issues/N/labels` |
 | Triage an issue | [issue-triage.md](issue-triage.md) |
-| Push a feature branch, in the current checkout's repository | `git push`. A push that changes a workflow file needs PA's yes first |
+| Push a feature branch, in the current checkout's repository | `git push`. For a commit that changes a workflow file, `<core>/push-workflow <full commit SHA> <branch>`, which asks PA |
 | Open or edit a draft PR, in the current checkout's repository | `gh api -X POST repos/OWNER/NAME/pulls -f title=… -f head=… -f base=main -f body=… -F draft=true` |
 | Tag, draft and publish a release, move `stable` | The workshop's `/dev-plugin-release` and `/dev-harness-release` |
 | Update the core in a repository | `/dev-harness-sync` |
