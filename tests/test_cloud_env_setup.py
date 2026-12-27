@@ -17,6 +17,9 @@ SCRIPT = ROOT / "scripts" / "cloud-env-setup.sh"
 DOC = ROOT / "docs" / "harness-core.md"
 RAW_URL = "https://raw.githubusercontent.com/folotp/pa-agent-kit/main/scripts/cloud-env-setup.sh"
 
+# macOS's mktemp ignores TMPDIR and writes under /var/folders, which an agent's sandbox refuses (issue #470).
+MKTEMP_IN_TMPDIR = 'mktemp() { command mktemp "$@" "$TMPDIR/tmp.XXXXXXXXXX"; }\n'
+
 # Every install step succeeds without doing anything; a test then redefines the one it is about.
 NO_INSTALLS = """
 has_root() { :; }
@@ -71,13 +74,17 @@ class CloudEnvSetupTests(unittest.TestCase):
             (self.tmp / name).mkdir()
 
     def bash(self, body, **variables):
-        """Source the script with its directories redirected, then run `body`."""
-        text = f'source "{SCRIPT}"\nOPT_DIR="{self.tmp}/opt"\nPROFILE_DIR="{self.tmp}/profile.d"\n{body}'
+        """Source the script with its directories redirected, then run `body`.
+
+        In `body`, read an array that may be empty as `${name[*]-}`: the script sets `-u`, under which
+        macOS's bash 3.2 calls an empty array unbound."""
+        text = f'{MKTEMP_IN_TMPDIR}source "{SCRIPT}"\nOPT_DIR="{self.tmp}/opt"\nPROFILE_DIR="{self.tmp}/profile.d"\n{body}'
         return self.run_isolated("bash", "-c", text, **variables)
 
     def run_isolated(self, *command, **variables):
         """Run a command that sees the temporary HOME and none of the session's other variables."""
-        environment = {"HOME": str(self.tmp / "home"), "PATH": os.environ["PATH"], "CALLS": str(self.calls)}
+        environment = {"HOME": str(self.tmp / "home"), "PATH": os.environ["PATH"], "CALLS": str(self.calls),
+                       "TMPDIR": str(self.tmp)}
         environment.update(variables)
         return subprocess.run(command, cwd=self.cwd, env=environment, capture_output=True, text=True)
 
@@ -178,7 +185,7 @@ install_lsp_servers && cat "$BIN_DIR/pyright" "$BIN_DIR/pyright-langserver" "$BI
     def test_only_missing_packages_are_installed_and_one_failure_leaves_the_others(self):
         result = self.bash(
             'has_root() { :; }\nas_root() { echo "$*" >> "$CALLS"; case "$*" in *absent-one) return 1 ;; esac; }\n'
-            'install_apt_tools bash absent-one absent-two\necho "failed: ${failures[*]}"')
+            'install_apt_tools bash absent-one absent-two\necho "failed: ${failures[*]-}"')
         self.assertEqual([call.split()[-1] for call in self.recorded()], ["-qq", "absent-one", "absent-two"])
         self.assertIn("failed: absent-one\n", result.stdout)
 
@@ -230,13 +237,13 @@ install_lsp_servers && cat "$BIN_DIR/pyright" "$BIN_DIR/pyright-langserver" "$BI
 
     def test_missing_packages_are_left_out_without_root(self):
         result = self.bash('has_root() { false; }\nas_root() { echo "$*" >> "$CALLS"; }\n'
-                           'install_apt_tools bash absent-one\necho "failed: ${failures[*]}; skipped: ${skipped[*]}"')
+                           'install_apt_tools bash absent-one\necho "failed: ${failures[*]-}; skipped: ${skipped[*]-}"')
         self.assertIn("failed: ; skipped: absent-one\n", result.stdout)
         self.assertEqual(self.recorded(), [])
 
     def test_without_root_a_missing_jq_is_a_failure(self):
         result = self.bash('has_root() { false; }\ncommand() { return 1; }\n'
-                           'install_apt_tools jq shfmt\necho "failed: ${failures[*]}; skipped: ${skipped[*]}"')
+                           'install_apt_tools jq shfmt\necho "failed: ${failures[*]-}; skipped: ${skipped[*]-}"')
         self.assertIn("failed: jq; skipped: shfmt\n", result.stdout, result.stderr)
 
     def test_a_writable_folder_needs_no_root_for_node(self):
@@ -254,7 +261,7 @@ install_lsp_servers && cat "$BIN_DIR/pyright" "$BIN_DIR/pyright-langserver" "$BI
         path = f"{other}:{os.environ['PATH']}"
         result = self.bash(f'GO_DIR="{toolchain.parent}"\nfind_go', PATH=path)
         self.assertEqual(result.stdout, f"{toolchain}/go\n", result.stderr)
-        result = self.bash(f'GO_DIR="{self.tmp}/none"\ninstall_actionlint && echo "skipped: ${{skipped[*]}}"', PATH=path)
+        result = self.bash(f'GO_DIR="{self.tmp}/none"\ninstall_actionlint && echo "skipped: ${{skipped[*]-}}"', PATH=path)
         self.assertIn("skipped: actionlint", result.stdout, result.stderr)
 
     def test_the_linked_uv_is_the_one_pip_installed(self):
@@ -285,7 +292,8 @@ class PastedLineTests(unittest.TestCase):
         lines = [line for line in DOC.read_text().splitlines() if RAW_URL in line and "curl" in line]
         self.assertEqual(len(lines), 1, "the documentation gives the line exactly once")
         with tempfile.TemporaryDirectory() as temporary:
-            return subprocess.run(["bash", "-c", f"{curl}\n{lines[0]}"], cwd=temporary, capture_output=True, text=True)
+            return subprocess.run(["bash", "-c", f"{MKTEMP_IN_TMPDIR}{curl}\n{lines[0]}"], cwd=temporary,
+                                  env={**os.environ, "TMPDIR": temporary}, capture_output=True, text=True)
 
     def test_it_runs_the_downloaded_script(self):
         result = self.run_line('curl() { while [ "$1" != -o ]; do shift; done; echo "echo ran" > "$2"; }')
