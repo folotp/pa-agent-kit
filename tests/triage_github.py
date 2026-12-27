@@ -428,7 +428,8 @@ class Sim:
         """One `apply` run as the simulated credential: the report."""
         configuration = dict(self.config, mode=mode or self.config["mode"])
         run = writer.Writer(self, lambda scope: client_module.Client(REPO, OWNER["login"], scope, api=self),
-                            REPO, configuration, sleep=lambda _seconds: None)
+                            REPO, configuration, today=self.instant().date(),
+                            sleep=lambda _seconds: None)
         return run.apply(number, plan)
 
     def writes(self):
