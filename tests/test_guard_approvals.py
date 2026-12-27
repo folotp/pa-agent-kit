@@ -10,7 +10,8 @@
   only once every client's rendered rule carries it.
 
 "Needs PA's approval" is a permission prompt in an attended Claude Code Bash call and a refusal in
-every other call. No test reads GitHub: the guard finds a stand-in for `gh` first on its PATH.
+every other call. The prompt comes only for a command that does this one thing in plain sight, since PA
+cannot judge a longer one: elsewhere the attended call is refused too, with that form as the way on. No test reads GitHub: the guard finds a stand-in for `gh` first on its PATH.
 """
 
 import json
@@ -33,6 +34,11 @@ from test_guard import (
 
 IDENTITY = agent_identity()  # who the pre-push hook lets push
 QUEUE = "When an ask cannot reach PA"
+ALONE = "PA is asked only about a command that does this and nothing else"
+# What makes a command of these tests one that PA is not asked about: an operation chained to another,
+# or held in a substitution, a here-document or an argument that a program runs. Read without its
+# single-quoted text and a leading `cd DIR && `.
+NOT_ALONE = re.compile(r"; |&&|\||\$\(|<<|<\(|\bbash -|python3 -c")
 RENDERED_ASK = json.loads((ROOT / ".claude/settings.json").read_text())["permissions"]["ask"]
 # Issue numbers of the stand-in `gh`, by who opened them.
 APP, PA, FAILS, HANGS, AGENT, OTHER_NUMBER, STRANGER = 1, 2, 3, 4, 5, 6, 7
@@ -71,10 +77,14 @@ class ApprovalAssertions(GuardAssertions):
                 if "ctx_" not in payload.get("tool_name", "")]
 
     def assertNeedsPA(self, command, message="", cwd=None):
-        """PA is asked in an attended Claude Code Bash call; Codex and Antigravity are refused."""
+        """PA is asked in an attended Claude Code Bash call, if the command shows the one thing it does;
+        Codex and Antigravity are refused."""
         with self.subTest(command=command):
             for agent, payload in self.payloads(command, cwd):
-                if agent == "claude":
+                if agent == "claude" and NOT_ALONE.search(re.sub(r"'[^']*'|^cd \S+ && ", "", command)):
+                    self.assertDenied(self.judge(agent, payload), message, agent)
+                    self.assertDenied(self.judge(agent, payload), ALONE, agent)
+                elif agent == "claude":
                     self.assertAsksPA(self.judge(agent, payload), message)
                 else:
                     result = self.judge(agent, payload)
@@ -199,7 +209,11 @@ class ClosureAuthorTest(ApprovalAssertions):
 
     def test_anyone_elses_item_needs_pa(self):
         for form in self.PLAIN:
+            effect = "this deletes" if "delete" in form else "this closes"
             self.assertNeedsPA(form.format(n=PA), "which folotp opened")
+            self.assertNeedsPA(form.format(n=PA), effect)
+        self.assertNeedsPA("gh issue close 2", "it can be reopened")
+        self.assertNeedsPA("gh issue delete 2 --yes", "this cannot be undone")
         # An App that only looks like one of the agents' is not one.
         self.assertNeedsPA(self.PLAIN[0].format(n=STRANGER), "which folotp-stranger[bot] opened")
 
@@ -736,6 +750,33 @@ class ReleaseTest(ApprovalAssertions):
     def test_a_release_tag_needs_pa_in_each_client(self):
         for command in self.TAGS:
             self.assertNeedsPA(command, "release tag")
+
+    # Issue seen on 2026-12-26: a script that adds a test whose text names the release script raised a
+    # prompt about a release tag. Text beside other work asks PA about nothing real.
+    TEXT_OR_MORE = [
+        "sed -n 1,5p x; python3 - <<'EOF'\np.write_text(\"echo 'python3 scripts/tag-release.py alpha' | sh\")\nEOF",
+        "cat > t.sh <<'EOF'\npython3 scripts/tag-release.py alpha\nEOF\nsh t.sh",
+        "git push origin alpha/v1.0.0 && ls",
+        "git push origin alpha/v1.0.0 | tail -3",
+        "git status\ngit push origin alpha/v1.0.0",
+        "python3 -c 'import os; os.system(\"python3 scripts/tag-release.py alpha\")'",
+    ]
+
+    def test_pa_is_not_asked_about_a_release_command_among_others(self):
+        for command in self.TEXT_OR_MORE:
+            with self.subTest(command=command):
+                for mode in ("default", "acceptEdits", "auto"):
+                    result = self.judge("claude", {**claude(command, mode), "cwd": str(self.root)})
+                    self.assertDenied(result, "release tag")
+                    self.assertDenied(result, ALONE)
+        for command in ("cd /tmp && git push origin alpha/v1.0.0", "git push origin alpha/v1.0.0 2>&1",
+                        "git push origin alpha/v1.0.0 > push.log 2>&1", "git push origin alpha/v1.0.0 &> push.log"):
+            self.assertNeedsPA(command, "release tag")
+
+    def test_the_prompt_says_what_to_do_when_it_is_unclear(self):
+        payload = {**claude("git push origin alpha/v1.0.0"), "cwd": str(self.root)}
+        self.assertAsksPA(self.judge("claude", payload), "no agent can move or delete one afterwards")
+        self.assertAsksPA(self.judge("claude", payload), "If Claude has not told you in plain words why it needs this, choose No")
 
     def test_a_publication_needs_pa_in_each_client(self):
         for command in self.PUBLICATIONS:

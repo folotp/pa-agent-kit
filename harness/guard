@@ -804,6 +804,10 @@ text_search_re="^[[:space:]]*([ef]?grep|rg|git[[:space:]]+(grep|log|show|diff|bl
 # `sort --compress-program`, `rg --pre` or git's pagers do.
 grep_only_re="^[[:space:]]*[ef]?grep[[:space:]]"
 runs_no_text_re="^[[:space:]]*([ef]?grep|gh|cd|ls|cat|head|tail|wc|uniq|cut|echo|jq)([[:space:]]|$)"
+# The help page of an operation whose rendered `ask` rule matches it like the operation itself.
+triage_help_re="^[[:space:]]*((\\./)?dev[[:space:]]+x[[:space:]]+)?(python3?[[:space:]]+)?([^[:space:]]*/)?issue-triage[[:space:]]+(take|migrate)[[:space:]]([^[:space:]].*[[:space:]])?(-h|--help)([[:space:]]|$)"
+# A command that runs code held in one of its arguments, or read from its input.
+runs_held_code_re="^[[:space:]]*([^[:space:]]*/)?(([bdkz]a?|fi)?sh|eval|xargs|python[0-9.]*[[:space:]]+(-[A-Za-z]*c|-)|(node|perl|ruby)[[:space:]]+-e)([[:space:]]|$)"
 # A character that starts an expansion, whose result the guard cannot read.
 expansion_re='[$`]'
 # One expansion that holds no other of its kind.
@@ -1162,8 +1166,8 @@ ask_unless_rule() { rule_asks "$1" || need_approval "$2" "${3:-}"; }
 
 # Issue #305: what the guard says about the three release operations, wherever a rule finds one.
 release_way="in the workshop, run the exact command that /dev-plugin-release or /dev-harness-release prints"
-need_tag_approval() { ask_unless_rule "$1" "this creates a release tag, or may" "$release_way; name a branch in full, HEAD:refs/heads/<branch>"; }
-need_pin_approval() { ask_unless_rule "$1" "this moves the marketplace-wide stable tag" "in the workshop, run the exact command that /dev-plugin-release <plugin> --move-stable prints"; }
+need_tag_approval() { ask_unless_rule "$1" "this creates a release tag, or may; no agent can move or delete one afterwards" "$release_way; name a branch in full, HEAD:refs/heads/<branch>"; }
+need_pin_approval() { ask_unless_rule "$1" "this moves the marketplace-wide stable tag, so installed plugins change for everyone who follows it" "in the workshop, run the exact command that /dev-plugin-release <plugin> --move-stable prints"; }
 need_publish_approval() { ask_unless_rule "$1" "this publishes a release, which is permanent" "$release_way"; }
 
 # Issue #240: `issue-triage take` and `migrate` run on PA's yes alone (ADR 0001, D6). No rendered rule asks PA in
@@ -1402,7 +1406,7 @@ judge_api_content() {
   # Issue #427, after the denials above, which say more.
   ! hidden_api_repo "$1" || deny_hidden_repo "repos/$pa_owner/<name>/…; what follows it may stay in a variable"
   case $writes in
-    contents) ask_unless_rule "$1" "this gh api call changes a file under .github/workflows/, or may" ;;
+    contents) ask_unless_rule "$1" "this gh api call changes a file under .github/workflows/, or may; GitHub runs those files with access to the repository" ;;
     tree)
       need_approval "this Git tree changes .github/workflows/, or may: its content is in a file or an expansion the guard cannot read" \
         "commit the change with git and push it"
@@ -1482,6 +1486,7 @@ read_closure_target() {
     fi
   fi
   [[ "$item" =~ ^[0-9]+$ ]] || return 0
+  [ "$verb" != delete ] || closure_effect="deletes" closure_undo="this cannot be undone"
   [ -n "$repo" ] || repo="$(certain_default_repo)"
   [[ "$repo" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || return 0
   pa_repo "$repo" || return 0
@@ -1520,9 +1525,29 @@ only_reads_text() {
   done < <(printf '%s\n' "$text")
 }
 
+# Whether the request is one simple command that shows what it does, so that PA can judge its prompt:
+# after an optional `cd DIR &&`, nothing else is chained to it, and it runs no code held in an argument
+# (`bash -c`, `python3 -c`), a here-document or a substitution. In those, the text that a rule found may
+# be the content of a file that the command writes, and the prompt would ask PA about nothing real.
+stands_alone() {
+  local text="" line="" count=0
+  # The marked view keeps the & of a redirection (`2>&1`) from ending the command.
+  text="$(printf '%s' "$cmd" | jq -Rrs "$view_defs"'if has_view_syntax then marked | quoted else . end' 2>/dev/null)" || return 1
+  # shellcheck disable=SC2016 # the literal characters $ and `, not expansions
+  [[ -n "$text" && "$cmd" != *'$('* && "$cmd" != *'`'* && "$cmd" != *'<<'* && "$cmd" != *[\<\>]\(* ]] || return 1
+  while IFS= read -r line; do
+    [[ "$line" =~ [^[:space:]] ]] || continue
+    [[ "$count" != 0 || ! "$line" =~ ^[[:space:]]*cd[[:space:]] ]] || continue
+    count=$((count + 1))
+    [[ ! "$line" =~ $runs_held_code_re ]] || return 1
+  done < <(printf '%s\n' "$text")
+  [ "$count" = 1 ]
+}
+
 # Decides the closures and what `need_approval` recorded. Runs last, after the agent-guard helper,
 # so that a denial wins and the lookup spends only the time the helper left. In an
-# attended Claude Code Bash call PA answers a permission prompt; elsewhere the guard cannot ask.
+# attended Claude Code Bash call PA answers a permission prompt about a command that `stands_alone`;
+# elsewhere the guard cannot ask.
 settle_approvals() {
   local line="" what="" way="" login=""
   [ -z "$closure_quoted" ] || only_reads_text || closure_seen=1
@@ -1532,19 +1557,22 @@ settle_approvals() {
   elif [ -n "$closure_seen" ]; then
     login="$(opened_by "${closure_target% *}" "${closure_target#* }")"
     if [ -z "$login" ]; then
-      need_approval "this closes or deletes ${closure_target/ /#}, and GitHub did not say who opened it"
+      need_approval "this $closure_effect ${closure_target/ /#}, and GitHub did not say who opened it; $closure_undo"
     elif [[ "$agent_logins" != *" $login "* ]]; then
-      need_approval "this closes or deletes ${closure_target/ /#}, which $login opened"
+      need_approval "this $closure_effect ${closure_target/ /#}, which $login opened; $closure_undo"
     fi
   fi
   for line in ${approvals[@]+"${approvals[@]}"}; do
     what=${line%%$'\t'*} way=${line#*$'\t'}
     if can_ask; then
-      [[ "$ask_reason" == *"$what"* ]] || ask_reason="${ask_reason:+$ask_reason; }$what: PA decides"
+      stands_alone || deny "$what. PA is asked only about a command that does this and nothing else, because PA cannot judge a longer one. If this is what you mean to do, run it as one command of its own, after you explain it to PA (section 'Asking PA' of \`$core/github-policy.md\`). If the command only holds this as text, write that text with the file-editing tool instead"
+      [[ "$ask_reason" == *"$what"* ]] || ask_reason="${ask_reason:+$ask_reason. Also: }$what"
     else
       deny "$what. That needs PA's approval, which the guard cannot ask for here. ${way:+To avoid it, $way. }Otherwise follow 'When an ask cannot reach PA' (\`$core/github-policy.md\`)"
     fi
   done
+  # The prompt is all that PA may see, on a phone for example: it says what to do when it is unclear.
+  [ -z "$ask_reason" ] || ask_reason="$ask_reason. If Claude has not told you in plain words why it needs this, choose No: it must then explain"
 }
 
 # Sets post_target and succeeds when PART, one simple command with prose masked (see `prose`,
@@ -2758,7 +2786,7 @@ read_nested_code() {
 }
 
 gh_repo_assigned="" gh_repo_values="" gh_repo="" runnable="" hooks_env_seen="" default_target_read="" default_target=""
-closure_seen="" closure_quoted="" closure_target="" named_repo="" config_words=0 nested_code="" split_value="" quoted_bracket=""
+closure_seen="" closure_quoted="" closure_target="" closure_effect="closes" closure_undo="it can be reopened" named_repo="" config_words=0 nested_code="" split_value="" quoted_bracket=""
 api_summary="" api_method="" api_endpoint="" api_path="" api_file_input="" cd_seen="" api_seen=""
 
 # The policy's rendered forms that this tool's client cannot apply itself (#335, #338 and #390), on PART.
@@ -2911,6 +2939,10 @@ judge_prose_free_part() {
     deny_upstream "$post_target"
   fi
   ! hidden_push_target "$part" || deny_hidden_repo "git push origin …, or https://github.com/$pa_owner/<name>"
+  # A refusal, not a pass: the client's `ask` rule would still prompt PA for a page that changes nothing.
+  if [[ "$part" == *issue-triage* && "$part" =~ $triage_help_re ]]; then
+    deny "the client's rule for issue-triage take and migrate would ask PA about this help page too, and PA has nothing to decide there: read the usage text at the top of $core/issue-triage with the file-reading tool instead"
+  fi
   # A grep for the words of a closure closes nothing, unless something beside it runs what it prints
   # (`only_reads_text`). A closure in one of its substitutions or after its pipe is a simple command
   # of its own, which comes through here too.

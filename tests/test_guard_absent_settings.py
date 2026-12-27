@@ -65,6 +65,16 @@ class RenderedRules(AbsentSettingsCase):
         self.assertDenied(self.judge(take), "When an ask cannot reach PA")
         self.assertDenied(self.judge(self.payload(take, "bypassPermissions"), env=LOCAL), "When an ask cannot reach PA")
 
+    def test_the_help_page_of_an_asked_operation_is_refused_and_not_asked_about(self):
+        # The rendered rule `Bash(harness/issue-triage take *)` cannot tell the help page from the operation.
+        for command in ("harness/issue-triage take --help", "./harness/issue-triage migrate 5 -h",
+                        "ls; harness/issue-triage take --help 2>&1 | head -20", "./dev x harness/issue-triage take --help"):
+            with self.subTest(command=command):
+                self.assertDenied(self.judge(self.payload(command, "auto"), env=LOCAL), "with the file-reading tool")
+        for command in ("harness/issue-triage --help", "grep -n 'issue-triage take --help' harness/issue-triage"):
+            with self.subTest(command=command):
+                self.assertAllowed(self.judge(self.payload(command, "auto"), env=LOCAL))
+
     def test_a_refusal_wins_over_an_ask(self):
         both = "./harness/issue-triage take 5 && gh secret set X"
         self.assertDenied(self.judge(self.payload(both, "default"), env=LOCAL), "Actions secrets")

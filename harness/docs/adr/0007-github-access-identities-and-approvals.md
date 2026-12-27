@@ -462,6 +462,11 @@ repositories, and the guard's refusal of contents writes to another repository
 | Post or comment in a repository PA does not own | pa; the guard refuses the agent's posts there, and every GraphQL post mutation, whose target it cannot resolve (#340) |
 | Settings, rulesets, secrets, Actions variables, Apps, collaborators, repository deletion | deny; the collaborator level already refuses most, and PA does them. Actions variables and Actions secrets are the exceptions: GitHub's REST documentation lets a collaborator write both, so both `deny` rows are rendered. For variables, the rendered `deny` is the only warning before an agent lifts triage's pause (ADR 0001, D13). For secrets, a live probe confirmed it: `folotp-agent` set and deleted a repository secret on `test-repo` (row F333, tested on `test-repo` through `gh api` only), so the rendered `deny` stays the barrier, with no `enforced_by` |
 
+PA answers an `ask` only when PA can judge it (PA, 2026-12-26). The agent explains the operation in
+plain words before the prompt, and the guard refuses, instead of asking about, a form that nobody
+could judge from the prompt. The rule is 'Asking PA' in
+[`github-policy.md`](../../github-policy.md).
+
 ### Autonomy (#268)
 
 GitHub never lets a PR's author approve it, code owners must be users or teams, and
