@@ -400,6 +400,9 @@ Profile D in each. Tier Normal (only the run that fixes something opens a PR).
 - Each failure is a finding (1.2) that blocks GA13.
 - Done when: five tables are on #298 and every failure is fixed or an approved
   exception in the ADR 0003 amendment.
+- Exception X22 (PA, 2026-12-26; root ADR 0007, #473): `/dev-plugin-release`,
+  `/dev-harness-release` and the `stable` move need no GA12 run. They count when they
+  work on the first real release.
 
 **GA13. Acceptance and adoption.** Any client. Profile C. Tier Normal.
 
