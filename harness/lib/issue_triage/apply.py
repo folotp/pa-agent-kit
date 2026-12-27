@@ -82,6 +82,11 @@ def actor_of(account, owner, machines):
     return MACHINE if login in machines else HUMAN
 
 
+def event_trust(bundle):
+    """D8's trust for an Actions event's sender, from the identities the bundle resolved."""
+    return evidence.Trust(bundle["trust"]["owner_id"], bundle["trust"]["machine_identities"].values())
+
+
 project = reconcile.project
 UNREADABLE = (403, 404, 410)  # the reader cannot see the issue: an end D7 does not link
 
@@ -451,19 +456,19 @@ class Writer:
                 or live["id"] != snapshot.get("id") or not delivered.get("updated_at")
                 or delivered["updated_at"] != issue.get("updated_at")):
             return None
-        owner_id = bundle["trust"]["owner_id"]
         target = event.get("status") or {}
         change = (event.get("changes") or {}).get("status") or {}
         if target.get("id") != live["id"] or "from" not in change:
             return None
         before = change["from"]
-        previous = statuses.BY_CATEGORY.get((before or {}).get("category"))
-        if (before or {}).get("category") == "started" and record.get("status_seen") in statuses.STARTED_ORDER:
+        category = (before or {}).get("category")
+        previous = statuses.BY_CATEGORY.get(category)
+        if category == "started" and record.get("status_seen") in statuses.STARTED_ORDER:
             previous = record["status_seen"]
         if before and not previous:
             return None
-        actor = (OWNER if sender_id == owner_id else MACHINE if
-                 sender_id in bundle["trust"]["machine_identities"].values() else HUMAN)
+        provenance = event_trust(bundle).of(sender)
+        actor = HUMAN if provenance == OUTSIDER else provenance
         own_assignment = (actor == MACHINE and login.casefold() == WORKFLOW_LOGIN
                           and record.get("pa_assigned_by_writer") is True
                           and previous == "Backlog" and current == "Todo")
@@ -483,7 +488,7 @@ class Writer:
         if (not event or event.get("action") != "edited" or "comment" in event or not scheduling
                 or record.get("split") or facts.status not in SCHEDULED or derive.has_claim(facts)
                 or record.get("status_seen") not in SCHEDULED
-                or (event.get("sender") or {}).get("id") != bundle["trust"]["owner_id"]):
+                or event_trust(bundle).of(event.get("sender")) != OWNER):
             return False
         delivered, changes = event["issue"], event.get("changes") or {}
         before = {key: changes[key]["from"] if key in changes else delivered.get(key) for key in ("title", "body")}
@@ -499,8 +504,9 @@ class Writer:
         issue, summary = dict(bundle["issue"]), bundle["summary"]
         if any(w["write"] == "set_type" and w["target"] == number and w["result"] == "done" for w in report.writes):
             issue["type"] = record["set_by_writer"]["type"]
-        comments = [c for c in bundle["comments"] if summary and c["id"] > summary["comment_id"]]
-        view = dict(bundle, issue=issue, comments=comments, summary=summary and dict(summary, data={}))
+        # The next event's cutoff is the summary this run wrote, which may replace one it could not edit.
+        cutoff = {"comment_id": self.summaries[number]["comment_id"], "data": {}}
+        view = dict(bundle, issue=issue, summary=cutoff, comments=bundle["comments"] if summary else [])
         return projection.for_model(view, self.configuration["areas"], types=self.configuration["types"])["input_hash"]
 
     def detect(self, number, bundle, built, extra, issue, record, steps, machines, *, status_event=None):

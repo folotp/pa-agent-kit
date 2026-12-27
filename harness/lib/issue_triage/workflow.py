@@ -112,9 +112,10 @@ def model_task(bundle, loaded):
     """Only trusted issues whose lint requires judgment go to the model."""
     if bundle["incomplete"]:
         raise Refusal("judge evidence incomplete")
+    tasks = {task.name: task for task in vocabulary.TASK_CLASSES}
     retry = facts.summary_record(bundle).get("plan_retry")
     if retry:
-        return next((task for task in vocabulary.TASK_CLASSES if task.name == retry), None)
+        return tasks.get(retry)
     classification = lint.lint(bundle, loaded)
     if not classification.model_needed:
         return None
@@ -123,8 +124,7 @@ def model_task(bundle, loaded):
                            and all(item["code"] in ("no-type", "unmapped-type")
                                    for item in classification.findings)
                            and not any(candidate["band"] == "judge" for candidate in bundle["candidates"]))
-    name = "CLASSIFY" if classification_only else "JUDGE"
-    return next(task for task in vocabulary.TASK_CLASSES if task.name == name)
+    return tasks["CLASSIFY" if classification_only else "JUDGE"]
 
 
 def prepare():
@@ -161,7 +161,7 @@ def prepare():
                                            "projection": projected["projection"]}), encoding="utf-8")
     workdir.with_suffix(".metadata.json").write_text(
         json.dumps({"hashes": projected["input_hash"], "task": task.name, "issue": number,
-                    "model": task.family, "effort": task.effort}), encoding="utf-8")
+                    "model": task.family, "effort": task.effort, "slots": slots}), encoding="utf-8")
     args = shlex.join([
         # The pinned action's argument parser drops separate empty strings.
         "--setting-sources=", "--strict-mcp-config", "--tools=",
@@ -208,19 +208,16 @@ def collect():
         raw = ""
     checked = plan.validate(raw, metadata["issue"])
     bad_plan = not checked.ok or checked.plan["task"] != metadata["task"]
-    if bad_plan and os.environ.get("REPAIR") != "true":
-        reader, repo = evidence.run_reader()
-        today = datetime.now(timezone.utc).date()
-        # The serialized job owns its first attempt. Reserve it even across midnight.
-        if model_slots(reader.api, repo, run_id, today) >= 2:
-            # The model's response and schema errors never become a repair prompt.
-            original = workdir.with_suffix(".input.json").read_text(encoding="utf-8")
-            repair_prompt = workdir.with_suffix(".repair.json")
-            repair_prompt.write_text("Return exactly one plan matching the requested schema.\n" + original,
-                                     encoding="utf-8")
-            metadata_file.write_text(json.dumps(metadata), encoding="utf-8")
-            outputs(repair_prompt=repair_prompt)
-            return 0
+    # `slots` is what `prepare` counted: the judge group is serialized, so only this job has spent one since.
+    if bad_plan and os.environ.get("REPAIR") != "true" and metadata["slots"] >= 2:
+        # The model's response and schema errors never become a repair prompt.
+        original = workdir.with_suffix(".input.json").read_text(encoding="utf-8")
+        repair_prompt = workdir.with_suffix(".repair.json")
+        repair_prompt.write_text("Return exactly one plan matching the requested schema.\n" + original,
+                                 encoding="utf-8")
+        metadata_file.write_text(json.dumps(metadata), encoding="utf-8")
+        outputs(repair_prompt=repair_prompt)
+        return 0
     return handoff(metadata, run_id, raw)
 
 
@@ -249,7 +246,7 @@ def sweep_numbers(api, repo):
 def reconcile():
     # Every issue has its own normal writer budget; selecting the sweep batch happens
     # before writing so updates cannot move results between pages during selection.
-    _, repo = evidence.run_reader()
+    reader, repo = evidence.run_reader()
     sweep = os.environ["GITHUB_EVENT_NAME"] == "schedule"
     if sweep:
         numbers = sweep_numbers(GitHub(), repo)
@@ -259,7 +256,6 @@ def reconcile():
         raw = os.environ.get("TRIAGE_PLAN")
         model = json.loads(base64.b64decode(raw, validate=True)) if raw else None
     client.writing_account(repo)
-    reader, repo = evidence.run_reader()
     loaded = config.load_remote(reader, repo)
     if loaded is None:
         print("Triage inactive")

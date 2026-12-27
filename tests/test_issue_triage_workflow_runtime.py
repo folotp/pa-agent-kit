@@ -26,6 +26,17 @@ class Api:
         return self.route(path, parameters)
 
 
+def actions_writer(sim):
+    return apply.Writer(sim, lambda scope: client.Client(gh.REPO, gh.OWNER["login"], scope, api=sim),
+                        gh.REPO, sim.config, sleep=lambda _: None, in_actions=True)
+
+
+def judged(sim, number):
+    """The bundle of the simulated issue and what the judge would be given for it."""
+    bundle = evidence.gather(sim, gh.REPO, number, sim.config)
+    return bundle, projection.for_model(bundle, sim.config["areas"], types=sim.config["types"])
+
+
 class ActionsTest(unittest.TestCase):
     def test_setup_clamps_untrusted_dispatch_and_pause(self):
         with tempfile.TemporaryDirectory() as root:
@@ -95,7 +106,7 @@ class ActionsTest(unittest.TestCase):
         issue = {"number": 42, "status": {"id": 3}, "updated_at": "2026-12-26T12:00:00Z"}
         event = {"action": "status_changed", "issue": dict(issue), "status": {"id": 3},
                  "changes": {"status": {"from": {"id": 2, "category": "backlog"}}},
-                 "sender": {"id": 1, "login": "owner"}}
+                 "sender": {"id": 1, "login": "owner", "type": "User"}}
         bundle = {"trust": {"owner_id": 1, "machine_identities": {"worker[bot]": 2, "github-actions[bot]": 3}}}
         record = {}
         seen = writer.actions_status(event, issue, "Todo", record, bundle)
@@ -105,10 +116,10 @@ class ActionsTest(unittest.TestCase):
         self.assertIsNone(writer.actions_status(event, live, "In review", {}, bundle))
         updated = dict(issue, updated_at="2026-12-26T12:00:01Z")
         self.assertIsNone(writer.actions_status(event, updated, "Todo", {}, bundle))
-        event["sender"] = {"id": 2, "login": "worker[bot]"}
+        event["sender"] = {"id": 2, "login": "worker[bot]", "type": "Bot"}
         seen = writer.actions_status(event, issue, "Todo", {"pa_assigned_by_writer": True}, bundle)
         self.assertEqual((seen["actor"], seen["matches_record"]), ("machine", False))
-        event["sender"] = {"id": 3, "login": "github-actions[bot]"}
+        event["sender"] = {"id": 3, "login": "github-actions[bot]", "type": "Bot"}
         seen = writer.actions_status(event, issue, "Todo", {"pa_assigned_by_writer": True}, bundle)
         self.assertEqual((seen["actor"], seen["matches_record"]), ("writer", True))
         issue["assignees"] = [{"id": 9}]
@@ -157,17 +168,12 @@ class ActionsTest(unittest.TestCase):
         values = {"type": {"value": "Bug", "confidence": "HIGH", "rationale": "observed failure"},
                   "priority": {"value": "High", "confidence": "HIGH", "rationale": "important impact"}}
 
-        def writer():
-            return apply.Writer(sim, lambda scope: client.Client(gh.REPO, gh.OWNER["login"], scope, api=sim),
-                                gh.REPO, sim.config, sleep=lambda _: None, in_actions=True)
-
         def evidence_and_metadata():
-            bundle = evidence.gather(sim, gh.REPO, 10, sim.config)
-            projected = projection.for_model(bundle, sim.config["areas"], types=sim.config["types"])
+            bundle, projected = judged(sim, 10)
             return bundle, {"task": "CLASSIFY", "hashes": projected["input_hash"]}
 
         _, metadata = evidence_and_metadata()
-        initial = writer()
+        initial = actions_writer(sim)
         original_upsert = initial.upsert
         calls = []
 
@@ -189,7 +195,7 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual([item["body"] for item in projection.project(bundle, sim.config["areas"])["comments"]],
                          ["The export must include the header row."])
         self.assertEqual(workflow.model_task(bundle, sim.config).name, "CLASSIFY")
-        report = writer().apply(10, plan(10, **values), model_input=retry)
+        report = actions_writer(sim).apply(10, plan(10, **values), model_input=retry)
         self.assertFalse(report.failed)
         self.assertNotIn("plan_retry", record(sim, 10))
         self.assertNotIn("plan_retry_comment_after", record(sim, 10))
@@ -201,15 +207,13 @@ class ActionsTest(unittest.TestCase):
             workdir.mkdir()
             workdir.with_suffix(".input.json").write_text('{"issue":42}')
             workdir.with_suffix(".metadata.json").write_text(
-                json.dumps({"issue": 42, "task": "JUDGE", "model": "sonnet", "effort": "medium"}))
+                json.dumps({"issue": 42, "task": "JUDGE", "model": "sonnet", "effort": "medium", "slots": 2}))
             execution = Path(root) / "execution.json"
             output = Path(root) / "output"
             env = {"TRIAGE_WORKDIR": str(workdir), "EXECUTION_FILE": str(execution), "STRUCTURED_PLAN": "{}",
                    "GITHUB_RUN_ID": "12", "GITHUB_OUTPUT": str(output)}
             execution.write_text(json.dumps([{"type": "result", "subtype": "success", "num_turns": 1}]))
-            with patch.dict(os.environ, env, clear=True), \
-                 patch.object(workflow.evidence, "run_reader", return_value=(MagicMock(), "owner/repo")), \
-                 patch.object(workflow, "model_slots", return_value=2) as slots:
+            with patch.dict(os.environ, env, clear=True):
                 self.assertEqual(workflow.collect(), 0)
                 first = output.read_text()
                 self.assertIn("repair_prompt=", first)
@@ -219,11 +223,24 @@ class ActionsTest(unittest.TestCase):
                                                   "num_turns": 1, "stop_reason": "max_tokens"}]))
                 os.environ["REPAIR"] = "true"
                 self.assertEqual(workflow.collect(), 1)
-                self.assertEqual(slots.call_count, 1)
             envelope = json.loads(base64.b64decode(output.read_text().splitlines()[-1].removeprefix("plan=")))
             self.assertIsNone(envelope["plan"])
             self.assertEqual(envelope["reason"], "budget reached")
             self.assertEqual([attempt["turns"] for attempt in envelope["costs"]], [1, 1])
+
+    @covers("AT-CO-06")
+    def test_no_repair_when_the_counted_slot_was_the_last_one(self):
+        with tempfile.TemporaryDirectory() as root:
+            workdir = Path(root) / "runner"
+            workdir.with_suffix(".metadata.json").write_text(
+                json.dumps({"issue": 42, "task": "JUDGE", "model": "sonnet", "effort": "medium", "slots": 1}))
+            output = Path(root) / "output"
+            env = {"TRIAGE_WORKDIR": str(workdir), "STRUCTURED_PLAN": "{}", "GITHUB_RUN_ID": "12",
+                   "GITHUB_OUTPUT": str(output)}
+            with patch.dict(os.environ, env, clear=True):
+                self.assertEqual(workflow.collect(), 0)
+            self.assertNotIn("repair_prompt=", output.read_text())
+            self.assertIn("plan=", output.read_text())
 
     @covers("AT-BA-01")
     def test_exhausted_read_budget_blocks_judgment_without_an_anonymous_retry(self):
@@ -251,9 +268,7 @@ class ActionsTest(unittest.TestCase):
         sim.run(42)
         before = record(sim, 42)
         issue["status"] = "Todo"
-        run = apply.Writer(sim, lambda scope: client.Client(gh.REPO, gh.OWNER["login"], scope, api=sim),
-                           gh.REPO, sim.config, sleep=lambda _: None, in_actions=True)
-        report = run.apply(42)
+        report = actions_writer(sim).apply(42)
         self.assertTrue(any("the live Todo has no attributable owner act" in item for item in report.withheld),
                         report.withheld)
         self.assertEqual(record(sim, 42), before)
@@ -263,12 +278,9 @@ class ActionsTest(unittest.TestCase):
         sim = gh.Sim(mode="apply")
         issue = sim.issue(42, author=gh.OWNER)
         issue["status"] = "Todo"
-        writer = apply.Writer(sim, lambda scope: client.Client(gh.REPO, gh.OWNER["login"], scope, api=sim),
-                              gh.REPO, sim.config, sleep=lambda _: None, in_actions=True)
-        bundle = evidence.gather(sim, gh.REPO, 42, sim.config)
-        projected = projection.for_model(bundle, sim.config["areas"], types=sim.config["types"])
-        result = writer.apply(42, plan(42, task="JUDGE"),
-                              model_input={"task": "JUDGE", "hashes": projected["input_hash"]})
+        _, projected = judged(sim, 42)
+        result = actions_writer(sim).apply(42, plan(42, task="JUDGE"),
+                                           model_input={"task": "JUDGE", "hashes": projected["input_hash"]})
         self.assertIn("A current owner status change is required.", result.withheld[0])
         self.assertEqual(issue["comments"], [])
 
@@ -283,18 +295,13 @@ class ActionsTest(unittest.TestCase):
         sim.act(gh.CODEX, 42, "status", to="Todo")
         app_event = {"actor": "machine", "from": "Backlog", "to": "Todo", "login": gh.CODEX["login"],
                      "via_assignment": False, "matches_record": False, "actions": True}
-        writer = apply.Writer(sim, lambda scope: client.Client(gh.REPO, gh.OWNER["login"], scope, api=sim),
-                              gh.REPO, sim.config, sleep=lambda _: None, in_actions=True)
+        writer = actions_writer(sim)
         with patch.object(writer, "actions_status", return_value=app_event):
             result = writer.apply(42)
         self.assertFalse(result.failed)
         self.assertEqual(issue["status"], "Backlog")
         self.assertNotIn("scheduling", record(sim, 42))
         self.assertEqual(record(sim, 42)["request"]["reason"], "unauthorized-schedule")
-
-    def actions_writer(self, sim):
-        return apply.Writer(sim, lambda scope: client.Client(gh.REPO, gh.OWNER["login"], scope, api=sim),
-                            gh.REPO, sim.config, sleep=lambda _: None, in_actions=True)
 
     def scheduled(self):
         sim = gh.Sim(mode="apply")
@@ -307,7 +314,7 @@ class ActionsTest(unittest.TestCase):
     def edit(self, issue, body, sender):
         before, issue["body"] = issue["body"], body
         return {"action": "edited", "issue": {"number": 42, "title": issue["title"], "body": body},
-                "changes": {"body": {"from": before}}, "sender": {"id": sender["id"], "login": sender["login"]}}
+                "changes": {"body": {"from": before}}, "sender": {key: sender[key] for key in ("id", "login", "type")}}
 
     # A native status change has no timeline event on GitHub, so the simulated one is left out.
     @covers("AT-SM-12")
@@ -315,7 +322,7 @@ class ActionsTest(unittest.TestCase):
     def test_the_owners_edit_keeps_the_issue_scheduled_at_the_new_revision(self, _):
         sim, issue = self.scheduled()
         event = self.edit(issue, "Scope two.", gh.OWNER)
-        result = self.actions_writer(sim).apply(42, actions_event=event)
+        result = actions_writer(sim).apply(42, actions_event=event)
         self.assertFalse(any("attributable" in item for item in result.withheld), result.withheld)
         self.assertEqual(issue["status"], "Todo")
         self.assertEqual(record(sim, 42)["scheduling"]["revision"],
@@ -327,7 +334,7 @@ class ActionsTest(unittest.TestCase):
         before = record(sim, 42)
         for body, sender in (("Scope two.", gh.CODEX), ("Scope two, typo fixed.", gh.OWNER)):
             event = self.edit(issue, body, sender)
-            result = self.actions_writer(sim).apply(42, actions_event=event)
+            result = actions_writer(sim).apply(42, actions_event=event)
             self.assertIn("A current owner status change is required.", result.withheld[0])
             self.assertEqual(record(sim, 42), before)
 
@@ -336,15 +343,11 @@ class ActionsTest(unittest.TestCase):
         sim.issue(10, type_name=None)
         sim.act(gh.OWNER, 10, "comment", body="The export must include the header row.")
 
-        def judged():
-            bundle = evidence.gather(sim, gh.REPO, 10, sim.config)
-            return projection.for_model(bundle, sim.config["areas"], types=sim.config["types"])
-
         values = {"type": {"value": "Bug", "confidence": "HIGH", "rationale": "observed failure"}}
-        result = self.actions_writer(sim).apply(
-            10, plan(10, **values), model_input={"task": "CLASSIFY", "hashes": judged()["input_hash"]})
+        result = actions_writer(sim).apply(
+            10, plan(10, **values), model_input={"task": "CLASSIFY", "hashes": judged(sim, 10)[1]["input_hash"]})
         self.assertFalse(result.failed)
-        self.assertEqual(judged()["skip"], "unchanged")
+        self.assertEqual(judged(sim, 10)[1]["skip"], "unchanged")
 
     def test_a_plan_deferred_by_an_owner_request_is_not_cached(self):
         sim = gh.Sim(mode="apply")
@@ -352,9 +355,7 @@ class ActionsTest(unittest.TestCase):
         sim.run(42)
         sim.act(gh.CODEX, 42, "status", to="Todo")
         sim.run(42)
-        writer = self.actions_writer(sim)
-        bundle = evidence.gather(sim, gh.REPO, 42, sim.config)
-        projected = projection.for_model(bundle, sim.config["areas"], types=sim.config["types"])
-        result = writer.apply(42, plan(42), model_input={"task": "CLASSIFY", "hashes": projected["input_hash"]})
+        _, projected = judged(sim, 42)
+        result = actions_writer(sim).apply(42, plan(42), model_input={"task": "CLASSIFY", "hashes": projected["input_hash"]})
         self.assertEqual(result.state_after, "waiting-pa")
         self.assertNotIn("input_hash", record(sim, 42))

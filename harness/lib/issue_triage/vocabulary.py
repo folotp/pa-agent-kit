@@ -108,9 +108,9 @@ MARKERS = {
 }
 
 # --- Task classes of the model steps (D16): core constants, not variables.
-TaskClass = namedtuple("TaskClass", "name family effort max_turns")
+TaskClass = namedtuple("TaskClass", "name family effort")
 
 TASK_CLASSES = (
-    TaskClass("CLASSIFY", "haiku", "low", 1),
-    TaskClass("JUDGE", "sonnet", "medium", 1),
+    TaskClass("CLASSIFY", "haiku", "low"),
+    TaskClass("JUDGE", "sonnet", "medium"),
 )

@@ -60,7 +60,7 @@ class DecisionRecordAgreementTest(unittest.TestCase):
         self.assertEqual({"summary"}, set(vocabulary.MARKERS))
 
     def test_task_classes_are_core_constants(self):
-        self.assertEqual([("CLASSIFY", "haiku", "low", 1), ("JUDGE", "sonnet", "medium", 1)],
+        self.assertEqual([("CLASSIFY", "haiku", "low"), ("JUDGE", "sonnet", "medium")],
                          [tuple(c) for c in vocabulary.TASK_CLASSES])
 
 
