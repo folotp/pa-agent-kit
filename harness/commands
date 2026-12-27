@@ -197,7 +197,7 @@ wait_item() { waiting="$waiting$1$TAB$2
 collect_waiting() { # collect_waiting ONLINE(0|1)
   local hooks count slug latest have merged="" pruned item rows worktree command
   hooks=$(git config --get core.hooksPath 2>/dev/null || true)
-  [ "$hooks" = "$core_rel/githooks" ] || wait_item "the core's git hooks are not installed in this clone" "$(terminal_step "$top" "./dev setup")"
+  [ "$hooks" = "$core_rel/githooks" ] || wait_item "the core's git hooks are not installed in this clone" "$(hooks_setup_step "$top" "$core_rel/githooks")"
   if git rev-parse -q --verify refs/remotes/origin/main >/dev/null && git rev-parse -q --verify refs/heads/main >/dev/null; then
     count=$(git rev-list --count main..origin/main)
     [ "$count" = 0 ] || wait_item "local main is $count commit(s) behind origin/main (as of the last fetch)" "/dev-update-local-repo"

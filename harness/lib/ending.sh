@@ -52,11 +52,36 @@ handoff_note() {
 # Print a command for the main checkout, including when the caller is in a named worktree.
 # REPO_ROOT is the checkout containing the core. COMMAND is operator-facing text.
 terminal_step() {
-  local checkout=$1 primary prefix=""
+  local checkout=$1 primary
   # Git lists the primary checkout first. Read NUL-delimited fields to preserve path bytes.
   # A bare primary has no working directory. Keep the supplied checkout in that case,
   # and when Git metadata is unavailable (for example, while reporting setup failures).
   if primary=$(primary_worktree "$1" 2>/dev/null); then checkout=${primary%.}; fi
+  checkout_step "$checkout" "$2"
+}
+
+# True when the current worktree's own config (config.worktree) sets core.hooksPath to something
+# other than EXPECTED. That scope wins over the shared .git/config, and `git worktree add` copies
+# it into the new worktree (issue #476).
+worktree_hooks_override() {
+  local active
+  active=$(git config --show-scope --get core.hooksPath 2>/dev/null) || return 1
+  [[ "$active" == $'worktree\t'* && "$active" != $'worktree\t'"$1" ]]
+}
+
+# The `next:` command that runs `./dev setup` where it can correct core.hooksPath: in ROOT itself
+# when its own worktree config overrides EXPECTED, else in the primary checkout.
+hooks_setup_step() {
+  if (cd "$1" && worktree_hooks_override "$2"); then
+    checkout_step "$1" "./dev setup"
+  else
+    terminal_step "$1" "./dev setup"
+  fi
+}
+
+# Print COMMAND, to be run in CHECKOUT, with the path quoted for a shell.
+checkout_step() {
+  local checkout=$1 prefix=""
   if [[ "$checkout" == "$HOME" || "$checkout" == "$HOME/"* ]]; then
     # shellcheck disable=SC2016 # HOME expands when the operator runs the command.
     prefix='$HOME'

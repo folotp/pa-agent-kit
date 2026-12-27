@@ -142,8 +142,18 @@ if [ "${1:-}" = "setup" ]; then
     }
   fi
   if [ "$(git config --get core.hooksPath || true)" != "$hooks_path" ]; then
-    git config core.hooksPath "$hooks_path" ||
-      die "cannot set core.hooksPath to $hooks_path (the agent sandbox cannot write .git/config)" "$setup_step" "$(handoff_note setup "the agent sandbox cannot write .git/config")"
+    # The shared value first, so that removing a worktree's own value can only move the hooks to
+    # the core's.
+    if [ "$(git config --local --get core.hooksPath || true)" != "$hooks_path" ]; then
+      git config --local core.hooksPath "$hooks_path" ||
+        die "cannot set core.hooksPath to $hooks_path (the agent sandbox cannot write .git/config)" "$setup_step" "$(handoff_note setup "the agent sandbox cannot write .git/config")"
+    fi
+    # A worktree's own value wins over the shared one, so writing the shared one is not enough (#476).
+    if worktree_hooks_override "$hooks_path"; then
+      git config --worktree --unset-all core.hooksPath ||
+        die "cannot remove this worktree's own core.hooksPath (the agent sandbox cannot write its config.worktree)" "$(checkout_step "$root" "./dev setup")" "$(handoff_note setup "the agent sandbox cannot write this worktree's config.worktree")"
+      echo "setup: removed this worktree's own core.hooksPath, which overrode $hooks_path"
+    fi
   fi
   exec "$self" check
 fi
@@ -387,8 +397,13 @@ verify_core() {
 verify_hooks() {
   local active hook
   active="$(git config --get core.hooksPath || true)"
-  [ "$active" = "$hooks_path" ] ||
+  if [ "$active" != "$hooks_path" ]; then
+    if worktree_hooks_override "$hooks_path"; then
+      die "git hooks are not the core's (this worktree's own config sets core.hooksPath to '$active', not '$hooks_path'): run setup in this worktree" \
+        "$(checkout_step "$root" "./dev setup")" "$(handoff_note setup "it removes this worktree's own core.hooksPath")"
+    fi
     die "git hooks are not the core's (core.hooksPath is '${active:-unset}', not '$hooks_path'): run setup in your own terminal" "$setup_step" "run setup in your own terminal (the agent sandbox cannot write .git/config)"
+  fi
   for hook in pre-commit pre-push; do
     [ ! -L "$hooks_path" ] && [ -f "$hooks_path/$hook" ] && [ ! -L "$hooks_path/$hook" ] && [ -x "$hooks_path/$hook" ] ||
       die "inactive hook $hooks_path/$hook: restore the regular executable hook" "/dev-run-ci-locally"
