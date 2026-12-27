@@ -387,7 +387,7 @@ class WorkflowFileFormsTest(ApprovalAssertions):
             with self.subTest(command=command, mode=mode):
                 self.assertDenied(self.judge("claude", {**claude(command, mode), "cwd": str(self.root)}, env=cloud), QUEUE)
 
-    def test_the_approval_of_a_push_is_pas(self):
+    def test_only_push_workflow_states_the_approval_of_a_push(self):
         for command in ("HARNESS_APPROVED_WORKFLOW_PUSH=0123abc git push origin HEAD:refs/heads/feat",
                         "export HARNESS_APPROVED_WORKFLOW_PUSH=0123abc",
                         "env HARNESS_APPROVED_WORKFLOW_PUSH=0123abc ./push.sh",
@@ -396,13 +396,106 @@ class WorkflowFileFormsTest(ApprovalAssertions):
                         "name=HARNESS_APPROVED_WORKFLOW_PUSH; export \"$name=0123abc\"",
                         "python3 -c 'import os; os.environ[\"HARNESS_APPROVED_WORKFLOW_PUSH\"] = \"0123abc\"'",
                         "bash -c 'HARNESS_\"\"APPROVED_WORKFLOW_PUSH=0123abc git push'"):
-            self.assertNeedsPA(command, "HARNESS_APPROVED_WORKFLOW_PUSH")
+            self.assertRefused(command, "Run `harness/push-workflow <full commit SHA> <branch>`")
         for agent, payload in shell_payloads("HARNESS_APPROVED_WORKFLOW_PUSH=0123abc git push", cwd=str(self.root)):
             if "ctx_" in payload.get("tool_name", ""):
                 with self.subTest(agent=agent, tool=payload["tool_name"]):
-                    self.assertDenied(self.judge(agent, payload), QUEUE)
+                    self.assertDenied(self.judge(agent, payload), "harness/push-workflow")
         self.assertPasses("grep -rn HARNESS_APPROVED_WORKFLOW_PUSH harness")
         self.assertPasses("git commit -m 'docs: explain HARNESS_APPROVED_WORKFLOW_PUSH=<sha>'")
+
+
+class PushWorkflowTest(ApprovalAssertions):
+    """Issue #445: the core's command for a push that changes a workflow file, whose rendered `ask` rule
+    prompts PA in a Claude Code cloud session too."""
+
+    SHA = "0123456789abcdef0123456789abcdef01234567"
+    PLAIN = f"harness/push-workflow {SHA} claude/a.b_c-1"
+    CLOUD = {"CLAUDE_CODE_REMOTE": "true"}
+
+    # Forms that may run the command and do not show PA the commit and the branch, or that no rendered rule matches.
+    OTHER_FORMS = [
+        "harness/push-workflow $(git rev-parse HEAD) feat",
+        'harness/push-workflow "$sha" feat',
+        f"harness/push-workflow {SHA} $BRANCH",
+        f"harness/push-workflow {SHA} feat other",
+        f"harness/push-workflow {SHA} -f",
+        f"harness/push-workflow {SHA} feat 2>&1",
+        f"harness/push-workflow 2>/dev/null {SHA} feat",
+        f"harness/push-workflow  {SHA} feat",
+        f"/x/harness/push-workflow {SHA} feat",
+        f"cd harness && ./push-workflow {SHA} feat",
+        f"sh harness/push-workflow {SHA} feat",
+        f"env A=b harness/push-workflow {SHA} feat",
+        f"./dev x harness/push-workflow {SHA} feat",
+        f"harness/push-work\"\"flow {SHA}  feat",
+        f"harness/push-w* {SHA} feat",
+        f"harness/$name {SHA} feat",
+        f"./push-* {SHA} feat",
+        f"echo {SHA} feat | xargs harness/push-workflow",
+        f"bash -c 'harness/push-workflow {SHA}  feat'",
+        f"python3 -c 'import os; os.system(\"harness/push-workflow {SHA} feat\")'",
+        f"echo 'harness/push-workflow {SHA} feat' | sh",
+    ]
+    # Reading, editing and naming the script, and other programs of the core's folder.
+    TEXT = [
+        "cat harness/push-workflow",
+        "sed -n 1,20p harness/push-workflow",
+        "chmod +x harness/push-workflow",
+        "git add harness/push-workflow",
+        "./dev x shellcheck harness/push-workflow harness/guard",
+        "grep -rn push-workflow harness docs",
+        f"git commit -m 'docs: harness/push-workflow {SHA} feat asks PA'",
+        "ls harness/*",
+        "for f in harness/*; do wc -l $f; done",
+        "python3 -B harness/lib/github_policy.py --check",
+        "git push origin push-notes",
+    ]
+
+    def test_the_plain_form_needs_pa(self):
+        for command in (self.PLAIN, f"./{self.PLAIN}", f".{self.PLAIN}", f"cd /x && {self.PLAIN}"):
+            with self.subTest(command=command):
+                call = {**claude(command), "cwd": str(self.root)}
+                self.assertAsksPA(self.judge("claude", call), "changes .github/workflows/")
+                for mode in ("bypassPermissions", "dontAsk"):
+                    self.assertDenied(self.judge("claude", {**claude(command, mode), "cwd": str(self.root)}), QUEUE)
+                self.assertDenied(self.judge("antigravity", antigravity(command)), QUEUE, "antigravity")
+
+    def test_the_rendered_rule_asks_in_a_cloud_session_and_in_codex(self):
+        prompts = [rule["pattern"] for rule in codex_rules(ROOT / ".codex/rules/github.rules") if rule["decision"] == "prompt"]
+        for command in (self.PLAIN, f"./{self.PLAIN}", f".{self.PLAIN}", f"./.{self.PLAIN}"):
+            with self.subTest(command=command):
+                self.assertTrue(claude_rule_matches(command, RENDERED_ASK))
+                self.assertTrue(codex_rule_matches(command, prompts))
+                for mode in ("default", "acceptEdits"):
+                    self.assertAllowed(self.judge("claude", {**claude(command, mode), "cwd": str(self.root)}, env=self.CLOUD))
+                for mode in ("auto", "bypassPermissions", "plan"):
+                    self.assertDenied(self.judge("claude", {**claude(command, mode), "cwd": str(self.root)}, env=self.CLOUD), QUEUE)
+                self.assertAllowed(self.judge("codex", {**claude(command), "cwd": str(self.root)}))
+
+    def test_a_session_without_the_repositorys_settings_is_refused(self):
+        # A project's cloud thread (root ADR 0003, X15): the rendered rule is not loaded, so nothing asks PA.
+        env = {**self.CLOUD, "HARNESS_SETTINGS_ABSENT": "1"}
+        for mode in ("default", "acceptEdits", "auto"):
+            with self.subTest(mode=mode):
+                self.assertDenied(self.judge("claude", {**claude(self.PLAIN, mode), "cwd": str(self.root)}, env=env), QUEUE)
+
+    def test_every_other_form_is_refused_with_the_plain_one(self):
+        for command in self.OTHER_FORMS:
+            self.assertRefused(command, "Run `harness/push-workflow <full commit SHA> <branch>`")
+            with self.subTest(command=command, session="cloud"):
+                self.assertDenied(self.judge("claude", {**claude(command, "acceptEdits"), "cwd": str(self.root)}, env=self.CLOUD),
+                                  "harness/push-workflow")
+
+    def test_context_mode_refuses_it(self):
+        for agent, payload in shell_payloads(self.PLAIN, cwd=str(self.root)):
+            if "ctx_" in payload.get("tool_name", ""):
+                with self.subTest(agent=agent):
+                    self.assertDenied(self.judge(agent, payload), "", agent)
+
+    def test_naming_the_script_passes(self):
+        for command in self.TEXT:
+            self.assertPasses(command)
 
 
 class ApprovalBindingTest(ApprovalAssertions):
@@ -427,7 +520,6 @@ class ApprovalBindingTest(ApprovalAssertions):
             (WorkflowFileFormsTest.CHANGES[0], ".github/workflows/"),
             (WorkflowFileFormsTest.CHANGES[11], "Git tree"),
             (WorkflowFileFormsTest.CHANGES[12], "GraphQL commit"),
-            ("HARNESS_APPROVED_WORKFLOW_PUSH=0123abc git push origin HEAD:refs/heads/feat", "HARNESS_APPROVED_WORKFLOW_PUSH"),
             ("git push origin HEAD:refs/heads/feat", None),
         ]
         for command, message in cases:
@@ -440,6 +532,12 @@ class ApprovalBindingTest(ApprovalAssertions):
                         self.assertAsksPA(result, message)
                     else:
                         self.assertDenied(result, message, agent)
+
+    def test_a_stated_approval_of_a_push_is_refused_in_each_client_binding(self):
+        for agent in ("claude", "codex", "antigravity"):
+            with self.subTest(agent=agent):
+                result = self.through_binding(agent, "HARNESS_APPROVED_WORKFLOW_PUSH=0123abc git push origin HEAD:refs/heads/feat")
+                self.assertDenied(result, "harness/push-workflow", agent)
 
     def test_a_closure_without_a_named_item_is_refused_in_each_client_binding(self):
         for command in (ClosureAuthorTest.UNCERTAIN[-1], "gh issue close $N", "grep 'gh issue close 1' f | sh"):
@@ -539,13 +637,57 @@ class WorkflowPushTest(unittest.TestCase):
 
     def test_the_approval_covers_exactly_one_tip(self):
         first = self.commit(".github/workflows/new.yml")
-        self.assertRefused(self.push(HARNESS_APPROVED_WORKFLOW_PUSH="1"), f"HARNESS_APPROVED_WORKFLOW_PUSH={first}")
+        self.assertRefused(self.push(HARNESS_APPROVED_WORKFLOW_PUSH="1"), f"    harness/push-workflow {first} feat\n")
         self.assertRefused(self.push(HARNESS_APPROVED_WORKFLOW_PUSH=first[:12]))
         self.assertPushed(self.push(HARNESS_APPROVED_WORKFLOW_PUSH=first))
         self.commit("docs/a.md")
         self.assertPushed(self.push())  # GitHub already holds the approved change.
         self.commit(".github/workflows/new.yml", "y\n")
         self.assertRefused(self.push(HARNESS_APPROVED_WORKFLOW_PUSH=first))
+
+    def push_workflow(self, *args, cwd=None):
+        """Runs a copy of push-workflow from the clone's own core, as a session does after PA's yes."""
+        script = self.clone / "harness" / "push-workflow"
+        script.parent.mkdir(exist_ok=True)
+        shutil.copy2(ROOT / "harness" / "push-workflow", script)
+        return subprocess.run([str(script), *args], cwd=cwd or self.clone, capture_output=True, text=True,
+                              env={"PATH": SYSTEM_PATH, "HOME": str(self.dir)})
+
+    def remote(self, branch):
+        return self.git("ls-remote", "origin", f"refs/heads/{branch}").stdout.split("\t")[0]
+
+    def test_push_workflow_pushes_the_named_commit(self):
+        """Issue #445: the command that the refusal prints makes the push, and only of that commit."""
+        first = self.commit(".github/workflows/new.yml")
+        command = next(line.split() for line in self.push().stderr.splitlines() if line.startswith("    harness/push-workflow "))
+        self.commit(".github/workflows/later.yml")
+        self.assertPushed(self.push_workflow(*command[1:], cwd=self.dir))  # wherever it runs
+        self.assertEqual(self.remote("feat"), first)
+        self.assertRefused(self.push(), "later.yml")  # The approval went with the command.
+
+    def test_push_workflow_keeps_the_other_checks(self):
+        tip = self.commit(".github/workflows/new.yml", **self.FOREIGN)
+        self.assertRefused(self.push_workflow(tip, "feat"), "not the agent account's")
+        self.git("switch", "-q", "-C", "feat", "main")
+        first = self.commit(".github/workflows/new.yml")
+        self.assertPushed(self.push_workflow(first, "feat"))
+        self.git("switch", "-q", "-C", "feat", "main")
+        self.assertNotEqual(self.push_workflow(self.commit(".github/workflows/other.yml"), "feat").returncode, 0)  # no force
+        self.assertEqual(self.remote("feat"), first)
+
+    def test_push_workflow_refuses_other_arguments(self):
+        tip = self.commit(".github/workflows/new.yml")
+        for args in ((), (tip,), (tip, "feat", "more"), (tip[:12], "feat"), ("HEAD", "feat"), ("1" * 40, "feat"), (tip.upper(), "feat"),
+                     (tip, "main"), (tip, "master"), (tip, "refs/heads/main"), (tip, "x:refs/heads/main"), (tip, ""), (tip, "a..b")):
+            with self.subTest(args=args):
+                result = self.push_workflow(*args)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("push-workflow: refused", result.stderr)
+        self.assertEqual(self.git("ls-remote", "origin").stdout.count("refs/heads/"), 1)
+
+    def test_a_refused_tag_names_no_branch(self):
+        tip = self.commit(".github/workflows/new.yml")
+        self.assertRefused(self.push("origin", "HEAD:refs/tags/x"), f"harness/push-workflow {tip} <branch>")
 
     def test_merging_an_updated_main_and_deleting_a_branch_need_no_approval(self):
         self.commit("docs/a.md")

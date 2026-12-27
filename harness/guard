@@ -437,7 +437,7 @@ def quoted_views:
       (if needs_marks and ($plain | counts_words) then marked | unmark | quoted | lines_with(test("[\u0003\u0004]")) else empty end)
   else . end;
 '
-view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|triage|take|migrate|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED|-release[.]py"))), ([2] | implode)'
+view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|triage|take|migrate|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED|push-|harness/|-release[.]py"))), ([2] | implode)'
 views="$view_defs(both_views$view_lines"
 # The quote-aware view alone, for the #364 rewrite.
 views_quoted="$view_defs(quoted_views$view_lines"
@@ -797,7 +797,7 @@ graphql_file_re="[[:space:]](--input([[:space:]=]|$)|(-F|--field)[[:space:]=]*[^
 # Issue #330: the approval that the core's pre-push hook requires for a push whose commits change
 # .github/workflows/. Setting it states PA's yes, and a shell has many ways to set a variable
 # (`NAME=`, `export`, `read`, `printf -v`, an interpreter), so a command that names it outside
-# prose needs PA's approval, unless it only searches or shows text.
+# prose is refused, unless it only searches or shows text: only the core's push-workflow sets it (#445).
 text_search_re="^[[:space:]]*([ef]?grep|rg|git[[:space:]]+(grep|log|show|diff|blame))[[:space:]]"
 # A plain grep, whose pattern may quote a command, and the commands that may stand beside it in the
 # same request: none of them runs text that it reads or is given, as a shell, xargs, sed's `e`,
@@ -848,6 +848,14 @@ triage_hidden_re='issue-triage[[:space:]]+[^[:space:]]*[$`*?{]|(xargs|parallel)[
 triage_program_re='[][$`*?{}][^[:space:]]*[[:space:]]+(take|migrate)([^[:alnum:]_.-]|$)'
 triage_launcher='(env|command|exec|nohup|time|bash|sh|zsh|python[0-9.]*|uv|run|mise|(\./)?dev|x|xargs|--|-[A-Za-z]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*)'
 triage_glob_re="^[[:space:]]*(${triage_launcher}[[:space:]]+)*[^[:space:]]*[][\$\`*?{}][^[:space:]]*[[:space:]]+(take|migrate)([[:space:]]+[][0-9\$\`*?{\"'-]|[[:space:]]*\$)"
+# Issue #445: push-workflow, the one command that pushes a workflow change on PA's yes. PA can judge it only
+# when it shows the commit and the branch, so every other form that may run it is refused: the name beside
+# a commit, an expansion or xargs, and a program in the core's folder, or one called push-…, whose name an
+# expansion or a glob hides.
+workflow_push_form='^[[:space:]]*(\./)?\.?harness/push-workflow [0-9a-f]{40} [A-Za-z0-9][A-Za-z0-9._/-]*[[:space:]]*$'
+# shellcheck disable=SC2016 # the literal characters, not an expansion
+workflow_push_args_re='(^|[^0-9a-f])[0-9a-f]{40}([^0-9a-f]|$)|[$`*?{]|(^|[[:space:]/])(xargs|parallel)[[:space:]]'
+workflow_push_hidden_re="^[[:space:]]*(${triage_launcher}[[:space:]]+)*([^[:space:]]*/)?(\.?harness/|push-)[^[:space:]/]*[][\$\`*?{}][^[:space:]]*[[:space:]]+[\"']?([0-9a-f]{40}|[\$\`])"
 workflow_run_re="${gh}workflow${flags}[[:space:]]+run${end}"
 # `gh release delete --cleanup-tag` deletes the tag too.
 cleanup_tag_re="${gh}release${flags}[[:space:]]+delete[[:space:]].*--cleanup-tag"
@@ -1169,6 +1177,9 @@ release_way="in the workshop, run the exact command that /dev-plugin-release or 
 need_tag_approval() { ask_unless_rule "$1" "this creates a release tag, or may; no agent can move or delete one afterwards" "$release_way; name a branch in full, HEAD:refs/heads/<branch>"; }
 need_pin_approval() { ask_unless_rule "$1" "this moves the marketplace-wide stable tag, so installed plugins change for everyone who follows it" "in the workshop, run the exact command that /dev-plugin-release <plugin> --move-stable prints"; }
 need_publish_approval() { ask_unless_rule "$1" "this publishes a release, which is permanent" "$release_way"; }
+
+# Issue #445: what the guard says to a command that may push a workflow change in another form.
+workflow_push_way="Run \`$core/push-workflow <full commit SHA> <branch>\` from the top of the repository, as one command of its own with both written out, after you explain the change to PA: that command asks PA. If this command only holds the name as text, write that text with the file-editing tool instead"
 
 # Issue #240: `issue-triage take` and `migrate` run on PA's yes alone (ADR 0001, D6). No rendered rule asks PA in
 # Antigravity, so both are always refused there.
@@ -2986,9 +2997,22 @@ judge_triage_command() {
   fi
 }
 
+# Issue #445: asks about PART, one simple command, when it is push-workflow in its plain form, and refuses
+# any other command that may run it.
+judge_workflow_push() {
+  if [[ "$1" =~ $workflow_push_form ]]; then
+    ask_unless_rule "$1" "this pushes a commit that changes .github/workflows/, whose files GitHub then runs with access to the repository"
+    return
+  fi
+  ! only_reads "$1" || return 0
+  if [[ "$1" == *push-workflow* && "$1" =~ $workflow_push_args_re ]] || [[ "$1" =~ $workflow_push_hidden_re ]]; then
+    deny "this may push a workflow change in a form that PA cannot judge. $workflow_push_way"
+  fi
+}
+
 # The rules that a request of literal file writes only skips, because it runs no command: the printed
 # credential, the contents rule for a repository that gh fills in (#423), the hidden repository (#427),
-# the repository-owner rule (#340), the closures (#331), the approval of a workflow push (#330), of a
+# the repository-owner rule (#340), the closures (#331), the approval of a workflow push (#330, #445), of a
 # release tag and of a publication (#305), the core.hooksPath rule (#345), the git config rule (#363) and
 # the gh alias rule (#418), on PART, one simple command of wide_text. They need every simple command read
 # first: a GH_REPO assignment, a `cd` or a program-naming variable anywhere in the request counts.
@@ -3017,8 +3041,9 @@ judge_prose_free_part() {
     if [[ "$part" =~ $grep_only_re ]]; then closure_quoted=1; else closure_seen=1; fi
   fi
   if [[ "$part" == *HARNESS_APPROVED* && ! "$part" =~ $text_search_re ]]; then
-    need_approval "HARNESS_APPROVED_WORKFLOW_PUSH lets a push change .github/workflows/ at the commit it names"
+    deny "HARNESS_APPROVED_WORKFLOW_PUSH states PA's approval of a push, so only push-workflow sets it. $workflow_push_way"
   fi
+  if [[ "$part" == *push-* || "$part" == *harness/* ]]; then judge_workflow_push "$part"; fi
   if [[ "$part" == *push* && "$part" =~ $push_re && "$part" =~ $tag_push_re ]]; then need_tag_approval "$part"; fi
   if [[ "$part" == *release* && "$part" =~ $release_edit_re && ("$part" =~ $undraft_re || "$part" =~ --draft=[^[:space:]]*$expansion_re) ]]; then need_publish_approval "$part"; fi
   [[ "$part" != *-release.py* ]] || judge_release_script "$part"
