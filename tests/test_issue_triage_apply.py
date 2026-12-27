@@ -181,6 +181,7 @@ class Answers(Base):
         self.assertEqual(record(self.sim, 20)["request"]["state"], "answered")
         self.assertEqual(report.state_after, "needs-triage", "the work resumes: the judge runs next")
 
+    @covers("AT-AC-16")
     def test_pa_unassigning_themself_answers(self):
         self.sim.issue(21)
         self.sim.run(21)
@@ -283,6 +284,7 @@ class ParentAndSteps(Base):
             self.sim.link_parent(parent, step)
         return [self.sim.issues[n] for n in (parent,) + tuple(steps)]
 
+    @covers("AT-AC-07")
     def test_closed_steps_close_the_parent_in_apply(self):
         parent, *_ = self.family()
         self.sim.run(50, mode="apply")

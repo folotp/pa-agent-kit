@@ -560,6 +560,25 @@ To upgrade, sync the core, then run `adopt-check`. A schema change adds a
 migration note below. A sync that drops your `version` fails `./dev check` in
 the sync PR.
 
+### Actions workflow
+
+After syncing the core, install `.harness/templates/issue-triage.yml` as
+`.github/workflows/issue-triage.yml` through a PR. Set the repository Actions
+variable `TRIAGE_AUTONOMY` to `off` during adoption. The default-branch
+configuration must recognize `github-actions[bot]` for its summaries and
+`folotp-agent` for the agent's issue authorship. Add the repository secret
+`CLAUDE_CODE_OAUTH_TOKEN` when ready to exercise model judgment.
+
+The workflow runs issue events one at a time per issue. Reconcile continues
+if judge was skipped or failed. The Monday 04:17 UTC sweep runs reconcile
+alone on up to 50 open issues, oldest update first. `adopt-check` and
+`queue owner` report an absent successful sweep within the past eight days.
+For a missed issue event, dispatch the workflow from the default branch
+with its issue number and open the reconcile log. To sum the recorded
+model calls and token counters for a queue, run `issue-triage queue --json
+--cost` and read `model_usage` by model family. The normal queue read limit
+still applies.
+
 ## 9. Migration notes
 
 - **Version 1:** first release. The simplification of 2026-12-12 removed the

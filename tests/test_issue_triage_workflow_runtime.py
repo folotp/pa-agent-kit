@@ -1,0 +1,254 @@
+"""Replay the small Actions adapter against synthetic event and Actions API data."""
+
+import base64
+import json
+import os
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from triage_ids import covers
+import triage_support  # adds the core package to the test import path
+from github_http import Refusal, RequestFailed
+from github_read import Budget, Reader
+from issue_triage import apply, client, evidence, projection, queue, workflow
+from test_issue_triage_apply import plan, record
+import triage_github as gh
+
+
+class Api:
+    def __init__(self, route):
+        self.route = route
+
+    def request(self, path, *, parameters):
+        return self.route(path, parameters)
+
+
+class ActionsTest(unittest.TestCase):
+    def test_setup_clamps_untrusted_dispatch_and_pause(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            event, output = root / "event.json", root / "output"
+            env = {"GITHUB_EVENT_PATH": str(event), "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": str(root),
+                   "GITHUB_EVENT_NAME": "workflow_dispatch", "TRIAGE_AUTONOMY": "high\nissue=999"}
+            with patch.dict(os.environ, env, clear=True):
+                event.write_text(json.dumps({"inputs": {"issue": "12\nissue=999"}}))
+                with self.assertRaises(Refusal):
+                    workflow.setup()
+                self.assertFalse(output.exists())
+                event.write_text(json.dumps({"inputs": {"issue": "12"}}))
+                workflow.setup()
+            result = dict(item.split("=", 1) for item in output.read_text().splitlines())
+            self.assertEqual(result["issue"], "12")
+            self.assertEqual(result["autonomy"], "off")
+            self.assertEqual(result["has_secret"], "false")
+            self.assertEqual(list(Path(result["workdir"]).iterdir()), [])
+
+    @covers("AT-AC-06")
+    def test_daily_cap_counts_failed_model_calls_and_excludes_skipped_steps(self):
+        today = datetime(2026, 12, 26, tzinfo=timezone.utc).date()
+        cap = workflow.LIMITS["model_runs_per_day"]
+
+        def route(path, parameters):
+            if path.endswith("/runs"):
+                self.assertEqual(parameters["created"], ">=2026-12-25")
+                return {"workflow_runs": [{"id": n} for n in range(1, cap + 3)]}, {}
+            run = int(path.split("/runs/")[1].split("/")[0])
+            step = {"name": "Judge issue", "started_at": "2026-12-26T01:00:00Z",
+                    "conclusion": "skipped" if run == 1 else "failure"}
+            return {"jobs": [{"name": "judge", "steps": [step]}]}, {}
+
+        self.assertEqual(workflow.model_slots(Api(route), "owner/repo", cap + 2, today), 0)
+
+    @covers("AT-AC-18")
+    def test_sweep_counts_issues_not_prs_and_stops_at_cap(self):
+        def route(path, parameters):
+            self.assertTrue(path.endswith("/issues"))
+            self.assertEqual((parameters["state"], parameters["sort"], parameters["direction"]),
+                             ("open", "updated", "asc"))
+            return [{"number": n, **({"pull_request": {}} if n % 2 else {})}
+                    for n in range(1, 201)], {}
+
+        self.assertEqual(workflow.sweep_numbers(Api(route), "owner/repo"), list(range(2, 101, 2)))
+
+    @covers("AT-AC-19")
+    def test_sweep_warning_uses_eight_full_days_and_names_github_rule(self):
+        now = datetime(2026, 12, 26, 12, tzinfo=timezone.utc)
+
+        def report(created_at):
+            def route(path, parameters):
+                self.assertTrue(path.endswith("/workflows/issue-triage.yml/runs"))
+                self.assertEqual(parameters["event"], "schedule")
+                self.assertEqual(parameters["status"], "success")
+                return {"workflow_runs": [{"created_at": created_at}]}, {}
+
+            return workflow.sweep_warning(Api(route), "owner/repo", now)
+
+        self.assertIsNone(report("2026-12-18T12:00:00Z"))
+        self.assertIn("60 days", report("2026-12-18T11:59:59Z"))
+
+    @covers("AT-AC-04")
+    def test_attribution_requires_the_delivered_status_to_be_current(self):
+        writer = apply.Writer(None, None, "owner/repo", {"mode": "apply"})
+        issue = {"number": 42, "status": {"id": 3}, "updated_at": "2026-12-26T12:00:00Z"}
+        event = {"action": "status_changed", "issue": dict(issue), "status": {"id": 3},
+                 "changes": {"status": {"from": {"id": 2, "category": "backlog"}}},
+                 "sender": {"id": 1, "login": "owner"}}
+        bundle = {"trust": {"owner_id": 1, "machine_identities": {"worker[bot]": 2}}}
+        record = {}
+        seen = writer.actions_status(event, issue, "Todo", record, bundle)
+        self.assertEqual(seen["actor"], "owner")
+        self.assertEqual(record["status_event_sender"]["id"], 1)
+        live = dict(issue, status={"id": 5})
+        self.assertIsNone(writer.actions_status(event, live, "In review", {}, bundle))
+        event["sender"] = {"id": 2, "login": "worker[bot]"}
+        seen = writer.actions_status(event, issue, "Todo", {"pa_assigned_by_writer": True}, bundle)
+        self.assertEqual((seen["actor"], seen["matches_record"]), ("writer", True))
+        issue["assignees"] = [{"id": 9}]
+        event.update(action="assigned", sender={"id": 1, "login": "owner"}, assignee={"id": 9})
+        seen = writer.actions_status(event, issue, "Todo", {"status_seen": "Backlog"}, bundle)
+        self.assertEqual((seen["actor"], seen["via_assignment"]), ("owner", True))
+        event["sender"] = {"id": 2, "login": "worker[bot]"}
+        self.assertIsNone(writer.actions_status(event, issue, "Todo", {"status_seen": "Backlog"}, bundle))
+
+
+    @covers("AT-CO-10")
+    def test_usage_reads_only_result_counters_and_sums_them_per_model(self):
+        with tempfile.TemporaryDirectory() as root:
+            output = Path(root) / "execution.json"
+            output.write_text(json.dumps([
+                {"type": "assistant", "text": "fixture issue body"},
+                {"type": "result", "subtype": "success", "num_turns": 1, "duration_ms": 10,
+                 "usage": {"input_tokens": 3, "cache_read_input_tokens": 2}},
+            ]))
+            usage, subtype, _ = workflow.model_usage(output)
+        self.assertEqual(subtype, "success")
+        self.assertNotIn("text", usage)
+        totals = {}
+        for model in ("haiku", "sonnet", "haiku"):
+            queue.add_usage(totals, {model: usage})
+        self.assertEqual(totals["haiku"]["cache_read_input_tokens"], 4)
+        self.assertEqual(totals["sonnet"]["input_tokens"], 3)
+
+    @covers("AT-CO-04", "AT-CO-05", "AT-CO-12")
+    def test_human_or_split_judgment_uses_sonnet_and_machine_type_gap_uses_haiku(self):
+        bundle = {"repo": "owner/repo", "incomplete": [], "candidates": [], "issue": {
+            "title": "Check the export", "author": {"provenance": "owner"}, "type": None,
+            "sections": {"Scope": "Export one item", "Acceptance criteria": "- The item opens",
+                         "Deliverable": "verification", "Duplicate candidates": "none: checked"},
+        }}
+        loaded = {"types": {"Task": "work"}}
+        self.assertEqual(workflow.model_task(bundle, loaded).family, "sonnet")
+        bundle["issue"]["author"]["provenance"] = "machine"
+        self.assertEqual(workflow.model_task(bundle, loaded).family, "haiku")
+        bundle["candidates"] = [{"band": "judge", "number": 7, "score": 0.85}]
+        self.assertEqual(workflow.model_task(bundle, loaded).family, "sonnet")
+        bundle["candidates"] = []
+        bundle["issue"]["type"] = "Task"
+        self.assertIsNone(workflow.model_task(bundle, loaded))
+
+    def test_partial_plan_failure_keeps_a_machine_issue_eligible_for_judgment(self):
+        sim = gh.Sim(mode="apply")
+        issue = sim.issue(10, type_name=None)
+        values = {"type": {"value": "Bug", "confidence": "HIGH", "rationale": "observed failure"},
+                  "priority": {"value": "High", "confidence": "HIGH", "rationale": "important impact"}}
+
+        def writer():
+            return apply.Writer(sim, lambda scope: client.Client(gh.REPO, gh.OWNER["login"], scope, api=sim),
+                                gh.REPO, sim.config, sleep=lambda _: None, in_actions=True)
+
+        def evidence_and_metadata():
+            bundle = evidence.gather(sim, gh.REPO, 10, sim.config)
+            projected = projection.for_model(bundle, sim.config["areas"], types=sim.config["types"])
+            return bundle, {"task": "CLASSIFY", "hashes": projected["input_hash"]}
+
+        _, metadata = evidence_and_metadata()
+        initial = writer()
+        original_upsert = initial.upsert
+        calls = []
+
+        def fail_after_checkpoint(client_, number, bundle, body, report):
+            calls.append(number)
+            if len(calls) == 1:
+                return original_upsert(client_, number, bundle, body, report)
+            report.summary = "failed: temporary summary edit failure"
+
+        with patch.object(client.Client, "set_field", side_effect=RequestFailed(status=500)), \
+             patch.object(initial, "upsert", side_effect=fail_after_checkpoint):
+            first = initial.apply(10, plan(10, **values), model_input=metadata)
+        self.assertGreaterEqual(len(calls), 2)
+        self.assertTrue(first.summary.startswith("failed"))
+        self.assertTrue(first.failed)
+        self.assertEqual(issue["type"]["name"], "Bug")
+        self.assertEqual(record(sim, 10)["plan_retry"], "CLASSIFY")
+        bundle, retry = evidence_and_metadata()
+        self.assertEqual(workflow.model_task(bundle, sim.config).name, "CLASSIFY")
+        report = writer().apply(10, plan(10, **values), model_input=retry)
+        self.assertFalse(report.failed)
+        self.assertNotIn("plan_retry", record(sim, 10))
+
+    @covers("AT-CO-06")
+    def test_schema_repair_runs_once_and_keeps_the_cost_of_a_token_stop(self):
+        with tempfile.TemporaryDirectory() as root:
+            workdir = Path(root) / "runner"
+            workdir.mkdir()
+            workdir.with_suffix(".input.json").write_text('{"issue":42}')
+            workdir.with_suffix(".metadata.json").write_text(
+                json.dumps({"issue": 42, "task": "JUDGE", "model": "sonnet", "effort": "medium"}))
+            execution = Path(root) / "execution.json"
+            output = Path(root) / "output"
+            env = {"TRIAGE_WORKDIR": str(workdir), "EXECUTION_FILE": str(execution), "STRUCTURED_PLAN": "{}",
+                   "GITHUB_RUN_ID": "12", "GITHUB_OUTPUT": str(output)}
+            execution.write_text(json.dumps([{"type": "result", "subtype": "success", "num_turns": 1}]))
+            with patch.dict(os.environ, env, clear=True), \
+                 patch.object(workflow.evidence, "run_reader", return_value=(MagicMock(), "owner/repo")), \
+                 patch.object(workflow, "model_slots", return_value=2) as slots:
+                self.assertEqual(workflow.collect(), 0)
+                first = output.read_text()
+                self.assertIn("repair_prompt=", first)
+                self.assertNotIn("plan=", first)
+                self.assertTrue(workdir.with_suffix(".repair.json").is_file())
+                execution.write_text(json.dumps([{"type": "result", "subtype": "success",
+                                                  "num_turns": 1, "stop_reason": "max_tokens"}]))
+                os.environ["REPAIR"] = "true"
+                self.assertEqual(workflow.collect(), 1)
+                self.assertEqual(slots.call_count, 1)
+            envelope = json.loads(base64.b64decode(output.read_text().splitlines()[-1].removeprefix("plan=")))
+            self.assertIsNone(envelope["plan"])
+            self.assertEqual(envelope["reason"], "budget reached")
+            self.assertEqual([attempt["turns"] for attempt in envelope["costs"]], [1, 1])
+
+    @covers("AT-BA-01")
+    def test_exhausted_read_budget_blocks_judgment_without_an_anonymous_retry(self):
+        api = MagicMock()
+        reader = Reader(api=api, budget=Budget(reads=0), home="owner/repo")
+        with patch.dict(os.environ, {"ISSUE": "42", "GH_TOKEN": "fixture"}, clear=True), \
+             patch.object(workflow.evidence, "run_reader", return_value=(reader, "owner/repo")), \
+             patch.object(workflow, "outputs") as outputs:
+            with self.assertRaisesRegex(Refusal, "evidence as incomplete"):
+                workflow.prepare()
+        api.request.assert_not_called()
+        outputs.assert_not_called()
+
+    def test_capped_actions_history_cannot_admit_a_new_model_call(self):
+        api = MagicMock()
+        api.request.return_value = ({"total_count": 1002, "workflow_runs": [{"id": 42}]}, {})
+        today = datetime(2026, 12, 26, tzinfo=timezone.utc).date()
+        with self.assertRaisesRegex(Refusal, "daily model count is incomplete"):
+            workflow.model_slots(api, "owner/repo", 42, today)
+        api.request.assert_called_once()
+
+    def test_unattributed_actions_todo_does_not_publish_implementation_readiness(self):
+        sim = gh.Sim(mode="apply")
+        issue = sim.issue(42)
+        sim.run(42)
+        before = record(sim, 42)
+        issue["status"] = "Todo"
+        run = apply.Writer(sim, lambda scope: client.Client(gh.REPO, gh.OWNER["login"], scope, api=sim),
+                           gh.REPO, sim.config, sleep=lambda _: None, in_actions=True)
+        report = run.apply(42)
+        self.assertIn("scheduling: the live Todo has no attributable owner act", report.withheld)
+        self.assertEqual(record(sim, 42), before)
+        self.assertNotEqual(before["state"], "ready-for-implementation")

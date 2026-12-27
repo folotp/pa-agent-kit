@@ -1502,7 +1502,9 @@ SHA. A pinned CLI is the fallback, if V21 fails. The call:
 - uses `--setting-sources ""`, `--strict-mcp-config` and `--tools ""`;
 - uses the core's `--system-prompt-file` and `--json-schema`;
 - takes `--model` and `--effort` from the core's constants, with
-  `--max-turns`, `--no-session-persistence` and `--output-format json`.
+  `--max-turns` and `--no-session-persistence`. The action's Agent SDK uses
+  `stream-json` on the wire and exposes the structured plan as JSON.
+  The standalone CLI fallback uses `--output-format json`.
 
 It never calls the API directly. No client runs a model for triage, so Claude
 Code, Codex and Antigravity behave the same.

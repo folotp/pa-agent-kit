@@ -66,6 +66,8 @@ two stored secrets: `CLAUDE_CODE_OAUTH_TOKEN`, and `RELEASE_TAGS_DEPLOY_KEY` in 
 | `.github/workflows/validate.yml` | `plugin-organon` | Same triggers as `changes`, when its Organon output is true | `GITHUB_TOKEN` for checkout and available to `setup-uv` for downloads, runner cache credential for uv |
 | `.github/workflows/validate.yml` | `plugin-pa-toolkit` | Same triggers as `changes`, when its pa-toolkit output is true | `GITHUB_TOKEN` for checkout |
 | `.github/workflows/validate.yml` | `gate` | `pull_request`, schedule or manual dispatch, after its dependencies finish | No secret or token read |
+| `harness/templates/issue-triage.yml` | `judge` | Issue events, an owner comment, or dispatch on the default branch | `GITHUB_TOKEN` for checkout and read-only triage, repository `CLAUDE_CODE_OAUTH_TOKEN` for Claude |
+| `harness/templates/issue-triage.yml` | `reconcile` | The same events after judge, plus the weekly schedule | `GITHUB_TOKEN` for checkout and the deterministic writer |
 | `harness/templates/ci.yml` | `checks` | `pull_request`, push to `main` or manual dispatch | `GITHUB_TOKEN` for checkout and tool setup |
 | `harness/templates/mise-bump.yml` | `prepare` | Version or security schedule, or manual dispatch from the consumer's default branch | `GITHUB_TOKEN` for checkout, runner artifact credential for uploading the patch |
 | `harness/templates/mise-bump.yml` | `publish` | Same triggers as `prepare`, after it succeeds and finds changes | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the bump branch and PR, runner artifact credential for downloading the patch |

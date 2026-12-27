@@ -24,6 +24,7 @@ import json
 
 from . import text, vocabulary
 from .limits import JUDGE_CANDIDATE_BYTES, PROJECTION_MAX_BYTES, PROJECTION_VERSION, PROMPT_VERSION, RUBRIC_VERSION
+from .limits import WORKFLOW_PROJECTION_VERSION
 from .scorer import JUDGE
 from .vocabulary import OUTSIDER, TRUSTED
 
@@ -136,7 +137,7 @@ def input_hash(projection, task):
     return hashlib.sha256(canonical(payload).encode("utf-8")).hexdigest()
 
 
-def for_model(bundle, areas, *, status=None):
+def for_model(bundle, areas, *, status=None, types=None):
     """What `evidence --for-model` prints: the projection, its size, an `input_hash` per task class, and
     why no model would run (`skip`): `outsider`, `closed`, `scope-pending` or `unchanged` (D16).
 
@@ -147,6 +148,11 @@ def for_model(bundle, areas, *, status=None):
     if projection is None:
         return {"issue": bundle["issue"]["number"], "skip": OUTSIDER, "bytes": 0, "input_hash": None,
                 "projection": None}
+    if types is not None:
+        projection["version"] = WORKFLOW_PROJECTION_VERSION
+        projection["types"] = sorted(types)
+        projection["current_type"] = bundle["issue"]["type"]
+        projection = fit(projection)
     hashes = {task: input_hash(projection, task) for task in TASKS}
     record = (bundle["summary"] or {}).get("data") or {}
     recorded = record.get("input_hash")
@@ -155,7 +161,7 @@ def for_model(bundle, areas, *, status=None):
         skip = "closed"
     elif record.get("scope_pending") and status in (None, "Backlog"):
         skip = "scope-pending"
-    elif recorded == hashes:
+    elif recorded == hashes and not (record.get("plan_retry") or record.get("closed")):
         skip = "unchanged"
     return {"issue": bundle["issue"]["number"], "skip": skip, "bytes": size(projection), "input_hash": hashes,
             "projection": projection}

@@ -16,6 +16,8 @@ SUMMARY_VERSION = 1
 # The judgment projection (D16 §4) and the versions its `input_hash` covers (D16 §3). R3 binds the prompt
 # and rubric versions to the prompt files; any change to the projection's layout bumps its version.
 PROJECTION_VERSION = 1
+# The workflow supplies repository type choices and the current native type.
+WORKFLOW_PROJECTION_VERSION = 2
 PROMPT_VERSION = 1
 RUBRIC_VERSION = 1
 
