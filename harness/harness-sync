@@ -53,9 +53,10 @@ refuse() {
 }
 usage() { refuse "usage: $core_rel/harness-sync [harness-vX.Y] [--keep-root <file>]... | --newer [<checkout>]" "/dev-harness-sync (the newest core tag)" 2; }
 
+# Each grep for TAG_RE empties GREP_OPTIONS, which macOS's grep still applies: -v would select the others.
 # The highest core tag among the names on stdin, by number (harness-v0.10 is above harness-v0.9).
 highest_tag() {
-  grep -E "$TAG_RE" \
+  GREP_OPTIONS='' grep -E "$TAG_RE" \
     | awk -F'[v.]' '{ printf "%d %d %s\n", $(NF-1), $NF, $0 }' | sort -n -k1,1 -k2,2 | tail -1 | cut -d' ' -f3 \
     || true
 }
@@ -141,7 +142,7 @@ if [ -z "$tag" ]; then
   tag=$(latest_tag) || tag=""
   [ -n "$tag" ] || refuse "no harness-vX.Y tag could be read from $WORKSHOP_URL" "check the network, then /dev-harness-sync"
 fi
-printf '%s\n' "$tag" | grep -Eq "$TAG_RE" || refuse "'$tag' is not a core tag (harness-vX.Y)" "/dev-harness-sync (the newest core tag)" 2
+printf '%s\n' "$tag" | GREP_OPTIONS='' grep -Eq "$TAG_RE" || refuse "'$tag' is not a core tag (harness-vX.Y)" "/dev-harness-sync (the newest core tag)" 2
 
 again="/dev-harness-sync${requested:+ $requested}"
 

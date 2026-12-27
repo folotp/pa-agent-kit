@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 from gh_stub import signed_out_gh, write_gh
-from repo_fixtures import agent_identity, clone_local, copy_core
+from repo_fixtures import agent_identity, clone_local, copy_core, install_macos_grep
 
 ROOT = Path(__file__).resolve().parent.parent
 AGENT = agent_identity()  # who the pre-push hook lets push
@@ -898,6 +898,10 @@ class UpdateLocalRepoTest(unittest.TestCase):
         lines = result.stderr.splitlines()
         self.assertEqual(lines[-3], "done: fetch complete; fast-forward failed")
         self.assertEqual(lines[-1], "next: /dev-update-local-repo")
+        # Nor do the caller's GREP_OPTIONS, which macOS's grep applies, make it a sandbox refusal (#480).
+        install_macos_grep(shim_dir)
+        result = self.update(PATH=f"{shim_dir}:{self.env['PATH']}", GREP_OPTIONS="-v")
+        self.assertIn("done: fetch complete; fast-forward failed", result.stderr)
 
     def test_a_read_only_main_checkout_is_refused_before_the_fetch(self):
         """Issue #195: a Claude Code session that has entered a linked worktree can write only

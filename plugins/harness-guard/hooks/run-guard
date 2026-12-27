@@ -19,7 +19,9 @@
 #
 # Failure: a guard that ends with another status than 0 or 2 refuses the call, and hooks.json sets
 # `onFailure: block` for this script, a timeout included. Without such a checkout it does nothing.
-# Works with macOS /bin/bash 3.2, and writes no temporary file.
+# Works with macOS /bin/bash 3.2, and writes no temporary file. macOS's grep still applies the caller's
+# GREP_OPTIONS, where -x or -v changes what matches, so each grep here empties it for itself. It is not
+# unset: the guard reads it, since it also changes what a grep in the judged command does.
 set -uo pipefail
 
 OWNER=folotp
@@ -74,7 +76,7 @@ other_repository() {
 # directory that commits it; in a cloud session, only while that repository is the only one. The
 # committed `ask` rules then work too, which a second run here would turn into a refusal. A project's
 # thread, which loads no hook, starts above its clones even when it has one (seen 2026-12-23).
-if grep -Eq 'harness/guard[\\" ]+claude' "$start/.claude/settings.json" 2>/dev/null &&
+if GREP_OPTIONS='' grep -Eq 'harness/guard[\\" ]+claude' "$start/.claude/settings.json" 2>/dev/null &&
   { [ -z "$cloud" ] || ! other_repository; }; then
   exit 0
 fi
@@ -143,7 +145,7 @@ is_owned() {
   git -C "$1" rev-parse --git-dir >/dev/null 2>&1 || refuse "git cannot read the checkout ${1##*/}"
   origin="$(git -C "$1" config --get remote.origin.url 2>/dev/null)" || return 1
   printf '%s\n' "$origin" |
-    grep -Eiq "^(https://([^/@]*@)?|ssh://([^/@]*@)?|[^/@:]+@)github[.]com[:/]/*$OWNER/"
+    GREP_OPTIONS='' grep -Eiq "^(https://([^/@]*@)?|ssh://([^/@]*@)?|[^/@:]+@)github[.]com[:/]/*$OWNER/"
 }
 
 answer="" seen=$'\n'

@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from repo_fixtures import clone_local, install_gh_graphql_stub
+from repo_fixtures import clone_local, install_gh_graphql_stub, install_macos_grep
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "harness" / "git-prune-merged.sh"
@@ -990,6 +990,27 @@ exec /usr/bin/git "$@"
         (rebase / "head-name").write_text("refs/heads/leftover\n")
         self.assertEqual(self.prune("leftover"), 1, self.out)
         self.assertIn("a rebase or bisect in progress will return to this branch", self.out)
+        self.assertTrue(self.has_branch("leftover"))
+
+    def test_the_callers_grep_options_do_not_spare_a_refusal(self):
+        """macOS's grep applies GREP_OPTIONS, where -x or -v changes what matches (#480)."""
+        install_macos_grep(self.work / "bin")
+        self.git(self.repo, "worktree", "add", "-qb", "hidden", str(self.wt("hidden")))
+        self.git(self.repo, "worktree", "add", "-qb", "leftover", str(self.wt("leftover")))
+        self.origin_main()
+        self.git(self.wt("hidden"), "update-index", "--assume-unchanged", "harness.toml")
+        self.git(self.wt("leftover"), "switch", "-q", "--detach")
+        rebase = self.repo / ".git/worktrees" / self.wt("leftover").name / "rebase-merge"
+        rebase.mkdir()
+        (rebase / "head-name").write_text("refs/heads/leftover\n")
+        self.age("hidden", "leftover", worktrees=[self.wt("hidden"), self.wt("leftover")])
+        for options in ("-x", "-v"):
+            for branch, reason in (("hidden", "index hides local changes"),
+                                   ("leftover", "a rebase or bisect in progress will return to this branch")):
+                with self.subTest(options=options, branch=branch):
+                    self.assertEqual(self.prune(branch, GREP_OPTIONS=options), 1, self.out)
+                    self.assertIn(reason, self.out)
+        self.assertTrue(self.wt("hidden").is_dir())
         self.assertTrue(self.has_branch("leftover"))
 
     def test_all_reads_the_age_of_a_packed_branch(self):

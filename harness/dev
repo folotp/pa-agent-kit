@@ -235,7 +235,8 @@ update_local_repo() {
   local merge_err refusal
   merge_err="$(git merge --ff-only --quiet origin/main 2>&1)" || {
     printf '%s\n' "$merge_err" >&2
-    refusal="$(printf '%s\n' "$merge_err" | grep -m1 -e 'Operation not permitted' -e 'Permission denied' || true)"
+    # macOS's grep applies the caller's GREP_OPTIONS: -v would make any failure a refusal, and restore.
+    refusal="$(printf '%s\n' "$merge_err" | GREP_OPTIONS='' grep -m1 -e 'Operation not permitted' -e 'Permission denied' || true)"
     if [ -z "$refusal" ]; then
       ending "fetch complete; fast-forward failed" "setup and cleanup pending" "/dev-update-local-repo" >&2
       return 1
