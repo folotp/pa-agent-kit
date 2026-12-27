@@ -437,7 +437,7 @@ def quoted_views:
       (if needs_marks and ($plain | counts_words) then marked | unmark | quoted | lines_with(test("[\u0003\u0004]")) else empty end)
   else . end;
 '
-view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|triage|take|migrate|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED|push-|harness/|[0-9a-f]{40}|xargs|parallel|pu[^ ]*[*?\\[]|^[ \t\"({!]*[^ \t]*[$`*?\\[]|-release[.]py"))), ([2] | implode)'
+view_lines=' | split("\n")[] | select(test("git|gh|dev|gate|PullRequest|security|triage|take|migrate|GH_REPO|GIT_|PAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL|cd|pushd|HARNESS_APPROVED|push-|workflow|harness/[^ ]*[$`*?\\[]|pu[^ ]*[*?\\[]|-release[.]py"))), ([2] | implode)'
 views="$view_defs(both_views$view_lines"
 # The quote-aware view alone, for the #364 rewrite.
 views_quoted="$view_defs(quoted_views$view_lines"
@@ -855,8 +855,8 @@ workflow_push_form='^[[:space:]]*(\./)?\.?harness/push-workflow [0-9a-f]{40} [A-
 full_sha_re='(^|[^0-9a-f])[0-9a-f]{40}([^0-9a-f]|$)'
 # shellcheck disable=SC2016 # the literal characters, not an expansion
 workflow_push_args_re="$full_sha_re"'|[$`*?{]|(^|[[:space:]/])(xargs|parallel)[[:space:]]'
-# Words that may stand before the program that a command runs.
-before_program_re='^(if|then|elif|else|do|while|until|!|[({]|env|command|builtin|exec|nohup|time|timeout|nice|ionice|setsid|stdbuf|sudo|watch|flock|xargs|parallel|eval|(ba|z|da|k)?sh|python[0-9.]*|uv|run|mise|(\./)?dev|x|-.*|[0-9]+[smhd]?|[A-Za-z_][A-Za-z0-9_]*=.*)$'
+# A variable that receives the script's name, by an assignment or a loop.
+workflow_push_name_re="(^|[[:space:]])([A-Za-z_][A-Za-z0-9_]*=|(for|select)[[:space:]].*[[:space:]])[\"']?([^[:space:]\"']*/)?push-workflow[\"']?([[:space:]]|\$)"
 workflow_run_re="${gh}workflow${flags}[[:space:]]+run${end}"
 # `gh release delete --cleanup-tag` deletes the tag too.
 cleanup_tag_re="${gh}release${flags}[[:space:]]+delete[[:space:]].*--cleanup-tag"
@@ -2998,64 +2998,56 @@ judge_triage_command() {
   fi
 }
 
-# Issue #445: whether WORD, which an expansion or a glob hides, may name push-workflow. Sets hidden_whole when
-# nothing of the name shows.
-hidden_whole=""
+# Issue #445: whether WORD shows a part of push-workflow's name and hides the rest behind an expansion or a
+# glob. A word that shows none of it (`$p`, `harness/$t`) does not count: any program may be there.
 may_be_push_workflow() {
-  local word=${1//[\"\']/} name=""
-  [[ "$word" == *[\$\`*?{[]* && "$word" != "[" && "$word" != "[[" ]] || return 1
+  local word=${1//[\"\']/} name="" shown=""
+  # shellcheck disable=SC2016 # the literal characters, not an expansion
+  [[ "$word" == *['$`*?{[']* ]] || return 1
   star_expansions "$word"
   name=${starred_text##*/}
   # What a brace, a bracket or a nested expansion makes of the rest is not read.
   [ "$name" = "${name%%[\$\`({[]*}" ] || name="${name%%[\$\`({[]*}*"
-  hidden_whole=""
-  [[ -n "${name//\*/}" || "$word" == *harness/* ]] || hidden_whole=1
+  shown=${name//[*?]/}
+  [[ "${#shown}" -ge 2 || ( -n "$shown" && "$word" == *harness/* ) ]] || return 1
   # shellcheck disable=SC2053 # the right side is a pattern
   [[ push-workflow == $name ]]
 }
 
-# Issue #445: whether the program that PART, one simple command, runs may be push-workflow under a name
-# that does not show. A name of which nothing shows (`$p`) counts only beside a commit, or beside an
-# expansion in a request that names the script.
+# Issue #445: whether PART, one simple command, may run push-workflow under a name that does not show in
+# full. The name counts at any place, because a launcher and its options may stand before it, and only
+# beside something that can be a commit: a full SHA, an expansion, or what xargs reads.
 hides_push_workflow() {
-  local word="" program="" fed="" names=""
+  local word="" named="" fed=""
   local -a words
-  [[ "$1" == *[\$\`*?{[]* ]] || return 1
+  # shellcheck disable=SC2016 # the literal characters, not an expansion
+  if [[ "$1" =~ $workflow_push_name_re ]] && [[ "$cmd" =~ $full_sha_re || "$cmd" == *'$('* || "$cmd" == *'`'* ]]; then return 0; fi
+  # shellcheck disable=SC2016 # the same
+  [[ "$1" == *['$`*?{[']* ]] || return 1
   set -f
   # shellcheck disable=SC2206 # word splitting on blanks is the point; globbing is off
   words=(${1:0:4096})
   set +f
   for word in ${words[@]+"${words[@]}"}; do
-    if [ -n "$program" ]; then
-      [ -n "$hidden_whole" ] || return 0
-      if [[ "$word" =~ $full_sha_re ]] || [[ -n "$names" && "$word" == *[\$\`]* ]]; then return 0; fi
-      continue
-    fi
-    # find runs what follows -exec.
-    if [ "$fed" = find ]; then
-      [[ "$word" != -exec* && "$word" != -ok* ]] || fed=exec
-      continue
-    fi
-    case $word in find | */find) fed=find; continue ;; xargs | parallel) fed=1 ;; esac
-    [[ ! "$word" =~ $before_program_re ]] || continue
-    may_be_push_workflow "$word" || return 1
-    program=$word
-    [[ "$cmd" != *push-w* && "$cmd" != *harness/p* ]] || names=1
+    if [ -n "$named" ] && [[ "$word" =~ $full_sha_re || "$word" == *[\$\`]* ]]; then return 0; fi
+    case $word in xargs | */xargs | parallel | */parallel) fed=1 ;; esac
+    ! may_be_push_workflow "$word" || named=1
   done
-  # xargs adds the commit and the branch.
-  [[ -n "$program" && "$fed" = 1 ]] && [[ -z "$hidden_whole" || -n "$names" || "$cmd" =~ $full_sha_re ]]
+  [[ -n "$named" && -n "$fed" ]]
 }
 
 # Issue #445: whether the rendered `ask` rule for push-workflow was committed when this cloud session's
 # client started. The client reads the rules only then (ADR 0007, probe GA1), while the guard reads the
 # checkout as it is now: after a merge of main or a core sync, a rule may be there that never prompts.
-# HEAD of the main worktree is read one minute after the start, because the platform may still be cloning.
+# HEAD of the main worktree is read five seconds after the start: the platform checks the branch out about
+# then, and no agent has run a command yet. Both ages come from the machine's clocks, which a suspended
+# machine could put out of step.
 asks_since_start() {
   local age="" start=""
   age="$(ps -o etimes= -p "${CLAUDE_PID:-0}" 2>/dev/null)" || return 1
   age=${age//[[:space:]]/}
   [[ "$age" =~ ^[0-9]+$ ]] || return 1
-  if [ "$age" -gt 60 ]; then age=$((age - 60)); else age=0; fi
+  if [ "$age" -gt 5 ]; then age=$((age - 5)); else age=0; fi
   start="$(git -C "$guard_dir" rev-parse --verify --quiet "main-worktree/HEAD@{$age seconds ago}" 2>/dev/null)" || return 1
   [[ "$(git -C "$guard_dir" show "$start:.claude/settings.json" 2>/dev/null)" == *"\"Bash($core/push-workflow *)\""* ]]
 }

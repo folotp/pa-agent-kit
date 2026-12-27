@@ -431,7 +431,6 @@ class PushWorkflowTest(ApprovalAssertions):
         f"./dev x harness/push-workflow {SHA} feat",
         f"harness/push-work\"\"flow {SHA}  feat",
         f"harness/push-w* {SHA} feat",
-        f"harness/$name {SHA} feat",
         f"./push-* {SHA} feat",
         f"echo {SHA} feat | xargs harness/push-workflow",
         f"bash -c 'harness/push-workflow {SHA}  feat'",
@@ -441,16 +440,20 @@ class PushWorkflowTest(ApprovalAssertions):
         f"p=harness/push-workflow\n$p {SHA} feat",
         f'p=harness/push; "${{p}}-workflow" {SHA} feat',
         'p=harness/push-workflow; s=$(git rev-parse HEAD); "$p" "$s" feat',
-        f"if $p {SHA} feat; then echo ok; fi",
         f"timeout 60 harness/push-w* {SHA} feat",
-        f"nice -n 5 harness/$n {SHA} feat",
         f"h*/pu*w {SHA} feat",
         "s=$(git rev-parse HEAD); h*/pu*w $s feat",
         f"cd harness/ && ./pu*w {SHA} feat",
         f"find harness -name 'push-w*' -exec {{}} {SHA} feat ;",
-        f"echo {SHA} feat | xargs $p",
         f"harness/push-workflo[w] {SHA} feat",
         f"bash -c '$0 {SHA} feat' harness/push-workflow",
+        f"for p in harness/push-workflow; do $p {SHA} feat; done",
+        'p=harness/push-workflow\ns=$(git rev-parse HEAD)\ntimeout 60 "$p" "$s" feat',
+        f"flock /tmp/l harness/pu*w {SHA} feat",
+        f"timeout -s KILL 60 harness/pu*w {SHA} feat",
+        f"env -u FOO harness/push-w* {SHA} feat",
+        "git rev-parse HEAD | xargs -I {} h*/pu*w {} feat",
+        f"true\ntimeout 60 harness/pu*w {SHA} feat",
     ]
     # Reading, editing and naming the script, and other programs of the core's folder.
     TEXT = [
@@ -472,6 +475,15 @@ class PushWorkflowTest(ApprovalAssertions):
         f'A=$x git log {SHA}',
         'for t in tests/*; do $t --help; done',
         '"$tool" "$argument"',
+        # A program of which no name shows may be any program.
+        "for t in guard gate; do harness/$t --version; done",
+        "for t in guard gate; do bash -n harness/$t 2>&1; done",
+        "python3 harness/lib/$x --check",
+        f"$GIT show {SHA}",
+        f'python3 - "$base" {SHA}',
+        f'while read -r f; do "$f" {SHA}; done',
+        "f=harness/push-workflow; ./dev x shellcheck $f",
+        "cp harness/* $target",
     ]
 
     def test_the_plain_form_needs_pa(self):
@@ -511,8 +523,9 @@ class PushWorkflowTest(ApprovalAssertions):
         self.commit_settings((ROOT / ".claude/settings.json").read_text(), 3000)
         self.assertDenied(self.judge("claude", call, env=self.start_session(6000)), "started before its branch had the rule")
         self.assertAllowed(self.judge("claude", call, env=self.start_session(2000)))
-        # The platform may check the branch out just after the client starts.
-        self.assertAllowed(self.judge("claude", call, env=self.start_session(3030)))
+        # The platform may check the branch out just after the client starts; a merge comes later.
+        self.assertAllowed(self.judge("claude", call, env=self.start_session(3002)))
+        self.assertDenied(self.judge("claude", call, env=self.start_session(3030)), "started before its branch had the rule")
         # A session whose start cannot be read is refused.
         self.start_session(2000)
         self.assertDenied(self.judge("claude", call, env=self.CLOUD), "started before its branch had the rule")
@@ -551,6 +564,9 @@ class PushWorkflowTest(ApprovalAssertions):
     def test_naming_the_script_passes(self):
         for command in self.TEXT:
             self.assertPasses(command)
+
+    def test_a_large_file_of_code_is_judged_in_time(self):
+        self.assertPasses("cat > /tmp/f.php <<'EOF'\n" + "$total = $total + 1;\n" * 5000 + "EOF")
 
 
 class ApprovalBindingTest(ApprovalAssertions):
