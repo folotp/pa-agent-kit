@@ -6,6 +6,9 @@
 #
 # A CHECKOUT names what a worktree has checked out: refs/heads/<branch>, or detached:<full commit
 # ID>. The second form carries the commit, so comparing it also revalidates a detached tip.
+#
+# macOS's grep still applies the caller's GREP_OPTIONS, where -x or -v would turn a refusal here into a
+# removal: every grep of this file empties it.
 
 # owner/name for the repository whose PRs the operator can act on.
 github_origin() {
@@ -59,7 +62,7 @@ local_branch_records() {
 is_local_branch() {
   local names
   names=$(local_branch_records --names) || return 1
-  grep -Fxq -- "refs/heads/$1" < <(printf '%s\n' "$names")
+  GREP_OPTIONS='' grep -Fxq -- "refs/heads/$1" < <(printf '%s\n' "$names")
 }
 
 is_protected_branch() {
@@ -223,7 +226,7 @@ branch_in_operation() {
     for file in rebase-merge/head-name rebase-apply/head-name rebase-merge/update-refs BISECT_START; do
       [ -e "$git_dir/$file" ] || continue
       result=0
-      grep -Fxq ${fold[@]+"${fold[@]}"} -e "$1" -e "${1#refs/heads/}" "$git_dir/$file" || result=$?
+      GREP_OPTIONS='' grep -Fxq ${fold[@]+"${fold[@]}"} -e "$1" -e "${1#refs/heads/}" "$git_dir/$file" || result=$?
       [ "$result" = 1 ] || return 0
     done
   done
@@ -251,7 +254,7 @@ worktree_status() {
 check_cleanup_index() {
   local flags
   flags=$(git -C "$1" ls-files -v) || { cleanup_reason="cannot read worktree index"; return 1; }
-  if grep -Eq '^([a-z]|S) ' < <(printf '%s\n' "$flags"); then
+  if GREP_OPTIONS='' grep -Eq '^([a-z]|S) ' < <(printf '%s\n' "$flags"); then
     cleanup_reason="index hides local changes"; return 1
   fi
 }

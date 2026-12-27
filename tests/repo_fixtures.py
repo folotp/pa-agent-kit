@@ -65,6 +65,16 @@ def install_gh_graphql_stub(bin_dir):
     return {"REAL_JQ": shutil.which("jq") or "jq"}
 
 
+def install_macos_grep(bin_dir):
+    """Write a `grep` that applies GREP_OPTIONS, as macOS's does and GNU grep no longer does."""
+    script = bin_dir / "grep"
+    script.write_text("#!/usr/bin/env bash\n"
+                      "options=${GREP_OPTIONS:-}\n"
+                      "unset GREP_OPTIONS\n"
+                      f"exec '{shutil.which('grep')}' $options \"$@\"\n")
+    script.chmod(0o755)
+
+
 def copy_core(destination):
     """Install tracked core files from the checkout, with client bindings at the root."""
     manifest = (ROOT / "harness/core.files").read_text().splitlines()

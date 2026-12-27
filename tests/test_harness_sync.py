@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 
 from gh_stub import SIGNED_IN, write_gh
+from repo_fixtures import install_macos_grep
 
 ROOT = Path(__file__).resolve().parent.parent
 TAGS = ("harness-v0.1", "harness-v0.2", "harness-v0.9", "harness-v0.10")
@@ -343,6 +344,16 @@ class HarnessSyncTest(unittest.TestCase):
         result = self.run_sync("harness-v0.2")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("PR opened", result.stdout)
+
+    def test_the_callers_grep_options_do_not_change_which_tags_count(self):
+        # macOS's grep applies GREP_OPTIONS (#480).
+        install_macos_grep(self.tmp / "bin")
+        for options in ("-v", "-x"):
+            with self.subTest(options=options):
+                result = self.run_sync("v1", GREP_OPTIONS=options)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("is not a core tag", result.stderr)
+                self.assertEqual(self.newer(GREP_OPTIONS=options), (0, "harness-v0.10\n"))
 
     def test_refusals_change_nothing(self):
         cases = [

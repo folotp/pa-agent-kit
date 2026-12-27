@@ -12,6 +12,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from repo_fixtures import install_macos_grep
+
 ROOT = Path(__file__).resolve().parent.parent
 PLUGIN = ROOT / "plugins/harness-guard"
 RUN_GUARD = PLUGIN / "hooks/run-guard"
@@ -45,7 +47,7 @@ class RunGuardCase(unittest.TestCase):
             f"printf '%s' '{stdout}'\nprintf '%s' '{stderr}' >&2\nexit {status}\n")
         return root
 
-    def run_hook(self, cwd=None, start=None, remote=True, payload=None, command="ls", mode="default"):
+    def run_hook(self, cwd=None, start=None, remote=True, payload=None, command="ls", mode="default", **extra_env):
         if payload is None:
             payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command},
                                   "cwd": str(cwd or self.start), "permission_mode": mode})
@@ -53,6 +55,7 @@ class RunGuardCase(unittest.TestCase):
         env["CLAUDE_PROJECT_DIR"] = str(start or self.start)
         if remote:
             env["CLAUDE_CODE_REMOTE"] = "true"
+        env.update(extra_env)
         return subprocess.run([str(RUN_GUARD)], input=payload, env=env, cwd=self.start, capture_output=True, text=True)
 
     def judged_by(self):
@@ -274,6 +277,42 @@ class GuardThroughPlugin(RunGuardCase):
     def test_an_ordinary_command_passes(self):
         result = self.run_hook(payload=self.payload("git status", str(self.start)))
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+
+class CallersGrepOptions(RunGuardCase):
+    """macOS's grep applies the caller's GREP_OPTIONS, where -x or -v changes what matches (#480)."""
+
+    def setUp(self):
+        super().setUp()
+        bin_dir = self.start.parent / "bin"
+        bin_dir.mkdir()
+        install_macos_grep(bin_dir)
+        self.path = f"{bin_dir}:{os.environ['PATH']}"
+
+    def test_an_owned_checkout_is_judged(self):
+        self.checkout("one", status=2)
+        for options in ("-x", "-v"):
+            with self.subTest(options=options):
+                self.assertEqual(self.run_hook(PATH=self.path, GREP_OPTIONS=options).returncode, 2)
+
+    def test_another_owners_guard_does_not_run(self):
+        self.checkout("foreign", status=2, origin="https://github.com/someone/{name}.git")
+        self.assertEqual(self.run_hook(PATH=self.path, GREP_OPTIONS="-v").returncode, 0)
+        self.assertEqual(self.judged_by(), [])
+
+    def test_settings_without_the_committed_hook_do_not_make_the_plugin_step_aside(self):
+        root = self.checkout("one", status=2)
+        (root / ".claude").mkdir()
+        (root / ".claude/settings.json").write_text('{\n  "permissions": {}\n}\n')
+        self.assertEqual(self.run_hook(start=root, cwd=root, remote=False, PATH=self.path,
+                                       GREP_OPTIONS="-v").returncode, 2)
+
+    def test_the_guard_still_sees_the_callers_options(self):
+        # harness/agent-guard reads the variable: the options also change what the judged command's grep reads.
+        root = self.checkout("one")
+        (root / ".harness/guard").write_text(f"printf '%s' \"${{GREP_OPTIONS:-}}\" > '{self.calls}'\n")
+        self.run_hook(PATH=self.path, GREP_OPTIONS="-v")
+        self.assertEqual(self.calls.read_text(), "-v")
 
 
 class Manifest(unittest.TestCase):
