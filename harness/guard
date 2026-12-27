@@ -2469,36 +2469,48 @@ matching_lines() {
   [ "$status" -le 1 ] || printf '%s\n' "$lines"
 }
 
+# Sets found_lines to the lines, given after the ERE $1, that it matches, with a newline before and after
+# each. Fails when grep cannot tell: it must have read every line, so its status alone is not enough. Where
+# SIGPIPE is ignored, a match that ends grep early makes printf fail with the 1 that means "no line".
+# macOS's grep still applies GREP_OPTIONS, where -x or -v changes what a match is; the variable is emptied
+# for the guard's own calls only, because agent-guard reads the caller's.
+found_lines=""
+find_lines() {
+  local pattern=$1 result=""
+  shift
+  result="$(
+    printf '%s\n' "$@" 2>/dev/null | GREP_OPTIONS='' LC_ALL=C grep -aE -e "$pattern" 2>/dev/null
+    printf '\002%s%s' "${PIPESTATUS[0]}" "${PIPESTATUS[1]}"
+  )"
+  case $result in
+    $'\002'01) found_lines="" ;;
+    ?*$'\002'00) found_lines=$'\n'${result%$'\002'00} ;;
+    *) return 1 ;;
+  esac
+}
+
 # Whether TEXT, one line, matches PATTERN, an alternation of the policy's forms. macOS's regex library
 # takes seconds on a long line in Bash and a fraction of one in grep, which costs a process and so pays
-# only there (issue #470). Bash decides unless grep finds nothing.
+# only there (issue #470).
 matches_policy() {
-  if [ "${#1}" -gt 4096 ] && [[ "$1" != *$'\n'* ]] && no_line_matches "$2" "$1"; then return 1; fi
+  if [ "${#1}" -gt 4096 ] && [[ "$1" != *$'\n'* ]] && find_lines "$2" "$1"; then
+    [ -n "$found_lines" ]
+    return
+  fi
   [[ "$1" =~ $2 ]]
 }
 
-# Whether grep read every line given after the ERE $1 and says that none matches it. The status of the
-# pipe alone does not say so: where SIGPIPE is ignored, a match that ends grep early makes printf fail
-# with the 1 that means "no line". macOS's grep still applies GREP_OPTIONS, where -x or -v changes what a
-# match is; the variable is emptied for these calls only, because agent-guard reads the caller's.
-no_line_matches() {
-  local pattern=$1
-  shift
-  printf '%s\n' "$@" 2>/dev/null | GREP_OPTIONS='' LC_ALL=C grep -aE -e "$pattern" >/dev/null 2>&1
-  [ "${PIPESTATUS[0]}${PIPESTATUS[1]}" = 01 ]
-}
+# While judge_command reads a list of simple commands: whether they were screened, and the ones that match a
+# policy form. Empty everywhere else: the answer says nothing about another view of the same request, which
+# can show a field value that this one masks.
+policy_screened="" policy_matches=""
 
-# Set while judge_command reads a list of simple commands in which no policy form matches, and empty
-# everywhere else: it says nothing about another view of the same request, which can show a field value
-# that this one masks.
-policy_forms_absent=""
-
-# Sets policy_forms_absent for the simple commands given, which judge_policy_forms then judges one by one.
-# Bash compiles the pattern again for every command, which took over 4 s on macOS for a script of 400
-# lines (issue #470); one grep reads them all.
+# Screens the simple commands given, which judge_policy_forms then judges one by one. Bash compiles the
+# pattern again for every command, which took over 4 s on macOS for a script of 400 lines (issue #470);
+# one grep reads them all.
 screen_policy_forms() {
   local any=""
-  policy_forms_absent=""
+  policy_screened="" policy_matches=""
   # A few commands cost less than the process.
   [ "$#" -gt 8 ] || return 0
   if [ -n "$context_mode" ]; then
@@ -2508,7 +2520,7 @@ screen_policy_forms() {
     [ -n "$policy_any" ] || load_policy_forms
     any=$policy_codex_any
   fi
-  if [ -n "$any" ] && no_line_matches "$any" "$@"; then policy_forms_absent=1; fi
+  if [ -n "$any" ] && find_lines "$any" "$@"; then policy_screened=1 policy_matches=$found_lines; fi
 }
 
 # Denies when PART, one simple command, matches a form of SCOPE: `context` (a context-mode
@@ -2805,10 +2817,11 @@ api_summary="" api_method="" api_endpoint="" api_path="" api_file_input="" cd_se
 
 # The policy's rendered forms that this tool's client cannot apply itself (#335, #338 and #390), on PART.
 judge_policy_forms() {
+  [[ -z "$policy_screened" || "$policy_matches" == *$'\n'"$1"$'\n'* ]] || return 0
   if [ -n "$context_mode" ]; then
-    [ -n "$policy_forms_absent" ] || refuse_policy_form "$1" context
+    refuse_policy_form "$1" context
   elif [ "$agent" = codex ] && [ -z "$literal_writes" ]; then
-    [ -n "$policy_forms_absent" ] || refuse_policy_form "$1" codex
+    refuse_policy_form "$1" codex
   elif [ -n "$settings_absent" ] && [ -z "$literal_writes" ]; then
     absent_parts+=("$1") # judged together at the end, by judge_absent_rules
   fi
@@ -3124,7 +3137,7 @@ for part in ${wide_parts[@]+"${wide_parts[@]}"}; do
   judge_command "$part"
   note_request_facts "$part"
 done
-policy_forms_absent=""
+policy_screened=""
 
 # The narrower text costs a second mask and split, so it is read only where a rule needs it: a gh
 # api call, or an alias setting in the prose. An alias setting outside prose is in wide_parts,
@@ -3184,7 +3197,7 @@ if [ -n "$nested_text" ]; then
     refuse_command_line_alias "$part"
     judge_prose_free_part "$part"
   done
-  policy_forms_absent=""
+  policy_screened=""
   # The rules of a gh api call read its field values, which only the narrower text shows. Reading that
   # text again takes over a second when it holds a long body, so only a call found above asks for it.
   if [ -n "$nested_api" ]; then
