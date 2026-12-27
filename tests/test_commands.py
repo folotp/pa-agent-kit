@@ -58,6 +58,8 @@ class CommandsTest(unittest.TestCase):
             (self.work / name).write_text("")
         self.env = {
             "PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(self.home),
+            # Without it the scripts fall back to /tmp, which the agent sandbox refuses on macOS (#470).
+            "TMPDIR": str(self.work),
             "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",
