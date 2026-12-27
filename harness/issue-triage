@@ -178,12 +178,10 @@ def evidence_command(args):
     reader, repo, loaded, number, _ = started
     try:
         bundle = evidence.gather(reader, repo, number, loaded)
-        status = None
-        if parsed[1] and facts.summary_record(bundle).get("scope_pending"):
-            definitions = facts.read_all(reader, "planning-statuses", repo, number=number)
-            status, error = facts.canonical_status(definitions, loaded)
-            if error or definitions["truncated"]:
-                raise evidence.EvidenceError(error or "incomplete status definitions")
+        status, error = (facts.pending_scope_status(reader, repo, number, bundle, loaded) if parsed[1]
+                         else (None, None))
+        if error:
+            raise evidence.EvidenceError(error)
     except (Refusal, evidence.EvidenceError) as exc:
         print("issue-triage: evidence incomplete: %s" % exc, file=sys.stderr)
         return 1

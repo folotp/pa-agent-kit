@@ -32,8 +32,8 @@ from datetime import date
 
 from github_http import Refusal, RequestFailed
 
-from . import assignment, autonomy, derive, evidence, facts as facts_module, links, lint, plan as plan_module, preview, projection, reconcile, rules
-from . import statuses, summary as summary_module
+from . import assignment, autonomy, derive, evidence, facts as facts_module, links, lint, plan as plan_module, preview, projection, queue, reconcile, rules
+from . import statuses, summary as summary_module, text
 from .client import WORKFLOW_LOGIN, OutOfScope, Scope, WriteRefused
 from .rules import HUMAN, SCHEDULED, TRIAGE, Event, Outcome, Write
 from .sanitize import sanitize, stub_summary
@@ -243,6 +243,10 @@ class Writer:
             record["pa_assigned_by_writer"] = True
         elif built.facts.pa_assigned:
             record.pop("pa_assigned_by_writer", None)
+        if self.in_actions and self.owner_edit(actions_event, record, built.facts, bundle):
+            record["scheduling"] = dict(record["scheduling"], revision=bundle["revision"])
+            self.history(record, "%s: still scheduled after the owner's edit" % self.today.isoformat())
+            built = built._replace(facts=built.facts.with_(scheduled_recorded=True))
         status_event = self.actions_status(actions_event, issue, built.facts.status, record, bundle)
         seen_status = status_event or built.schedule_event or {}
         if (self.in_actions and built.facts.status == "Todo" and not derive.has_claim(built.facts)
@@ -329,11 +333,7 @@ class Writer:
                 record["model_run_id"] = model_input["run_id"]
                 totals = record.setdefault("model_usage", {})
                 for usage in model_input["costs"]:
-                    model = totals.setdefault(usage["model"], {"runs": 0})
-                    model["runs"] += 1
-                    for key, value in usage.items():
-                        if type(value) is int:
-                            model[key] = model.get(key, 0) + value
+                    queue.add_usage(totals, {usage["model"]: dict(usage, runs=1)})
         outcomes = flat + self.expand_plan(number, bundle, issue, validated, flat, record, report)
         derivation = derive.derive(final)
         tracked = self.track(outcomes, record)  # D9: record prospective writes before sending them
@@ -369,7 +369,7 @@ class Writer:
             report.withheld.append("triage: a write of the plan failed, so the revision stays to triage")
         if (model_input is not None and validated is not None and complete
                 and self.triaged_now.get(number) and not report.failed):
-            record["input_hash"] = model_input["hashes"]
+            record["input_hash"] = self.settled_hashes(bundle, number, record, report)
             record.pop("model_skip", None)
             record.pop("plan_retry", None)
             record.pop("plan_retry_comment_after", None)
@@ -472,6 +472,36 @@ class Writer:
         record["status_event_sender"] = {"login": login, "id": sender_id, "from": previous, "to": current}
         return {"actor": actor, "login": login, "from": previous, "to": current, "at": delivered["updated_at"],
                 "via_assignment": False, "matches_record": own_assignment, "actions": True}
+
+    def owner_edit(self, event, record, facts, bundle):
+        """Whether this delivery is the owner's edit from the scheduled revision to the live one (decision 42).
+
+        Both ends must match, so an edit by anyone else in between keeps the hold. A split parent is left out:
+        nothing compares the proposed split yet, so only a new owner status change reschedules it (AT-SM-12).
+        """
+        scheduling = record.get("scheduling")
+        if (not event or event.get("action") != "edited" or "comment" in event or not scheduling
+                or record.get("split") or facts.status not in SCHEDULED or derive.has_claim(facts)
+                or record.get("status_seen") not in SCHEDULED
+                or (event.get("sender") or {}).get("id") != bundle["trust"]["owner_id"]):
+            return False
+        delivered, changes = event["issue"], event.get("changes") or {}
+        before = {key: changes[key]["from"] if key in changes else delivered.get(key) for key in ("title", "body")}
+        return (delivered.get("number") == bundle["issue"]["number"]
+                and text.revision(delivered.get("title"), delivered.get("body")) == bundle["revision"]
+                and text.revision(before["title"], before["body"]) == scheduling.get("revision"))
+
+    def settled_hashes(self, bundle, number, record, report):
+        """The judged input's hashes as the next event reads it, after this run's own writes.
+
+        Two writes change the projection: the type, and the first summary, which moves the comment cutoff.
+        """
+        issue, summary = dict(bundle["issue"]), bundle["summary"]
+        if any(w["write"] == "set_type" and w["target"] == number and w["result"] == "done" for w in report.writes):
+            issue["type"] = record["set_by_writer"]["type"]
+        comments = [c for c in bundle["comments"] if summary and c["id"] > summary["comment_id"]]
+        view = dict(bundle, issue=issue, comments=comments, summary=summary and dict(summary, data={}))
+        return projection.for_model(view, self.configuration["areas"], types=self.configuration["types"])["input_hash"]
 
     def detect(self, number, bundle, built, extra, issue, record, steps, machines, *, status_event=None):
         """`(outcomes, resolution)`: D4's rows for what happened since the summary was written."""

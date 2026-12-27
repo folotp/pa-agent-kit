@@ -243,6 +243,17 @@ def summary_since(summary):
     return summary.get("updated_at") or summary.get("created_at") or ""
 
 
+def pending_scope_status(reader, repo, number, bundle, configuration):
+    """`(status, error)` for the judgment's `scope-pending` skip; `(None, None)` when no scope is pending."""
+    if not summary_record(bundle).get("scope_pending"):
+        return None, None
+    definitions = read_all(reader, "planning-statuses", repo, number=number)
+    status, error = canonical_status(definitions, configuration)
+    if error or definitions["truncated"]:
+        return None, error or "incomplete status definitions"
+    return status, None
+
+
 def canonical_status(statuses_read, configuration):
     """`(status, error)`: the issue's status as one of D3's names, from a `planning-statuses` read.
 

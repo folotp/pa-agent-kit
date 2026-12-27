@@ -8,10 +8,10 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from github_http import GitHub, Refusal
+from github_http import GitHub, Refusal, number as issue_bound
 from github_read import has_next_page
 
-from . import apply, client, config, evidence, facts, lint, plan, projection, variables, vocabulary
+from . import apply, client, config, evidence, facts, lint, plan, projection, text, variables, vocabulary
 from .limits import LIMITS
 
 WORKFLOW = "issue-triage.yml"
@@ -22,9 +22,7 @@ def issue_number(value):
     """Reject booleans, fractions and out-of-range numbers before addressing an issue."""
     if type(value) is str and value.isascii() and value.isdecimal() and len(value) <= 16:
         value = int(value)
-    if type(value) is not int or not 0 < value < 2**53:
-        raise Refusal("expected a positive GitHub issue number")
-    return value
+    return issue_bound(value)
 
 
 def outputs(**values):
@@ -92,6 +90,10 @@ def model_slots(api, repo, run_id, today):
         if run["id"] == run_id:
             seen_current = True
             continue
+        # Spare the read budget: these runs cannot hold a model step that started today.
+        if (run.get("event") == "schedule" or run.get("conclusion") == "skipped"
+                or (run.get("status") == "completed" and run.get("updated_at", "9")[:10] < today.isoformat())):
+            continue
         path = f"/repos/{repo}/actions/runs/{run['id']}/attempts/1/jobs"
         for job in pages(api, path, "jobs"):
             if job["name"] == "judge":
@@ -126,6 +128,9 @@ def model_task(bundle, loaded):
 
 
 def prepare():
+    if os.environ["GITHUB_RUN_ATTEMPT"] != "1":
+        print("Judge skipped: rerun")
+        return
     reader, repo = evidence.run_reader()
     number = issue_number(os.environ["ISSUE"])
     loaded = config.load_remote(reader, repo)
@@ -133,12 +138,9 @@ def prepare():
         print("Judge skipped: triage inactive")
         return
     bundle = evidence.gather(reader, repo, number, loaded)
-    status = None
-    if facts.summary_record(bundle).get("scope_pending"):
-        definitions = facts.read_all(reader, "planning-statuses", repo, number=number)
-        status, error = facts.canonical_status(definitions, loaded)
-        if error or definitions["truncated"]:
-            raise Refusal(error or "incomplete status definitions")
+    status, error = facts.pending_scope_status(reader, repo, number, bundle, loaded)
+    if error:
+        raise Refusal(error)
     projected = projection.for_model(bundle, loaded["areas"], status=status, types=loaded["types"])
     if projected["skip"]:
         print("Judge skipped: " + projected["skip"])
@@ -148,9 +150,6 @@ def prepare():
         print("Judge skipped: deterministic validation")
         return
     today = datetime.now(timezone.utc).date()
-    if os.environ["GITHUB_RUN_ATTEMPT"] != "1":
-        print("Judge skipped: rerun")
-        return
     slots = model_slots(reader.api, repo, int(os.environ["GITHUB_RUN_ID"]), today)
     if slots <= 0:
         print("Judge skipped: cap reached")
@@ -260,15 +259,16 @@ def reconcile():
         raw = os.environ.get("TRIAGE_PLAN")
         model = json.loads(base64.b64decode(raw, validate=True)) if raw else None
     client.writing_account(repo)
+    reader, repo = evidence.run_reader()
+    loaded = config.load_remote(reader, repo)
+    if loaded is None:
+        print("Triage inactive")
+        return 0
+    loaded["autonomy"] = variables.effective_level(loaded["autonomy"], os.environ)
+    owner = repo.split("/")[0]
     failed = False
     for number in numbers:
-        reader, repo = evidence.run_reader()
-        loaded = config.load_remote(reader, repo)
-        if loaded is None:
-            print("Triage inactive")
-            return 0
-        loaded["autonomy"] = variables.effective_level(loaded["autonomy"], os.environ)
-        owner = repo.split("/")[0]
+        reader, _ = evidence.run_reader()  # a read budget per issue
         writer = apply.Writer(reader, lambda scope: client.Client(repo, owner, scope), repo, loaded,
                               in_actions=True)
         try:
@@ -292,7 +292,7 @@ def sweep_warning(api, repo, now=None):
     try:
         runs = pages(api, run_path(repo), "workflow_runs", event="schedule", status="success",
                      created=f">={cutoff.date()}")
-        if any(datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")) >= cutoff for run in runs):
+        if any(run["created_at"] >= text.timestamp(cutoff) for run in runs):
             return None
     except Refusal as exc:
         return "Weekly sweep status unavailable (%s)" % exc

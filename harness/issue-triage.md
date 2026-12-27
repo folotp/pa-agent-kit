@@ -579,6 +579,11 @@ model calls and token counters for a queue, run `issue-triage queue --json
 --cost` and read `model_usage` by model family. The normal queue read limit
 still applies.
 
+Your own edit of a scheduled Todo issue keeps it scheduled. The workflow asks
+for a new status change (Backlog, then Todo) instead when it cannot tie the
+edit to the scheduled text: someone else edited in between, two edits arrived
+before the first run read the issue, or the issue has a proposed split.
+
 ## 9. Migration notes
 
 - **Version 1:** first release. The simplification of 2026-12-12 removed the

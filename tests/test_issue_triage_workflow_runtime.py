@@ -13,7 +13,7 @@ from triage_ids import covers
 import triage_support  # adds the core package to the test import path
 from github_http import Refusal, RequestFailed
 from github_read import Budget, Reader
-from issue_triage import apply, client, evidence, projection, queue, workflow
+from issue_triage import apply, facts, client, evidence, projection, queue, workflow
 from test_issue_triage_apply import plan, record
 import triage_github as gh
 
@@ -229,7 +229,7 @@ class ActionsTest(unittest.TestCase):
     def test_exhausted_read_budget_blocks_judgment_without_an_anonymous_retry(self):
         api = MagicMock()
         reader = Reader(api=api, budget=Budget(reads=0), home="owner/repo")
-        with patch.dict(os.environ, {"ISSUE": "42", "GH_TOKEN": "fixture"}, clear=True), \
+        with patch.dict(os.environ, {"ISSUE": "42", "GH_TOKEN": "fixture", "GITHUB_RUN_ATTEMPT": "1"}, clear=True), \
              patch.object(workflow.evidence, "run_reader", return_value=(reader, "owner/repo")), \
              patch.object(workflow, "outputs") as outputs:
             with self.assertRaisesRegex(Refusal, "evidence as incomplete"):
@@ -292,14 +292,67 @@ class ActionsTest(unittest.TestCase):
         self.assertNotIn("scheduling", record(sim, 42))
         self.assertEqual(record(sim, 42)["request"]["reason"], "unauthorized-schedule")
 
+    def actions_writer(self, sim):
+        return apply.Writer(sim, lambda scope: client.Client(gh.REPO, gh.OWNER["login"], scope, api=sim),
+                            gh.REPO, sim.config, sleep=lambda _: None, in_actions=True)
+
+    def scheduled(self):
+        sim = gh.Sim(mode="apply")
+        issue = sim.issue(42, body="Scope one.")
+        sim.run(42)
+        sim.act(gh.OWNER, 42, "status", to="Todo")
+        sim.run(42)
+        return sim, issue
+
+    def edit(self, issue, body, sender):
+        before, issue["body"] = issue["body"], body
+        return {"action": "edited", "issue": {"number": 42, "title": issue["title"], "body": body},
+                "changes": {"body": {"from": before}}, "sender": {"id": sender["id"], "login": sender["login"]}}
+
+    # A native status change has no timeline event on GitHub, so the simulated one is left out.
+    @covers("AT-SM-12")
+    @patch.object(facts, "schedule_event", return_value=None)
+    def test_the_owners_edit_keeps_the_issue_scheduled_at_the_new_revision(self, _):
+        sim, issue = self.scheduled()
+        event = self.edit(issue, "Scope two.", gh.OWNER)
+        result = self.actions_writer(sim).apply(42, actions_event=event)
+        self.assertFalse(any("attributable" in item for item in result.withheld), result.withheld)
+        self.assertEqual(issue["status"], "Todo")
+        self.assertEqual(record(sim, 42)["scheduling"]["revision"],
+                         evidence.gather(sim, gh.REPO, 42, sim.config)["revision"])
+
+    @patch.object(facts, "schedule_event", return_value=None)
+    def test_another_editor_keeps_the_hold_even_after_the_owner_edits_on_top(self, _):
+        sim, issue = self.scheduled()
+        before = record(sim, 42)
+        for body, sender in (("Scope two.", gh.CODEX), ("Scope two, typo fixed.", gh.OWNER)):
+            event = self.edit(issue, body, sender)
+            result = self.actions_writer(sim).apply(42, actions_event=event)
+            self.assertIn("A current owner status change is required.", result.withheld[0])
+            self.assertEqual(record(sim, 42), before)
+
+    def test_the_writers_own_type_and_summary_do_not_cause_a_second_judgment(self):
+        sim = gh.Sim(mode="apply")
+        sim.issue(10, type_name=None)
+        sim.act(gh.OWNER, 10, "comment", body="The export must include the header row.")
+
+        def judged():
+            bundle = evidence.gather(sim, gh.REPO, 10, sim.config)
+            return projection.for_model(bundle, sim.config["areas"], types=sim.config["types"])
+
+        values = {"type": {"value": "Bug", "confidence": "HIGH", "rationale": "observed failure"}}
+        result = self.actions_writer(sim).apply(
+            10, plan(10, **values), model_input={"task": "CLASSIFY", "hashes": judged()["input_hash"]})
+        self.assertFalse(result.failed)
+        self.assertEqual(judged()["skip"], "unchanged")
+
     def test_a_plan_deferred_by_an_owner_request_is_not_cached(self):
         sim = gh.Sim(mode="apply")
         sim.issue(42)
         sim.run(42)
         sim.act(gh.CODEX, 42, "status", to="Todo")
         sim.run(42)
-        writer = apply.Writer(sim, lambda scope: client.Client(gh.REPO, gh.OWNER["login"], scope, api=sim),
-                              gh.REPO, sim.config, sleep=lambda _: None, in_actions=True)
+        writer = self.actions_writer(sim)
         bundle = evidence.gather(sim, gh.REPO, 42, sim.config)
         projected = projection.for_model(bundle, sim.config["areas"], types=sim.config["types"])
         result = writer.apply(42, plan(42), model_input={"task": "CLASSIFY", "hashes": projected["input_hash"]})
