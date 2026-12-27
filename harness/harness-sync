@@ -5,15 +5,20 @@
 # Usage, from anywhere inside a repository that carries the core, signed in to GitHub as the agent
 # account, which pushes the branch and opens the PR:
 #   .harness/harness-sync [<tag>] [--keep-root <file>]...
-#       <tag> is a core tag `harness-vX.Y` of the workshop; the default is the newest one.
-#   harness-sync --latest
-#       prints the newest `harness-vX.Y` tag of the workshop, or nothing when there is none or the
-#       workshop cannot be read; exit 0 either way. A query for other scripts (`commands next`
-#       names the tag it prints), so it has no done:/next: ending. The one place that chooses
-#       "the newest core tag".
+#       <tag> is a core tag `harness-vX.Y` of the workshop; the default is the newest one, when it
+#       is newer than the installed core (below). Naming a tag installs it, older or not.
+#   harness-sync --newer [<consumer-checkout>]
+#       prints the newest `harness-vX.Y` tag of the workshop when it is newer than the core in
+#       <consumer-checkout>/.harness/VERSION (default: this repository), and nothing when it is not
+#       or there is no tag. Exit 1 when that cannot be told: the workshop or the file cannot be
+#       read, or an untagged core is not in the workshop's history. A query for other scripts
+#       (`commands next` names the tag it prints), so it has no done:/next: ending. With the
+#       default above, the one place that chooses a newer core.
 #
 # What it does, in a consumer:
-#   1. Refuses, changing nothing, when this repository is already at <tag> (.harness/VERSION).
+#   1. Stops, changing nothing, when this repository is already at <tag> (.harness/VERSION) or,
+#      with no <tag> given, when origin/main's core already contains the newest one. Refuses a
+#      default it cannot compare.
 #   2. Fetches origin and checks out origin/main into a named worktree: the sync never
 #      touches this checkout, its branch or its uncommitted files.
 #   3. Clones <tag> of the public workshop (HARNESS_WORKSHOP_URL overrides its URL, for tests)
@@ -45,15 +50,47 @@ refuse() {
   ending "refused; nothing changed" "nothing" "$2" >&2
   exit "${3:-1}"
 }
-usage() { refuse "usage: $core_rel/harness-sync [harness-vX.Y] [--keep-root <file>]... | --latest" "/dev-harness-sync (the newest core tag)" 2; }
+usage() { refuse "usage: $core_rel/harness-sync [harness-vX.Y] [--keep-root <file>]... | --newer [<checkout>]" "/dev-harness-sync (the newest core tag)" 2; }
 
-# The newest harness-vX.Y tag of the workshop, by number (harness-v0.10 is newer than harness-v0.9).
-latest_tag() {
-  git ls-remote --tags --refs "$WORKSHOP_URL" 'harness-v*' 2>/dev/null \
-    | sed 's#.*refs/tags/##' | grep -E "$TAG_RE" \
+# The highest core tag among the names on stdin, by number (harness-v0.10 is above harness-v0.9).
+highest_tag() {
+  grep -E "$TAG_RE" \
     | awk -F'[v.]' '{ printf "%d %d %s\n", $(NF-1), $NF, $0 }' | sort -n -k1,1 -k2,2 | tail -1 | cut -d' ' -f3 \
     || true
 }
+
+# The newest core tag of the workshop, or nothing when it has none; 1 when it cannot be read.
+latest_tag() {
+  local refs
+  refs=$(git ls-remote --tags --refs "$WORKSHOP_URL" 'harness-v*' 2>/dev/null) || return 1
+  printf '%s\n' "$refs" | sed 's#.*refs/tags/##' | highest_tag
+}
+
+# The value of one field (core, commit) of the .harness/VERSION text on stdin.
+version_field() { sed -n "s/^$1 //p" | head -1; }
+
+# Whether TAG is newer than an installed core, given the text of its .harness/VERSION: 0 newer,
+# 1 not newer (that core is TAG or already contains it), 2 cannot tell.
+# A tagged core is compared by number. An untagged one (`./dev sync <commit>`) has none, so the
+# workshop's history decides, and only a tag that contains the installed commit is newer. Its
+# commits are fetched for that (no files), into a directory removed on the way out.
+tag_is_newer() ( # tag_is_newer TAG VERSION_TEXT; a subshell, for its own trap
+  core=$(printf '%s\n' "$2" | version_field core)
+  commit=$(printf '%s\n' "$2" | version_field commit)
+  [ -n "$core" ] || return 2
+  if [[ $core =~ $TAG_RE ]]; then
+    [ "$core" != "$1" ] && [ "$(printf '%s\n' "$core" "$1" | highest_tag)" = "$1" ]
+    return
+  fi
+  [[ $commit =~ ^[0-9a-f]{40}$ ]] || return 2
+  history=$(mktemp -d "${TMPDIR:-/tmp}/harness-history.XXXXXX") || return 2
+  trap 'rm -rf "$history"' EXIT
+  git init --quiet --bare "$history" || return 2
+  git -C "$history" fetch --quiet --filter=tree:0 "$WORKSHOP_URL" refs/heads/main "refs/tags/$1:refs/tags/$1" \
+    >/dev/null 2>&1 || return 2
+  git -C "$history" merge-base --is-ancestor "refs/tags/$1" "$commit" 2>/dev/null && return 1
+  git -C "$history" merge-base --is-ancestor "$commit" "refs/tags/$1" 2>/dev/null || return 2
+)
 
 # Keep the option pairs in "$@" for verbatim forwarding. The tagged installer
 # owns the list of eligible files and checks every explicit preservation choice.
@@ -65,7 +102,15 @@ if [ "${1:-}" = --resume ]; then
 fi
 tag=""
 case "${1:-}" in
-  --latest) [ "$#" -eq 1 ] || usage; latest_tag; exit 0 ;;
+  --newer)
+    [ "$#" -le 2 ] || usage
+    latest=$(latest_tag) || exit 1
+    [ -n "$latest" ] || exit 0
+    checkout=${2:-$(git rev-parse --show-toplevel)}
+    installed=$(cat "$checkout/.harness/VERSION" 2>/dev/null) || exit 1
+    newer=0; tag_is_newer "$latest" "$installed" || newer=$?
+    case $newer in 0) printf '%s\n' "$latest" ;; 1) ;; *) exit 1 ;; esac
+    exit 0 ;;
   --keep-root|"") ;;
   -*) usage ;;
   *) tag=$1; shift ;;
@@ -86,32 +131,53 @@ if [ "$core_rel" = harness ]; then
 fi
 [ -x /usr/bin/python3 ] || refuse "the sync needs /usr/bin/python3" "install the system Python 3, then /dev-harness-sync"
 
+requested=$tag # empty for the default: what a refusal tells to run again, so the check below reruns
 if [ -z "$tag" ]; then
-  tag=$(latest_tag)
+  tag=$(latest_tag) || tag=""
   [ -n "$tag" ] || refuse "no harness-vX.Y tag could be read from $WORKSHOP_URL" "check the network, then /dev-harness-sync"
 fi
 printf '%s\n' "$tag" | grep -Eq "$TAG_RE" || refuse "'$tag' is not a core tag (harness-vX.Y)" "/dev-harness-sync (the newest core tag)" 2
 
+again="/dev-harness-sync${requested:+ $requested}"
+
 # git and gh use whatever login this machine has: refuse PA's own, which must never push for an agent.
 # shellcheck disable=SC2154 # Assigned in lib/ending.sh.
-login=$(github_login) || refuse "$no_github_login" "/dev-harness-sync $tag"
+login=$(github_login) || refuse "$no_github_login" "$again"
 [ "$login" = "$(agent_account)" ] ||
-  refuse "sync acts only as the agent account $(agent_account), and gh acts as $login" "gh auth login, then /dev-harness-sync $tag"
+  refuse "sync acts only as the agent account $(agent_account), and gh acts as $login" "gh auth login, then $again"
 branch="harness-sync/$tag"
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 primary=$(dirname "$common")
 checkout="$HOME/Developer/Worktrees/$(basename "$primary")/harness-sync-$tag"
-printf -v retry 'cd %q && %q %q' "$top" "$core_rel/harness-sync" "$tag"
-for option in "$@"; do printf -v retry '%s %q' "$retry" "$option"; done
+printf -v retry 'cd %q && %q' "$top" "$core_rel/harness-sync"
+for option in ${requested:+"$requested"} "$@"; do printf -v retry '%s %q' "$retry" "$option"; done
 # A merged branch may still exist locally. If the remote tip already exists in
 # this object database, recognize an up-to-date consumer before probing a new branch.
 remote_main=$(git ls-remote --exit-code origin refs/heads/main) ||
   refuse "cannot reach origin/main; fetch and sync pending" "$retry"
 remote_main=${remote_main%%[[:space:]]*}
-if [ -z "$resume" ] && [ "$(git show "$remote_main:.harness/VERSION" 2>/dev/null | sed -n '1s/^core //p' || true)" = "$tag" ]; then
+if [ -z "$resume" ] && [ "$(git show "$remote_main:.harness/VERSION" 2>/dev/null | version_field core || true)" = "$tag" ]; then
   echo "harness-sync: this repository is already at core $tag"
   ending "nothing changed: already at core $tag" "nothing" "/dev-status"
   exit 0
+fi
+# The default never downgrades: an untagged core can be past the newest tag.
+if [ -z "$resume" ] && [ -z "$requested" ]; then
+  git cat-file -e "$remote_main^{commit}" 2>/dev/null || git fetch --quiet origin main ||
+    refuse "git fetch origin main failed; sync and full CI pending" "$retry"
+  installed=$(git show "$remote_main:.harness/VERSION" 2>/dev/null || true)
+  if [ -n "$installed" ]; then
+    newer=0; tag_is_newer "$tag" "$installed" || newer=$?
+    core=$(printf '%s\n' "$installed" | version_field core)
+    if [ "$newer" = 1 ]; then
+      echo "harness-sync: core $core is not older than the newest tag $tag"
+      ending "nothing changed: no core tag newer than $core" "nothing" "/dev-status"
+      exit 0
+    fi
+    [ "$newer" = 0 ] ||
+      refuse "cannot tell whether $tag is newer than the installed core $core; sync and full CI pending" \
+        "check the network, then /dev-harness-sync; or /dev-harness-sync $tag to install it anyway"
+  fi
 fi
 if [ -z "$resume" ]; then
   if git cat-file -e "$remote_main:harness.toml" 2>/dev/null && [ -f "$here_dir/conf.awk" ]; then
@@ -137,7 +203,7 @@ fi
 git fetch --quiet origin || refuse "git fetch origin failed; worktree, CI and publication pending" "$retry"
 git rev-parse --verify --quiet origin/main >/dev/null || refuse "origin has no main branch" "/dev-help"
 
-have=$(git show origin/main:.harness/VERSION 2>/dev/null | sed -n '1s/^core //p' || true)
+have=$(git show origin/main:.harness/VERSION 2>/dev/null | version_field core || true)
 if [ "$have" = "$tag" ]; then
   echo "harness-sync: this repository is already at core $tag"
   ending "nothing changed: already at core $tag" "nothing" "/dev-status"

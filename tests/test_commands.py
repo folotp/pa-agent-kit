@@ -358,6 +358,17 @@ exec /usr/bin/git "$@"
         ])
         self.assertTrue(self.git("rev-parse", "--verify", "feat/merged"))  # a dry run deleted nothing
 
+    def test_online_status_offers_no_tag_older_than_an_untagged_core(self):
+        # #464: a core synced to a workshop commit past the newest tag was offered that tag.
+        for message in ("released", "past the release"):
+            self.git("commit", "-q", "--allow-empty", "-m", message)
+        released, past = (self.git("rev-parse", rev) for rev in ("HEAD~1", "HEAD"))
+        self.git("tag", "harness-v1.7", released)
+        self.git("push", "-q", str(self.workshop), "HEAD:main", "--tags")
+        self.write(".harness/VERSION", f"core {past}\ncommit {past}\n")
+        self.assertEqual(self.run_commands("next", "--online"), 0, self.err)
+        self.assertNotIn("is out", self.out)
+
     def test_worktree_location_is_reported_offline_and_never_for_primary(self):
         allowed = self.home / "Developer/Worktrees/demo"
         allowed.mkdir(parents=True)

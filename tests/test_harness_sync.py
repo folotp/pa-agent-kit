@@ -135,13 +135,67 @@ class HarnessSyncTest(unittest.TestCase):
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assert_no_leftovers()
 
-    def test_latest_is_the_highest_number(self):
-        result = self.run_sync("--latest")
-        self.assertEqual((result.returncode, result.stdout), (0, "harness-v0.10\n"), result.stderr)
+    def commit_workshop(self, message, push="HEAD:main"):
+        """Add an untagged commit to the workshop and return its id."""
+        src = self.tmp / "workshop-src"
+        self.git(src, "commit", "-q", "--allow-empty", "-m", message)
+        self.git(src, "push", "-q", str(self.workshop), push)
+        return self.git(src, "rev-parse", "HEAD").strip()
 
-    def test_latest_prints_nothing_without_a_workshop(self):
-        result = self.run_sync("--latest", HARNESS_WORKSHOP_URL=f"file://{self.tmp}/none.git")
-        self.assertEqual((result.returncode, result.stdout), (0, ""))
+    def write_version(self, core, commit="0"):
+        (self.consumer / ".harness/VERSION").write_text(f"core {core}\ncommit {commit}\n")
+
+    def install(self, core):
+        """Record an installed core on the consumer's origin/main; `core` is also its commit."""
+        self.write_version(core, core)
+        self.git(self.consumer, "commit", "-qam", f"core {core}")
+        self.git(self.consumer, "push", "-q", "origin", "main")
+
+    def newer(self, **extra_env):
+        result = self.run_sync("--newer", **extra_env)
+        return result.returncode, result.stdout
+
+    def test_newer_prints_the_highest_number_and_only_above_a_tagged_core(self):
+        for core, printed in (("harness-v0.1", "harness-v0.10\n"), ("harness-v0.9", "harness-v0.10\n"),
+                              ("harness-v0.10", ""), ("harness-v1.0", "")):
+            self.write_version(core)
+            self.assertEqual(self.newer(), (0, printed), core)
+
+    def test_newer_compares_an_untagged_core_by_history(self):
+        src = self.tmp / "workshop-src"
+        before = self.git(src, "rev-parse", "harness-v0.9^{commit}").strip()
+        tagged = self.git(src, "rev-parse", "harness-v0.10^{commit}").strip()
+        past = self.commit_workshop("past the newest tag")
+        self.git(src, "switch", "-q", "-c", "side", "harness-v0.9")
+        aside = self.commit_workshop("never merged", push="HEAD:side")
+        for commit, expected in ((before, (0, "harness-v0.10\n")), (tagged, (0, "")), (past, (0, "")),
+                                 (aside, (1, "")), ("f" * 40, (1, ""))):
+            self.write_version(commit, commit)
+            self.assertEqual(self.newer(), expected, commit)
+        self.assertEqual([p for p in (self.tmp / "t").iterdir() if p.name != "xcrun_db"], [])
+
+    def test_newer_fails_when_it_cannot_tell(self):
+        self.assertEqual(self.newer(HARNESS_WORKSHOP_URL=f"file://{self.tmp}/none.git"), (1, ""))
+        (self.consumer / ".harness/VERSION").unlink()
+        self.assertEqual(self.newer(), (1, ""))
+
+    def test_the_default_never_downgrades_an_untagged_core(self):
+        past = self.commit_workshop("past the newest tag")
+        self.install(past)
+        result = self.run_sync()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.assert_ending(result, "nothing changed: no core tag newer"), "next: /dev-status")
+        self.assertFalse((self.tmp / "gh.log").exists())
+        self.assert_no_leftovers()
+
+    def test_the_default_refuses_what_it_cannot_compare_and_a_named_tag_still_installs(self):
+        self.install("f" * 40)
+        refused = self.run_sync()
+        self.assertEqual(refused.returncode, 1, refused.stdout)
+        self.assertIn("cannot tell whether harness-v0.10 is newer", refused.stderr)
+        self.assert_no_leftovers()
+        named = self.run_sync("harness-v0.10")
+        self.assertEqual(named.returncode, 0, named.stdout + named.stderr)
 
     def test_syncs_the_newest_tag_from_origin_main_without_touching_the_checkout(self):
         # The checkout is on another branch with an uncommitted file: the sync must not care.
@@ -291,7 +345,7 @@ class HarnessSyncTest(unittest.TestCase):
             (("v1",), 2, "is not a core tag"),
             (("harness-v0.2", "extra"), 2, "usage:"),
             (("--keep-root",), 2, "usage:"),
-            (("--latest", "--keep-root", "dev"), 2, "usage:"),
+            (("--newer", ".", "dev"), 2, "usage:"),
             (("--bogus",), 2, "usage:"),
         ]
         for args, code, reason in cases:

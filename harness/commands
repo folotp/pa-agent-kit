@@ -278,8 +278,8 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
   if [ "$core_rel" = .harness ]; then
     if [ ! -r .harness/VERSION ]; then unread installed-core; return; fi
     have=$(sed -n 's/^core //p' .harness/VERSION | head -1)
-    latest=$("$here_dir/harness-sync" --latest 2>/dev/null) || unread core-tags
-    if [ -n "$latest" ] && [ "$latest" != "$have" ]; then
+    latest=$("$here_dir/harness-sync" --newer 2>/dev/null) || unread core-tags
+    if [ -n "$latest" ]; then
       wait_item "core $latest is out; this repository has ${have:-an unknown version}" "/dev-harness-sync $latest"
     fi
   fi
