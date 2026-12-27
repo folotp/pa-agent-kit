@@ -1241,7 +1241,7 @@ The engineering limits are:
 |---|---|
 | Reads per run | 250 |
 | Searches per run | 10 |
-| Model turns | 1, plus 1 repair |
+| Model turns | 2, plus 1 repair |
 | Timeout | 3 minutes |
 | Output tokens | 2 000 |
 | Projection | 16 KB |
@@ -1581,7 +1581,7 @@ Probe numbers are never reused; a number that is missing was retired.
 | V13 | `createLinkedBranch` with the App tokens, then with the agent account's token | Passed for the Codex App on folotp/test-repo in V27. The agent-account probe is pending. |
 | V14 | A `GITHUB_TOKEN` dispatch starts a run | **Documented** |
 | V15 | The auto-close setting is on | `adopt-check` |
-| V21 | `claude-code-action` runs with D16's flags from `$RUNNER_TEMP`, with no tools, in one turn | A pinned CLI |
+| V21 | `claude-code-action` runs with D16's flags from `$RUNNER_TEMP`, with no tools, in two turns (the structured output is the second) | A pinned CLI. Live (R8, test-repo#142, run 52129097155): with `--max-turns 1` the model returned `success` after 2 turns and the pinned action failed the step, so the limit is 2 |
 | V22 | `queue: max` keeps every pending run | The reconcile count plus a margin |
 | V23 | `GITHUB_TOKEN` with `contents: read` sets the type | Read-back failure; set locally |
 | V24 | `typed`, `untyped`, `status_changed` and `assigned` fire for `GITHUB_TOKEN` and App writes | Runs from #218's dispatch and the owner's comments |
@@ -1815,6 +1815,7 @@ what holds now.
 | 94 | 2026-12-20 | D5, D6 refined by the R5 findings #318 and #319: one record shape, a checkpoint in the issue's summary. `generated` names a source's steps and the finished step reservations its lookup covered, by commit, so steps are found without a repository-wide scan, and a scan back to the oldest unsettled reservation finds an unrecorded or unconfirmed create. A stopped split is adopted. The claim's `checked` bounds the reset and reopen evidence and keeps the newest status change. Pending PA's approval in the PR |
 | 95 | 2026-12-23 | D6, D11: **triage is delivered without Antigravity**, an approved exception to the same behaviour in every client. Its checks move from R6 (#240) to #404, outside #166, and GA5 (#304) no longer blocks R6. How it holds, proposed by the session that recorded it, for PA's review in the PR: `take` and `migrate` are refused in Antigravity until #404 |
 | 96 | 2026-12-26 | D6, D11 refined by R6 (#240): `take` and `migrate` are registered behind their `ask` row. The rendered rules ask for the forms they can express, and the guard stops every other spelling: it asks PA in an attended Claude Code session and refuses elsewhere, naming the queue. `take` on a closed issue needs `--reopen` in the command that PA approves. The skill's issue actions are subcommands of `issue-triage`, so that each one gets the configuration, link and authorship checks: an agent closes only an agent's issue, never as completed, and reopens only what a machine closed. The generated plugin is `github-issues`. A new link or claim branch is read back with waits, since the live `take` found that GitHub may show it a moment late. Pending PA's approval in the PR |
+| 97 | 2026-12-27 | D16: the judgment's turn limit is 2, not 1. `--json-schema` returns the plan through a second turn, and the pinned action fails a run that exceeds its limit (V21, live in R8). No tool is added. Proposed by the session that built R8, for PA's review |
 
 ## Links
 

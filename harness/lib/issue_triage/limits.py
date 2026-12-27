@@ -28,7 +28,8 @@ Limit = namedtuple("Limit", "key label value display")
 ENGINEERING_LIMITS = (
     Limit("reads_per_run", "Reads per run", 250, "250"),
     Limit("searches_per_run", "Searches per run", 10, "10"),
-    Limit("model_turns", "Model turns", 1, "1, plus 1 repair"),
+    # The structured output counts as a turn: a one-turn limit failed every live judge run.
+    Limit("model_turns", "Model turns", 2, "2, plus 1 repair"),
     Limit("timeout_minutes", "Timeout", 3, "3 minutes"),
     Limit("output_tokens", "Output tokens", 2000, "2 000"),
     Limit("projection_kb", "Projection", 16, "16 KB"),
