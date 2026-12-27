@@ -280,7 +280,8 @@ collect_waiting() { # collect_waiting ONLINE(0|1)
     have=$(sed -n 's/^core //p' .harness/VERSION | head -1)
     latest=$("$here_dir/harness-sync" --newer 2>/dev/null) || unread core-tags
     if [ -n "$latest" ]; then
-      wait_item "core $latest is out; this repository has ${have:-an unknown version}" "/dev-harness-sync $latest"
+      # No tag in the command: this checkout may be behind origin/main, which the sync's default judges.
+      wait_item "core $latest is out; this repository has ${have:-an unknown version}" "/dev-harness-sync"
     fi
   fi
 }

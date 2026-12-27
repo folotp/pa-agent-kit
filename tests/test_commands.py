@@ -354,7 +354,7 @@ exec /usr/bin/git "$@"
             '  - PR #8 "Done work" is ready: review and merge it on GitHub: https://github.com/example/demo/pull/8',
             "  - local branches and detached worktrees whose work is merged: feat/merged: /dev-delete-merged-branches feat/merged",
             "  - draft release tool/v1.2.0 waits to be published: https://github.com/example/demo/releases",
-            "  - core harness-v1.10 is out; this repository has harness-v1.0: /dev-harness-sync harness-v1.10",
+            "  - core harness-v1.10 is out; this repository has harness-v1.0: /dev-harness-sync",
         ])
         self.assertTrue(self.git("rev-parse", "--verify", "feat/merged"))  # a dry run deleted nothing
 

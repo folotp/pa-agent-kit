@@ -9,9 +9,10 @@
 #       is newer than the installed core (below). Naming a tag installs it, older or not.
 #   harness-sync --newer [<consumer-checkout>]
 #       prints the newest `harness-vX.Y` tag of the workshop when it is newer than the core in
-#       <consumer-checkout>/.harness/VERSION (default: this repository), and nothing when it is not
-#       or there is no tag. Exit 1 when that cannot be told: the workshop or the file cannot be
-#       read, or an untagged core is not in the workshop's history. A query for other scripts
+#       <consumer-checkout>/.harness/VERSION (default: this repository) or that checkout has no core
+#       yet, and nothing when it is not newer or there is no tag. Exit 1 when that cannot be told:
+#       the workshop, the checkout or its VERSION cannot be read, or an untagged core is not in the
+#       workshop's history. A query for other scripts
 #       (`commands next` names the tag it prints), so it has no done:/next: ending. With the
 #       default above, the one place that chooses a newer core.
 #
@@ -107,8 +108,12 @@ case "${1:-}" in
     latest=$(latest_tag) || exit 1
     [ -n "$latest" ] || exit 0
     checkout=${2:-$(git rev-parse --show-toplevel)}
-    installed=$(cat "$checkout/.harness/VERSION" 2>/dev/null) || exit 1
-    newer=0; tag_is_newer "$latest" "$installed" || newer=$?
+    [ -d "$checkout" ] || exit 1
+    newer=0 # stays for a first installation, where there is no core to compare with
+    if [ -e "$checkout/.harness/VERSION" ]; then
+      installed=$(cat "$checkout/.harness/VERSION" 2>/dev/null) || exit 1
+      tag_is_newer "$latest" "$installed" || newer=$?
+    fi
     case $newer in 0) printf '%s\n' "$latest" ;; 1) ;; *) exit 1 ;; esac
     exit 0 ;;
   --keep-root|"") ;;
@@ -175,8 +180,8 @@ if [ -z "$resume" ] && [ -z "$requested" ]; then
       exit 0
     fi
     [ "$newer" = 0 ] ||
-      refuse "cannot tell whether $tag is newer than the installed core $core; sync and full CI pending" \
-        "check the network, then /dev-harness-sync; or /dev-harness-sync $tag to install it anyway"
+      refuse "cannot tell whether $tag is newer than the installed core $core (the workshop's history cannot be fetched, or lacks that commit); sync and full CI pending" \
+        "check the network, then $again${*:+ $*}; or /dev-harness-sync $tag${*:+ $*} to install it anyway"
   fi
 fi
 if [ -z "$resume" ]; then

@@ -176,8 +176,12 @@ class HarnessSyncTest(unittest.TestCase):
 
     def test_newer_fails_when_it_cannot_tell(self):
         self.assertEqual(self.newer(HARNESS_WORKSHOP_URL=f"file://{self.tmp}/none.git"), (1, ""))
+        result = self.run_sync("--newer", str(self.tmp / "no-checkout"))
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+
+    def test_newer_offers_the_newest_tag_to_a_checkout_without_a_core(self):
         (self.consumer / ".harness/VERSION").unlink()
-        self.assertEqual(self.newer(), (1, ""))
+        self.assertEqual(self.newer(), (0, "harness-v0.10\n"))
 
     def test_the_default_never_downgrades_an_untagged_core(self):
         past = self.commit_workshop("past the newest tag")
@@ -190,9 +194,10 @@ class HarnessSyncTest(unittest.TestCase):
 
     def test_the_default_refuses_what_it_cannot_compare_and_a_named_tag_still_installs(self):
         self.install("f" * 40)
-        refused = self.run_sync()
+        refused = self.run_sync("--keep-root", "dev")
         self.assertEqual(refused.returncode, 1, refused.stdout)
         self.assertIn("cannot tell whether harness-v0.10 is newer", refused.stderr)
+        self.assertIn("/dev-harness-sync harness-v0.10 --keep-root dev", self.assert_ending(refused, "refused"))
         self.assert_no_leftovers()
         named = self.run_sync("harness-v0.10")
         self.assertEqual(named.returncode, 0, named.stdout + named.stderr)
