@@ -2465,7 +2465,7 @@ without_heredoc_data() {
 matching_lines() {
   local lines="" status=0
   lines="$(LC_ALL=C sort -u)"
-  printf '%s\n' "$lines" | LC_ALL=C grep -aE -e "$1" 2>/dev/null || status=$?
+  printf '%s\n' "$lines" | GREP_OPTIONS='' LC_ALL=C grep -aE -e "$1" 2>/dev/null || status=$?
   [ "$status" -le 1 ] || printf '%s\n' "$lines"
 }
 
@@ -2479,15 +2479,18 @@ matches_policy() {
 
 # Whether grep read every line given after the ERE $1 and says that none matches it. The status of the
 # pipe alone does not say so: where SIGPIPE is ignored, a match that ends grep early makes printf fail
-# with the 1 that means "no line".
+# with the 1 that means "no line". macOS's grep still applies GREP_OPTIONS, where -x or -v changes what a
+# match is; the variable is emptied for these calls only, because agent-guard reads the caller's.
 no_line_matches() {
   local pattern=$1
   shift
-  printf '%s\n' "$@" 2>/dev/null | LC_ALL=C grep -aE -e "$pattern" >/dev/null 2>&1
+  printf '%s\n' "$@" 2>/dev/null | GREP_OPTIONS='' LC_ALL=C grep -aE -e "$pattern" >/dev/null 2>&1
   [ "${PIPESTATUS[0]}${PIPESTATUS[1]}" = 01 ]
 }
 
-# Set while no simple command of the list being judged matches a policy form.
+# Set while judge_command reads a list of simple commands in which no policy form matches, and empty
+# everywhere else: it says nothing about another view of the same request, which can show a field value
+# that this one masks.
 policy_forms_absent=""
 
 # Sets policy_forms_absent for the simple commands given, which judge_policy_forms then judges one by one.
@@ -3121,6 +3124,7 @@ for part in ${wide_parts[@]+"${wide_parts[@]}"}; do
   judge_command "$part"
   note_request_facts "$part"
 done
+policy_forms_absent=""
 
 # The narrower text costs a second mask and split, so it is read only where a rule needs it: a gh
 # api call, or an alias setting in the prose. An alias setting outside prose is in wide_parts,
@@ -3180,6 +3184,7 @@ if [ -n "$nested_text" ]; then
     refuse_command_line_alias "$part"
     judge_prose_free_part "$part"
   done
+  policy_forms_absent=""
   # The rules of a gh api call read its field values, which only the narrower text shows. Reading that
   # text again takes over a second when it holds a long body, so only a call found above asks for it.
   if [ -n "$nested_api" ]; then

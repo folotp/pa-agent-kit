@@ -529,6 +529,30 @@ class GuardTest(GuardAssertions):
                                         capture_output=True, text=True, timeout=30, restore_signals=False)
                 self.assertDenied(result, reason)
 
+    def test_a_policy_form_in_a_field_value_of_a_long_script_is_refused(self):
+        # The mask hides a field value from the first list of commands, so that list cannot answer for it. The
+        # variable keeps the rule that reads a whole GraphQL document out of the way.
+        filler = "\n".join(f"ls git{i}" for i in range(20))
+        for mutation in ("updateRef", "deleteRef"):
+            call = "M=mutation\ngh api graphql -f query=\"$M { %s(input: {refId: \\\"X\\\"}) { clientMutationId } }\"" % mutation
+            for script in (f"{filler}\n{call}", f"{filler}\nbash -c '{call}'"):
+                for agent, payload in (
+                    ("claude", context_mode("claude", "ctx_execute", {"language": "shell", "code": script})),
+                    ("claude", context_mode("claude", "ctx_batch", {"commands": [script], "queries": ["q"]})),
+                    ("codex", claude(script, tool="exec_command")),
+                ):
+                    with self.subTest(agent=agent, tool=payload["tool_name"], mutation=mutation, nested="bash -c" in script):
+                        self.assertDenied(run_guard(agent, payload))
+
+    def test_the_callers_grep_options_do_not_spare_the_policy_forms(self):
+        # macOS's grep still applies GREP_OPTIONS: with -x a form that starts a longer line matches nothing.
+        filler = "\n".join(f"ls git{i}" for i in range(20))
+        for script in (f"{filler}\nFORM --body y", f"FORM -f note={'a' * 9000}"):
+            for agent, payload, reason in self.policy_form_payloads(script):
+                for options in ("-x", "-v"):
+                    with self.subTest(agent=agent, tool=payload["tool_name"], options=options, script=script[-60:]):
+                        self.assertDenied(run_guard(agent, payload, env={"GREP_OPTIONS": options}), reason)
+
     def test_context_mode_refuses_the_forms_the_guard_decides_elsewhere(self):
         # Issues #331 and #335: the policy's `guard` forms (closures) have no rendered rule. The shell
         # tools' decision by author is in test_guard_approvals.py; context-mode refuses every closure
