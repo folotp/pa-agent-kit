@@ -476,6 +476,59 @@ class GuardTest(GuardAssertions):
                     self.assertDenied(run_guard("claude", context_mode(
                         "claude", "ctx_execute", {"language": "shell", "code": code})), message)
 
+    def policy_form_payloads(self, script):
+        """(agent, payload, reason) for each tool that the guard judges by the policy's forms, running SCRIPT.
+
+        The guard drops a line that names no program it judges, so the scripts' other lines hold `git`. Each
+        FORM in SCRIPT becomes a form that no other rule refuses for REASON: context-mode judges every
+        rendered form, and the Codex shell tool only the patterns that Codex's own rules cannot express."""
+        for tool, arguments in (("ctx_execute", {"language": "shell", "code": script.replace("FORM", "gh secret set X")}),
+                                ("ctx_batch", {"commands": [script.replace("FORM", "gh secret set X")], "queries": ["q"]})):
+            yield "claude", context_mode("claude", tool, arguments), "PA does it"
+        call = "gh api --method DELETE repos/folotp/pa-agent-kit/actions/secrets/X"
+        yield "codex", claude(script.replace("FORM", call), tool="exec_command"), "Codex's rules cannot express this form"
+
+    def test_a_long_script_is_searched_for_policy_forms_in_time(self):
+        # Issue #470: Bash compiled the forms again for each line, 5 s on macOS for these 400 lines, and a
+        # busy machine then passed the deadline. The guard takes under 1 s now, and GitHub's runner 2 to 3
+        # times that.
+        lines = [f"echo 'through git {i}'" for i in range(400)]
+        for agent, payload, _ in self.policy_form_payloads("\n".join(lines)):
+            with self.subTest(agent=agent, tool=payload["tool_name"]):
+                self.assertAllowed(self.judged_in_time(lambda: run_guard(agent, payload), HOOK_TIMEOUT * 0.35))
+        for position in (0, 200, 400):
+            script = "\n".join([*lines[:position], "FORM", *lines[position:]])
+            for agent, payload, reason in self.policy_form_payloads(script):
+                with self.subTest(agent=agent, tool=payload["tool_name"], position=position):
+                    self.assertDenied(run_guard(agent, payload), reason)
+
+    def test_a_policy_form_in_a_long_line_or_nested_code_is_refused(self):
+        filler = "\n".join(f"ls git{i}" for i in range(20))
+        for script in (f"FORM -f note={'a' * 9000}", f"{filler}\nbash -c 'FORM'"):
+            for agent, payload, reason in self.policy_form_payloads(script):
+                with self.subTest(agent=agent, tool=payload["tool_name"], script=script[-60:]):
+                    self.assertDenied(run_guard(agent, payload), reason)
+
+    def test_a_grep_that_fails_leaves_the_policy_forms_to_bash(self):
+        # Only grep's "no line matches" may spare the forms: after any other status Bash judges every command.
+        path = self.with_program("grep", "exit 2\n")
+        for script in ("\n".join([*[f"ls git{i}" for i in range(20)], "FORM"]), f"FORM -f note={'a' * 9000}"):
+            for agent, payload, reason in self.policy_form_payloads(script):
+                with self.subTest(agent=agent, tool=payload["tool_name"], script=script[-60:]):
+                    self.assertDenied(run_guard(agent, payload, path=path), reason)
+
+    def test_a_grep_that_ends_at_a_match_does_not_spare_the_policy_forms(self):
+        # A grep whose output is unread may end at its first match. Where a client ignores SIGPIPE, the
+        # writer then fails with status 1, the one that grep gives for "no line matches". The script is
+        # longer than a pipe holds.
+        path = self.with_program("grep", "head -n 1 >/dev/null\nexit 0\n")
+        script = "\n".join(["FORM", *[f"ls git{i}{'x' * 5000}" for i in range(30)]])
+        for agent, payload, reason in self.policy_form_payloads(script):
+            with self.subTest(agent=agent, tool=payload["tool_name"]):
+                result = subprocess.run(["/bin/bash", str(GUARD), agent], input=json.dumps(payload), env={"PATH": path},
+                                        capture_output=True, text=True, timeout=30, restore_signals=False)
+                self.assertDenied(result, reason)
+
     def test_context_mode_refuses_the_forms_the_guard_decides_elsewhere(self):
         # Issues #331 and #335: the policy's `guard` forms (closures) have no rendered rule. The shell
         # tools' decision by author is in test_guard_approvals.py; context-mode refuses every closure
@@ -1027,6 +1080,17 @@ class GuardTest(GuardAssertions):
         program.chmod(0o755)
         return f"{folder.name}:{SYSTEM_PATH}"
 
+    def guard_that_ends_with(self, line):
+        """A copy of the guard whose judge runs LINE, shell code, once its rules let the call through."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        guard = Path(folder.name) / "harness" / "guard"
+        shutil.copytree(GUARD.parent, guard.parent, symlinks=True)
+        source = guard.read_text()
+        self.assertEqual(source.count("\napprovals_pending=1\n"), 1)
+        guard.write_text(source.replace("\napprovals_pending=1\n", f"\n{line}\n"))
+        return guard
+
     def denied_before_the_timeout(self, agent, payload, reason="takes too long to judge", **options):
         start = time.monotonic()
         result = run_guard(agent, payload, **options)
@@ -1069,9 +1133,9 @@ class GuardTest(GuardAssertions):
         self.denied_before_the_timeout("claude", claude(command), reason="")
 
     def test_a_judge_that_is_killed_denies(self):
-        # The parent of jq is a subshell of the judge.
-        path = self.with_program("jq", 'kill -9 "$(ps -o ppid= -p "$PPID" | tr -d " ")"\n')
-        self.assertDenied(run_guard("claude", claude("git status"), path=path), "stopped on an error")
+        # The judge kills itself: a program it runs would need `ps` to find it, which an agent's sandbox refuses.
+        guard = self.guard_that_ends_with('kill -9 "$$"')
+        self.assertDenied(run_guard("claude", claude("git status"), guard=guard), "stopped on an error")
 
     def test_a_long_text_before_a_call_is_cut_in_time(self):
         # Issue #382: cutting the text before a match took 10 to 30 s for each of these. The reason
@@ -1091,17 +1155,11 @@ class GuardTest(GuardAssertions):
 
     def test_an_error_in_the_guard_denies(self):
         # A client runs the call when its hook fails with another status than 2.
-        with tempfile.TemporaryDirectory() as folder:
-            broken = Path(folder) / "harness"
-            shutil.copytree(GUARD.parent, broken, symlinks=True)
-            guard = broken / "guard"
-            source = guard.read_text()
-            self.assertEqual(source.count("\napprovals_pending=1\n"), 1)
-            guard.write_text(source.replace("\napprovals_pending=1\n", '\n: "$no_such_variable"\n'))
-            for agent, payload in (("claude", claude("git status")), ("codex", claude("git status", tool="exec_command")),
-                                   ("antigravity", antigravity("git status"))):
-                with self.subTest(agent):
-                    self.assertDenied(run_guard(agent, payload, guard=guard), "stopped on an error", agent=agent)
+        guard = self.guard_that_ends_with(': "$no_such_variable"')
+        for agent, payload in (("claude", claude("git status")), ("codex", claude("git status", tool="exec_command")),
+                               ("antigravity", antigravity("git status"))):
+            with self.subTest(agent):
+                self.assertDenied(run_guard(agent, payload, guard=guard), "stopped on an error", agent=agent)
 
     def test_the_cross_repository_refusal_names_the_issue_path(self):
         root = self.checkout()

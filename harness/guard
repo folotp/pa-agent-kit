@@ -2469,6 +2469,45 @@ matching_lines() {
   [ "$status" -le 1 ] || printf '%s\n' "$lines"
 }
 
+# Whether TEXT, one line, matches PATTERN, an alternation of the policy's forms. macOS's regex library
+# takes seconds on a long line in Bash and a fraction of one in grep, which costs a process and so pays
+# only there (issue #470). Bash decides unless grep finds nothing.
+matches_policy() {
+  if [ "${#1}" -gt 4096 ] && [[ "$1" != *$'\n'* ]] && no_line_matches "$2" "$1"; then return 1; fi
+  [[ "$1" =~ $2 ]]
+}
+
+# Whether grep read every line given after the ERE $1 and says that none matches it. The status of the
+# pipe alone does not say so: where SIGPIPE is ignored, a match that ends grep early makes printf fail
+# with the 1 that means "no line".
+no_line_matches() {
+  local pattern=$1
+  shift
+  printf '%s\n' "$@" 2>/dev/null | LC_ALL=C grep -aE -e "$pattern" >/dev/null 2>&1
+  [ "${PIPESTATUS[0]}${PIPESTATUS[1]}" = 01 ]
+}
+
+# Set while no simple command of the list being judged matches a policy form.
+policy_forms_absent=""
+
+# Sets policy_forms_absent for the simple commands given, which judge_policy_forms then judges one by one.
+# Bash compiles the pattern again for every command, which took over 4 s on macOS for a script of 400
+# lines (issue #470); one grep reads them all.
+screen_policy_forms() {
+  local any=""
+  policy_forms_absent=""
+  # A few commands cost less than the process.
+  [ "$#" -gt 8 ] || return 0
+  if [ -n "$context_mode" ]; then
+    [ -n "$policy_any" ] || load_policy_forms
+    any=$policy_any
+  elif [ "$agent" = codex ] && [ -z "$literal_writes" ]; then
+    [ -n "$policy_any" ] || load_policy_forms
+    any=$policy_codex_any
+  fi
+  if [ -n "$any" ] && no_line_matches "$any" "$@"; then policy_forms_absent=1; fi
+}
+
 # Denies when PART, one simple command, matches a form of SCOPE: `context` (a context-mode
 # payload: every rendered form), `codex` (a Codex shell call: the pa and deny rows' `claude`
 # patterns), or for a gh api call rewritten in the policy's spelling (#364) `spelling` (any
@@ -2479,10 +2518,10 @@ refuse_policy_form() {
   local -a forms
   [ -n "$policy_any" ] || load_policy_forms
   if [ "$2" = codex ] || [ "$2" = spelling ]; then
-    [ -n "$policy_codex_any" ] && [[ "$1" =~ $policy_codex_any ]] || return 0
+    [ -n "$policy_codex_any" ] && matches_policy "$1" "$policy_codex_any" || return 0
     forms=("${codex_lines[@]}")
   else
-    [[ "$1" =~ $policy_any ]] || return 0
+    matches_policy "$1" "$policy_any" || return 0
     forms=("${form_lines[@]}")
   fi
   [[ "$2" != *spelling ]] || note=" gh reads this call (\`$api_summary …\`) as the policy's form, so the guard refuses it in every spelling and client (folotp/pa-agent-kit#364)."
@@ -2764,9 +2803,9 @@ api_summary="" api_method="" api_endpoint="" api_path="" api_file_input="" cd_se
 # The policy's rendered forms that this tool's client cannot apply itself (#335, #338 and #390), on PART.
 judge_policy_forms() {
   if [ -n "$context_mode" ]; then
-    refuse_policy_form "$1" context
+    [ -n "$policy_forms_absent" ] || refuse_policy_form "$1" context
   elif [ "$agent" = codex ] && [ -z "$literal_writes" ]; then
-    refuse_policy_form "$1" codex
+    [ -n "$policy_forms_absent" ] || refuse_policy_form "$1" codex
   elif [ -n "$settings_absent" ] && [ -z "$literal_writes" ]; then
     absent_parts+=("$1") # judged together at the end, by judge_absent_rules
   fi
@@ -3077,6 +3116,7 @@ split_commands "$wide_text" "$views"
 # Bash 3.2 calls an empty array unbound under `set -u`.
 wide_parts=(${parts[@]+"${parts[@]}"})
 narrow_quoted_from=$quoted_from
+screen_policy_forms ${wide_parts[@]+"${wide_parts[@]}"}
 for part in ${wide_parts[@]+"${wide_parts[@]}"}; do
   judge_command "$part"
   note_request_facts "$part"
@@ -3133,6 +3173,7 @@ if [ -n "$nested_text" ]; then
   read_nested_code "$nested_text"
   for part in ${nested_parts[@]+"${nested_parts[@]}"}; do note_request_facts "$part"; done
   nested_api=""
+  screen_policy_forms ${nested_parts[@]+"${nested_parts[@]}"}
   for part in ${nested_parts[@]+"${nested_parts[@]}"}; do
     [[ ! "$part" =~ $api_cmd_re ]] || nested_api=1
     judge_command "$part"
