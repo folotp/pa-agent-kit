@@ -1,0 +1,150 @@
+# Install as .github/workflows/issue-triage.yml after syncing the triage core.
+name: Issue triage
+on:
+  issues:
+    types: [opened, reopened, edited, closed, assigned, unassigned, status_changed, typed, untyped, field_added, field_removed]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number
+        required: true
+        type: number
+  schedule:
+    - cron: '17 4 * * 1'
+
+permissions: {}
+concurrency:
+  group: issue-triage-${{ github.event.issue.number || inputs.issue || 'sweep' }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  judge:
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      github.event_name != 'schedule' &&
+      (github.event_name != 'issue_comment' ||
+        (!github.event.issue.pull_request &&
+          github.event.comment.user.id == github.event.repository.owner.id)) &&
+      (github.event_name != 'workflow_dispatch' ||
+        github.event.sender.id == github.event.repository.owner.id ||
+        github.event.sender.login == 'github-actions[bot]')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: issue-triage-judge
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    outputs:
+      plan: ${{ steps.finish.outputs.plan || steps.collect.outputs.plan }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
+          persist-credentials: false
+      - name: Validate inputs
+        id: setup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIAGE_AUTONOMY: ${{ vars.TRIAGE_AUTONOMY }}
+          HAS_CLAUDE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: .harness/issue-triage actions setup
+      - name: Prepare judgment
+        id: prepare
+        if: steps.setup.outputs.has_secret == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ steps.setup.outputs.issue }}
+          TRIAGE_WORKDIR: ${{ steps.setup.outputs.workdir }}
+        run: .harness/issue-triage actions prepare
+      # Base action avoids the top-level action's issue automation and App token exchange.
+      - name: Judge issue
+        id: model
+        if: steps.prepare.outputs.model != ''
+        timeout-minutes: ${{ fromJSON(steps.setup.outputs.timeout || '3') }}
+        uses: anthropics/claude-code-action/base-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
+        env:
+          CLAUDE_WORKING_DIR: ${{ steps.setup.outputs.workdir }}
+          CLAUDE_CONFIG_DIR: ${{ steps.setup.outputs.config_dir }}
+          CLAUDE_CODE_MAX_OUTPUT_TOKENS: ${{ steps.setup.outputs.output_tokens }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt_file: ${{ steps.prepare.outputs.prompt }}
+          claude_args: ${{ steps.prepare.outputs.args }}
+      - name: Collect plan
+        id: collect
+        if: ${{ !cancelled() && (steps.model.outcome == 'success' || steps.model.outcome == 'failure') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIAGE_WORKDIR: ${{ steps.setup.outputs.workdir }}
+          STRUCTURED_PLAN: ${{ steps.model.outputs.structured_output }}
+          EXECUTION_FILE: ${{ steps.model.outputs.execution_file }}
+        run: .harness/issue-triage actions collect
+      - name: Repair plan
+        id: repair
+        if: ${{ !cancelled() && steps.collect.outputs.repair_prompt != '' }}
+        timeout-minutes: ${{ fromJSON(steps.setup.outputs.timeout || '3') }}
+        uses: anthropics/claude-code-action/base-action@79726e053e92242dd7646f03bbe761ca2a2a6aa6 # v1.0.293
+        env:
+          CLAUDE_WORKING_DIR: ${{ steps.setup.outputs.workdir }}
+          CLAUDE_CONFIG_DIR: ${{ steps.setup.outputs.config_dir }}
+          CLAUDE_CODE_MAX_OUTPUT_TOKENS: ${{ steps.setup.outputs.output_tokens }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt_file: ${{ steps.collect.outputs.repair_prompt }}
+          claude_args: ${{ steps.prepare.outputs.args }}
+      - name: Collect repaired plan
+        id: finish
+        if: ${{ !cancelled() && (steps.repair.outcome == 'success' || steps.repair.outcome == 'failure') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIAGE_WORKDIR: ${{ steps.setup.outputs.workdir }}
+          STRUCTURED_PLAN: ${{ steps.repair.outputs.structured_output }}
+          EXECUTION_FILE: ${{ steps.repair.outputs.execution_file }}
+          REPAIR: 'true'
+        run: .harness/issue-triage actions collect
+
+  reconcile:
+    needs: judge
+    if: >-
+      !cancelled() &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name != 'issue_comment' ||
+        (!github.event.issue.pull_request &&
+          github.event.comment.user.id == github.event.repository.owner.id)) &&
+      (github.event_name != 'workflow_dispatch' ||
+        github.event.sender.id == github.event.repository.owner.id ||
+        github.event.sender.login == 'github-actions[bot]')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: issue-triage-writer
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
+          persist-credentials: false
+      - name: Validate inputs
+        id: setup
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIAGE_AUTONOMY: ${{ vars.TRIAGE_AUTONOMY }}
+        run: .harness/issue-triage actions setup
+      - name: Reconcile
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ steps.setup.outputs.issue }}
+          TRIAGE_AUTONOMY: ${{ steps.setup.outputs.autonomy }}
+          TRIAGE_PLAN: ${{ needs.judge.outputs.plan }}
+        run: .harness/issue-triage actions reconcile

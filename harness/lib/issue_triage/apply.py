@@ -32,9 +32,9 @@ from datetime import date
 
 from github_http import Refusal, RequestFailed
 
-from . import assignment, autonomy, derive, evidence, facts as facts_module, links, lint, plan as plan_module, preview, reconcile, rules
-from . import statuses, summary as summary_module
-from .client import OutOfScope, Scope, WriteRefused
+from . import assignment, autonomy, derive, evidence, facts as facts_module, links, lint, plan as plan_module, preview, projection, queue, reconcile, rules
+from . import statuses, summary as summary_module, text
+from .client import WORKFLOW_LOGIN, OutOfScope, Scope, WriteRefused
 from .rules import HUMAN, SCHEDULED, TRIAGE, Event, Outcome, Write
 from .sanitize import sanitize, stub_summary
 from .vocabulary import MACHINE, OUTSIDER, OWNER
@@ -82,6 +82,11 @@ def actor_of(account, owner, machines):
     return MACHINE if login in machines else HUMAN
 
 
+def event_trust(bundle):
+    """D8's trust for an Actions event's sender, from the identities the bundle resolved."""
+    return evidence.Trust(bundle["trust"]["owner_id"], bundle["trust"]["machine_identities"].values())
+
+
 project = reconcile.project
 UNREADABLE = (403, 404, 410)  # the reader cannot see the issue: an end D7 does not link
 
@@ -111,8 +116,9 @@ def add_to(record, key, item):
 class Writer:
     """One `apply` run: one reader (one read budget), one client per issue written, one mode."""
 
-    def __init__(self, reader, make_client, repo, configuration, today=None, sleep=time.sleep):
+    def __init__(self, reader, make_client, repo, configuration, today=None, sleep=time.sleep, *, in_actions=False):
         self.reader, self.make_client, self.repo = reader, make_client, repo
+        self.in_actions = in_actions
         self.configuration, self.mode = configuration, configuration["mode"]
         self.owner = repo.split("/")[0]
         self.today = today or date.today()
@@ -210,7 +216,7 @@ class Writer:
 
     # -- one run -------------------------------------------------------------------------------------------
 
-    def apply(self, number, plan_raw=None):
+    def apply(self, number, plan_raw=None, *, model_input=None, actions_event=None):
         """Run triage's writer on issue `number`; `plan_raw` is the model's plan text, if one ran (D16)."""
         report = Applied(number, self.mode)
         bundle, issue, extra, built, record = self.load(number)
@@ -242,7 +248,30 @@ class Writer:
             record["pa_assigned_by_writer"] = True
         elif built.facts.pa_assigned:
             record.pop("pa_assigned_by_writer", None)
-        detected, resolution = self.detect(number, bundle, built, extra, issue, record, steps, machines)
+        if self.in_actions and self.owner_edit(actions_event, record, built.facts, bundle):
+            record["scheduling"] = dict(record["scheduling"], revision=bundle["revision"])
+            self.history(record, "%s: still scheduled after the owner's edit" % self.today.isoformat())
+            built = built._replace(facts=built.facts.with_(scheduled_recorded=True))
+        status_event = self.actions_status(actions_event, issue, built.facts.status, record, bundle)
+        seen_status = status_event or built.schedule_event or {}
+        if (self.in_actions and built.facts.status == "Todo" and not derive.has_claim(built.facts)
+                and not built.facts.scheduled_recorded
+                and (seen_status.get("to") != "Todo" or seen_status.get("from") not in (None, "Backlog"))):
+            # Keep the last verified summary. A queued status delivery can settle this;
+            # if its snapshot is stale, the owner must make a fresh status move.
+            report.withheld.append("scheduling: the live Todo has no attributable owner act. "
+                                   "A current owner status change is required.")
+            report.state_after = report.state_before
+            return report
+        if model_input is not None and plan_raw is not None:
+            current_input = projection.for_model(bundle, self.configuration["areas"], status=built.facts.status,
+                                                 types=self.configuration["types"])
+            if (bundle["incomplete"] or built.incomplete or current_input["skip"]
+                    or current_input["input_hash"] != model_input["hashes"]):
+                report.withheld.append("plan: the judged input is no longer current")
+                plan_raw = None
+        detected, resolution = self.detect(number, bundle, built, extra, issue, record, steps, machines,
+                                           status_event=status_event)
         current = built.facts
         for label, outcome in detected:
             report.rows.append(described(label, outcome))
@@ -254,7 +283,10 @@ class Writer:
             validated = plan_module.validate(
                 plan_raw, number, steps, self.repo, types=tuple(self.configuration["types"]),
                 areas=tuple(a["label"] for a in self.configuration["areas"] if "label" in a))
+            if validated.ok and model_input is not None and validated.plan["task"] != model_input["task"]:
+                validated = validated._replace(ok=False, errors=("plan task differs from the judged task",))
             if not validated.ok:
+                needs_model = True
                 outcome = rules.raise_request(current, "schema-rejected")
                 detected.append(("plan rejected", outcome))
                 report.rows.append(described("plan rejected", outcome))
@@ -276,7 +308,7 @@ class Writer:
                     report.rows.append(described("exact duplicate", closing))
                     current = project(current, closing)
         else:
-            needs_model = lint.lint(bundle, self.configuration).model_needed
+            needs_model = bool(record.get("plan_retry")) or lint.lint(bundle, self.configuration).model_needed
         unread = built.claim_activity.unread
         idle = facts_module.idle_days(record, built.claim_activity, self.today)
         complete = not (bundle["incomplete"] or built.incomplete or unread)
@@ -299,9 +331,27 @@ class Writer:
                 final = project(final, outcome)
         triaged_before = record.get("revision")
         self.triage_record(record, bundle, validated, flat)
+        if model_input is not None and complete:
+            if model_input.get("reason"):
+                record["model_skip"] = model_input["reason"]
+            if model_input.get("costs") and model_input["run_id"] != record.get("model_run_id"):
+                record["model_run_id"] = model_input["run_id"]
+                totals = record.setdefault("model_usage", {})
+                for usage in model_input["costs"]:
+                    queue.add_usage(totals, {usage["model"]: dict(usage, runs=1)})
         outcomes = flat + self.expand_plan(number, bundle, issue, validated, flat, record, report)
         derivation = derive.derive(final)
-        if self.track(outcomes, record):  # D9: status and field writes are recorded as pending before they are made
+        tracked = self.track(outcomes, record)  # D9: record prospective writes before sending them
+        if model_input is not None and validated is not None and self.triaged_now.get(number):
+            record["plan_retry"] = validated.plan["task"]
+            record["plan_retry_comment_after"] = projection.comment_after(bundle)
+            checkpoint = dict(record, revision=triaged_before)
+            self.upsert(client, number, bundle, self.render(bundle, built, checkpoint, derivation, final, report),
+                        report)
+            if report.summary.startswith("failed"):
+                report.state_after = report.state_before
+                return report
+        elif tracked:
             self.upsert(client, number, bundle, self.render(bundle, built, record, derivation, final, report), report)
         self.execute(client, number, issue, outcomes, record, report)
         if any(w["write"] == "add_blocked_by" and w["target"] == number and w["result"].startswith("done")
@@ -322,6 +372,12 @@ class Writer:
             record["revision"] = triaged_before  # a failed classification write: the revision stays to triage
             self.triaged_now[number] = False
             report.withheld.append("triage: a write of the plan failed, so the revision stays to triage")
+        if (model_input is not None and validated is not None and complete
+                and self.triaged_now.get(number) and not report.failed):
+            record["input_hash"] = self.settled_hashes(bundle, number, record, report)
+            record.pop("model_skip", None)
+            record.pop("plan_retry", None)
+            record.pop("plan_retry_comment_after", None)
         if record.get("scope_pending") and self.triaged_now.get(number) and not report.failed:
             resolved_scope = (validated.plan.get("scope") if validated else None) or (
                               bundle["issue"]["sections"].get("Scope"))
@@ -386,7 +442,74 @@ class Writer:
 
     # -- events ----------------------------------------------------------------------------------------------
 
-    def detect(self, number, bundle, built, extra, issue, record, steps, machines):
+    def actions_status(self, event, issue, current, record, bundle):
+        """Use a status sender only when the delivered status still matches the live snapshot."""
+        # An assignment payload alone cannot prove it caused a status transition.
+        if not event or event.get("action") != "status_changed":
+            return None
+        sender, delivered = event.get("sender") or {}, event["issue"]
+        login, sender_id = sender.get("login"), sender.get("id")
+        if not isinstance(login, str) or type(sender_id) is not int:
+            return None
+        live, snapshot = issue.get("status") or {}, delivered.get("status") or {}
+        if (delivered.get("number") != issue["number"] or not live.get("id")
+                or live["id"] != snapshot.get("id") or not delivered.get("updated_at")
+                or delivered["updated_at"] != issue.get("updated_at")):
+            return None
+        target = event.get("status") or {}
+        change = (event.get("changes") or {}).get("status") or {}
+        if target.get("id") != live["id"] or "from" not in change:
+            return None
+        before = change["from"]
+        category = (before or {}).get("category")
+        previous = statuses.BY_CATEGORY.get(category)
+        if category == "started" and record.get("status_seen") in statuses.STARTED_ORDER:
+            previous = record["status_seen"]
+        if before and not previous:
+            return None
+        provenance = event_trust(bundle).of(sender)
+        actor = HUMAN if provenance == OUTSIDER else provenance
+        own_assignment = (actor == MACHINE and login.casefold() == WORKFLOW_LOGIN
+                          and record.get("pa_assigned_by_writer") is True
+                          and previous == "Backlog" and current == "Todo")
+        if own_assignment:
+            actor = "writer"
+        record["status_event_sender"] = {"login": login, "id": sender_id, "from": previous, "to": current}
+        return {"actor": actor, "login": login, "from": previous, "to": current, "at": delivered["updated_at"],
+                "via_assignment": False, "matches_record": own_assignment, "actions": True}
+
+    def owner_edit(self, event, record, facts, bundle):
+        """Whether this delivery is the owner's edit from the scheduled revision to the live one (decision 42).
+
+        Both ends must match, so an edit by anyone else in between keeps the hold. A split parent is left out:
+        nothing compares the proposed split yet, so only a new owner status change reschedules it (AT-SM-12).
+        """
+        scheduling = record.get("scheduling")
+        if (not event or event.get("action") != "edited" or "comment" in event or not scheduling
+                or record.get("split") or facts.status not in SCHEDULED or derive.has_claim(facts)
+                or record.get("status_seen") not in SCHEDULED
+                or event_trust(bundle).of(event.get("sender")) != OWNER):
+            return False
+        delivered, changes = event["issue"], event.get("changes") or {}
+        before = {key: changes[key]["from"] if key in changes else delivered.get(key) for key in ("title", "body")}
+        return (delivered.get("number") == bundle["issue"]["number"]
+                and text.revision(delivered.get("title"), delivered.get("body")) == bundle["revision"]
+                and text.revision(before["title"], before["body"]) == scheduling.get("revision"))
+
+    def settled_hashes(self, bundle, number, record, report):
+        """The judged input's hashes as the next event reads it, after this run's own writes.
+
+        Two writes change the projection: the type, and the first summary, which moves the comment cutoff.
+        """
+        issue, summary = dict(bundle["issue"]), bundle["summary"]
+        if any(w["write"] == "set_type" and w["target"] == number and w["result"] == "done" for w in report.writes):
+            issue["type"] = record["set_by_writer"]["type"]
+        # The next event's cutoff is the summary this run wrote, which may replace one it could not edit.
+        cutoff = {"comment_id": self.summaries[number]["comment_id"], "data": {}}
+        view = dict(bundle, issue=issue, summary=cutoff, comments=bundle["comments"] if summary else [])
+        return projection.for_model(view, self.configuration["areas"], types=self.configuration["types"])["input_hash"]
+
+    def detect(self, number, bundle, built, extra, issue, record, steps, machines, *, status_event=None):
         """`(outcomes, resolution)`: D4's rows for what happened since the summary was written."""
         facts, found = built.facts, []
         step_issues = {n: self.raw_issue(n) for n in steps}
@@ -428,10 +551,13 @@ class Writer:
         if revision and revision != bundle["revision"] and record.get("stale_revision") != bundle["revision"]:
             found.append(("edited", rules.transition(facts, Event("edited"))))
 
-        attributed = preview.schedule_attribution(built, self.configuration)
+        attributed = preview.schedule_attribution(built, self.configuration, status_event=status_event,
+                                                   in_actions=self.in_actions)
         if attributed:
             event = attributed["event"] or {}
             outcome = attributed["outcome"]
+            if event.get("actions") and event["actor"] != OWNER and not outcome.refused:
+                record.pop("scheduling", None)
             writes = tuple(Write(w.kind, dict(w.value, scheduling_event=event)) if w.kind == "summary"
                            and (w.value or {}).get("scheduled_by") else w for w in outcome.writes)
             found.append(("status set to %s by %s" % (facts.status, event.get("actor", "someone")),
@@ -439,7 +565,7 @@ class Writer:
         if facts_module.owner_reset(extra.get("timeline") or [], record, self.owner):
             found.append(("owner reset the claim", Outcome(6, (Write("summary", {"release": True,
                                                                                 "void_claim": True}),))))
-        found += self.unscheduled(facts, extra, record, step_issues)
+        found += self.unscheduled(facts, extra, record, step_issues, status_event)
         found += self.merged_after_reopen(number, facts, extra, record)
         return found, self.answer(bundle, record, facts)
 
@@ -464,7 +590,7 @@ class Writer:
         request = request_of(record)
         return request.get("reason") in reasons and request.get("state") in ("open", "answered")
 
-    def unscheduled(self, facts, extra, record, step_issues):
+    def unscheduled(self, facts, extra, record, step_issues, status_event=None):
         """Row 6: an issue whose scheduling the summary records is back in Backlog.
 
         The summary's `status_seen` is the status the writer left; a scheduled one that is now Backlog was moved
@@ -476,10 +602,12 @@ class Writer:
         if facts.status != "Backlog" or not record.get("scheduling") or record.get("status_seen") not in SCHEDULED:
             return []
         change = facts_module.newest_status_change(extra.get("timeline") or [])
-        if change and change.get("status") == "Backlog":
+        if status_event and status_event["to"] == "Backlog":
+            actor = status_event["actor"]
+        elif change and change.get("status") == "Backlog":
             actor = OWNER if facts_module.login_of(change.get("actor")) == self.owner.casefold() else HUMAN
         else:
-            actor = OWNER if self.configuration["autonomy"] == "off" else "unattributed"
+            actor = OWNER if not self.in_actions and self.configuration["autonomy"] == "off" else "unattributed"
         open_steps = [n for n, s in step_issues.items() if s and s.get("state") == "open"]
         outcome = rules.transition(facts, Event("status_changed", actor=actor, status_from=record["status_seen"],
                                                 status_to="Backlog", has_steps=bool(open_steps),

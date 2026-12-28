@@ -79,7 +79,7 @@ def select(view, pairs, issues, owner, idle=None):
     return [row for row, data in pairs if keep(row, data)]
 
 
-def collect(reader, repo, view, today=None, loaded=None):
+def collect(reader, repo, view, today=None, loaded=None, *, costs=None):
     """`(rows, truncated)` for `view` of `repo`'s open issues. One reader, so one read budget (D11).
 
     `loaded` is the checked configuration; without it, the repository's own on its default branch is read.
@@ -112,7 +112,26 @@ def collect(reader, repo, view, today=None, loaded=None):
         pairs.append((row_of(issue, data, comment), data))
         held[issue["number"]] = comments
     idle = idle_of_claims(reader, repo, pairs, held, trust, today) if view == "stale" else {}
-    return select(view, pairs, issues, owner, idle), truncated or None in idle.values()
+    rows = select(view, pairs, issues, owner, idle)
+    if costs is not None:
+        selected = {row.number for row in rows}
+        for row, data in pairs:
+            if row.number in selected:
+                add_usage(costs, data.get("model_usage"))
+    return rows, truncated or None in idle.values()
+
+
+def add_usage(totals, usage):
+    """Roll up the counters of the valid summaries in the requested queue."""
+    if not isinstance(usage, dict):
+        return
+    for model, counters in usage.items():
+        if not isinstance(counters, dict):
+            continue
+        summed = totals.setdefault(model, {})
+        for key, value in counters.items():
+            if type(value) is int and value >= 0:
+                summed[key] = summed.get(key, 0) + value
 
 
 def claimant_comments(comments, trust):

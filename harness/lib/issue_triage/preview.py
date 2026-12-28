@@ -13,7 +13,7 @@ from . import derive, facts as facts_module, lint, reconcile, rules, summary
 from .rules import SCHEDULED, Event
 
 
-def schedule_attribution(built, configuration):
+def schedule_attribution(built, configuration, *, status_event=None, in_actions=False):
     """The row 5 outcome for a scheduled issue with no recorded scheduling act, or None.
 
     The timeline names who set the status, and whether an assignment caused GitHub's move (`via_assignment`,
@@ -23,15 +23,20 @@ def schedule_attribution(built, configuration):
     why (D11, #277).
     """
     facts = built.facts
-    if facts.closed or facts.status not in SCHEDULED or facts.scheduled_recorded or "timeline" in built.incomplete:
+    if facts.closed or facts.status not in SCHEDULED or "timeline" in built.incomplete:
         return None
-    seen = built.schedule_event
+    # A current new transition by someone else cannot reuse an older approval for the same revision.
+    superseded = (status_event and status_event["from"] in (None, "Backlog")
+                  and status_event["to"] == facts.status and status_event["actor"] != "owner")
+    if facts.scheduled_recorded and not superseded:
+        return None
+    seen = status_event or built.schedule_event
     above_off = configuration["autonomy"] != "off"
     if seen and seen["to"] in SCHEDULED and seen["from"] in (None, "Backlog"):
         event = Event("status_changed", actor=seen["actor"], status_from=seen["from"], status_to=seen["to"],
                       via_assignment=seen["via_assignment"], matches_record=seen["matches_record"],
-                      local=True, autonomy_above_off=above_off)
-    elif not seen:
+                      local=not seen.get("actions"), autonomy_above_off=above_off)
+    elif not seen and not in_actions:
         event = Event("status_changed", actor="unattributed", status_from="Backlog", status_to=facts.status,
                       local=True, autonomy_above_off=above_off)
     else:

@@ -58,13 +58,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from github_http import Refusal
 from issue_triage import plan as plan_module
-from issue_triage import actions, adopt, migrate
+from issue_triage import actions, adopt, migrate, workflow
 from issue_triage import apply as writer, client, config, evidence, explain, facts, lint, preview, projection, queue, statuses, work
 
 USAGE = ("Usage: issue-triage explain [%s] | issue-triage validate [path]\n"
          "       issue-triage evidence <n> [--for-model] [--repo OWNER/NAME] [--config PATH]\n"
          "       issue-triage preview <n> [--json] [--repo OWNER/NAME] [--config PATH]\n"
-         "       issue-triage queue [%s] [--json] [--repo OWNER/NAME] [--config PATH]\n"
+         "       issue-triage queue [%s] [--json [--cost]] [--repo OWNER/NAME] [--config PATH]\n"
          "       issue-triage adopt-check [--repo OWNER/NAME] [--mapping PATH]\n"
          "       issue-triage lint <n> [--repo OWNER/NAME] [--config PATH]\n"
          "       issue-triage apply <n> [--plan PATH] [--json] [--repo OWNER/NAME]"
@@ -178,17 +178,15 @@ def evidence_command(args):
     reader, repo, loaded, number, _ = started
     try:
         bundle = evidence.gather(reader, repo, number, loaded)
-        status = None
-        if parsed[1] and facts.summary_record(bundle).get("scope_pending"):
-            definitions = facts.read_all(reader, "planning-statuses", repo, number=number)
-            status, error = facts.canonical_status(definitions, loaded)
-            if error or definitions["truncated"]:
-                raise evidence.EvidenceError(error or "incomplete status definitions")
+        status, error = (facts.pending_scope_status(reader, repo, number, bundle, loaded) if parsed[1]
+                         else (None, None))
+        if error:
+            raise evidence.EvidenceError(error)
     except (Refusal, evidence.EvidenceError) as exc:
         print("issue-triage: evidence incomplete: %s" % exc, file=sys.stderr)
         return 1
     try:
-        result = projection.for_model(bundle, loaded["areas"], status=status) if parsed[1] else bundle
+        result = projection.for_model(bundle, loaded["areas"], status=status, types=loaded["types"]) if parsed[1] else bundle
     except projection.ProjectionTooLarge as exc:
         print("issue-triage: no projection: %s" % exc, file=sys.stderr)
         return 1
@@ -231,20 +229,34 @@ def lint_command(args):
 
 
 def queue_command(args):
-    parsed = parse_options(args, flags=("--json",), words=queue.VIEWS)
+    parsed = parse_options(args, flags=("--json", "--cost"), words=queue.VIEWS)
     if parsed is None or (parsed[0] is not None and parsed[0] not in queue.VIEWS):
         print(USAGE, file=sys.stderr)
         return 2
     view, (_, flags, options) = parsed[0] or "owner", parsed
+    if "--cost" in flags and "--json" not in flags:
+        print("issue-triage: --cost requires --json", file=sys.stderr)
+        return 2
+    costs = {} if "--cost" in flags else None
     try:
         reader, repo = evidence.run_reader(options["--repo"])
         loaded = config.parse(read_file(options["--config"])) if options["--config"] else None
-        rows, truncated = queue.collect(reader, repo, view, loaded=loaded)
+        rows, truncated = queue.collect(reader, repo, view, loaded=loaded, costs=costs)
     except (Refusal, config.ConfigError, evidence.EvidenceError) as exc:
         print("issue-triage: queue incomplete: %s" % exc, file=sys.stderr)
         return 1
-    print(json.dumps({"view": view, "truncated": truncated, "issues": queue.as_json(rows)}, indent=2, sort_keys=True)
-          if "--json" in flags else queue.render(view, rows, truncated))
+    warning = workflow.sweep_warning(reader.api, repo) if view == "owner" else None
+    if "--json" in flags:
+        result = {"view": view, "truncated": truncated, "issues": queue.as_json(rows)}
+        if warning:
+            result["sweep_warning"] = warning
+        if costs is not None:
+            result["model_usage"] = costs
+        print(json.dumps(result, indent=2, sort_keys=True))
+    else:
+        print(queue.render(view, rows, truncated))
+        if warning:
+            print(warning)
     return 0
 
 
@@ -384,6 +396,12 @@ def read_plan(path):
 
 
 def main(args):
+    if args and args[0] == "actions":
+        try:
+            return workflow.command(args[1:])
+        except (Refusal, evidence.EvidenceError, config.ConfigError, OSError, ValueError, KeyError) as exc:
+            print("issue-triage: Actions stopped: %s" % exc, file=sys.stderr)
+            return 1
     if args and args[0] in WORK_COMMANDS:
         return work_command(args[0], args[1:])
     if args and args[0] in actions.COMMANDS:

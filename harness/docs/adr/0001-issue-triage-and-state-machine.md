@@ -389,8 +389,10 @@ scheduling act is recorded only when it comes from one of these:
 
 Attribution stays as the guard for autonomy:
 
-- In Actions, the actor is the `status_changed` sender or the `assigned`
-  actor.
+- In Actions, use the current `status_changed` sender. An assignment counts
+  only when evidence ties it to GitHub's resulting status transition. When an
+  unrelated update makes the status delivery stale and the sender can no
+  longer be verified, a fresh owner status move is required.
 - Locally, the issue timeline names the actor of the newest status change.
   GitHub's own move (`wasAutomated`) is attributed to the `AssignedEvent`
   stamped within a minute of it: the owner's assignment makes it the owner's
@@ -941,7 +943,8 @@ pass otherwise (D16). It no longer counts as written by PA (row 92).
     removal endpoints, reads every write back, and records status and field
     writes as `pending`, then `done`, in the summary. A value already live is
     not written again. An error answer is not the result: the read-back is
-    (GitHub answers HTTP 500 to assignee writes it makes, #291).
+    (GitHub answers HTTP 500 to assignee writes it makes, #291; seen again in R8 with
+    `GITHUB_TOKEN` and the agent account).
   - **Assignees.** The only assignee it ever writes is PA (D3). It never
     assigns anyone else.
 
@@ -1239,7 +1242,7 @@ The engineering limits are:
 |---|---|
 | Reads per run | 250 |
 | Searches per run | 10 |
-| Model turns | 1, plus 1 repair |
+| Model turns | 2, plus 1 repair |
 | Timeout | 3 minutes |
 | Output tokens | 2 000 |
 | Projection | 16 KB |
@@ -1502,7 +1505,9 @@ SHA. A pinned CLI is the fallback, if V21 fails. The call:
 - uses `--setting-sources ""`, `--strict-mcp-config` and `--tools ""`;
 - uses the core's `--system-prompt-file` and `--json-schema`;
 - takes `--model` and `--effort` from the core's constants, with
-  `--max-turns`, `--no-session-persistence` and `--output-format json`.
+  `--max-turns` and `--no-session-persistence`. The action's Agent SDK uses
+  `stream-json` on the wire and exposes the structured plan as JSON.
+  The standalone CLI fallback uses `--output-format json`.
 
 It never calls the API directly. No client runs a model for triage, so Claude
 Code, Codex and Antigravity behave the same.
@@ -1571,16 +1576,16 @@ Probe numbers are never reused; a number that is missing was retired.
 | V5 | Apps read and write fields | **Done** (Claude App). Open: `GITHUB_TOKEN`; fallback: reported, done locally |
 | V7 | The event for a changed field value (community: events may collapse) | Unattributable values are human-set |
 | V8, V9 | Field definitions and visibility readable; per-field writes | **Done** |
-| V10 | A form `type` on a user repository, with the author as actor | Triage proposes the type |
-| V11 | The automatic statuses and the `status_changed` sender, including the status after the writer's own assignment of PA | **Documented.** Probe the sender per row; until then, no scheduling without attribution. Live (R4): the move to Todo after an assignment happens, and no timeline or REST event records any native status change (#289) |
+| V10 | A form `type` on a user repository, with the author as actor | **Passed** (R8, test-repo#144): the form's type is set, with the author as actor |
+| V11 | The automatic statuses and the `status_changed` sender, including the status after the writer's own assignment of PA | **Passed** (R8). The owner's move reaches the run as `status_changed` with the owner as sender (run 52145987805), and the writer's own assignment is restored to Backlog (test-repo#144). A delivery that another update overtakes while its run is queued is stale, and the owner must move the status again (run 52133346406). GitHub keeps no timeline or REST event for a native status change (#289) |
 | V12 | Manual links and the Apps' PRs in `closedByPullRequestsReferences`; `state_reason` on merge | Manual links documented; fallback: timeline events |
 | V13 | `createLinkedBranch` with the App tokens, then with the agent account's token | Passed for the Codex App on folotp/test-repo in V27. The agent-account probe is pending. |
-| V14 | A `GITHUB_TOKEN` dispatch starts a run | **Documented** |
+| V14 | A `GITHUB_TOKEN` dispatch starts a run | **Passed** (R8): the dispatch made with the workflow token started run 52131289444 |
 | V15 | The auto-close setting is on | `adopt-check` |
-| V21 | `claude-code-action` runs with D16's flags from `$RUNNER_TEMP`, with no tools, in one turn | A pinned CLI |
-| V22 | `queue: max` keeps every pending run | The reconcile count plus a margin |
-| V23 | `GITHUB_TOKEN` with `contents: read` sets the type | Read-back failure; set locally |
-| V24 | `typed`, `untyped`, `status_changed` and `assigned` fire for `GITHUB_TOKEN` and App writes | Runs from #218's dispatch and the owner's comments |
+| V21 | `claude-code-action` runs with D16's flags from `$RUNNER_TEMP`, with no tools, in two turns (the structured output is the second) | **Passed** at a limit of 2 (R8). With `--max-turns 1` the model returned `success` after 2 turns and the pinned action failed the step, so the limit is 2 |
+| V22 | `queue: max` keeps every pending run | **Passed** (R8): three events queued for test-repo#144 all ran |
+| V23 | `GITHUB_TOKEN` with `contents: read` sets the type | **Passed** (R8, run 52131289639): the type was set and cleared, both HTTP 200 |
+| V24 | `typed`, `untyped`, `status_changed` and `assigned` fire for `GITHUB_TOKEN` and App writes | **Passed for App and agent-account writes; not for `GITHUB_TOKEN`** (R8): the workflow token's writes start no run, which GitHub documents, so the writer's own writes need no later run |
 | V25 | Status descriptions and saved views can be set by API | The owner sets them in the UI; the guide gives the text |
 | V26 | Each cloud session kind reads a repository variable as the agent account (REST) | Cloud loops stay off in that kind |
 | V27 | **An atomic linked-branch claim:** two concurrent `createLinkedBranch` calls for one issue and one branch name give exactly one winner, and no second branch links to the issue | Passed on folotp/test-repo #102. One returned `issue-102`, the other returned `linkedBranch: null`. The read-back found one linked branch. |
@@ -1811,6 +1816,7 @@ what holds now.
 | 94 | 2026-12-20 | D5, D6 refined by the R5 findings #318 and #319: one record shape, a checkpoint in the issue's summary. `generated` names a source's steps and the finished step reservations its lookup covered, by commit, so steps are found without a repository-wide scan, and a scan back to the oldest unsettled reservation finds an unrecorded or unconfirmed create. A stopped split is adopted. The claim's `checked` bounds the reset and reopen evidence and keeps the newest status change. Pending PA's approval in the PR |
 | 95 | 2026-12-23 | D6, D11: **triage is delivered without Antigravity**, an approved exception to the same behaviour in every client. Its checks move from R6 (#240) to #404, outside #166, and GA5 (#304) no longer blocks R6. How it holds, proposed by the session that recorded it, for PA's review in the PR: `take` and `migrate` are refused in Antigravity until #404 |
 | 96 | 2026-12-26 | D6, D11 refined by R6 (#240): `take` and `migrate` are registered behind their `ask` row. The rendered rules ask for the forms they can express, and the guard stops every other spelling: it asks PA in an attended Claude Code session and refuses elsewhere, naming the queue. `take` on a closed issue needs `--reopen` in the command that PA approves. The skill's issue actions are subcommands of `issue-triage`, so that each one gets the configuration, link and authorship checks: an agent closes only an agent's issue, never as completed, and reopens only what a machine closed. The generated plugin is `github-issues`. A new link or claim branch is read back with waits, since the live `take` found that GitHub may show it a moment late. Pending PA's approval in the PR |
+| 97 | 2026-12-27 | D16: the judgment's turn limit is 2, not 1. `--json-schema` returns the plan through a second turn, and the pinned action fails a run that exceeds its limit (V21, live in R8). No tool is added. Proposed by the session that built R8, for PA's review |
 
 ## Links
 

@@ -7,7 +7,7 @@ from collections import Counter
 
 from github_http import Refusal, RequestFailed
 
-from . import config, evidence, statuses, variables
+from . import config, evidence, statuses, variables, workflow
 from .vocabulary import PRIORITY_LEVEL_NAMES
 
 FORMS_DIR = ".github/ISSUE_TEMPLATE"
@@ -285,6 +285,9 @@ def inspect(reader, repo, *, legacy_labels=(), load_config=config.load_remote):
         report.note("Issue workflows", (", ".join(active) or "none") +
                     ("; review for overlap: " + ", ".join(others) if others else ""),
                     step=8 if WORKFLOW not in active or others else None)
+        if WORKFLOW in active:
+            warning = workflow.sweep_warning(reader.api, repo)
+            report.note("Weekly sweep", warning or "successful within the last 8 days", step=8 if warning else None)
 
     sizes = report.read("Migration inventory", lambda: inventory(reader, repo, set(legacy_labels)), step=7)
     if sizes is not None:

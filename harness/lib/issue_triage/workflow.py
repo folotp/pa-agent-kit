@@ -1,0 +1,305 @@
+"""GitHub Actions entry points for D11. The existing writer owns every mutation."""
+
+import base64
+import json
+import os
+import shlex
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from github_http import GitHub, Refusal, number as issue_bound
+from github_read import has_next_page
+
+from . import apply, client, config, evidence, facts, lint, plan, projection, text, variables, vocabulary
+from .limits import LIMITS
+
+WORKFLOW = "issue-triage.yml"
+MODEL_STEPS = {"Judge issue", "Repair plan"}
+
+
+def issue_number(value):
+    """Reject booleans, fractions and out-of-range numbers before addressing an issue."""
+    if type(value) is str and value.isascii() and value.isdecimal() and len(value) <= 16:
+        value = int(value)
+    return issue_bound(value)
+
+
+def outputs(**values):
+    """Actions outputs are single-line transport values, never source code for a shell step."""
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+        for key, value in values.items():
+            if "\n" in str(value) or "\r" in str(value):
+                raise Refusal("multiline Actions output")
+            print(f"{key}={value}", file=stream)
+
+
+def event():
+    return json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+
+
+def setup():
+    payload = event()
+    kind = os.environ["GITHUB_EVENT_NAME"]
+    if kind == "schedule":
+        number = ""
+    elif kind == "workflow_dispatch":
+        number = issue_number(payload["inputs"]["issue"])
+    else:
+        issue = payload["issue"]
+        if issue.get("pull_request"):
+            raise Refusal("issue triage does not run on pull requests")
+        number = issue_number(issue["number"])
+    pause, = variables.effective(os.environ)
+    if pause.status == "refused":
+        print("Invalid TRIAGE_AUTONOMY value. Using off.")
+    workdir = Path(tempfile.mkdtemp(prefix="triage-", dir=os.environ["RUNNER_TEMP"]))
+    config_dir = workdir.with_suffix(".config")
+    config_dir.mkdir()
+    outputs(issue=number, autonomy=pause.value, timeout=LIMITS["timeout_minutes"],
+            workdir=workdir, config_dir=config_dir, output_tokens=LIMITS["output_tokens"],
+            has_secret="true" if os.environ.get("HAS_CLAUDE_TOKEN") == "true" else "false")
+
+
+def pages(api, path, key=None, *, history_limit=None, **filters):
+    """Follow REST pagination. Callers stop as soon as their bound is reached."""
+    for page in range(1, LIMITS["reads_per_run"] + 1):
+        items, headers = api.request(path, parameters=dict(filters, per_page=100, page=page))
+        if history_limit is not None and items.get("total_count", 0) >= history_limit:
+            raise Refusal("Actions run history is capped; the daily model count is incomplete")
+        yield from items if key is None else items[key]
+        if not has_next_page(headers):
+            return
+    raise Refusal("Actions read budget exhausted")
+
+
+def run_path(repo):
+    return f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs"
+
+
+def model_slots(api, repo, run_id, today):
+    """Count jobs that reached the model step, including failed attempts.
+
+    A rerun cannot spend a second slot. Look back one day for jobs crossing UTC midnight.
+    An older queued run waits for a fresh event before it can call the model.
+    """
+    seen_current = False
+    remaining = LIMITS["model_runs_per_day"]
+    yesterday = today - timedelta(days=1)
+    for run in pages(api, run_path(repo), "workflow_runs", history_limit=1000, created=f">={yesterday}"):
+        if run["id"] == run_id:
+            seen_current = True
+            continue
+        # Spare the read budget: these runs cannot hold a model step that started today.
+        if (run.get("event") == "schedule" or run.get("conclusion") == "skipped"
+                or (run.get("status") == "completed" and run.get("updated_at", "9")[:10] < today.isoformat())):
+            continue
+        path = f"/repos/{repo}/actions/runs/{run['id']}/attempts/1/jobs"
+        for job in pages(api, path, "jobs"):
+            if job["name"] == "judge":
+                remaining -= sum(
+                    step["name"] in MODEL_STEPS and (step.get("started_at") or "")[:10] == today.isoformat()
+                    and step["conclusion"] != "skipped" for step in job["steps"]
+                )
+        if remaining <= 0:
+            return 0
+    if not seen_current:
+        raise Refusal("current run is outside the daily budget window")
+    return remaining
+
+
+def model_task(bundle, loaded):
+    """Only trusted issues whose lint requires judgment go to the model."""
+    if bundle["incomplete"]:
+        raise Refusal("judge evidence incomplete")
+    tasks = {task.name: task for task in vocabulary.TASK_CLASSES}
+    retry = facts.summary_record(bundle).get("plan_retry")
+    if retry:
+        return tasks.get(retry)
+    classification = lint.lint(bundle, loaded)
+    if not classification.model_needed:
+        return None
+    issue = bundle["issue"]
+    classification_only = (issue["author"]["provenance"] == vocabulary.MACHINE
+                           and all(item["code"] in ("no-type", "unmapped-type")
+                                   for item in classification.findings)
+                           and not any(candidate["band"] == "judge" for candidate in bundle["candidates"]))
+    return tasks["CLASSIFY" if classification_only else "JUDGE"]
+
+
+def prepare():
+    if os.environ["GITHUB_RUN_ATTEMPT"] != "1":
+        print("Judge skipped: rerun")
+        return
+    reader, repo = evidence.run_reader()
+    number = issue_number(os.environ["ISSUE"])
+    loaded = config.load_remote(reader, repo)
+    if loaded is None:
+        print("Judge skipped: triage inactive")
+        return
+    bundle = evidence.gather(reader, repo, number, loaded)
+    status, error = facts.pending_scope_status(reader, repo, number, bundle, loaded)
+    if error:
+        raise Refusal(error)
+    projected = projection.for_model(bundle, loaded["areas"], status=status, types=loaded["types"])
+    if projected["skip"]:
+        print("Judge skipped: " + projected["skip"])
+        return
+    task = model_task(bundle, loaded)
+    if task is None:
+        print("Judge skipped: deterministic validation")
+        return
+    today = datetime.now(timezone.utc).date()
+    slots = model_slots(reader.api, repo, int(os.environ["GITHUB_RUN_ID"]), today)
+    if slots <= 0:
+        print("Judge skipped: cap reached")
+        return
+    workdir = Path(os.environ["TRIAGE_WORKDIR"])
+    # The CLI starts in an empty directory. Its input and metadata live beside it.
+    prompt = workdir.with_suffix(".input.json")
+    prompt.write_text(projection.canonical({"issue": number, "task": task.name,
+                                           "projection": projected["projection"]}), encoding="utf-8")
+    workdir.with_suffix(".metadata.json").write_text(
+        json.dumps({"hashes": projected["input_hash"], "task": task.name, "issue": number,
+                    "model": task.family, "effort": task.effort, "slots": slots}), encoding="utf-8")
+    args = shlex.join([
+        # The pinned action's argument parser drops separate empty strings.
+        "--setting-sources=", "--strict-mcp-config", "--tools=",
+        "--system-prompt-file", str(plan.PROMPT_FILE), "--json-schema", projection.canonical(plan.schema()),
+        "--model", task.family, "--effort", task.effort, "--max-turns", str(LIMITS["model_turns"]),
+        # The SDK requires stream-json on the wire and exports the structured result as JSON.
+        "--no-session-persistence",
+    ])
+    outputs(model=task.family, prompt=prompt, args=args)
+
+
+def model_usage(execution_file):
+    """Read only usage counters from Claude's execution log. The log can also contain issue text."""
+    if not execution_file:
+        return {}, None, None
+    messages = json.loads(Path(execution_file).read_text(encoding="utf-8"))
+    result = next((message for message in reversed(messages) if message.get("type") == "result"), {})
+    keys = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    counters = {key: result.get("usage", {}).get(key, 0) for key in keys}
+    counters.update(turns=result.get("num_turns", 0), duration_ms=result.get("duration_ms", 0))
+    return (
+        {key: value for key, value in counters.items() if type(value) is int and value >= 0},
+        result.get("subtype"), result.get("stop_reason"),
+    )
+
+
+def collect():
+    """Bind a plan to its judged input, or prepare at most one budgeted schema repair."""
+    workdir = Path(os.environ["TRIAGE_WORKDIR"])
+    metadata_file = workdir.with_suffix(".metadata.json")
+    metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
+    raw = os.environ["STRUCTURED_PLAN"]
+    usage, subtype, stop_reason = model_usage(os.environ.get("EXECUTION_FILE"))
+    costs = metadata.setdefault("costs", [])
+    if usage:
+        costs.append(dict(usage, model=metadata["model"], effort=metadata["effort"]))
+        print("Judge usage: " + json.dumps(costs[-1], sort_keys=True))
+    run_id = int(os.environ["GITHUB_RUN_ID"])
+    if stop_reason == "max_tokens" or subtype == "error_max_turns":
+        return handoff(metadata, run_id, None, "budget reached")
+    if not raw and subtype != "error_max_structured_output_retries":
+        return handoff(metadata, run_id, None, "model returned no plan")
+    if len(raw.encode("utf-8")) > plan.MAX_PLAN_BYTES:
+        raw = ""
+    checked = plan.validate(raw, metadata["issue"])
+    bad_plan = not checked.ok or checked.plan["task"] != metadata["task"]
+    # `slots` is what `prepare` counted: the judge group is serialized, so only this job has spent one since.
+    if bad_plan and os.environ.get("REPAIR") != "true" and metadata["slots"] >= 2:
+        # The model's response and schema errors never become a repair prompt.
+        original = workdir.with_suffix(".input.json").read_text(encoding="utf-8")
+        repair_prompt = workdir.with_suffix(".repair.json")
+        repair_prompt.write_text("Return exactly one plan matching the requested schema.\n" + original,
+                                 encoding="utf-8")
+        metadata_file.write_text(json.dumps(metadata), encoding="utf-8")
+        outputs(repair_prompt=repair_prompt)
+        return 0
+    return handoff(metadata, run_id, raw)
+
+
+def handoff(metadata, run_id, raw, reason=None):
+    """Transfer bounded usage even when a failed call leaves no judgment to apply."""
+    metadata.update(plan=raw, run_id=run_id, reason=reason)
+    outputs(plan=base64.b64encode(json.dumps(metadata).encode("utf-8")).decode("ascii"))
+    if reason:
+        print("Judge withheld: " + reason)
+        return 1
+    return 0
+
+
+def sweep_numbers(api, repo):
+    """Select the oldest updated open issues. REST also returns pull requests."""
+    path = f"/repos/{repo}/issues"
+    selected = []
+    for item in pages(api, path, state="open", sort="updated", direction="asc"):
+        if "pull_request" not in item:
+            selected.append(issue_number(item["number"]))
+            if len(selected) == LIMITS["sweep_issues"]:
+                break
+    return selected
+
+
+def reconcile():
+    # Every issue has its own normal writer budget; selecting the sweep batch happens
+    # before writing so updates cannot move results between pages during selection.
+    reader, repo = evidence.run_reader()
+    sweep = os.environ["GITHUB_EVENT_NAME"] == "schedule"
+    if sweep:
+        numbers = sweep_numbers(GitHub(), repo)
+        model = None
+    else:
+        numbers = [issue_number(os.environ["ISSUE"])]
+        raw = os.environ.get("TRIAGE_PLAN")
+        model = json.loads(base64.b64decode(raw, validate=True)) if raw else None
+    client.writing_account(repo)
+    loaded = config.load_remote(reader, repo)
+    if loaded is None:
+        print("Triage inactive")
+        return 0
+    loaded["autonomy"] = variables.effective_level(loaded["autonomy"], os.environ)
+    owner = repo.split("/")[0]
+    failed = False
+    for number in numbers:
+        reader, _ = evidence.run_reader()  # a read budget per issue
+        writer = apply.Writer(reader, lambda scope: client.Client(repo, owner, scope), repo, loaded,
+                              in_actions=True)
+        try:
+            report = writer.apply(number, model["plan"] if model else None,
+                                  model_input=model, actions_event=event() if not sweep else None)
+        except (Refusal, evidence.EvidenceError) as exc:
+            if not sweep:
+                raise
+            print(f"Sweep issue #{number} failed: {exc}")
+            failed = True
+            continue
+        print(apply.render_report(report))
+        failed |= bool(report.failed or report.summary.startswith("failed"))
+    return int(failed)
+
+
+def sweep_warning(api, repo, now=None):
+    """Report a missing successful weekly run past the eight-day grace period."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=8)
+    try:
+        runs = pages(api, run_path(repo), "workflow_runs", event="schedule", status="success",
+                     created=f">={cutoff.date()}")
+        if any(run["created_at"] >= text.timestamp(cutoff) for run in runs):
+            return None
+    except Refusal as exc:
+        return "Weekly sweep status unavailable (%s)" % exc
+    return ("No successful weekly sweep in the last 8 days. GitHub disables schedules in public "
+            "repositories after 60 days without repository activity.")
+
+
+def command(args):
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        raise Refusal("the Actions entry point requires an Actions runner")
+    handlers = {"setup": setup, "prepare": prepare, "collect": collect, "reconcile": reconcile}
+    if len(args) != 1 or args[0] not in handlers:
+        raise Refusal("expected actions setup, prepare, collect or reconcile")
+    return handlers[args[0]]() or 0

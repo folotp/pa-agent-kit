@@ -291,7 +291,7 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 | AT-CO-01 | An agent-created issue under the creation contract, with paths that decide the area | Deterministic validation; no model run; the summary says why |
 | AT-CO-02 | With the Actions jobs installed, a session creates an issue | Retired: merged into AT-CO-01 |
 | AT-CO-03 | An unchanged `input_hash`, including from a different client | No model run |
-| AT-CO-04 | A model needed for classification only | `CLASSIFY` (`haiku`), effort `low`, 1 turn |
+| AT-CO-04 | A model needed for classification only | `CLASSIFY` (`haiku`), effort `low` |
 | AT-CO-05 | A candidate at 0.6 or more, or a split | `JUDGE` (`sonnet`), effort `medium` |
 | AT-CO-06 | A plan rejected by the schema; a `max_tokens` stop; an unavailable model | One repair turn, counted against the cap; then PA's move (schema rejected). A `max_tokens` stop is "budget reached" with writes withheld; an unavailable model is recorded and the writes wait, with no fallback |
 | AT-CO-07 | A `max_tokens` stop | Retired: merged into AT-CO-06 |
