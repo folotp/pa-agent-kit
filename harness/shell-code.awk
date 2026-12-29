@@ -50,6 +50,16 @@ BEGIN {
   # program their arguments name. One blank stands between two names.
   joins = " eval ssh watch parallel trap "
   wrappers = " env sudo doas command builtin exec nohup nice ionice time timeout stdbuf setsid flock xargs find docker podman kubectl mise busybox chronic unbuffer "
+  # Options with a separate operand in wrappers the policy matcher recognizes. Attached values are
+  # already one word. Track these only in all_commands mode, where the program position matters.
+  wrapper_values["env"] = " -u --unset -C --chdir -S --split-string "
+  wrapper_values["timeout"] = " -s --signal -k --kill-after "
+  wrapper_values["nice"] = " -n --adjustment "
+  wrapper_values["stdbuf"] = " -i --input -o --output -e --error "
+  wrapper_values["time"] = " -f --format -o --output "
+  wrapper_values["exec"] = " -a "
+  wrapper_values["sudo"] = " -u --user -g --group -h --host -p --prompt -C --close-from -D --chdir -R --chroot -r --role -t --type -T --command-timeout "
+  wrapper_values["xargs"] = " -a --arg-file -d --delimiter -E -I -L -n --max-args -P --max-procs -s --max-chars "
   mark["("] = "\005"; mark[")"] = "\006"; mark["`"] = "\007"; mark["<"] = "\016"; mark[">"] = "\017"
   escape["a"] = 7; escape["b"] = 8; escape["e"] = 27; escape["E"] = 27; escape["f"] = 12
   escape["n"] = 10; escape["r"] = 13; escape["t"] = 9; escape["v"] = 11
@@ -151,11 +161,14 @@ function end_word(f,   value, name, here, program) {
     delimiter_tabs[f, heredocs[f]] = (here == "<<-")
   } else if (here == "<<<") {
     if (feeds_shell[f]) word_to_text(f, new_text("code"), 1)
+  } else if (here == "" && wrapper_operand[f]) {
+    wrapper_operand[f] = 0
   } else if (here == "") {
     words[f]++
     name = value
     sub(/^.*\//, "", name)
-    # The program: the first word, or any word after a wrapper, whose options are not followed.
+    # The all_commands projection uses the first executable after wrappers, their known options,
+    # and assignments. The existing nested-code reader keeps its conservative wrapper scan.
     program = (words[f] == 1 || (!all_commands && wrapped[f]))
     if (joining[f]) {
       word_to_text(f, joining[f], 1)
@@ -176,9 +189,12 @@ function end_word(f,   value, name, here, program) {
     }
     if (words[f] == 1) {
       if (name == "git") calls_git[f] = 1
-      if (index(wrappers, " " name " ")) { wrapped[f] = 1; words[f] = 0 }
+      if (index(wrappers, " " name " ")) { wrapped[f] = all_commands ? name : 1; words[f] = 0 }
       else if (value ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/ || word_size[f] > 256) words[f] = 0
-      else if (wrapped[f] && value ~ /^[-0-9]/) words[f] = 0
+      else if (wrapped[f] && value ~ /^[-0-9]/) {
+        if (all_commands && index(wrapper_values[wrapped[f]], " " value " ")) wrapper_operand[f] = 1
+        words[f] = 0
+      }
       else if (!word_quoted[f]) {
         if (value == "case") cases[f]++
         else if (value == "esac" && cases[f] > 0) cases[f]--
@@ -199,7 +215,7 @@ function end_command(f,   i) {
   if (redirected[f]) print_command(joined("rest", f, rest_size[f]))
   if (banged[f]) print_command(joined("zsh", f, rest_size[f]))
   line_size[f] = rest_size[f] = words[f] = hidden[f] = joining[f] = 0
-  reads_code[f] = runs_shell[f] = feeds_shell[f] = wrapped[f] = calls_git[f] = 0
+  reads_code[f] = runs_shell[f] = feeds_shell[f] = wrapped[f] = wrapper_operand[f] = calls_git[f] = 0
   redirected[f] = banged[f] = after_bang[f] = 0
   redirection[f] = ""
 }

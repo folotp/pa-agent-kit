@@ -3659,6 +3659,8 @@ class AntigravityPolicyTest(GuardAssertions):
             ('printf "%s" "$(gh secret set EXAMPLE)"', "Actions secrets"),
             ("bash -c 'gh secret set EXAMPLE'", "Actions secrets"),
             ("timeout 5 bash -c 'gh secret set EXAMPLE'", "Actions secrets"),
+            ("timeout -s TERM 5 bash -c 'gh secret set --help'", "Actions secrets"),
+            ("env -u SAMPLE bash -c 'gh variable set --help'", "Actions variables"),
         ):
             with self.subTest(command=command):
                 self.assertDenied(run_guard("antigravity", antigravity(command)), reason, "antigravity")
@@ -3666,6 +3668,7 @@ class AntigravityPolicyTest(GuardAssertions):
                         "grep -rn ssh 'run `gh secret set` x' docs",
                         'grep -e bash -c -e "gh secret set" docs/harness-core.md',
                         'timeout 5 grep -e bash -c -e "gh secret set" docs/harness-core.md',
+                        'timeout -s TERM 5 grep -e bash -c -e "gh secret set" docs/harness-core.md',
                         """bash -c 'printf "%s\n" "$1"' _ 'gh secret set'""",
                         "timeout 5 tee \"$FILE\" <<'EOF'\ngh secret set EXAMPLE\nEOF"):
             with self.subTest(command=command):
