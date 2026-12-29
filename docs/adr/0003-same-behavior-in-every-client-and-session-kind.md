@@ -93,6 +93,7 @@ PA decided each difference found on 2026-12-11.
 | X19 | The proxy refuses two REST reads of `github-read`, `user` and `repo-variable` ([0005](0005-github-access-exceptions.md), #411) | Claude Code cloud | Stop with the reader's message and hand the read to a local session | Anthropic's proxy allows both reads |
 | X20 | A session reaches only the repositories attached to it, not every repository of the agent account ([0005](0005-github-access-exceptions.md), #413) | Claude Code cloud | Ask PA to attach the repository | A session can reach every repository of the connected account |
 | X22 | `/dev-plugin-release`, `/dev-harness-release` and the `stable` move have no GA12 evidence; they count as proven when they work on the first real release ([0007](0007-release-skills-proven-on-first-real-release.md), #473) | Every client and session kind | Rehearse the tag and publication scripts on `test-repo`; on a real release or `stable` move, run the skill as written and post the result on #298 | Both skills have released and `stable` has moved twice, for real, from any one client and session kind |
+| X23 | An author-based closure prompt from the guard cannot reach PA ([0008](0008-pa-closes-other-authors-items-in-claude-cloud.md), #493) | Claude Code cloud | The guard refuses the closure and PA closes the item on GitHub | PA approves retiring X23 after a live one-repository test of the guard's prompt and its enforcement |
 
 ### Tracked as issues
 

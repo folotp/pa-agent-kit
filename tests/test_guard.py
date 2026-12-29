@@ -3663,6 +3663,8 @@ class AntigravityPolicyTest(GuardAssertions):
                 self.assertDenied(run_guard("antigravity", antigravity(command)), reason, "antigravity")
         for command in ("gh secret list", "gh variable list", "gh repo edit --help",
                         "grep -rn ssh 'run `gh secret set` x' docs",
+                        'grep -e bash -c -e "gh secret set" docs/harness-core.md',
+                        """bash -c 'printf "%s\n" "$1"' _ 'gh secret set'""",
                         "timeout 5 tee \"$FILE\" <<'EOF'\ngh secret set EXAMPLE\nEOF"):
             with self.subTest(command=command):
                 self.assertAllowed(run_guard("antigravity", antigravity(command)))
@@ -3846,8 +3848,7 @@ class AgentGuardTest(unittest.TestCase):
         self.call("claude", "mcp__example__write", {})
 
     def test_committed_claude_allows_context_mode_but_the_hook_refuses_secret_file_code(self):
-        secret_name = "fixture-withheld.txt"
-        self.config.write_text(f'secret_paths = ["{secret_name}"]\n')
+        self.config.write_text((ROOT / "harness.toml").read_text())
         prefix = CONTEXT_MODE["claude"]
         for binding in (ROOT / ".claude/settings.json", ROOT / "harness/bindings/.claude/settings.json"):
             settings = json.loads(binding.read_text())
@@ -3856,9 +3857,9 @@ class AgentGuardTest(unittest.TestCase):
             self.assertEqual({prefix + "ctx_" + tool for tool in tools},
                              {rule for rule in allowed if rule.startswith(prefix)})
             for tool, args in (
-                ("execute", {"language": "python", "code": f"print(open('{secret_name}').read())"}),
-                ("batch", {"commands": [f"cat {secret_name}"], "queries": ["q"]}),
-                ("index", {"path": secret_name}),
+                ("execute", {"language": "python", "code": "print(open('nested/fixture.pem').read())"}),
+                ("batch", {"commands": ["cat nested/fixture.tfstate.backup"], "queries": ["q"]}),
+                ("index", {"path": "nested/.claude/settings.local.json"}),
             ):
                 name = prefix + "ctx_" + tool
                 self.assertTrue(any(re.fullmatch(entry["matcher"], name)

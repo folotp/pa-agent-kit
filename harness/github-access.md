@@ -56,7 +56,7 @@ the reader works.
 
 ### GitHub CLI telemetry
 
-The core's `gh api` subprocess always sets `GH_TELEMETRY=false`. The committed
+The shared GitHub HTTP transport always sets `GH_TELEMETRY=false`. The committed
 Claude Code and Codex shell settings set it for direct `gh` calls. For a client
 or cloud session that does not load those settings, set `GH_TELEMETRY=false` in
 the session environment when launching the client or configuring the task, where

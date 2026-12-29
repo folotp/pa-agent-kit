@@ -161,10 +161,16 @@ function end_word(f,   value, name, here, program) {
       word_to_text(f, joining[f], 1)
       append(joining[f], " ")
     } else if ((program && index(joins, " " name " ")) || (name == "foreach" && calls_git[f])) joining[f] = new_text("code")
-    else if (reads_code[f] && word_blank[f]) word_to_text(f, new_text("code"), 1)
+    else if (reads_code[f] && (all_commands || word_blank[f])) {
+      if (!all_commands || value !~ /^[-+]/) {
+        word_to_text(f, new_text("code"), 1)
+        if (all_commands) reads_code[f] = runs_shell[f] = 0
+      }
+    }
     else if (runs_shell[f] && value ~ /^([-+][A-Za-z]*c[A-Za-z]*|--command)$/) reads_code[f] = 1
     else if (runs_shell[f] && word_blank[f] && (word[f, 1] word[f, 2]) == "--command=") word_to_text(f, new_text("code"), 3)
-    else if (name ~ /^((ba|z|k|mk|da|a|fi|c|tc|ya)?sh|su)$/ || (words[f] == 1 && value ~ /^[$]/)) {
+    else if ((!all_commands || program) &&
+             (name ~ /^((ba|z|k|mk|da|a|fi|c|tc|ya)?sh|su)$/ || (words[f] == 1 && value ~ /^[$]/))) {
       runs_shell[f] = 1
       if (program) feeds_shell[f] = 1
     }

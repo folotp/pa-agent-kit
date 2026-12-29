@@ -157,6 +157,13 @@ judge_agent_call() {
       if [ "$kind" = conf ] && [ "$key" = secret_paths ]; then paths="$value"; break; fi
     done < <(printf '%s\n' "$settings")
   fi
+  # The context-mode process has its own filesystem access, so guard these named secret
+  # classes even when a repository has no extra path rules. The helper still checks its own rules.
+  case "$tool" in
+    mcp__*__ctx_execute | mcp__*__ctx_batch | mcp__*__ctx_index)
+      paths="${paths:+$paths }**/.env **/.env.* **/*.pem **/*.key **/*.tfstate **/*.tfstate.* **/settings.local.json"
+      ;;
+  esac
   if [ -n "$paths" ] || [ -e "$root/.agents/hooks/agent-guard.json" ] || [ -L "$root/.agents/hooks/agent-guard.json" ]; then
     # Keep the helper's protocol and diagnostics. An unexpected invocation failure still denies.
     # The helper prints on stdout only Antigravity's denial, with status 0: it is the one decision
