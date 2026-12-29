@@ -2885,6 +2885,7 @@ read_nested_code() {
     case $part in
       $'\002') complete=1 ;;
       $'\002long') deny "cannot read the redirections or the shell code inside quotes in time (too long, or nested too deep): split the command, or put it in a script file" ;;
+      $'\002split-env') deny "Antigravity's guard cannot judge the program formed by env's split-string option; run that program directly as its own command" ;;
       *) nested_parts+=("$part") ;;
     esac
   done < <(printf '%s\n' "$1" | LC_ALL=C awk -v all_commands="${2:-}" -f "$guard_dir/shell-code.awk" 2>/dev/null | plain_api_paths)

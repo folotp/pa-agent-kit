@@ -3661,6 +3661,8 @@ class AntigravityPolicyTest(GuardAssertions):
             ("timeout 5 bash -c 'gh secret set EXAMPLE'", "Actions secrets"),
             ("timeout -s TERM 5 bash -c 'gh secret set --help'", "Actions secrets"),
             ("env -u SAMPLE bash -c 'gh variable set --help'", "Actions variables"),
+            ("env -S 'gh variable set --help'", "split-string option"),
+            ("env --split-string='gh secret set --help'", "split-string option"),
         ):
             with self.subTest(command=command):
                 self.assertDenied(run_guard("antigravity", antigravity(command)), reason, "antigravity")
