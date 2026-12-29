@@ -138,11 +138,18 @@ class TrustTest(unittest.TestCase):
         identities = ["folotp-agent", "good[bot]"]
 
         self.assertEqual(({"folotp-agent": 101}, ["good[bot]"]),
-                         evidence.resolve_identities(reader, REPO, identities))
+                         evidence.resolve_identities(reader, REPO, identities, allow_unreadable_bots=True))
         reader.rest.assert_called_once_with("/user", REPO)
 
         reader.rest.return_value = ({"login": "folotp", "id": 1, "type": "User"}, {})
-        self.assertEqual(({}, identities), evidence.resolve_identities(reader, REPO, identities))
+        self.assertEqual(({}, identities), evidence.resolve_identities(reader, REPO, identities, allow_unreadable_bots=True))
+
+    def test_state_dependent_reads_refuse_unreadable_bot_profiles(self):
+        reader = Mock()
+        reader.read.side_effect = RequestFailed(403, reason=PATH_REFUSED)
+        with self.assertRaisesRegex(RequestFailed, "proxy refuses the API path"):
+            evidence.resolve_identities(reader, REPO, ["github-actions[bot]"])
+        reader.rest.assert_not_called()
 
     def test_other_access_failures_are_not_treated_as_cloud_profile_refusals(self):
         for failure in (RequestFailed(403), RequestFailed(403, reason=NOT_ATTACHED),

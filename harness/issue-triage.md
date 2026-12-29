@@ -257,9 +257,11 @@ defines identities and approvals.
 
 In Claude Code cloud the proxy may refuse public account profiles (X19). Triage
 can identify its configured agent account by numeric ID from the authenticated
-`/user` response. A configured bot whose profile cannot be read remains
-unresolved and contributes no trusted authorship. Use a local session for an
-operation that needs that bot's authorship or the GraphQL API.
+`/user` response. The single-issue actions can still run on verified targets
+when a bot's profile is refused. They treat that bot's authorship as unverified.
+Use a local session for the queue, evidence, preview and reconciliation if a bot
+profile is refused. Those operations need trusted summaries to report or change
+state. Operations that need GraphQL also continue to require a local session.
 
 Free and private repositories are supported. Triage uses no rulesets.
 

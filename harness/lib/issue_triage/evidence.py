@@ -167,14 +167,16 @@ def classify_comment(comment, provenance, edited_by_outsider=False):
     return "comment", None
 
 
-def resolve_identities(reader, repo, logins):
+def resolve_identities(reader, repo, logins, *, allow_unreadable_bots=False):
     """`({login: id}, [unresolved logins])` for the configuration's machine identities.
 
     A login must match the returned account (case aside). The agent login must resolve to a User.
     Other configured logins must resolve to Bots. A 404 or mismatch leaves the identity untrusted.
     When Claude Code cloud's proxy refuses a public profile, use the supported /user endpoint for
-    the configured agent account. A bot whose profile is refused remains untrusted. Other failures
-    propagate and make the evidence incomplete.
+    the configured agent account. Single-issue actions may leave an unreadable bot untrusted because
+    they check whether the caller and target author can be verified. State-dependent operations need
+    all configured profile reads to succeed or explicitly return 404, so they cannot mistake an
+    unreadable bot's summary for missing state. Other read failures still propagate.
     """
     resolved, unresolved = {}, []
     for login in logins:
@@ -183,7 +185,12 @@ def resolve_identities(reader, repo, logins):
             user = reader.read("user", repo, login=login)["items"]
         except RequestFailed as exc:
             if exc.status == 403 and not exc.rate_limited and str(exc) == PATH_REFUSED:
-                user = reader.rest("/user", repo)[0] if is_agent else None
+                if is_agent:
+                    user = reader.rest("/user", repo)[0]
+                elif allow_unreadable_bots:
+                    user = None
+                else:
+                    raise
             elif exc.status == 404:
                 user = None
             else:
