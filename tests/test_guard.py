@@ -3663,6 +3663,9 @@ class AntigravityPolicyTest(GuardAssertions):
             ("env -u SAMPLE bash -c 'gh variable set --help'", "Actions variables"),
             ("env -S 'gh variable set --help'", "split-string option"),
             ("env --split-string='gh secret set --help'", "split-string option"),
+            ("env -S'printf %s " + " x" * 300 + "'", "split-string option"),
+            ("env --split-string='printf %s " + " x" * 300 + "'", "split-string option"),
+            ("env '--split-'string='printf %s " + " x" * 300 + "'", "split-string option"),
         ):
             with self.subTest(command=command):
                 self.assertDenied(run_guard("antigravity", antigravity(command)), reason, "antigravity")

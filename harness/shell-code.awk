@@ -52,6 +52,7 @@ BEGIN {
   wrappers = " env sudo doas command builtin exec nohup nice ionice time timeout stdbuf setsid flock xargs find docker podman kubectl mise busybox chronic unbuffer "
   # Options with a separate operand in wrappers the policy matcher recognizes. Attached values are
   # already one word. Track these only in all_commands mode, where the program position matters.
+  env_split_option = "^(-[i0v]*S|--split-string(=|$))"
   wrapper_values["env"] = " -u --unset -C --chdir "
   wrapper_values["timeout"] = " -s --signal -k --kill-after "
   wrapper_values["nice"] = " -n --adjustment "
@@ -190,14 +191,15 @@ function end_word(f,   value, name, here, program) {
     if (words[f] == 1) {
       if (name == "git") calls_git[f] = 1
       if (index(wrappers, " " name " ")) { wrapped[f] = all_commands ? name : 1; words[f] = 0 }
-      else if (value ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/ || word_size[f] > 256) words[f] = 0
-      else if (all_commands && wrapped[f] == "env" && (value ~ /^(-[i0v]*S|--split-string(=|$))/ ||
-                word[f, 1] ~ /^(-[i0v]*S|--split-string(=|$))/)) {
+      else if (all_commands && wrapped[f] == "env" &&
+               (value ~ env_split_option || (word_size[f] > 256 &&
+                joined("word", f, 16) ~ env_split_option))) {
         # This option splits its argument into a new executable and arguments using env's grammar.
         # Require a direct command rather than guessing at that grammar.
         print "\002split-env"
         exit
       }
+      else if (value ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/ || word_size[f] > 256) words[f] = 0
       else if (wrapped[f] && value ~ /^[-0-9]/) {
         if (all_commands && index(wrapper_values[wrapped[f]], " " value " ")) wrapper_operand[f] = 1
         words[f] = 0
