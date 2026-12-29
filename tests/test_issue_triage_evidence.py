@@ -20,7 +20,7 @@ import gh_stub
 import triage_support as support
 from triage_ids import covers
 
-from github_http import Refusal, RequestFailed
+from github_http import NOT_ATTACHED, PATH_REFUSED, Refusal, RequestFailed
 from issue_triage import client, config, evidence, phrases, projection, sanitize, scorer, text
 from issue_triage.limits import CANDIDATE_ISSUES, CANDIDATE_PAGES, JUDGE_CANDIDATE_BYTES, PROJECTION_MAX_BYTES
 
@@ -129,6 +129,30 @@ class TrustTest(unittest.TestCase):
 
         with self.assertRaises(RequestFailed):
             evidence.resolve_identities(Failing(), REPO, ["good[bot]"])
+
+
+    def test_cloud_profile_refusal_uses_only_the_authenticated_agent_and_leaves_bots_unresolved(self):
+        reader = Mock()
+        reader.read.side_effect = RequestFailed(403, reason=PATH_REFUSED)
+        reader.rest.return_value = ({"login": "folotp-agent", "id": 101, "type": "User"}, {})
+        identities = ["folotp-agent", "good[bot]"]
+
+        self.assertEqual(({"folotp-agent": 101}, ["good[bot]"]),
+                         evidence.resolve_identities(reader, REPO, identities))
+        reader.rest.assert_called_once_with("/user", REPO)
+
+        reader.rest.return_value = ({"login": "folotp", "id": 1, "type": "User"}, {})
+        self.assertEqual(({}, identities), evidence.resolve_identities(reader, REPO, identities))
+
+    def test_other_access_failures_are_not_treated_as_cloud_profile_refusals(self):
+        for failure in (RequestFailed(403), RequestFailed(403, reason=NOT_ATTACHED),
+                        RequestFailed(403, {"retry-after": "60"}, reason=PATH_REFUSED)):
+            with self.subTest(failure=str(failure)):
+                reader = Mock()
+                reader.read.side_effect = failure
+                with self.assertRaises(RequestFailed):
+                    evidence.resolve_identities(reader, REPO, ["folotp-agent"])
+                reader.rest.assert_not_called()
 
 
 class RemoteConfigTest(unittest.TestCase):

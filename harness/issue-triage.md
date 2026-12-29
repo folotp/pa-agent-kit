@@ -255,6 +255,12 @@ Local commands follow the repository’s GitHub access instructions in
 [GitHub access decision](https://github.com/folotp/pa-agent-kit/blob/main/harness/docs/adr/0007-github-access-identities-and-approvals.md)
 defines identities and approvals.
 
+In Claude Code cloud the proxy may refuse public account profiles (X19). Triage
+can identify its configured agent account by numeric ID from the authenticated
+`/user` response. A configured bot whose profile cannot be read remains
+unresolved and contributes no trusted authorship. Use a local session for an
+operation that needs that bot's authorship or the GraphQL API.
+
 Free and private repositories are supported. Triage uses no rulesets.
 
 ## 4. What a repository configures

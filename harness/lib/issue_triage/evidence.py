@@ -28,7 +28,7 @@ import os
 import re
 import subprocess
 
-from github_http import Refusal, RequestFailed, repo_name
+from github_http import PATH_REFUSED, Refusal, RequestFailed, repo_name
 from github_read import Reader
 
 from . import scorer, text
@@ -172,17 +172,23 @@ def resolve_identities(reader, repo, logins):
 
     A login must match the returned account (case aside). The agent login must resolve to a User.
     Other configured logins must resolve to Bots. A 404 or mismatch leaves the identity untrusted.
-    Other read failures propagate and make the evidence incomplete.
+    When Claude Code cloud's proxy refuses a public profile, use the supported /user endpoint for
+    the configured agent account. A bot whose profile is refused remains untrusted. Other failures
+    propagate and make the evidence incomplete.
     """
     resolved, unresolved = {}, []
     for login in logins:
+        is_agent = login.casefold() == AGENT_ACCOUNT
         try:
             user = reader.read("user", repo, login=login)["items"]
-        except RequestFailed as exc:  # no such account: the identity stays untrusted, the safe side
-            if exc.status != 404:
-                raise  # any other failure is incomplete evidence, never a silent loss of trust
-            user = None
-        expected_type = "User" if login.casefold() == AGENT_ACCOUNT else "Bot"
+        except RequestFailed as exc:
+            if exc.status == 403 and not exc.rate_limited and str(exc) == PATH_REFUSED:
+                user = reader.rest("/user", repo)[0] if is_agent else None
+            elif exc.status == 404:
+                user = None
+            else:
+                raise
+        expected_type = "User" if is_agent else "Bot"
         if (isinstance(user, dict) and user.get("type") == expected_type and type(user.get("id")) is int
                 and str(user.get("login", "")).casefold() == login.casefold()):
             resolved[login] = user["id"]
