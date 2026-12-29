@@ -142,7 +142,8 @@ class TrustTest(unittest.TestCase):
         reader.rest.assert_called_once_with("/user", REPO)
 
         reader.rest.return_value = ({"login": "folotp", "id": 1, "type": "User"}, {})
-        self.assertEqual(({}, identities), evidence.resolve_identities(reader, REPO, identities, allow_unreadable_bots=True))
+        with self.assertRaisesRegex(Refusal, "did not verify the configured agent identity"):
+            evidence.resolve_identities(reader, REPO, identities, allow_unreadable_bots=True)
 
     def test_state_dependent_reads_refuse_unreadable_bot_profiles(self):
         reader = Mock()

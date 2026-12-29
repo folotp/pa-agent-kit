@@ -181,12 +181,14 @@ def resolve_identities(reader, repo, logins, *, allow_unreadable_bots=False):
     resolved, unresolved = {}, []
     for login in logins:
         is_agent = login.casefold() == AGENT_ACCOUNT
+        used_session_account = False
         try:
             user = reader.read("user", repo, login=login)["items"]
         except RequestFailed as exc:
             if exc.status == 403 and not exc.rate_limited and str(exc) == PATH_REFUSED:
                 if is_agent:
                     user = reader.rest("/user", repo)[0]
+                    used_session_account = True
                 elif allow_unreadable_bots:
                     user = None
                 else:
@@ -199,6 +201,9 @@ def resolve_identities(reader, repo, logins, *, allow_unreadable_bots=False):
         if (isinstance(user, dict) and user.get("type") == expected_type and type(user.get("id")) is int
                 and str(user.get("login", "")).casefold() == login.casefold()):
             resolved[login] = user["id"]
+        elif used_session_account:
+            raise Refusal("GitHub did not verify the configured agent identity through /user. "
+                          "Check the connected account or run triage in a local session.")
         else:
             unresolved.append(login)
     return resolved, unresolved
