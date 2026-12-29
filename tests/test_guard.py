@@ -3655,11 +3655,15 @@ class AntigravityPolicyTest(GuardAssertions):
             ("gh secret delete EXAMPLE", "Actions secrets"),
             ("gh variable set --help", "Actions variables"),
             ("gh variable delete EXAMPLE", "Actions variables"),
+            ("(gh secret set EXAMPLE)", "Actions secrets"),
+            ('printf "%s" "$(gh secret set EXAMPLE)"', "Actions secrets"),
             ("bash -c 'gh secret set EXAMPLE'", "Actions secrets"),
         ):
             with self.subTest(command=command):
                 self.assertDenied(run_guard("antigravity", antigravity(command)), reason, "antigravity")
-        for command in ("gh secret list", "gh variable list", "gh repo edit --help"):
+        for command in ("gh secret list", "gh variable list", "gh repo edit --help",
+                        "grep -rn ssh 'run `gh secret set` x' docs",
+                        "timeout 5 tee \"$FILE\" <<'EOF'\ngh secret set EXAMPLE\nEOF"):
             with self.subTest(command=command):
                 self.assertAllowed(run_guard("antigravity", antigravity(command)))
 

@@ -18,6 +18,7 @@
 #     takes them out of the words, wherever they stand (issues #378, #381 and #394). zsh reads `>! file`
 #     as one redirection, and bash the `!` as the file, so such a command has a line for each;
 #   - each simple command of the code above, as written;
+#   - in all_commands mode, also ordinary top-level commands (Antigravity's missing deny rules);
 #   - each one of the top level that holds a substitution of several words, or `${…}` with a blank, a
 #     separator or quotes in it, or that follows a comment or a heredoc with a quote in it (the guard's
 #     quote-aware view reads the others well).
@@ -188,7 +189,7 @@ function end_word(f,   value, name, here, program) {
 function end_command(f,   i) {
   end_word(f)
   for (i = 1; i <= heredocs[f]; i++) if (feeds_shell[f] || joining[f]) delimiter_shell[f, i] = 1
-  if (hidden[f] || astray || !top[f]) print_command(joined("line", f, line_size[f]))
+  if (all_commands || hidden[f] || astray || !top[f]) print_command(joined("line", f, line_size[f]))
   if (redirected[f]) print_command(joined("rest", f, rest_size[f]))
   if (banged[f]) print_command(joined("zsh", f, rest_size[f]))
   line_size[f] = rest_size[f] = words[f] = hidden[f] = joining[f] = 0

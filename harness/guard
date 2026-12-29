@@ -2381,7 +2381,6 @@ load_policy_forms() {
   [ -n "$policy_any" ] || deny "the core's GitHub policy ($core/github-policy.json) renders no form: tell PA, who runs \`./dev check\`"
   policy_any="$policy_lead($policy_any)"
   [ -z "$policy_codex_any" ] || policy_codex_any="$policy_lead($policy_codex_any)"
-  policy_absent_any="$rule_lead($policy_absent_any)"
 }
 
 # Issue #390: applies the rendered `ask` and `deny` rules, which this session did not load, to the simple
@@ -2391,9 +2390,15 @@ load_policy_forms() {
 # of a long script in Bash takes seconds.
 judge_absent_rules() {
   local part="" line="" decision="" operation="" re=""
+  # Antigravity applies the missing denials to shell commands read with their quoting intact.
+  # Its new checks must not interpret backticks in a literal body as shell syntax.
+  if [ "$policy_rules_absent" = deny ]; then
+    [ -z "$literal_writes" ] || return 0
+    read_nested_code "$wide_text" all
+    absent_parts=(${nested_parts[@]+"${nested_parts[@]}"})
   # Without the heredoc text there are fewer commands. A gh api call keeps them all: its GraphQL parts come
   # from the narrower text.
-  if [ "$run_text" != "$wide_text" ] && [ -z "$api_seen" ]; then
+  elif [ "$run_text" != "$wide_text" ] && [ -z "$api_seen" ]; then
     split_commands "$run_text" "$views"
     read_nested_code "$run_text"
     absent_parts=(${parts[@]+"${parts[@]}"} ${nested_parts[@]+"${nested_parts[@]}"})
@@ -2411,7 +2416,7 @@ judge_absent_rules() {
         *) deny "$operation PA does it ($core/github-policy.md)" ;;
       esac
     done
-  done < <(printf '%s\n' "${absent_parts[@]}" | matching_lines "$policy_absent_any")
+  done < <(printf '%s\n' "${absent_parts[@]}" | matching_lines "$rule_lead($policy_absent_any)")
 }
 
 # Issue #390: applies the repository's own `ask` and `deny` rules for Bash, which this session did not
@@ -2868,14 +2873,14 @@ reader_decides() { [[ -z "$context_mode" && "$cmd" != *[\'\"\\]* && "$cmd" != *"
 read_nested_code() {
   local part="" complete=""
   nested_parts=()
-  [[ "$1" == *[\'\"\\\`\(\<\>]* || "$1" == *"\${"* ]] || return 0
+  [[ -n "${2:-}" || "$1" == *[\'\"\\\`\(\<\>]* || "$1" == *"\${"* ]] || return 0
   while IFS= read -r part; do
     case $part in
       $'\002') complete=1 ;;
       $'\002long') deny "cannot read the redirections or the shell code inside quotes in time (too long, or nested too deep): split the command, or put it in a script file" ;;
       *) nested_parts+=("$part") ;;
     esac
-  done < <(printf '%s\n' "$1" | LC_ALL=C awk -f "$guard_dir/shell-code.awk" 2>/dev/null | plain_api_paths)
+  done < <(printf '%s\n' "$1" | LC_ALL=C awk -v all_commands="${2:-}" -f "$guard_dir/shell-code.awk" 2>/dev/null | plain_api_paths)
   [ -n "$complete" ] || deny "cannot read the redirections and the shell code inside quotes ($core/shell-code.awk): run \`./dev setup\`, then retry, or run the inner command directly"
 }
 
@@ -2889,7 +2894,7 @@ judge_policy_forms() {
   read_policy_scope
   if [ -n "$policy_scope" ]; then
     refuse_policy_form "$1" "$policy_scope"
-  elif [ -n "$policy_rules_absent" ] && [ -z "$literal_writes" ]; then
+  elif [ -n "$settings_absent" ] && [ -z "$literal_writes" ]; then
     absent_parts+=("$1") # judged together at the end, by judge_absent_rules
   fi
 }
