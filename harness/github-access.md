@@ -108,7 +108,7 @@ PA, leave it to PA) is in [github-policy.md](github-policy.md), and is the same 
 | Post in a repository PA does not own | PA posts, from a link that `/dev-file-upstream` prepares ([below](#upstream-posts)) |
 | Merge, mark a PR ready, change a setting, a secret or a ruleset | PA, on GitHub or in a terminal of PA's own |
 
-Four differences between sessions are approved exceptions of
+Approved differences between sessions are recorded in
 [root ADR 0003](https://github.com/folotp/pa-agent-kit/blob/main/docs/adr/0003-same-behavior-in-every-client-and-session-kind.md):
 
 - A Claude Code cloud session has no GraphQL (X16). `gh pr` and `gh issue` use it, so call `gh api` with a

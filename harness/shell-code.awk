@@ -156,7 +156,7 @@ function end_word(f,   value, name, here, program) {
     name = value
     sub(/^.*\//, "", name)
     # The program: the first word, or any word after a wrapper, whose options are not followed.
-    program = (words[f] == 1 || wrapped[f])
+    program = (words[f] == 1 || (!all_commands && wrapped[f]))
     if (joining[f]) {
       word_to_text(f, joining[f], 1)
       append(joining[f], " ")
