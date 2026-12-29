@@ -3471,7 +3471,7 @@ class CodexRestTest(GuardAssertions):
                 self.assertAllowed(self.codex(command))
                 self.assertAllowed(run_guard("claude", {**claude(command), "cwd": self.root}))
 
-    def test_codex_fails_closed_without_the_policy(self):
+    def test_clients_that_need_the_guard_policy_fail_closed_without_it(self):
         with tempfile.TemporaryDirectory() as directory:
             core = Path(directory) / ".harness"
             core.mkdir()
@@ -3482,7 +3482,8 @@ class CodexRestTest(GuardAssertions):
                               "github-policy.json")
             self.assertAllowed(run_guard("codex", claude("ls -la", tool="exec_command"), guard=guard))
             self.assertAllowed(run_guard("claude", claude("gh issue view 7"), guard=guard))
-            self.assertAllowed(run_guard("antigravity", antigravity("gh issue view 7"), guard=guard))
+            self.assertDenied(run_guard("antigravity", antigravity("gh issue view 7"), guard=guard),
+                              "github-policy.json", "antigravity")
 
 
 class NewRefusalBindingTest(GuardAssertions):
@@ -3646,6 +3647,22 @@ PYCODE"""
                 result = subprocess.run(["/bin/sh", "-c", hook], cwd=tmp, input="{}",
                                         capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 0 if script and "exit 0" in script else 2, result.stderr)
+
+class AntigravityPolicyTest(GuardAssertions):
+    def test_antigravity_applies_rule_only_denies(self):
+        for command, reason in (
+            ("gh secret set --help", "Actions secrets"),
+            ("gh secret delete EXAMPLE", "Actions secrets"),
+            ("gh variable set --help", "Actions variables"),
+            ("gh variable delete EXAMPLE", "Actions variables"),
+            ("bash -c 'gh secret set EXAMPLE'", "Actions secrets"),
+        ):
+            with self.subTest(command=command):
+                self.assertDenied(run_guard("antigravity", antigravity(command)), reason, "antigravity")
+        for command in ("gh secret list", "gh variable list", "gh repo edit --help"):
+            with self.subTest(command=command):
+                self.assertAllowed(run_guard("antigravity", antigravity(command)))
+
 
 class AgentGuardTest(unittest.TestCase):
     def setUp(self):
@@ -3823,6 +3840,26 @@ class AgentGuardTest(unittest.TestCase):
         self.call("antigravity", "call_mcp_tool", {"ServerName": "example", "ToolName": "write"},
                   denied=True, reason="repository hook refused")
         self.call("claude", "mcp__example__write", {})
+
+    def test_committed_claude_allows_context_mode_but_the_hook_refuses_secret_file_code(self):
+        secret_name = "fixture-withheld.txt"
+        self.config.write_text(f'secret_paths = ["{secret_name}"]\n')
+        prefix = CONTEXT_MODE["claude"]
+        for binding in (ROOT / ".claude/settings.json", ROOT / "harness/bindings/.claude/settings.json"):
+            settings = json.loads(binding.read_text())
+            tools = ("execute", "batch", "index", "search", "resume", "stats", "doctor")
+            allowed = settings["permissions"]["allow"]
+            self.assertEqual({prefix + "ctx_" + tool for tool in tools},
+                             {rule for rule in allowed if rule.startswith(prefix)})
+            for tool, args in (
+                ("execute", {"language": "python", "code": f"print(open('{secret_name}').read())"}),
+                ("batch", {"commands": [f"cat {secret_name}"], "queries": ["q"]}),
+                ("index", {"path": secret_name}),
+            ):
+                name = prefix + "ctx_" + tool
+                self.assertTrue(any(re.fullmatch(entry["matcher"], name)
+                                    for entry in settings["hooks"]["PreToolUse"]))
+                self.call("claude", name, args, denied=True)
 
     def test_context_mode_tools_are_judged_by_the_paths_they_run_or_read(self):
         # Issue #135: protected paths named in the code or commands of ctx_execute and ctx_batch,

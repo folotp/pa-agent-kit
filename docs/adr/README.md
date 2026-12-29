@@ -110,11 +110,12 @@ Execution work for a decision already recorded goes in an issue, not a new ADR.
 |---|---|---|
 | [0001](0001-protect-main-with-a-ruleset.md) | Protect main with a repository ruleset and no bypass | Accepted; amended by 0002 |
 | [0002](0002-admin-pull-request-bypass-on-main.md) | Let the repository admin bypass main's ruleset in pull requests only | Accepted |
-| [0003](0003-same-behavior-in-every-client-and-session-kind.md) | Same behavior in every client and session kind | Accepted; amended by 0004, 0005, 0006 and 0007 |
+| [0003](0003-same-behavior-in-every-client-and-session-kind.md) | Same behavior in every client and session kind | Accepted; amended by 0004, 0005, 0006, 0007 and 0008 |
 | [0004](0004-independent-review-with-codex-subagents.md) | Independent Normal-tier review with Codex subagents | Accepted |
 | [0005](0005-github-access-exceptions.md) | GitHub access: gaps closed and exceptions left | Accepted; amended by 0006 |
 | [0006](0006-antigravity-permission-rules-exception.md) | Antigravity has no committed permission rules: approved exception | Accepted |
 | [0007](0007-release-skills-proven-on-first-real-release.md) | The release skills and the `stable` move are proven on the first real release: approved exception | Accepted |
+| [0008](0008-pa-closes-other-authors-items-in-claude-cloud.md) | PA closes other authors' issues and PRs in Claude Code cloud | Accepted |
 
 ### Harness core log (`harness/docs/adr/`)
 

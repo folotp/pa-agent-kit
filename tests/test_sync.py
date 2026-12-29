@@ -263,7 +263,7 @@ class SyncTest(unittest.TestCase):
                                  renderer.merge_entries(current, previous, incoming))
         identity = renderer.identity_env(ROOT / "harness" / renderer.IDENTITY)
         self.assertCountEqual([entry["key"] for entry in claude if entry["mode"] == "replace"],
-                              [["env", name] for name in identity])
+                              [["env", name] for name in (*identity, "GH_TELEMETRY")])
         self.assertIn("generated", declared[renderer.CODEX.as_posix()])
         self.assertIn("binding-ownership.json", (ROOT / "harness/core.files").read_text().split())
 
@@ -312,6 +312,8 @@ class SyncTest(unittest.TestCase):
         older = json.loads(binding.read_text())
         for key in ("ask", "deny"):
             del older["permissions"][key]
+        older["permissions"]["allow"] = ["Bash(./.harness/github-read *)"]
+        older.get("env", {}).pop("GH_TELEMETRY", None)
         binding.write_text(json.dumps(older, indent=2) + "\n")
         manifest = self.workshop / "harness/core.files"
         manifest.write_text("".join(line for line in manifest.read_text().splitlines(keepends=True)
@@ -567,11 +569,11 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         text = (self.consumer / ".claude/settings.json").read_text()
         merged = json.loads(text)
-        core = json.loads(self.binding(".claude/settings.json"))["hooks"]["PreToolUse"]
+        core = json.loads(self.binding(".claude/settings.json"))
         self.assertEqual(list(merged), ["permissions", "hooks", "model", "sandbox", "env"])
-        self.assertEqual(merged["hooks"]["PreToolUse"], own["hooks"]["PreToolUse"] + core)
+        self.assertEqual(merged["hooks"]["PreToolUse"], own["hooks"]["PreToolUse"] + core["hooks"]["PreToolUse"])
         self.assertEqual(merged["permissions"]["allow"],
-                         own["permissions"]["allow"] + ["Bash(./.harness/github-read *)"])
+                         own["permissions"]["allow"] + core["permissions"]["allow"])
         self.assertEqual(merged["model"], own["model"])
         self.assertEqual(merged["hooks"]["PostToolUse"], own["hooks"]["PostToolUse"])
         self.assertIn('\n    "permissions"', text, "the file's indentation is kept")

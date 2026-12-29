@@ -232,6 +232,11 @@ esac
 settings_absent=""
 [ "$agent" != claude ] || [ "$tool" != Bash ] || settings_absent="${HARNESS_SETTINGS_ABSENT:-}"
 
+# Antigravity has no native policy rules (X18). Apply the core's rendered denials here too.
+# Its approvals still go through the guard's existing command-specific checks.
+policy_rules_absent=${settings_absent:+all}
+[ "$agent" != antigravity ] || policy_rules_absent=deny
+
 # A judged command that is present but not a string (an array, a number, an object) denies: the
 # agent may still run it, and the guard cannot say what it is.
 cmd="$(printf '%s' "$payload" | jq -r "$cmd_path"' | if . == null then "" elif type == "string" then . else error("not a string") end' 2>/dev/null)" ||
@@ -822,6 +827,9 @@ closure_re="${gh}(issue|pr)${flags}[[:space:]]+(close|delete)${end}"
 closure_mutation_re="(closeIssue|closePullRequest|deleteIssue)([^A-Za-z]|$)"
 # What an agent does instead of a closure that the guard refuses because it cannot name the item.
 closure_way="Close one item per command, by its number and with nothing else in the command (gh issue close <n> or gh pr close <n>, with -R OWNER/NAME when the checkout does not settle the repository): the guard then looks up who opened it, an agent's own item passes, and PA decides about any other"
+if [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then
+  closure_way="Close one item per command, by its number, using REST in Claude Code cloud: gh api -X PATCH repos/OWNER/NAME/issues/<n> -f state=closed -f state_reason=not_planned (for an issue closed as not planned), or gh api -X PATCH repos/OWNER/NAME/pulls/<n> -f state=closed (for a PR). Leave off output filters and run a separate read if needed. The guard looks up who opened it; PA closes other authors' items and deletes issues on GitHub"
+fi
 # The identities agents work or worked under: the agent account, and the retired Apps, whose issues
 # and PRs are still there (ADR 0007).
 agent_logins=" folotp-agent folotp-claude[bot] folotp-codex[bot] folotp-antigravity[bot] "
@@ -1187,6 +1195,12 @@ workflow_push_way="Run \`$core/push-workflow <full commit SHA> <branch>\` from t
 need_triage_approval() {
   local what="this runs issue-triage take or migrate, or may"
   [ "$agent" != antigravity ] || what="issue-triage take and migrate are refused in Antigravity, where no prompt reaches PA (folotp/pa-agent-kit#404)"
+  # The prose mask stops at substitutions because it does not follow their nested quoting.
+  # Keep the refusal, but explain why a GitHub body elsewhere in the command may be read as code.
+  # shellcheck disable=SC2016 # match the literal substitution opener
+  if [ "$shell_text" = shell ] && [[ "$cmd" == *gh*api* && ( "$cmd" == *'$('* || "$cmd" == *'`'* ) ]]; then
+    what="$what. A shell substitution prevents the guard from treating GitHub body text as prose. If this only sends text, put the complete body in a file and pass -F body=@FILE with the REST write as a separate command"
+  fi
   ask_unless_rule "$1" "$what" "queue the request for PA instead with \`$core/issue-triage ask <n> --question TEXT\`, which comments on the issue and assigns PA"
 }
 
@@ -2326,7 +2340,7 @@ rule_shell_call="($rule_syntax|$rule_bracket)(eval|[a-z]*sh[[:space:]"$'\001'"]+
 policy_lead='(^|[[:space:];&|(`/])'
 form_lines=()
 codex_lines=()
-# What settings_absent judges: the lines that render as a rule, so not the `guard` kind, which this
+# What policy_rules_absent judges: the lines that render as a rule, so not the `guard` kind, which this
 # guard decides by the target.
 absent_lines=()
 absent_parts=()
@@ -2350,7 +2364,8 @@ load_policy_forms() {
   while IFS=$'\t' read -r decision kind operation re; do
     form_lines+=("$decision"$'\t'"$operation"$'\t'"$re")
     policy_any="${policy_any:+$policy_any|}$re"
-    if [ -n "$settings_absent" ] && [ "$kind" != guard ]; then
+    if [ -n "$policy_rules_absent" ] && [ "$kind" != guard ] &&
+        { [ "$policy_rules_absent" != deny ] || [ "$decision" != ask ]; }; then
       absent_lines+=("$decision"$'\t'"$operation"$'\t'"$re")
       policy_absent_any="${policy_absent_any:+$policy_absent_any|}$re"
     fi
@@ -2660,7 +2675,7 @@ literal_writes=""
 if [[ "$cmd" == *"<<"* ]] && [[ "$tool" != mcp__*__ctx_batch ]] && [ -z "$control_characters" ]; then
   release_write=""
   [[ "$cmd" != *releases* ]] || release_write=1
-  if [ -n "$release_write" ] || [[ -n "$settings_absent" || "$cmd" == *gh* || "$cmd" == *git* || "$cmd" == *-release.py* || "$cmd" == *issue-* ]] || [ -n "$mentions_hookspath" ]; then
+  if [ -n "$release_write" ] || [[ -n "$policy_rules_absent" || "$cmd" == *gh* || "$cmd" == *git* || "$cmd" == *-release.py* || "$cmd" == *issue-* ]] || [ -n "$mentions_hookspath" ]; then
     literal_file_writes
     case $? in
       0) literal_writes=1 ;;
@@ -2874,7 +2889,7 @@ judge_policy_forms() {
   read_policy_scope
   if [ -n "$policy_scope" ]; then
     refuse_policy_form "$1" "$policy_scope"
-  elif [ -n "$settings_absent" ] && [ -z "$literal_writes" ]; then
+  elif [ -n "$policy_rules_absent" ] && [ -z "$literal_writes" ]; then
     absent_parts+=("$1") # judged together at the end, by judge_absent_rules
   fi
 }
@@ -3340,12 +3355,12 @@ if [ -n "$nested_text" ]; then
   fi
 fi
 
-# Issue #390: the permission rules of a session that loaded no repository settings.
-if [ -n "$settings_absent" ]; then
+# Core policy rules that the client did not load (#390, #500).
+if [ -n "$policy_rules_absent" ]; then
   run_text=$wide_text # the commands that run: without the heredoc text that is data
   if [[ "$wide_text" == *"<<"* && "$redefined" != yes ]]; then run_text=$(without_heredoc_data "$wide_text"); fi
   judge_absent_rules
-  judge_repository_rules
+  [ -z "$settings_absent" ] || judge_repository_rules
 fi
 
 approvals_pending=1

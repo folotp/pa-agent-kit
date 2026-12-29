@@ -34,6 +34,7 @@ enabled = true
 # Every commit is the agent account's (harness ADR 0007, Identity). The values are those of the core's
 # agent-identity file; ./dev check compares them.
 [shell_environment_policy.set]
+GH_TELEMETRY = "false"
 GIT_AUTHOR_NAME = "folotp-agent"
 GIT_AUTHOR_EMAIL = "369080394+folotp-agent@users.noreply.github.com"
 GIT_COMMITTER_NAME = "folotp-agent"

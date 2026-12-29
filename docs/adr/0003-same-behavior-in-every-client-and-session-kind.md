@@ -4,7 +4,8 @@
   exceptions and tracked differences of GitHub access, and the cloud session kinds, amended by
   [0005](0005-github-access-exceptions.md) (rows X1, X2 and X3 removed, X16 to X20 added); row X18 approved by
   [0006](0006-antigravity-permission-rules-exception.md); row X22 added by
-  [0007](0007-release-skills-proven-on-first-real-release.md)
+  [0007](0007-release-skills-proven-on-first-real-release.md); row X23 added by
+  [0008](0008-pa-closes-other-authors-items-in-claude-cloud.md)
 - **Date:** 2026-12-11
 - **Deciders:** PA (repository owner)
 - **Consulted:** Claude, author of this record

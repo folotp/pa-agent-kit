@@ -1,0 +1,31 @@
+# 0008 — PA closes other authors' issues and PRs in Claude Code cloud
+
+- **Status:** Accepted
+- **Date:** 2026-12-28
+- **Deciders:** PA (repository owner)
+- **Amends:** [0003](0003-same-behavior-in-every-client-and-session-kind.md), approved exception X23
+
+## Context
+
+The guard checks who opened an issue or PR before letting an agent close it.
+Closing another author's item normally needs PA's approval. In Claude Code
+cloud, a rendered permission rule can reach PA, but the guard treats its own
+content-dependent approval checks as unattended. GA12 observed the refusal for
+an issue PA opened, and PA closed the issue on GitHub. The refusal was observed
+after a second repository was attached. The unattended check also applies to
+one-repository sessions.
+
+## Decision
+
+| Row | What is missing | Session | What happens instead | Exit condition |
+|---|---|---|---|---|
+| X23 | A prompt from the guard to close an issue or PR opened by PA or another non-agent author | Claude Code cloud, including a single attached repository | The guard refuses the closure and PA closes the item on GitHub | PA approves retiring the exception after a live one-repository cloud test proves that the guard can prompt for the named item and enforce PA's answer |
+
+PA approved this exception on 2026-12-28. It applies to closures that require an
+author-based approval. The agent can still close its own items through REST,
+subject to the usual checks. This decision requires no guard or approval feature.
+
+## Links
+
+- [PA's decision on #493](https://github.com/folotp/pa-agent-kit/issues/493)
+- [Harness ADR 0007](../../harness/docs/adr/0007-github-access-identities-and-approvals.md)

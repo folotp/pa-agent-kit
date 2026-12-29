@@ -259,6 +259,24 @@ class ClosureAuthorTest(ApprovalAssertions):
                 self.assertAllowed(self.judge("codex", {**claude(command), "cwd": str(self.root)}))
                 self.assertEqual(self.reads()[-1], f"api repos/{repo}/issues/1")
 
+    def test_cloud_closure_advice_names_rest_and_not_planned(self):
+        cloud = {"CLAUDE_CODE_REMOTE": "true"}
+        issue = "gh api -X PATCH repos/folotp/pa-agent-kit/issues/1 -f state=closed -f state_reason=not_planned"
+        pr = "gh api -X PATCH repos/folotp/pa-agent-kit/pulls/1 -f state=closed"
+
+        def judge(command):
+            return self.judge("claude", {**claude(command), "cwd": str(self.root)}, env=cloud)
+
+        for command in (issue, pr):
+            with self.subTest(command=command):
+                self.assertAllowed(judge(command))
+                self.assertDenied(judge(command.replace("/1 ", "/2 ")), "which folotp opened")
+        self.assertAllowed(judge(issue + " --jq .html_url"))
+        self.assertDenied(judge(issue.replace("/1 ", "/2 ") + " --jq .html_url"), "which folotp opened")
+        result = judge(issue + ' --jq "$format"')
+        self.assertDenied(result, "repos/OWNER/NAME/issues/<n> -f state=closed -f state_reason=not_planned")
+        self.assertDenied(result, "Leave off output filters")
+
     def test_an_unreadable_author_needs_pa(self):
         for number in (FAILS, OTHER_NUMBER):
             self.assertNeedsPA(f"gh issue close {number}", "GitHub did not say who opened it")
@@ -322,6 +340,26 @@ class ClosureAuthorTest(ApprovalAssertions):
         command = "gh issue close 2; git push origin HEAD:main"
         for agent, payload in self.payloads(command):
             self.assertDenied(self.judge(agent, payload), "pushes to main", agent)
+
+
+class TriageSubstitutionTest(GuardAssertions):
+    def test_chained_body_with_substitution_names_the_file_form(self):
+        endpoint = "repos/folotp/pa-agent-kit/issues/1"
+        command = (
+            f'gh api -X PATCH {endpoint} -f body="$(cat note.md)"; '
+            f'gh api -X POST {endpoint}/comments -f body="$(cat comment.md) and try issue-triage take"'
+        )
+        result = run_guard("claude", claude(command), env={"CLAUDE_CODE_REMOTE": "true"})
+        self.assertDenied(result, "shell substitution")
+        self.assertDenied(result, "-F body=@FILE")
+
+        file_form = (f"gh api -X PATCH {endpoint} -F body=@note.md; "
+                     f"gh api -X POST {endpoint}/comments -F body=@comment.md")
+        self.assertAllowed(run_guard("claude", claude(file_form), env={"CLAUDE_CODE_REMOTE": "true"}))
+
+    def test_a_real_triage_call_in_a_substitution_still_refuses(self):
+        command = 'printf "%s" "$(./harness/issue-triage take 1)"'
+        self.assertDenied(run_guard("claude", claude(command), env={"CLAUDE_CODE_REMOTE": "true"}), "approval")
 
 
 class WorkflowFileFormsTest(ApprovalAssertions):
@@ -976,6 +1014,13 @@ class ReleaseTest(ApprovalAssertions):
         "gh release edit v1 --notes x",
         "gh release upload v1 x.zip --clobber",
     ]
+
+    def test_the_cloud_tag_preview_matches_the_same_rendered_ask_as_the_write(self):
+        command = "python3 -B scripts/tag-release.py rehearsal --dry-run"
+        self.assertTrue(claude_rule_matches(command, RENDERED_ASK))
+        cloud = {"CLAUDE_CODE_REMOTE": "true"}
+        payload = {**claude(command), "cwd": str(self.root)}
+        self.assertAllowed(self.judge("claude", payload, env=cloud))
 
     def test_a_release_tag_needs_pa_in_each_client(self):
         for command in self.TAGS:
