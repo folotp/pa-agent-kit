@@ -16,7 +16,14 @@
   },
   "permissions": {
     "allow": [
-      "Bash(./.harness/github-read *)"
+      "Bash(./.harness/github-read *)",
+      "mcp__plugin_context-mode_context-mode__ctx_execute",
+      "mcp__plugin_context-mode_context-mode__ctx_batch",
+      "mcp__plugin_context-mode_context-mode__ctx_index",
+      "mcp__plugin_context-mode_context-mode__ctx_search",
+      "mcp__plugin_context-mode_context-mode__ctx_resume",
+      "mcp__plugin_context-mode_context-mode__ctx_stats",
+      "mcp__plugin_context-mode_context-mode__ctx_doctor"
     ],
     "ask": [
       "Bash(harness/push-workflow *)",
@@ -177,6 +184,7 @@
     "GIT_AUTHOR_NAME": "folotp-agent",
     "GIT_AUTHOR_EMAIL": "369080394+folotp-agent@users.noreply.github.com",
     "GIT_COMMITTER_NAME": "folotp-agent",
-    "GIT_COMMITTER_EMAIL": "369080394+folotp-agent@users.noreply.github.com"
+    "GIT_COMMITTER_EMAIL": "369080394+folotp-agent@users.noreply.github.com",
+    "GH_TELEMETRY": "false"
   }
 }

@@ -12,6 +12,7 @@ The commands below run from the root of a repository that syncs the core, where 
 | Session | Login | Set up by |
 |---|---|---|
 | Local, any client | `gh`'s own login, which `gh auth git-credential` gives to git | PA, once per Mac: `gh auth login --hostname github.com --git-protocol https`, signed in as `folotp-agent`, then `gh auth setup-git` |
+| Antigravity local, sandboxed | The connected GitHub plugin supplies credentials to the trusted `gh` CLI | PA installs the Marketplace GitHub plugin and connects it as `folotp-agent` |
 | Claude Code cloud | The vendor's connection. The `GH_TOKEN` in the session is a placeholder that the proxy replaces | PA connects GitHub once, as `folotp-agent` |
 | Codex Cloud | The vendor's connection for git, a network secret for `gh` | PA, in the environment's settings |
 | GitHub Actions | The job's token | The workflow's `permissions` |
@@ -24,6 +25,48 @@ gh api user --jq .login    # folotp-agent
 
 `gh auth status` is not a check: in a Claude Code cloud session it calls the working placeholder
 invalid.
+
+### Antigravity sandbox and the fixed reader
+
+In GA12, direct `gh api` succeeded inside the Antigravity sandbox after PA
+connected the GitHub plugin. `github-read` still reported no credential.
+The reader starts `gh api` as a Python subprocess, inheriting its environment
+and adding noninteractive CLI settings. Antigravity documents a separate
+credential-scoped sandbox for a plugin's trusted CLI. This accounts for the
+available evidence if the client routes the direct command through that trusted
+CLI and leaves child processes in the ordinary sandbox. The routing for
+subprocesses remains to be verified. [Antigravity permission documentation](https://antigravity.google/docs/permissions/#plugin-permissions-and-trusted-clis)
+
+In a project with the core, run these as three separate Antigravity terminal
+tool calls in the same sandbox, with bypass disabled:
+
+```sh
+gh api user --jq .login
+sh -c 'gh api user --jq .login'
+./.harness/github-read '{"operation":"repository","repo":"folotp/pa-agent-kit"}'
+```
+
+Use `./harness/github-read` in the workshop. Record the client version, exit
+status and login or error for each command. If direct `gh` alone works, the
+login is available at direct dispatch but unavailable to a shell child. If both
+`gh` calls work but the reader fails, compare the reader’s executable lookup and
+sandbox restrictions. The reader remains the standing research entry point. If
+it has no login, report the read failure and use an authorized session where
+the reader works.
+
+### GitHub CLI telemetry
+
+The shared GitHub HTTP transport always sets `GH_TELEMETRY=false`. The committed
+Claude Code and Codex shell settings set it for direct `gh` calls. For a client
+or cloud session that does not load those settings, set `GH_TELEMETRY=false` in
+the session environment when launching the client or configuring the task, where
+the client supports it. Keep Antigravity plug-in commands in the client’s
+trusted CLI path. If the session cannot supply the variable there, use another
+client for direct writes.
+
+If a direct write reports a blocked network host, read the target back before
+retrying. The API write may have succeeded before the CLI reported the error
+([#501](https://github.com/folotp/pa-agent-kit/issues/501)).
 
 What the agent account may do is set by its role in each repository, by the `main` and `release-tags`
 rulesets, and by its token's scopes, never by the harness. The client rules and the guard
@@ -65,13 +108,19 @@ PA, leave it to PA) is in [github-policy.md](github-policy.md), and is the same 
 | Post in a repository PA does not own | PA posts, from a link that `/dev-file-upstream` prepares ([below](#upstream-posts)) |
 | Merge, mark a PR ready, change a setting, a secret or a ruleset | PA, on GitHub or in a terminal of PA's own |
 
-Four differences between sessions are approved exceptions of
+Approved differences between sessions are recorded in
 [root ADR 0003](https://github.com/folotp/pa-agent-kit/blob/main/docs/adr/0003-same-behavior-in-every-client-and-session-kind.md):
 
 - A Claude Code cloud session has no GraphQL (X16). `gh pr` and `gh issue` use it, so call `gh api` with a
   REST path, in every client.
 - A local Claude Code session cannot run `/steward` or `/ship` in a repository that uses the core (X17). In
   a cloud session, ask Claude Code to watch the PR.
+- To close one of the agent's issues as not planned in Claude Code cloud, use one
+  literal shell command: `gh api -X PATCH repos/OWNER/NAME/issues/<n> -f state=closed -f state_reason=not_planned`.
+  For a PR, use `gh api -X PATCH repos/OWNER/NAME/pulls/<n> -f state=closed`.
+  Read the result in a separate call if the command with an output filter is
+  refused. For issues or PRs opened by another author, give PA the GitHub link
+  for closure there (X23).
 - A Claude Code cloud session cannot read a user's profile or an Actions variable (X19).
 - A Claude Code cloud session reaches only its attached repositories (X20). Ask PA to attach another one.
 

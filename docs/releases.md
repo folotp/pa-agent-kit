@@ -33,12 +33,12 @@ Agents run it with the session's own `gh` login. Include the refreshed index in 
 Use /dev-help to find the workshop release command. Run `/dev-plugin-release <plugin>` in Claude Code or invoke the same skill by name in Codex or Antigravity. Run it again after each checkpoint.
 
 1. Start a new bump with `/dev-plugin-release <plugin> patch` (or `minor` or `major`). The command plans the manifest and README bump. After explicit approval it opens a draft PR as the agent account. PA reviews, marks it ready and merges it when checks pass. Use `/dev-status` to find the PR.
-2. After the merge, `/dev-plugin-release <plugin>` dry-runs the tag plan against `origin/main`, then the agent runs [the tag script](../scripts/tag-release.py), pinned to the full bump commit SHA. The client asks PA first: **this is PA's first yes**. The script checks the plan, starts the [Release write workflow](../.github/workflows/release-write.yml) on `main`, waits for it and reads the tag back. The workflow runs the same checks again and pushes the tag. The `release-tags` ruleset lets only PA and the workflow's deploy key create `*/v*`, `harness-v*` and `stable` tags.
+2. After the merge, `/dev-plugin-release <plugin>` dry-runs the tag plan against `origin/main`, then the agent runs [the tag script](../scripts/tag-release.py), pinned to the full bump commit SHA. The client asks PA first: **this is PA's first write approval**. The script checks the plan, starts the [Release write workflow](../.github/workflows/release-write.yml) on `main`, waits for it and reads the tag back. The workflow runs the same checks again and pushes the tag. The `release-tags` ruleset lets only PA and the workflow's deploy key create `*/v*`, `harness-v*` and `stable` tags.
 3. The new tag starts the [release workflow](../.github/workflows/release.yml). It opens a draft, builds the plugin archive and one zip per skill from the tagged commit using [the packaging script](../scripts/plugin_zip.py), and attaches them.
 4. `/dev-plugin-release <plugin>` checks for all expected uploaded assets, then the agent runs [the publish script](../scripts/publish-release.py) with the release ID and the approved commit. The client asks PA again: **this is PA's second yes**. The script checks the draft, its tag, its commit and its archives once more, has the same workflow publish by ID and reads the release back. It supplies `tag_name` with the edit so GitHub keeps the draft associated with the correct tag.
 5. `/dev-plugin-release <plugin>` confirms the release is published and immutable. Refresh with `/plugin marketplace update pa-marketplace` and then `/reload-plugins` in Claude Code, or run `codex plugin marketplace upgrade` in Codex.
 
-Those two prompts are the only ones of a release; [moving `stable`](#pin-your-own-installs-to-stable) is a separate one. Never publish from GitHub's new-release form: that skips the draft and its archives, and the release job then refuses the tag as already published ([harness ADR 0007](../harness/docs/adr/0007-github-access-identities-and-approvals.md), decision 6).
+Tagging and publication are the two write approvals; [moving `stable`](#pin-your-own-installs-to-stable) is a separate one. Never publish from GitHub's new-release form: that skips the draft and its archives, and the release job then refuses the tag as already published ([harness ADR 0007](../harness/docs/adr/0007-github-access-identities-and-approvals.md), decision 6).
 
 **Where the prompt reaches PA.** The client's rendered rule asks (`release_tag`, `publish_release` and `move_stable` in [the GitHub policy](../harness/github-policy.md)): in Claude Code local sessions, in Claude Code cloud sessions in default or Accept Edits mode, and in local Codex with `approvals_reviewer` set to `user`. Anywhere else the command is refused, or must not be run: follow ["When an ask cannot reach PA"](../harness/github-policy.md#when-an-ask-cannot-reach-pa).
 
@@ -56,13 +56,16 @@ Those two prompts are the only ones of a release; [moving `stable`](#pin-your-ow
 
 The bypass admits every deploy key of the repository with write access, so add no other one. The [settings baseline](../tools/new-repo/baseline.json) for new repositories leaves the entry out, because only this repository makes releases this way. To replace the key, repeat steps 1 to 3 and 5 and delete the old one.
 
-The harness core has no Release run, so [its draft](../scripts/draft-release.py) goes through the same workflow. `/dev-harness-release` prints that command between the two approvals, and it raises no prompt, because a draft is not public.
+The harness core has no Release run, so [its draft](../scripts/draft-release.py) goes through the same workflow. `/dev-harness-release` prints that command between the two write approvals, and it raises no prompt, because a draft is not public.
 
 **When a run fails.** The script prints the run's link. Read its log, then run the inspection again: the tag or the release on GitHub decides, not the run. If a tag stands without a draft, start the Release workflow on that tag.
 
 Draft read-back uses the session's normal token and the releases list or release ID. Use the release ID or list for drafts because the tag lookup endpoints, including `gh release view <tag>`, can omit them. [GitHub REST release endpoints](https://docs.github.com/en/rest/releases/releases#list-releases).
 
 For a local preview, run `./dev x python3 scripts/release-plugins.py --base <commit> --head <branch>` to list tags, or `./dev x python3 scripts/release-plugins.py --tag <plugin>/v<version> --head <commit> --dry-run` to check a tag. The workflow's manual Preview job is available under Actions. 
+
+The rehearsal uses the tag script in dry-run mode because it previews the tag without a GitHub write. The same rendered rule covers the dry run and the live tag. When that rule is loaded, expect a preview prompt before the two write approvals.
+
 
 The `release` job is the only one with a write token, and it refuses before its script runs (session 24b, K8, and the Codex second read, C1; reshaped in session 25):
 

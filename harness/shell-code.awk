@@ -18,6 +18,7 @@
 #     takes them out of the words, wherever they stand (issues #378, #381 and #394). zsh reads `>! file`
 #     as one redirection, and bash the `!` as the file, so such a command has a line for each;
 #   - each simple command of the code above, as written;
+#   - in all_commands mode, also ordinary top-level commands (Antigravity's missing deny rules);
 #   - each one of the top level that holds a substitution of several words, or `${…}` with a blank, a
 #     separator or quotes in it, or that follows a comment or a heredoc with a quote in it (the guard's
 #     quote-aware view reads the others well).
@@ -49,6 +50,17 @@ BEGIN {
   # program their arguments name. One blank stands between two names.
   joins = " eval ssh watch parallel trap "
   wrappers = " env sudo doas command builtin exec nohup nice ionice time timeout stdbuf setsid flock xargs find docker podman kubectl mise busybox chronic unbuffer "
+  # Options with a separate operand in wrappers the policy matcher recognizes. Attached values are
+  # already one word. Track these only in all_commands mode, where the program position matters.
+  env_split_option = "^(-[i0v]*S|--split-string(=|$))"
+  wrapper_values["env"] = " -u --unset -C --chdir "
+  wrapper_values["timeout"] = " -s --signal -k --kill-after "
+  wrapper_values["nice"] = " -n --adjustment "
+  wrapper_values["stdbuf"] = " -i --input -o --output -e --error "
+  wrapper_values["time"] = " -f --format -o --output "
+  wrapper_values["exec"] = " -a "
+  wrapper_values["sudo"] = " -u --user -g --group -h --host -p --prompt -C --close-from -D --chdir -R --chroot -r --role -t --type -T --command-timeout "
+  wrapper_values["xargs"] = " -a --arg-file -d --delimiter -E -I -L -n --max-args -P --max-procs -s --max-chars "
   mark["("] = "\005"; mark[")"] = "\006"; mark["`"] = "\007"; mark["<"] = "\016"; mark[">"] = "\017"
   escape["a"] = 7; escape["b"] = 8; escape["e"] = 27; escape["E"] = 27; escape["f"] = 12
   escape["n"] = 10; escape["r"] = 13; escape["t"] = 9; escape["v"] = 11
@@ -150,28 +162,48 @@ function end_word(f,   value, name, here, program) {
     delimiter_tabs[f, heredocs[f]] = (here == "<<-")
   } else if (here == "<<<") {
     if (feeds_shell[f]) word_to_text(f, new_text("code"), 1)
+  } else if (here == "" && wrapper_operand[f]) {
+    wrapper_operand[f] = 0
   } else if (here == "") {
     words[f]++
     name = value
     sub(/^.*\//, "", name)
-    # The program: the first word, or any word after a wrapper, whose options are not followed.
-    program = (words[f] == 1 || wrapped[f])
+    # The all_commands projection uses the first executable after wrappers, their known options,
+    # and assignments. The existing nested-code reader keeps its conservative wrapper scan.
+    program = (words[f] == 1 || (!all_commands && wrapped[f]))
     if (joining[f]) {
       word_to_text(f, joining[f], 1)
       append(joining[f], " ")
     } else if ((program && index(joins, " " name " ")) || (name == "foreach" && calls_git[f])) joining[f] = new_text("code")
-    else if (reads_code[f] && word_blank[f]) word_to_text(f, new_text("code"), 1)
+    else if (reads_code[f] && (all_commands || word_blank[f])) {
+      if (!all_commands || value !~ /^[-+]/) {
+        word_to_text(f, new_text("code"), 1)
+        if (all_commands) reads_code[f] = runs_shell[f] = 0
+      }
+    }
     else if (runs_shell[f] && value ~ /^([-+][A-Za-z]*c[A-Za-z]*|--command)$/) reads_code[f] = 1
     else if (runs_shell[f] && word_blank[f] && (word[f, 1] word[f, 2]) == "--command=") word_to_text(f, new_text("code"), 3)
-    else if (name ~ /^((ba|z|k|mk|da|a|fi|c|tc|ya)?sh|su)$/ || (words[f] == 1 && value ~ /^[$]/)) {
+    else if ((!all_commands || program) &&
+             (name ~ /^((ba|z|k|mk|da|a|fi|c|tc|ya)?sh|su)$/ || (words[f] == 1 && value ~ /^[$]/))) {
       runs_shell[f] = 1
       if (program) feeds_shell[f] = 1
     }
     if (words[f] == 1) {
       if (name == "git") calls_git[f] = 1
-      if (index(wrappers, " " name " ")) { wrapped[f] = 1; words[f] = 0 }
+      if (index(wrappers, " " name " ")) { wrapped[f] = all_commands ? name : 1; words[f] = 0 }
+      else if (all_commands && wrapped[f] == "env" &&
+               (value ~ env_split_option || (word_size[f] > 256 &&
+                joined("word", f, 16) ~ env_split_option))) {
+        # This option splits its argument into a new executable and arguments using env's grammar.
+        # Require a direct command rather than guessing at that grammar.
+        print "\002split-env"
+        exit
+      }
       else if (value ~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/ || word_size[f] > 256) words[f] = 0
-      else if (wrapped[f] && value ~ /^[-0-9]/) words[f] = 0
+      else if (wrapped[f] && value ~ /^[-0-9]/) {
+        if (all_commands && index(wrapper_values[wrapped[f]], " " value " ")) wrapper_operand[f] = 1
+        words[f] = 0
+      }
       else if (!word_quoted[f]) {
         if (value == "case") cases[f]++
         else if (value == "esac" && cases[f] > 0) cases[f]--
@@ -188,11 +220,11 @@ function end_word(f,   value, name, here, program) {
 function end_command(f,   i) {
   end_word(f)
   for (i = 1; i <= heredocs[f]; i++) if (feeds_shell[f] || joining[f]) delimiter_shell[f, i] = 1
-  if (hidden[f] || astray || !top[f]) print_command(joined("line", f, line_size[f]))
+  if (all_commands || hidden[f] || astray || !top[f]) print_command(joined("line", f, line_size[f]))
   if (redirected[f]) print_command(joined("rest", f, rest_size[f]))
   if (banged[f]) print_command(joined("zsh", f, rest_size[f]))
   line_size[f] = rest_size[f] = words[f] = hidden[f] = joining[f] = 0
-  reads_code[f] = runs_shell[f] = feeds_shell[f] = wrapped[f] = calls_git[f] = 0
+  reads_code[f] = runs_shell[f] = feeds_shell[f] = wrapped[f] = wrapper_operand[f] = calls_git[f] = 0
   redirected[f] = banged[f] = after_bang[f] = 0
   redirection[f] = ""
 }

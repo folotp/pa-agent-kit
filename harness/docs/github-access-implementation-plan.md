@@ -290,7 +290,8 @@ ruleset check (section 6).
   restriction lifted.
 - The guard's non-draft release refusal gives way to the rendered `ask`.
 - Done when: a full release rehearsal on `folotp/test-repo` (tag, draft, assets,
-  publish) runs with exactly two `ask` prompts; a test proves a tag off `main` or with
+  publish) runs with two write approvals. The tag dry run may also prompt (#491).
+  A test proves a tag off `main` or with
   a mismatched version is still refused; `docs/releases.md` and both skills describe
   the new path.
 
@@ -541,7 +542,7 @@ Any client. Profile B. Starts after PA's
 ruleset check is posted on the issue.
 
 ```
-/goal Issue #305 is done per its "Done when" list: a full release rehearsal on folotp/test-repo ran with exactly two ask prompts, a test proves a tag off main or with a mismatched version is refused, both release skills and docs/releases.md describe the path PA's ruleset check chose, in a ready PR, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
+/goal Issue #305 is done per its "Done when" list: a full release rehearsal on folotp/test-repo ran with two write approvals (and a preview prompt when the tag dry run matches the rule, #491), a test proves a tag off main or with a mismatched version is refused, both release skills and docs/releases.md describe the path PA's ruleset check chose, in a ready PR, and Codex is handled per the plan's review policy (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
 Implement session GA6 (issue #305) of harness/docs/github-access-implementation-plan.md (§1, §2, then §3 GA6). Read ADR 0007's decision 6 and PA's ruleset check on the issue; if it is missing, stop and ask PA for it. Keep the release flow of docs/releases.md (tag, the release workflow's draft and archives, asset check, publication). After PA's yes, create the tag through the REST refs API in scripts/tag-release.py, by the tag path PA's check chose; after a second yes, publish the checked draft. Replace the guard's non-draft release refusal by the rendered ask of GA3's policy, with a test. Never the new-release form. Update /dev-plugin-release, /dev-harness-release, docs/releases.md and docs/protected-main.md's "PA tags" rule. Rehearse the whole flow on folotp/test-repo and paste it in the PR. Finish with the plan's review policy (§2.3) at tier Sensitive and the handoff comment (§1.1).
 ```

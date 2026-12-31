@@ -10,7 +10,8 @@
         {"key": ["env", "GIT_AUTHOR_NAME"], "mode": "replace"},
         {"key": ["env", "GIT_AUTHOR_EMAIL"], "mode": "replace"},
         {"key": ["env", "GIT_COMMITTER_NAME"], "mode": "replace"},
-        {"key": ["env", "GIT_COMMITTER_EMAIL"], "mode": "replace"}
+        {"key": ["env", "GIT_COMMITTER_EMAIL"], "mode": "replace"},
+        {"key": ["env", "GH_TELEMETRY"], "mode": "replace"}
       ]
     },
     ".codex/rules/github.rules": {

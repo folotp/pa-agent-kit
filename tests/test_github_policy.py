@@ -352,6 +352,15 @@ class RenderedRefusalTest(unittest.TestCase):
                     self.assertIn(rule, self.drift(lost).get(CLAUDE, ""), "the check names the lost rule")
 
 
+class GitHubSessionEnvironmentTest(unittest.TestCase):
+    def test_repository_session_bindings_disable_gh_telemetry(self):
+        for relative in (".claude/settings.json", "harness/bindings/.claude/settings.json"):
+            self.assertEqual("false", json.loads((ROOT / relative).read_text())["env"]["GH_TELEMETRY"])
+        for relative in (".codex/config.toml", "harness/templates/codex-config.toml"):
+            self.assertRegex((ROOT / relative).read_text(),
+                             r'(?m)^\[shell_environment_policy\.set\]\nGH_TELEMETRY = "false"$')
+
+
 class CodexNetworkTest(unittest.TestCase):
     def test_the_codex_settings_open_github_only_and_only_behind_the_proxy(self):
         text = (ROOT / CODEX_CONFIG).read_text()

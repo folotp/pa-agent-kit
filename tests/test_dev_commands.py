@@ -38,6 +38,26 @@ class DevCommandsTest(unittest.TestCase):
                                         for entry in manifest), f"{path} is not shipped by core.files")
                     self.assertTrue((CORE / path).is_file())
 
+    def test_failed_actions_log_recipe_reports_missing_text(self):
+        skill = CORE / "skills/dev-read-github-actions-log/SKILL.md"
+        recipe = re.search(r"```bash\n(failed_log=.*?)\n```", skill.read_text(), re.S)[1]
+        fake_gh = 'gh() { printf "%s" "$FIXTURE_LOG"; return "$FIXTURE_STATUS"; }\n'
+        for output, status, expected_status, missing in (
+            ("", 0, 1, True),
+            (" \t\n", 0, 1, True),
+            ("job failed", 0, 0, False),
+            ("", 7, 7, False),
+        ):
+            with self.subTest(output=output, status=status):
+                result = subprocess.run(
+                    ["bash", "-c", fake_gh + recipe], text=True, capture_output=True,
+                    env={**os.environ, "FIXTURE_LOG": output, "FIXTURE_STATUS": str(status),
+                         "run_id": "123", "repo": "fixture/project"},
+                )
+                self.assertEqual(result.returncode, expected_status)
+                self.assertEqual("log text is missing" in result.stderr, missing)
+                self.assertEqual(result.stdout, "job failed\n" if expected_status == 0 else "")
+
     def test_user_facing_scripts_end_with_the_next_step(self):
         # Refusals exercise the public entry points without a login, a push or a release.
         for script, args in {
