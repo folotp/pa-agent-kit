@@ -588,8 +588,9 @@ if judge was skipped or failed. The Monday 04:17 UTC sweep runs reconcile
 alone on up to 50 open issues. It takes the open issues in number order, in
 groups of 50, and each week takes the next group, so a backlog of 120 issues is
 covered in three weeks. If GitHub answers that a rate limit is reached, the sweep
-stops, names the issues it did not handle and fails; they come back at their
-group's next turn. `adopt-check` and
+stops, names the issue it was on and those it did not start, and fails; they
+come back at their group's next turn. An issue can wait longer than that when
+issues are opened or closed, because this moves the groups. `adopt-check` and
 `queue owner` report an absent successful sweep within the past eight days.
 For a missed issue event, dispatch the workflow from the default branch
 with its issue number and open the reconcile log. To sum the recorded

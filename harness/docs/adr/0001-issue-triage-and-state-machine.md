@@ -1149,12 +1149,13 @@ deterministic, one for judgment. A weekly sweep runs the deterministic job only.
   group, and no position is stored. Ordering by last update was dropped: a
   sweep that changes nothing moves no update time, so the same issues came
   back every week. With more than one group, an issue waits as many weeks as
-  there are groups, and closing or opening issues can move it between groups.
+  there are groups. Closing or opening issues can move it between groups, so it
+  can then wait longer.
   The sweep resolves the machine identities once. No run without a model's plan
   lists the duplicate candidates, which only a plan uses. A full group then
   stays within the workflow token's hourly request limit (#487). On a
   rate-limit answer the sweep
-  stops, names the issues it did not handle, and fails.
+  stops, names the issue it was on and those it did not start, and fails.
   The sweep catches what an event missed: a webhook GitHub dropped, or a claim
   that went quiet.
 

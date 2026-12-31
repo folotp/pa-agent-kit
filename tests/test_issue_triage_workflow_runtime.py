@@ -138,8 +138,7 @@ class ActionsTest(unittest.TestCase):
         limited.request.side_effect = RequestFailed(403, {"x-ratelimit-remaining": "0"})
         status, output = self.sweep(sim, [41, 42, 43], limited)
         self.assertEqual(status, 1)
-        self.assertIn("Sweep stopped at #41", output)
-        self.assertIn("Not handled: #42, #43", output)
+        self.assertIn("#41 may be incomplete. Not started: #42, #43", output)
         self.assertNotIn(42, [entry[2] for entry in sim.log if entry[0] == "read"])
 
     def test_rate_watch_tells_a_rate_limit_from_another_refusal(self):

@@ -339,7 +339,7 @@ def reconcile():
             failed |= bool(report.failed or report.summary.startswith("failed"))
         if transport and transport.limited:
             left = ", ".join(f"#{n}" for n in numbers[position + 1:]) or "none"
-            print(f"Sweep stopped at #{number}: GitHub's rate limit was reached. Not handled: {left}")
+            print(f"Sweep stopped: GitHub's rate limit was reached. #{number} may be incomplete. Not started: {left}")
             return 1
     return int(failed)
 
