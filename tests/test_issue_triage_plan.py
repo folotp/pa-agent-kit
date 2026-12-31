@@ -15,7 +15,7 @@ from issue_triage.limits import PROMPT_VERSION, RUBRIC_VERSION
 
 # Pinned on purpose: a change to the prompt or the schema must bump the version in limits.py and these hashes
 # in the same commit, because a changed byte invalidates every model cache and every recorded input_hash (D16).
-PINNED = {"prompt": "3020434dbc9bb2f1e00d3e0a218547af7b169cf8bb2018e9754226c74a9e9337",
+PINNED = {"prompt": "415eb279add107bdba00dcaf86837207f193655e3740bd69b6258ce5e23e57f9",
           "schema": "028e91f813daef48dcd911081419a2f1206755d6545ecda1d6eb527b34fdf3f7"}
 REPO = "owner/repo"
 GOOD = {"schema": 1, "issue": 10, "task": "JUDGE", "deliverable": "implementation",
@@ -40,7 +40,7 @@ class PromptAndSchemaTests(unittest.TestCase):
     def test_the_files_are_byte_stable_and_versioned(self):
         self.assertEqual(plan.digest(plan.prompt_bytes()), PINNED["prompt"], "bump PROMPT_VERSION with this hash")
         self.assertEqual(plan.digest(plan.schema_bytes()), PINNED["schema"], "bump RUBRIC_VERSION with this hash")
-        self.assertEqual((PROMPT_VERSION, RUBRIC_VERSION), (1, 1))
+        self.assertEqual((PROMPT_VERSION, RUBRIC_VERSION), (2, 1))
         prompt = plan.prompt_bytes()
         self.assertNotIn(b"\r", prompt)
         self.assertTrue(prompt.endswith(b"\n") and not prompt.endswith(b"\n\n"))

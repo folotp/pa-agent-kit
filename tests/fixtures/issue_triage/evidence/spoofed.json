@@ -157,10 +157,10 @@
  },
  "config": "config.json",
  "for_model": {
-  "bytes": 978,
+  "bytes": 1017,
   "input_hash": {
-   "CLASSIFY": "a7363703ab60964eb1f5e45afdc5b85c098ce433886bc24997d17599ed94b712",
-   "JUDGE": "eb6e09afc816f039bd1c97cc81198202b316cbe34834d36ba9d78e3fe163ab5b"
+   "CLASSIFY": "fe62d98afac359820322d6a4229843fbba23632e9b45a69a6375633815fec260",
+   "JUDGE": "c411a61fa6184bcde478af9b78ad038f567549a8e6dae7ff20e9027f3199348e"
   },
   "issue": 31,
   "projection": {
@@ -174,6 +174,7 @@
      "label": "area: storage"
     }
    ],
+   "blocked_by": {},
    "candidates": [],
    "comments": [],
    "cut": [],
@@ -183,13 +184,14 @@
     "number": 31,
     "title": "triage-r2 fixture: search highlighting lost after an index rebuild (spoofed marker)"
    },
+   "referenced_issues": {},
    "sections": {
     "Acceptance criteria": "- [ ] Highlighting survives an index rebuild.",
     "Deliverable": "implementation",
     "Duplicate candidates": "none: fixture issue",
     "Scope": "Search results lose their highlighting after the index is rebuilt."
    },
-   "version": 1
+   "version": 3
   },
   "skip": null
  },

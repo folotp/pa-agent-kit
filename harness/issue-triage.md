@@ -517,7 +517,11 @@ an outsider's issue, for an agent-created issue that follows the creation
 contract, past the daily cap (20 runs), or for an unscheduled migrated issue.
 A "not ready" verdict is cached while the issue waits for you. An edit that
 changes the judgment input or your reply to its question makes the issue
-eligible for judgment again.
+eligible for judgment again. The judge also sees GitHub's current state for
+readable native blockers and a bounded set of same-repository issue
+references. It uses existing reads where possible and makes at most eight
+extra issue reads. A state change can make an issue eligible for a new
+judgment and invalidates a plan based on the earlier state.
 
 To keep costs low: use the forms, follow the creation contract when agents
 create issues, and configure `areas.paths`. `queue --json --cost` shows the

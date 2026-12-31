@@ -301,6 +301,7 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 | AT-CO-10 | Every run | Records model, effort, tokens (cache included), turns, duration and any skip reason; the summary keeps totals; `queue --json --cost` rolls them up |
 | AT-CO-11 | `queue --json --cost` | Retired: merged into AT-CO-10 |
 | AT-CO-12 | An issue written by a person, with every form dropdown filled; an issue created through a chat client's GitHub connection | The full pass (`CLASSIFY`, `JUDGE`, readiness) runs anyway for the person's issue; the connector's issue is the agent account's (ADR 0007): deterministic under the creation contract, the full pass otherwise |
+| AT-CO-13 | Judged text mentions another issue, or GitHub lists an issue as a native blocker | The judge sees available live states with bounded reads. A changed state invalidates a plan before the writer applies it |
 
 ## Budgets and adoption
 

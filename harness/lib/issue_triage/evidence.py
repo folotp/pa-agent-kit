@@ -31,9 +31,9 @@ import subprocess
 from github_http import PATH_REFUSED, Refusal, RequestFailed, repo_name
 from github_read import Reader
 
-from . import scorer, text
+from . import projection, scorer, text
 from .config import AGENT_ACCOUNT
-from .limits import CANDIDATE_ISSUES, CANDIDATE_PAGES
+from .limits import CANDIDATE_ISSUES, CANDIDATE_PAGES, REFERENCE_READS
 from .sanitize import stub_summary
 from .vocabulary import MACHINE, MARKERS, OUTSIDER, OWNER
 
@@ -263,11 +263,40 @@ def candidate_listing(reader, repo):
                       enough=lambda items: sum(map(is_issue, items)) >= CANDIDATE_ISSUES)
 
 
-def gather(reader, repo, number, configuration, *, scan_duplicates=True, identities=None, listing=None):
+def reference_states(reader, bundle, listing):
+    """Reuse live issue and blocker metadata, then resolve up to eight remaining references."""
+    repo = bundle["repo"]
+    blockers = projection.blocker_states(bundle)
+    listed = {item["number"]: item for item in listing}
+    states, reads_left = {}, REFERENCE_READS
+    for number in projection.reference_numbers(bundle):
+        blocker_state = blockers.get("%s#%d" % (repo.casefold(), number))
+        if blocker_state:
+            states[number] = blocker_state
+            continue
+        target = listed.get(number)
+        if target is None:
+            if not reads_left:
+                continue
+            reads_left -= 1
+            try:
+                target = reader.read("issue", repo, number=number)["items"]
+            except RequestFailed as exc:
+                if not exc.hidden:
+                    raise
+                continue
+        if is_issue(target) and target.get("number") == number and target.get("state") in ("open", "closed"):
+            states[number] = target["state"]
+    return states
+
+
+def gather(reader, repo, number, configuration, *, scan_duplicates=True, identities=None, listing=None,
+           include_reference_states=False):
     """Read everything the bundle needs for issue `number` of `repo`, through `reader`, and build it.
 
     The author's provenance is settled first. For an outsider's issue (D8) only what versions its stub is
     read: the comments, for the newest machine summary; neither its relationships nor the duplicate scan.
+    The judge and its writer-side recheck opt into resolving references from judged text.
     Each read spends the reader's budget (ADR D11); a refusal propagates to the caller.
     """
     reads = {
@@ -291,7 +320,11 @@ def gather(reader, repo, number, configuration, *, scan_duplicates=True, identit
         reads["issues"], reads["scan_complete"] = [], True
         if scan_duplicates:
             reads["issues"], reads["scan_complete"] = listing or candidate_listing(reader, repo)
-    return build(repo, number, reads)
+    bundle = build(repo, number, reads)
+    if (include_reference_states and bundle["issue"]["state"] == "open"
+            and bundle["issue"]["author"]["provenance"] != OUTSIDER):
+        bundle["reference_states"] = reference_states(reader, bundle, reads["issues"])
+    return bundle
 
 
 def build(repo, number, reads):
