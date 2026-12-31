@@ -12,7 +12,7 @@ The JSON in "Details for tools" is derived output; nothing outside triage depend
 import json
 
 from . import phrases, reasons
-from .limits import SUMMARY_VERSION
+from .limits import LIMITS, SUMMARY_VERSION
 from .sanitize import sanitize
 from .vocabulary import MARKERS
 
@@ -55,6 +55,11 @@ def headline(derivation, context):
     return phrases.HEADLINES[state]
 
 
+def capped(phrase, context):
+    """`phrase` with the dates of the daily cap that stopped this issue's judgment (`facts.cap_of`)."""
+    return phrase.format(limit=LIMITS["model_runs_per_day"], **context["capped"])
+
+
 def do_next(derivation, context):
     if context.get("status_move_required"):
         return "Move the issue to Backlog, then to Todo again."
@@ -62,6 +67,8 @@ def do_next(derivation, context):
         return sentence(reason_of(context).do_next)
     if derivation.state == "in-review":
         return phrases.DO_NEXT_REVIEW[derivation.next_actor.actor]
+    if derivation.state == "needs-triage" and context.get("capped"):
+        return capped(phrases.CAPPED_DO_NEXT, context)
     return phrases.DO_NEXT[derivation.state]
 
 
@@ -69,9 +76,12 @@ def why(derivation, context):
     """The plain reason: a reason's own text for PA's moves, else one fixed line per state."""
     if context.get("status_move_required"):
         return "Triage could not verify who moved the issue to Todo."
-    if derivation.state == "waiting-pa":
-        return sentence(reason_of(context).why)
-    return phrases.WHY.get(derivation.state, "")
+    if derivation.state == "needs-triage" and context.get("capped"):
+        return capped(phrases.CAPPED_WHY, context)
+    text = sentence(reason_of(context).why) if derivation.state == "waiting-pa" else phrases.WHY.get(derivation.state, "")
+    if context.get("capped") and derivation.state != "closed":
+        text += " " + capped(phrases.CAPPED_NOTE, context)
+    return text
 
 
 def table(values):

@@ -340,8 +340,8 @@ Variables, at **repository** level. It changes without a PR.
 - Collaborators can write variables, so the variable can only lower
   autonomy.
 - Everything else (reads and searches per run, AI turns, timeout, output
-  size, the AI input size, the model families, the daily model cap, the claim
-  stale timer and the failure cap) is a core constant, tuned by the backtest.
+  size, the AI input size, the model families, the daily model cap and its
+  retries, the claim stale timer and the failure cap) is a core constant, tuned by the backtest.
   `explain limits` prints them.
 
 ## 5. Recipes
@@ -489,19 +489,24 @@ Rules:
 
 ### 5.7 Install the workflow
 
-1. The agent opens a PR to copy R8’s `templates/issue-triage.yml` to
-   `.github/workflows/`. PA reviews and merges it.
+1. The agent opens a PR to copy R8’s `templates/issue-triage.yml` and
+   `templates/issue-triage-retry.yml` to `.github/workflows/`. PA reviews and
+   merges it.
 2. PA adds the `CLAUDE_CODE_OAUTH_TOKEN` repository secret in Settings →
    Secrets and variables → Actions. Only the judge job reads it.
 3. The agent includes retirement of any overlapping issue-triage workflow
    in the cutover PR.
 
-The workflow has two jobs: `judge` (read-only, with the secret) and
+`issue-triage.yml` has two jobs: `judge` (read-only, with the secret) and
 `reconcile` (`issues: write`, no secrets). It runs on issue events and on
 your own comments, and by hand, and a weekly sweep runs `reconcile` alone, with no AI: it catches
 what an event missed and raises stale claims. GitHub disables scheduled workflows in a public
 repository after 60 days without activity. R8 adds the eight-day sweep
 warning to `adopt-check` and `queue owner`.
+
+`issue-triage-retry.yml` runs each day at 00:23 UTC, with no AI and no secret.
+It starts triage again on the issues that an earlier day's AI cap stopped
+([section 6](#6-cost)). Its job has `actions: write`, only to start those runs.
 
 ## 6. Cost
 
@@ -522,6 +527,14 @@ readable native blockers and a bounded set of same-repository issue
 references. It uses existing reads where possible and makes at most eight
 extra issue reads. A state change can make an issue eligible for a new
 judgment and invalidates a plan based on the earlier state.
+
+When the daily cap stops an issue, its summary says that the limit was reached
+and from which day triage tries again. You do nothing: after the count resets
+at midnight UTC, the daily retry starts triage on up to 10 of these issues,
+longest waiting first, and the rest wait for the next day. Each retry counts
+against the cap of its own day, so the other half of the 20 calls stays for new
+events. An event on the issue can also get it judged sooner. An issue that waits
+for any other reason is not retried.
 
 To keep costs low: use the forms, follow the creation contract when agents
 create issues, and configure `areas.paths`. `queue --json --cost` shows the
@@ -581,8 +594,10 @@ the sync PR.
 
 ### Actions workflow
 
-After syncing the core, install `.harness/templates/issue-triage.yml` as
-`.github/workflows/issue-triage.yml` through a PR. Set the repository Actions
+After syncing the core, install `.harness/templates/issue-triage.yml` and
+`.harness/templates/issue-triage-retry.yml` in `.github/workflows/`, under the
+same names, through a PR. An older copy of `issue-triage.yml` cannot tell the
+summary that the daily AI cap was reached, so replace it too. Set the repository Actions
 variable `TRIAGE_AUTONOMY` to `off` during adoption. The default-branch
 configuration must recognize `github-actions[bot]` for its summaries and
 `folotp-agent` for the agent's issue authorship. Add the repository secret

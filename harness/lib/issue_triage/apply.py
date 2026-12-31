@@ -363,6 +363,7 @@ class Writer:
                 return report
             # Keep the last verified scheduling record and the comments still owed a judgment.
             record["plan_retry_comment_after"] = projection.comment_after(bundle)
+            record.pop("capped", None)  # it waits for PA's move now, not for the daily retry
             unscheduled = built.facts.with_(status="Backlog")
             derivation = derive.derive(unscheduled)
             report.state_after = derivation.state
@@ -450,6 +451,7 @@ class Writer:
                 totals = record.setdefault("model_usage", {})
                 for usage in model_input["costs"]:
                     queue.add_usage(totals, {usage["model"]: dict(usage, runs=1)})
+        self.record_cap(record, bundle, model_input, needs_model, built.facts.status, complete)
         outcomes = flat + self.expand_plan(number, bundle, issue, validated, flat, record, report)
         derivation = derive.derive(final)
         tracked = self.track(outcomes, record)  # D9: record prospective writes before sending them
@@ -505,6 +507,26 @@ class Writer:
         if parent and (closed or self.closed_now(number, report)):
             self.nested(report, lambda: [self.reconcile_parent(parent)])
         return report
+
+    def record_cap(self, record, bundle, model_input, needs_model, status, complete):
+        """Keep `capped` true to its one meaning: the daily cap stopped the judgment this issue still needs (#522).
+
+        The daily retry starts triage on the issues that carry it, so an issue that waits for anything else must
+        not. A run that learned nothing from the judge (the weekly sweep, a local run, a judge job that failed)
+        or could not read all the evidence leaves the mark as it was.
+        """
+        capped = model_input is not None and model_input.get("reason") == facts_module.CAP_REACHED
+        if not capped and "capped" not in record:
+            return
+        pending = not complete or (needs_model and not projection.for_model(
+            bundle, self.configuration["areas"], status=status, types=self.configuration["types"])["skip"])
+        if capped and pending:
+            earlier, day = facts_module.cap_of(record), model_input["day"]
+            record["capped"] = {"since": str(earlier["since"]) if earlier else day, "day": day}
+            # A new summary would otherwise hide the comments before it from the judgment that is still owed.
+            record["plan_retry_comment_after"] = projection.comment_after(bundle)
+        elif complete and (model_input is not None or not pending):
+            record.pop("capped", None)
 
     def closed_now(self, number, report):
         """Whether this run closed the issue (a duplicate closure, row 13), as its read-back shows."""
@@ -1298,7 +1320,7 @@ class Writer:
         number = bundle["issue"]["number"]
         current = self.raw_issue(number) if live else None
         context = dict(built.context, reason=(record.get("request") or {}).get("reason"),
-                       status_move_required=status_move_required)
+                       status_move_required=status_move_required, capped=facts_module.cap_of(record))
         if live:
             links_now = self.relationships(number) or {}
             context["blockers"] = sorted(facts_module.number_of(ref) for ref in links.open_refs(links_now, "blocked_by")) \

@@ -1,0 +1,32 @@
+# The core's starter harness/templates/issue-triage-retry.yml, with the core at harness/: change it there first (tests/test_issue_triage_workflow.py).
+name: Issue triage retry
+# Starts issue-triage.yml again on the issues that the daily AI cap stopped. It calls no model and writes to no issue.
+on:
+  schedule:
+    - cron: '23 0 * * *'
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: issue-triage-retry
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      # To start issue-triage.yml. No job of either workflow also holds issues: write.
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ format('refs/heads/{0}', github.event.repository.default_branch) }}
+          persist-credentials: false
+      - name: Start triage on capped issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: harness/issue-triage actions retry

@@ -25,7 +25,7 @@ issue-plugin = "python3 -B tools/workshop/issue_plugin.py --check"
 shellcheck = "shellcheck dev harness/dev harness/templates/dev harness/gate harness/guard harness/check-dependabot harness/check-bindings harness/git-prune-merged.sh harness/commands harness/harness-sync harness/skill-links harness/githooks/* tools/probes/*.sh scripts/cloud-env-setup.sh plugins/harness-guard/hooks/run-guard"
 # The workflows, and the consumers' CI skeleton (never under .github/workflows/ here).
 # .github/actionlint.yaml holds the exceptions of the triage workflow and its template.
-actionlint = "actionlint && actionlint harness/templates/ci.yml harness/templates/issue-triage.yml"
+actionlint = "actionlint && actionlint harness/templates/ci.yml harness/templates/issue-triage.yml harness/templates/issue-triage-retry.yml"
 
 # Workshop verbs, `./dev <name> [args]`.
 [verbs]

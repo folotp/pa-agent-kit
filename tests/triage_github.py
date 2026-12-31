@@ -183,7 +183,7 @@ class Sim:
         if operation == "repo-variable":
             items = {"name": options["name"], "value": self.variable, "set": self.variable is not None}
         elif operation == "repository":
-            items = {"full_name": REPO, "owner": OWNER}
+            items = {"full_name": REPO, "owner": OWNER, "default_branch": "main"}
         elif operation == "user":
             items = next((u for u in (CLAUDE, CODEX, AGENT, OWNER, OUTSIDER) if u["login"] == options["login"]), None)
             if items is None:
