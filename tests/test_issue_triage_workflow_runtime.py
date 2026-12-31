@@ -510,10 +510,9 @@ class ActionsTest(unittest.TestCase):
         The issue was triaged in Backlog first, or, with `created`, it was created with the assignee.
         """
         sim = gh.Sim(mode="apply")
-        issue = sim.issue(42)
+        issue = sim.issue(42, status="Backlog")
         if not created:
             sim.run(42)
-        before = issue["status"]
         sim.assign(42, sender, gh.CODEX["login"])
         self.assertEqual(issue["status"], "Todo")
         issue["updated_at"] = issue["timeline"][-1]["createdAt"]
@@ -523,7 +522,12 @@ class ActionsTest(unittest.TestCase):
                       for action in (("opened", "typed") if created else ()) + ("assigned", "status_changed")}
         deliveries["status_changed"].update(
             status=snapshot["status"],
-            changes={"status": {"from": before and {"id": gh.STATUS_ID[before], "category": "backlog"}}})
+            changes={"status": {"from": {"id": gh.STATUS_ID["Backlog"], "category": "backlog"}}})
+        if created:  # GitHub first gives a new issue its default status, in a status delivery of its own
+            backlog = {"id": gh.STATUS_ID["Backlog"]}
+            deliveries["default status"] = {
+                "action": "status_changed", "issue": dict(snapshot, status=backlog), "sender": sender,
+                "status": backlog, "changes": {"status": {"from": None}}}
         return sim, issue, deliveries
 
     def live_status(self, sim):
@@ -548,7 +552,7 @@ class ActionsTest(unittest.TestCase):
     @patch.object(facts, "schedule_event", return_value=None)
     def test_an_agents_assignment_is_undone_and_never_asks_the_owner_to_repeat_a_move(self, _):
         for created in (False, True):
-            sent = ("opened", "typed", "assigned", "status_changed") if created else ("assigned", "status_changed")
+            sent = ("assigned", "status_changed") + (("opened", "typed", "default status") if created else ())
             for order in itertools.permutations(sent):
                 with self.subTest(created=created, order=order):
                     sim, issue, deliveries = self.assignment(gh.CODEX, created)

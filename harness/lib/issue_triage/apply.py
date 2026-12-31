@@ -147,16 +147,20 @@ def awaits_status_delivery(event, issue, timeline, record):
     """Whether an unattributed Todo may come from an assignment whose `status_changed` delivery is still queued.
 
     An assignment that moves the status sends several deliveries in the same second, in any order: `assigned` and
-    `status_changed`, with `opened` and `typed` for an issue created with an assignee. Only `status_changed` names
-    who moved the status, and only while the issue's `updated_at` has not changed (`actions_status`). The runs of
-    the others must therefore write nothing, since a summary edit changes it (#510).
+    `status_changed`, and for an issue created with an assignee also `opened`, `typed` and a first
+    `status_changed` to Backlog. Only the `status_changed` of the move to the live status names who made it, and
+    only while the issue's `updated_at` has not changed (`actions_status`). The runs of the others must therefore
+    write nothing, since a summary edit changes it (#510).
 
     True only while that delivery can still count: this one is another event of the issue, nothing has updated the
     issue since its newest assignment, and the summary had not already seen a scheduled status. An older
     unattributed Todo of an issue with no summary looks the same; the next other event or the sweep asks about it.
     """
-    if not event or event.get("action") in (None, "status_changed") or record.get("status_seen") in SCHEDULED:
+    if not event or not event.get("action") or record.get("status_seen") in SCHEDULED:
         return False
+    delivered, live = event.get("status") or {}, issue.get("status") or {}
+    if event["action"] == "status_changed" and delivered.get("id") == live.get("id"):
+        return False  # the delivery the others wait for: nothing later can settle the move
     assigned = [at for at in (facts_module.moment(entry.get("createdAt")) for entry in timeline or ()
                               if entry.get("__typename") == "AssignedEvent") if at]
     updated = facts_module.moment(issue.get("updated_at"))
