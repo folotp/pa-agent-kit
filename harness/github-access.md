@@ -28,17 +28,20 @@ invalid.
 
 ### Antigravity sandbox and the fixed reader
 
-In GA12, direct `gh api` succeeded inside the Antigravity sandbox after PA
-connected the GitHub plugin. `github-read` still reported no credential.
-The reader starts `gh api` as a Python subprocess, inheriting its environment
-and adding noninteractive CLI settings. Antigravity documents a separate
-credential-scoped sandbox for a plugin's trusted CLI. This accounts for the
-available evidence if the client routes the direct command through that trusted
-CLI and leaves child processes in the ordinary sandbox. The routing for
-subprocesses remains to be verified. [Antigravity permission documentation](https://antigravity.google/docs/permissions/#plugin-permissions-and-trusted-clis)
+Inside the Antigravity sandbox, the connected GitHub plugin gives the login to a
+`gh` command that Antigravity runs itself, not to a process that a shell or a
+script starts. `github-read` starts `gh api` from Python, so it has no login
+there (approved exception X25,
+[root ADR 0009](https://github.com/folotp/pa-agent-kit/blob/main/docs/adr/0009-antigravity-reader-exception.md)).
+[Antigravity permission documentation](https://antigravity.google/docs/permissions/#plugin-permissions-and-trusted-clis)
 
-In a project with the core, run these as three separate Antigravity terminal
-tool calls in the same sandbox, with bypass disabled:
+In sandboxed Antigravity, read with a `gh api` GET request run directly, not
+through a script, a shell child or a pipe into another `gh` caller. Follow each
+page or cursor, as with the reader. Do not add a permission rule that runs the
+reader outside the sandbox.
+
+To check whether the exception can be retired, run these as three separate
+Antigravity terminal tool calls in the same sandbox, with bypass disabled:
 
 ```sh
 gh api user --jq .login
@@ -47,12 +50,9 @@ sh -c 'gh api user --jq .login'
 ```
 
 Use `./harness/github-read` in the workshop. Record the client version, exit
-status and login or error for each command. If direct `gh` alone works, the
-login is available at direct dispatch but unavailable to a shell child. If both
-`gh` calls work but the reader fails, compare the reader’s executable lookup and
-sandbox restrictions. The reader remains the standing research entry point. If
-it has no login, report the read failure and use an authorized session where
-the reader works.
+status and login or error for each command. On 2026-12-30 only the first call
+had a login. The exception ends when the reader passes too. Everywhere else, the
+reader remains the standing research entry point.
 
 ### GitHub CLI telemetry
 
@@ -123,6 +123,8 @@ Approved differences between sessions are recorded in
   for closure there (X23).
 - A Claude Code cloud session cannot read a user's profile or an Actions variable (X19).
 - A Claude Code cloud session reaches only its attached repositories (X20). Ask PA to attach another one.
+- Sandboxed Antigravity gives `github-read` no login (X25). Read with a direct `gh api` GET request
+  ([above](#antigravity-sandbox-and-the-fixed-reader)).
 
 ## Failures
 
