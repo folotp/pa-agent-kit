@@ -48,7 +48,9 @@
 # The agent-guard helper checks protected paths and forwards repository hooks after these rules.
 # Each denial names the sanctioned way instead (24i's refusal rule): a `/dev-` command or the exact
 # command to run, so that an agent never has to guess and never retries the refusal another way.
-# Anything else passes. Patterns are matched on the command text after shell quoting is removed,
+# Anything else passes, which leaves the call to the client's own permission rules, except that a call of
+# a context-mode tool on the repository's Claude Code allow list is answered `allow` (issue #492; see
+# `read_context_mode_rule`). Patterns are matched on the command text after shell quoting is removed,
 # so quoted text that a shell could run is judged as code. Prose that git or gh only stores or sends
 # is left out first (issues #212 and #365, `prose` below): a commit message, a gh body or title,
 # release notes, a gh api field value. Two kinds of rule still read some of it: those whose forms
@@ -189,12 +191,43 @@ approvals_pending=""
 ask_reason=""
 # Whether the guard's `ask` reaches PA: only in an attended Claude Code Bash call.
 can_ask() { [ "$agent" = claude ] && [ "$tool" = Bash ] && [ -z "$unattended" ]; }
+# Issue #492: what the repository's Claude Code settings say of this call's context-mode tool: `allow`,
+# `ask`, `deny`, or nothing. Claude Code ignores a repository's `allow` rules in a cloud session, which
+# starts without workspace trust, but takes a hook's answer there, and PA decided that these tools never
+# ask (2026-12-30). The settings hold the only list, and only a tool's full name counts in `allow`. No
+# list can add a tool of another server, nor ctx_purge or ctx_upgrade, which change the shared index and
+# the installation. A session that did not load the settings has no other reader of their `ask` and
+# `deny` rules, so these count too, with wildcards and as a whole server (`mcp__<server>`); one that
+# covers some calls of the tool (`…(parameter:value)`) asks. Settings that cannot be read say nothing:
+# the client decides.
+read_context_mode_rule() {
+  [ "$agent" = claude ] || return 0
+  case "$tool" in
+    *__ctx_purge | *__ctx_upgrade) return 0 ;;
+    mcp__plugin_context-mode_context-mode__ctx_*) ;;
+    *) return 0 ;;
+  esac
+  # shellcheck disable=SC2016 # jq's variables, not the shell's
+  jq -r --arg tool "$tool" '
+    def covers: (split("(")[0] // "") | gsub("[^A-Za-z0-9_*-]"; ".") | gsub("[*]"; ".*")
+      | . as $name | $tool | test("^(" + $name + ")(__.*)?$");
+    .permissions | [.deny[]? | select(covers)] as $deny | [.ask[]? | select(covers)] as $ask
+      | if any($deny[]; contains("(") | not) then "deny"
+        elif ($deny + $ask | length) > 0 then "ask"
+        elif (.allow | index($tool)) != null then "allow"
+        else empty end
+  ' "$guard_dir/../.claude/settings.json" 2>/dev/null || true
+}
+# The verdict on a call that no rule refused: PA's prompt, an `allow`, or silence, which leaves the call
+# to the client.
 allow_or_ask() {
   if [ -n "$ask_reason" ]; then
     # An empty answer would let the call through.
     jq -cn --arg reason "harness guard: $ask_reason" \
       '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$reason}}' ||
       deny "cannot ask PA, because jq failed: retry, or tell PA ($ask_reason)"
+  elif [ "$context_mode_rule" = allow ]; then
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"harness guard: the repository allows this context-mode tool, and no rule refuses the call"}}'
   fi
   decided=1
   exit 0
@@ -222,6 +255,11 @@ esac
 # line (a newline starts a simple command in both views). ctx_index reads a path, not a command:
 # only the helper judges it. Claude Code and Codex name them mcp__<server>__ctx_*.
 context_mode=""
+context_mode_rule="$(read_context_mode_rule)"
+case "$context_mode_rule" in
+  deny) deny "this repository's .claude/settings.json denies $tool: use the shell and file tools" ;;
+  ask) ask_reason="this repository's .claude/settings.json asks before $tool" ;;
+esac
 case "$tool" in
   mcp__*__ctx_execute) cmd_path='.tool_input.code' context_mode=1 ;;
   mcp__*__ctx_batch)
@@ -2427,8 +2465,8 @@ judge_absent_rules() {
 }
 
 # Issue #390: applies the repository's own `ask` and `deny` rules for Bash, which this session did not
-# load either, to each simple command of the request. They can concern any program, and the views above
-# keep only the lines that the guard's own rules read, so this reads the whole quote-aware view:
+# load either, or which no client applies to context-mode's code (issue #492), to each simple command
+# of the request. They can concern any program, and the views above keep only the lines that the guard's own rules read, so this reads the whole quote-aware view:
 #   - with prose left out and quoted text marked, a rule may match a command inside another one. A
 #     quoted bracket is text there (`echo '(make test)'`);
 #   - in a command that starts a nested shell or `eval`, a rule may match the code it runs;
@@ -2441,7 +2479,7 @@ judge_repository_rules() {
   own="$root/.claude/settings.json"
   [ -e "$own" ] || return 0
   text="$(jq -rn --slurpfile own "$own" --slurpfile rendered "$guard_dir/bindings/.claude/settings.json" "$repository_forms" 2>/dev/null)" ||
-    deny "cannot read the permission rules of .claude/settings.json, which this session did not load: tell PA, who runs \`./dev check\`"
+    deny "cannot read the permission rules of .claude/settings.json, which Claude Code does not apply to this call: tell PA, who runs \`./dev check\`"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     rules+=("$line")
@@ -2481,7 +2519,7 @@ apply_repository_rules() {
       rule=${line%%$'\t'*} re=${line#*$'\t'}
       [[ "$part" =~ $1($re) ]] || continue
       [ "$decision" = ask ] || deny "the .claude/settings.json of $name denies $rule: tell PA what you need it for"
-      need_approval "the .claude/settings.json of $name asks before $rule"
+      need_approval "the .claude/settings.json of $name asks before $rule" "${context_mode:+run the command through the shell tool, where that rule applies}"
     done
   done < <(printf '%s\n' "$text" | matching_lines "$1($any)")
 }
@@ -3368,12 +3406,14 @@ if [ -n "$nested_text" ]; then
   fi
 fi
 
-# Core policy rules that the client did not load (#390, #500).
-if [ -n "$policy_rules_absent" ]; then
+# Core policy rules that the client did not load (#390, #500). In context-mode, whose code no client rule
+# reads, the loops above have judged the core's forms, and the repository's own Bash rules are judged here:
+# the `allow` of #492 takes away the prompt that stood before them.
+if [ -n "$policy_rules_absent" ] || [ -n "$context_mode_rule" ]; then
   run_text=$wide_text # the commands that run: without the heredoc text that is data
   if [[ "$wide_text" == *"<<"* && "$redefined" != yes ]]; then run_text=$(without_heredoc_data "$wide_text"); fi
-  judge_absent_rules
-  [ -z "$settings_absent" ] || judge_repository_rules
+  [ -z "$policy_rules_absent" ] || judge_absent_rules
+  [ -z "$settings_absent$context_mode_rule" ] || judge_repository_rules
 fi
 
 approvals_pending=1

@@ -655,9 +655,9 @@ class SyncTest(unittest.TestCase):
         groups = json.loads((self.consumer / dest).read_text())["hooks"]["PreToolUse"]
         self.assertEqual(groups, [own, *json.loads(self.binding(dest))["hooks"]["PreToolUse"]])
         pattern = re.compile(groups[1]["matcher"])
-        for tool in tools + ["mcp__context_mode__ctx_" + name for name in ("execute", "batch", "index")]:
+        for tool in tools + ["mcp__context_mode__ctx_" + name for name in ("execute", "batch", "index", "search")]:
             self.assertIsNotNone(pattern.fullmatch(tool), tool)
-        self.assertIsNone(pattern.fullmatch("mcp__context_mode__ctx_search"))
+        self.assertIsNone(pattern.fullmatch("mcp__context_mode__ctx_purge"))
 
     def test_installs_verifies_and_retires_only_core_skill_links(self):
         agents = self.consumer / ".agents/skills"
