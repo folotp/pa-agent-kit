@@ -8,7 +8,8 @@ metadata:
 # Read a GitHub Actions log
 
 Agents read the logs themselves where the client can access them. In Codex Cloud
-(X24, root ADR 0008), read the run and job results with `gh run view --json conclusion,jobs`.
+(X24, root ADR 0008), find the run ID and repository as described below. Read
+the run and job results with `gh run view "$run_id" --repo "$repo" --json conclusion,jobs`.
 Use a local session to get the failed log text.
 
 For a client that can download logs, check the cache and network requirements:
