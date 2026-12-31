@@ -41,11 +41,12 @@ NOT_ATTACHED = ("This cloud session has no access to that repository (HTTP 403).
 class RequestFailed(Refusal):
     """GitHub did not answer as expected. `reason` replaces the sentence derived from the status."""
 
-    def __init__(self, status=None, headers=None, unreachable=False, reason=None):
+    def __init__(self, status=None, headers=None, unreachable=False, reason=None, secondary=False):
         self.status, self.headers = status, headers or {}
         # A secondary limit answers 403 with `retry-after` while quota is left.
+        # One can also carry neither header: `secondary` says that the answer's body names it.
         self.rate_limited = status == 429 or (status == 403 and (
-            self.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in self.headers))
+            secondary or self.headers.get("x-ratelimit-remaining") == "0" or "retry-after" in self.headers))
         if reason:
             pass
         elif unreachable:
@@ -232,17 +233,21 @@ def answered_elsewhere(path, result):
 
 def refusal_of(path, response, headers):
     """The RequestFailed for an unexpected status, with the answers that only a cloud session gets."""
-    reason = None
-    if response.status == 403 and os.environ.get("CLAUDE_CODE_REMOTE") == "true":
-        if path == "/graphql":
+    reason, secondary = None, False
+    if response.status == 403:
+        cloud = os.environ.get("CLAUDE_CODE_REMOTE") == "true"
+        if cloud and path == "/graphql":
             reason = NO_GRAPHQL
         else:
             answer = response.read(MAX_RESPONSE)
-            if b"not enabled for this session" in answer:
+            secondary = b"secondary rate limit" in answer
+            if not cloud:
+                pass
+            elif b"not enabled for this session" in answer:
                 reason = NOT_ATTACHED
             elif b"API path is not available" in answer or b"not permitted through this proxy" in answer:
                 reason = PATH_REFUSED
-    return RequestFailed(response.status, headers, reason=reason)
+    return RequestFailed(response.status, headers, reason=reason, secondary=secondary)
 
 
 class GitHub:

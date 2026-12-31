@@ -5,7 +5,7 @@ import json
 import os
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -73,16 +73,93 @@ class ActionsTest(unittest.TestCase):
 
         self.assertEqual(workflow.model_slots(Api(route), "owner/repo", cap + 2, today), 0)
 
-    @covers("AT-AC-18")
-    def test_sweep_counts_issues_not_prs_and_stops_at_cap(self):
+    def swept(self, items, today):
         def route(path, parameters):
             self.assertTrue(path.endswith("/issues"))
             self.assertEqual((parameters["state"], parameters["sort"], parameters["direction"]),
-                             ("open", "updated", "asc"))
-            return [{"number": n, **({"pull_request": {}} if n % 2 else {})}
-                    for n in range(1, 201)], {}
+                             ("open", "created", "asc"))
+            return items, {}
 
-        self.assertEqual(workflow.sweep_numbers(Api(route), "owner/repo"), list(range(2, 101, 2)))
+        return workflow.sweep_numbers(Api(route), "owner/repo", today)
+
+    @covers("AT-AC-18")
+    def test_sweep_counts_issues_not_prs_and_takes_all_of_a_small_backlog(self):
+        items = [{"number": n, **({"pull_request": {}} if n % 2 else {})} for n in range(100, 0, -1)]
+        for day in (date(2026, 12, 28), date(2027, 1, 4)):
+            self.assertEqual(self.swept(items, day), list(range(2, 101, 2)))
+        self.assertEqual(self.swept([], date(2026, 12, 28)), [])
+
+    @covers("AT-AC-18")
+    def test_two_consecutive_sweeps_visit_every_one_of_70_unchanged_issues(self):
+        items = [{"number": n} for n in range(1, 71)]
+        monday = date(2026, 12, 21)
+        for week in range(4):  # across the change of year, and from any starting week
+            first, second = (self.swept(items, monday + timedelta(weeks=week + i)) for i in (0, 1))
+            self.assertEqual(sorted(first + second), list(range(1, 71)))
+            self.assertLessEqual(max(len(first), len(second)), 50)
+
+    @covers("AT-AC-18")
+    def test_sweep_rotation_skips_no_group_at_the_change_of_year(self):
+        items = [{"number": n} for n in range(1, 151)]
+        # 2026 has 53 ISO weeks: a group picked by week number would repeat or jump in January.
+        starts = [self.swept(items, date(2026, 12, 14) + timedelta(weeks=i))[0] for i in range(9)]
+        for earlier, later in zip(starts, starts[1:]):
+            self.assertEqual((later - earlier) % 150, 50)
+
+    def test_sweep_keeps_its_group_for_a_late_run_in_the_same_week(self):
+        items = [{"number": n} for n in range(1, 101)]
+        self.assertEqual(self.swept(items, date(2026, 12, 28)), self.swept(items, date(2027, 1, 3)))
+
+    def sweep(self, sim, numbers, transport=None):
+        api = transport or sim
+        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule", "GITHUB_ACTIONS": "true"}, clear=True), \
+             patch.object(workflow, "GitHub", return_value=api), \
+             patch.object(workflow.evidence, "run_reader", return_value=(sim, gh.REPO)) as readers, \
+             patch.object(workflow.config, "load_remote", return_value=dict(sim.config)), \
+             patch.object(workflow, "sweep_numbers", return_value=numbers), \
+             patch("builtins.print") as printed:
+            status = workflow.reconcile()
+        # Every read of a sweep goes through the watched transport, or a limit on a read would not stop it.
+        self.assertTrue(all(isinstance(call.kwargs.get("api"), workflow.RateWatch) for call in readers.call_args_list))
+        return status, "\n".join(str(call.args[0]) for call in printed.call_args_list)
+
+    def test_sweep_makes_the_repository_wide_reads_once(self):
+        sim = gh.Sim(mode="apply")
+        for number in (41, 42, 43):
+            sim.issue(number)
+        self.sweep(sim, [41, 42, 43])
+        reads = [entry[1] for entry in sim.log if entry[0] == "read"]
+        self.assertEqual(reads.count("user"), len(sim.config["machine_identities"]))
+        self.assertEqual(reads.count("issues"), 1)
+
+    def test_sweep_stops_on_a_rate_limit_answer(self):
+        sim = gh.Sim(mode="apply")
+        for number in (41, 42, 43):
+            sim.issue(number)
+        limited = MagicMock()
+        limited.request.side_effect = RequestFailed(403, {"x-ratelimit-remaining": "0"})
+        status, output = self.sweep(sim, [41, 42, 43], limited)
+        self.assertEqual(status, 1)
+        self.assertIn("#41 may be incomplete. Not started: #42, #43", output)
+        self.assertNotIn(42, [entry[2] for entry in sim.log if entry[0] == "read"])
+
+    def test_rate_watch_tells_a_rate_limit_from_another_refusal(self):
+        def watched(answer=None, error=None):
+            api = MagicMock()
+            api.request.return_value, api.request.side_effect = (answer, {}), error
+            watch = workflow.RateWatch(api)
+            try:
+                watch.request("/graphql")
+            except RequestFailed:
+                pass
+            return watch.limited
+
+        self.assertTrue(watched(error=RequestFailed(429)))
+        self.assertTrue(watched(error=RequestFailed(403, {"retry-after": "60"})))
+        self.assertTrue(watched({"errors": [{"type": "RATE_LIMITED"}]}))
+        self.assertTrue(watched({"errors": [{"message": "You have exceeded a secondary rate limit."}]}))
+        self.assertFalse(watched(error=RequestFailed(403)))
+        self.assertFalse(watched({"errors": [{"type": "NOT_FOUND"}]}))
 
     @covers("AT-AC-19")
     def test_sweep_warning_uses_eight_full_days_and_names_github_rule(self):

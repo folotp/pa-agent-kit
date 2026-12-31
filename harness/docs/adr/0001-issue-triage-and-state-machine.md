@@ -1143,10 +1143,20 @@ deterministic, one for judgment. A weekly sweep runs the deterministic job only.
   each one's state, and for any issue whose recorded summary differs from the
   derived state it runs the writer's rows that need no judgment. It raises
   stale claims (row 3, `stale-claim`). It creates no issues. It handles at
-  most the core's limit of issues per run, least recently updated first; the
-  rest wait for the next week. It catches what an event missed: a webhook
-  GitHub dropped, or a claim that went quiet. A weekly period fits the 14-day
-  claim timer.
+  most the core's limit of issues per run: it cuts the open issues, in number
+  order, into groups of that size, and the week picks one (PA, 2026-12-30,
+  #442). Weeks are counted from a fixed day, so the change of year skips no
+  group, and no position is stored. Ordering by last update was dropped: a
+  sweep that changes nothing moves no update time, so the same issues came
+  back every week. With more than one group, an issue waits as many weeks as
+  there are groups. Closing or opening issues can move it between groups, so it
+  can then wait longer.
+  The sweep resolves the machine identities and lists the duplicate
+  candidates once, not for each issue, so that a full group stays within the
+  workflow token's hourly request limit (#487). On a rate-limit answer the sweep
+  stops, names the issue it was on and those it did not start, and fails.
+  The sweep catches what an event missed: a webhook GitHub dropped, or a claim
+  that went quiet.
 
   GitHub disables scheduled workflows in a public repository after 60 days
   without repository activity, and does not say so. `adopt-check` and
@@ -1823,6 +1833,7 @@ what holds now.
 | 95 | 2026-12-23 | D6, D11: **triage is delivered without Antigravity**, an approved exception to the same behaviour in every client. Its checks move from R6 (#240) to #404, outside #166, and GA5 (#304) no longer blocks R6. How it holds, proposed by the session that recorded it, for PA's review in the PR: `take` and `migrate` are refused in Antigravity until #404 |
 | 96 | 2026-12-26 | D6, D11 refined by R6 (#240): `take` and `migrate` are registered behind their `ask` row. The rendered rules ask for the forms they can express, and the guard stops every other spelling: it asks PA in an attended Claude Code session and refuses elsewhere, naming the queue. `take` on a closed issue needs `--reopen` in the command that PA approves. The skill's issue actions are subcommands of `issue-triage`, so that each one gets the configuration, link and authorship checks: an agent closes only an agent's issue, never as completed, and reopens only what a machine closed. The generated plugin is `github-issues`. A new link or claim branch is read back with waits, since the live `take` found that GitHub may show it a moment late. Pending PA's approval in the PR |
 | 97 | 2026-12-27 | D16: the judgment's turn limit is 2, not 1. `--json-schema` returns the plan through a second turn, and the pinned action fails a run that exceeds its limit (V21, live in R8). No tool is added. Proposed by the session that built R8, for PA's review |
+| 98 | 2026-12-30 | D11 refined by #442: the weekly sweep takes one group of at most 50 open issues, in number order, chosen by the count of weeks, instead of the least recently updated 50. Decided by PA |
 
 ## Links
 

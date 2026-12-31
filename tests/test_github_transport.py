@@ -6,6 +6,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -106,6 +107,15 @@ class ReaderTest(unittest.TestCase):
                 with self.assertRaises(Refusal):
                     CLI.main([json.dumps({"repo": REPO, **args})])
         self.assertEqual(len(fixture.requests), 1)
+
+    def test_a_secondary_limit_named_only_in_the_body_is_a_rate_limit(self):
+        for message, limited in (("You have exceeded a secondary rate limit.", True), ("Resource not accessible", False)):
+            for cloud in ({}, {"CLAUDE_CODE_REMOTE": "true"}):
+                fixture = WebFixture()
+                fixture.responses = [Response(403, {"message": message})]
+                with patch.dict(os.environ, cloud, clear=True), self.assertRaises(RequestFailed) as caught:
+                    GitHub(fixture.connect).request("/repos/%s/issues" % REPO)
+                self.assertEqual(caught.exception.rate_limited, limited)
 
     def test_a_run_for_one_repository_reads_another_only_when_it_is_public(self):
         """The agent account can see every repository of PA's; triage must not carry one into another's issues."""
