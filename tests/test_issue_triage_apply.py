@@ -97,6 +97,47 @@ class TriageAndAssignment(Base):
         self.assertEqual(report.state_after, "waiting-pa")
 
 
+class InReviewWithoutADeliverable(Base):
+    """#519: GitHub sets In review for a ready pull request before triage knows what the issue delivers."""
+
+    BODY = "The hook refuses the command."  # a person's text: no `## Deliverable` section
+
+    def in_review(self, number, draft=False, body=BODY):
+        issue = self.sim.issue(number, author=gh.OWNER, body=body, status="In review")
+        self.sim.pulls[200] = {"number": 200, "draft": draft, "user": gh.CLAUDE,
+                               "head": {"sha": "c" * 40}, "base": {"ref": "main", "repo": {"default_branch": "main"}}}
+        issue["development"]["pull_requests"] = [
+            {"ref": gh.REPO + "#200", "state": "OPEN", "merged": False, "draft": draft, "head": "b"}]
+        return issue
+
+    @covers("AT-SM-84")
+    def test_a_ready_pull_request_keeps_the_status_on_every_run(self):
+        for mode in ("propose", "apply"):
+            for ready in (True, False):
+                with self.subTest(mode=mode, judged_ready=ready):
+                    self.sim = gh.Sim(mode=mode)
+                    issue = self.in_review(30)
+                    readiness = {"ready": ready, "missing": [] if ready else ["the version"]}
+                    first = self.sim.run(30, plan(30, readiness=readiness))
+                    self.assertEqual(self.written(first, "status"), [])
+                    self.assertEqual(first.state_after, "in-review" if ready else "waiting-pa")
+                    later = self.sim.run(30)  # no plan: an event that needs no judgment
+                    self.assertEqual(self.written(later, "status"), [])
+                    self.assertEqual(issue["status"], "In review")
+
+    @covers("AT-SM-84")
+    def test_a_draft_pull_request_returns_the_issue_to_in_progress_in_propose_mode(self):
+        issue = self.in_review(31, draft=True)
+        self.sim.run(31, plan(31))
+        self.assertEqual(issue["status"], "In progress")
+
+    @covers("AT-SM-84")
+    def test_a_known_deliverable_keeps_its_own_evidence(self):
+        issue = self.in_review(32, body="## Deliverable\noperation\n")
+        self.sim.run(32, plan(32, deliverable="operation"))
+        self.assertEqual(issue["status"], "In progress")
+
+
 class Scheduling(Base):
     def triaged(self, number):
         self.sim.issue(number)

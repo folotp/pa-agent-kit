@@ -218,6 +218,8 @@ class Sim:
             items = list(reversed(issue["timeline"]))
         elif operation == "pull":
             items = self.pulls[number]
+        elif operation == "pull-reviews":
+            items = []
         elif operation == "labels":
             items = [{"name": n} for n in self.labels]
         elif operation == "issue-fields":

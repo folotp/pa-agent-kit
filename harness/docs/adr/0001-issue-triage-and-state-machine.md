@@ -464,6 +464,11 @@ model.
 | `verification` | The **latest** result recorded for it is `pass` |
 | `operation` | Not reviewed: an owner-performed operation is PA's move (`owner-operation`) once it is scheduled and has no open blocker; while blocked it derives `blocked` |
 
+While the deliverable is not known (the issue has no `## Deliverable` section
+and no triage has recorded one), an open, ready, linked PR is the review
+evidence: it is what made GitHub set In review. A run that judges the issue not
+ready records no deliverable, so this can last several runs (#519).
+
 **Inconsistent combinations.** The writer never creates these, and a run
 names each one:
 
@@ -540,8 +545,9 @@ are keyed on the derived state.
 
 The Writes column is what `mode: apply` writes. In `mode: propose`, a T write
 that needs judgment becomes a proposal (D9): summary text. Row 2's model plan
-is such a write. Rows that undo an unauthorized act (rows 5 and 13), PA's
-assignment and the I rows write in either mode.
+is such a write. Rows that undo an unauthorized act (rows 5 and 13), the status
+corrections of D3's inconsistent combinations (rows 8 and 11), PA's assignment
+and the I rows write in either mode.
 
 | # | From | To | Actor | Writes | Guard |
 |---|---|---|---|---|---|
@@ -965,7 +971,7 @@ pass otherwise (D16). It no longer counts as written by PA (row 92).
 
 | Mode | Plan application | Reconcile |
 |---|---|---|
-| `propose` | Writes only the summary | Writes only what needs no judgment: PA's assignment, the initial Backlog, and D3's reverts |
+| `propose` | Writes only the summary | Writes only what needs no judgment: PA's assignment, the initial Backlog, D3's reverts, and the status corrections that D3's inconsistent combinations call for (In progress without a claim → Todo; In review without review evidence, with a claim → In progress) |
 | `apply` | Writes | Writes |
 
 - The explicit operations write in either mode: `take`, `claim`, `release`,
