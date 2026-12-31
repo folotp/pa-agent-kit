@@ -28,7 +28,7 @@ import os
 import re
 import subprocess
 
-from github_http import Refusal, RequestFailed, repo_name
+from github_http import PATH_REFUSED, Refusal, RequestFailed, repo_name
 from github_read import Reader
 
 from . import scorer, text
@@ -167,25 +167,43 @@ def classify_comment(comment, provenance, edited_by_outsider=False):
     return "comment", None
 
 
-def resolve_identities(reader, repo, logins):
+def resolve_identities(reader, repo, logins, *, allow_unreadable_bots=False):
     """`({login: id}, [unresolved logins])` for the configuration's machine identities.
 
     A login must match the returned account (case aside). The agent login must resolve to a User.
     Other configured logins must resolve to Bots. A 404 or mismatch leaves the identity untrusted.
-    Other read failures propagate and make the evidence incomplete.
+    When Claude Code cloud's proxy refuses a public profile, use the supported /user endpoint for
+    the configured agent account. Single-issue actions may leave an unreadable bot untrusted because
+    they check whether the caller and target author can be verified. State-dependent operations need
+    all configured profile reads to succeed or explicitly return 404, so they cannot mistake an
+    unreadable bot's summary for missing state. Other read failures still propagate.
     """
     resolved, unresolved = {}, []
     for login in logins:
+        is_agent = login.casefold() == AGENT_ACCOUNT
+        used_session_account = False
         try:
             user = reader.read("user", repo, login=login)["items"]
-        except RequestFailed as exc:  # no such account: the identity stays untrusted, the safe side
-            if exc.status != 404:
-                raise  # any other failure is incomplete evidence, never a silent loss of trust
-            user = None
-        expected_type = "User" if login.casefold() == AGENT_ACCOUNT else "Bot"
+        except RequestFailed as exc:
+            if exc.status == 403 and not exc.rate_limited and str(exc) == PATH_REFUSED:
+                if is_agent:
+                    user = reader.rest("/user", repo)[0]
+                    used_session_account = True
+                elif allow_unreadable_bots:
+                    user = None
+                else:
+                    raise
+            elif exc.status == 404:
+                user = None
+            else:
+                raise
+        expected_type = "User" if is_agent else "Bot"
         if (isinstance(user, dict) and user.get("type") == expected_type and type(user.get("id")) is int
                 and str(user.get("login", "")).casefold() == login.casefold()):
             resolved[login] = user["id"]
+        elif used_session_account:
+            raise Refusal("GitHub did not verify the configured agent identity through /user. "
+                          "Check the connected account or run triage in a local session.")
         else:
             unresolved.append(login)
     return resolved, unresolved

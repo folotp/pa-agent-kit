@@ -40,7 +40,8 @@ class Actions(apply.Writer):
 
     def __init__(self, reader, make_client, repo, configuration, identity, **options):
         super().__init__(reader, make_client, repo, configuration, **options)
-        logins, _ = evidence.resolve_identities(reader, repo, configuration["machine_identities"])
+        logins, _ = evidence.resolve_identities(reader, repo, configuration["machine_identities"],
+                                                allow_unreadable_bots=True)
         if identity.casefold() not in {login.casefold() for login in logins}:
             raise Refusal("%s is not a machine identity of the configuration of %s" % (identity, repo))
         self.machine_logins, self.machine_ids = {login.casefold() for login in logins}, tuple(logins.values())
