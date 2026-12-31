@@ -156,8 +156,8 @@ Facts that shaped it:
   reason not to.
 - **The owner controls the implementation queue.**
 - **Low cognitive load.** Nobody should have to remember how triage works.
-  - GitHub itself says what to do: the headline, the assignee queue, status
-    descriptions and saved views.
+  - GitHub itself says what to do: the headline, the assignee queue and saved
+    views.
   - Names are plain.
 - **One shared vocabulary and a clear next actor.**
 - **Human decisions survive.** The exceptions are listed (D10).
