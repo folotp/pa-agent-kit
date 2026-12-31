@@ -8,7 +8,7 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from github_http import GitHub, Refusal, number as issue_bound
+from github_http import GitHub, Refusal, RequestFailed, number as issue_bound
 from github_read import has_next_page
 
 from . import apply, client, config, evidence, facts, lint, plan, projection, text, variables, vocabulary
@@ -257,25 +257,56 @@ def handoff(metadata, run_id, raw, reason=None):
     return 0
 
 
-def sweep_numbers(api, repo):
-    """Select the oldest updated open issues. REST also returns pull requests."""
+class RateWatch:
+    """A transport that remembers whether GitHub answered that a rate limit was reached.
+
+    The writer records a refused write and goes on, so the sweep cannot learn this from what is raised. GraphQL
+    answers its limit as HTTP 200 with an error of type `RATE_LIMITED`.
+    """
+
+    def __init__(self, api):
+        self.api, self.limited = api, False
+
+    def request(self, path, **kwargs):
+        try:
+            answer = self.api.request(path, **kwargs)
+        except RequestFailed as exc:
+            self.limited = self.limited or exc.rate_limited
+            raise
+        if path == "/graphql" and isinstance(answer[0], dict):
+            self.limited = self.limited or any(str(error.get("type", "")).startswith("RATE_LIMIT")
+                                               for error in answer[0].get("errors") or ())
+        return answer
+
+
+def sweep_numbers(api, repo, today=None):
+    """The group of open issues this week's sweep handles (D11). REST also returns pull requests.
+
+    The open issues, in number order, are cut into groups of at most `sweep_issues`, and the week picks one, so
+    every issue is reached without storing a position, even when the sweep changes nothing. Weeks start on
+    Monday and are counted from a fixed day, not by ISO week number, which restarts each January and would
+    skip groups. A group can move when an issue is closed or opened: the guarantee of one visit per cycle
+    holds while the set of open issues does not change.
+    """
+    today = today or datetime.now(timezone.utc).date()
     path = f"/repos/{repo}/issues"
-    selected = []
-    for item in pages(api, path, state="open", sort="updated", direction="asc"):
-        if "pull_request" not in item:
-            selected.append(issue_number(item["number"]))
-            if len(selected) == LIMITS["sweep_issues"]:
-                break
-    return selected
+    numbers = sorted({issue_number(item["number"])
+                      for item in pages(api, path, state="open", sort="created", direction="asc")
+                      if "pull_request" not in item})
+    size = LIMITS["sweep_issues"]
+    groups = [numbers[start:start + size] for start in range(0, len(numbers), size)]
+    week = (today.toordinal() - 1) // 7  # day 1, 0001-01-01, was a Monday
+    return groups[week % len(groups)] if groups else []
 
 
 def reconcile():
     # Every issue has its own normal writer budget; selecting the sweep batch happens
     # before writing so updates cannot move results between pages during selection.
-    reader, repo = evidence.run_reader()
     sweep = os.environ["GITHUB_EVENT_NAME"] == "schedule"
+    transport = RateWatch(GitHub()) if sweep else None
+    reader, repo = evidence.run_reader(api=transport)
     if sweep:
-        numbers = sweep_numbers(GitHub(), repo)
+        numbers = sweep_numbers(transport, repo)
         model = None
     else:
         numbers = [issue_number(os.environ["ISSUE"])]
@@ -288,11 +319,13 @@ def reconcile():
         return 0
     loaded["autonomy"] = variables.effective_level(loaded["autonomy"], os.environ)
     owner = repo.split("/")[0]
+    # One run of many issues resolves the identities once (#487).
+    identities = evidence.resolve_identities(reader, repo, loaded["machine_identities"]) if sweep else None
     failed = False
-    for number in numbers:
-        reader, _ = evidence.run_reader()  # a read budget per issue
-        writer = apply.Writer(reader, lambda scope: client.Client(repo, owner, scope), repo, loaded,
-                              in_actions=True)
+    for position, number in enumerate(numbers):
+        reader, _ = evidence.run_reader(api=transport)  # a read budget per issue
+        writer = apply.Writer(reader, lambda scope: client.Client(repo, owner, scope, api=transport), repo, loaded,
+                              in_actions=True, identities=identities)
         try:
             report = writer.apply(number, model["plan"] if model else None,
                                   model_input=model, actions_event=event() if not sweep else None)
@@ -301,9 +334,13 @@ def reconcile():
                 raise
             print(f"Sweep issue #{number} failed: {exc}")
             failed = True
-            continue
-        print(apply.render_report(report))
-        failed |= bool(report.failed or report.summary.startswith("failed"))
+        else:
+            print(apply.render_report(report))
+            failed |= bool(report.failed or report.summary.startswith("failed"))
+        if transport and transport.limited:
+            left = ", ".join(f"#{n}" for n in numbers[position + 1:]) or "none"
+            print(f"Sweep stopped at #{number}: GitHub's rate limit was reached. Not handled: {left}")
+            return 1
     return int(failed)
 
 

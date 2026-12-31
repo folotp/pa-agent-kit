@@ -63,7 +63,7 @@ def checkout_repository():
     return repo_name(match[1])
 
 
-def run_reader(repo=None, environ=None):
+def run_reader(repo=None, environ=None, api=None):
     """`(reader, repo)` for one evidence run: one reader, so one read budget (ADR D11).
 
     The reads carry the session's own credential. The repository is `repo`, else the workflow's
@@ -72,7 +72,7 @@ def run_reader(repo=None, environ=None):
     """
     environ = os.environ if environ is None else environ
     repo = repo_name(repo or environ.get("GITHUB_REPOSITORY") or checkout_repository())
-    return Reader(home=repo), repo
+    return Reader(api, home=repo), repo
 
 
 def is_machine_account(user):

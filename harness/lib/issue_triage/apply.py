@@ -178,7 +178,10 @@ def add_to(record, key, item):
 class Writer:
     """One `apply` run: one reader (one read budget), one client per issue written, one mode."""
 
-    def __init__(self, reader, make_client, repo, configuration, today=None, sleep=time.sleep, *, in_actions=False):
+    def __init__(self, reader, make_client, repo, configuration, today=None, sleep=time.sleep, *, in_actions=False,
+                 identities=None):
+        """`identities` (from `resolve_identities`) spares a run of many issues from resolving them for each."""
+        self.identities = identities
         self.reader, self.make_client, self.repo = reader, make_client, repo
         self.in_actions = in_actions
         self.configuration, self.mode = configuration, configuration["mode"]
@@ -248,10 +251,13 @@ class Writer:
             self.sleep(pause)
         return bool(seen())
 
-    def load(self, number, *, scan_duplicates=True, identities=None):
-        """`(bundle, issue, extra, built, record)` of one issue: the reads every run of it starts with."""
+    def load(self, number, *, scan_duplicates=False):
+        """`(bundle, issue, extra, built, record)` of one issue: the reads every run of it starts with.
+
+        The duplicate candidates are listed only on request: nothing but a model's plan reads them, and listing
+        them costs more requests than the rest of the run (#487)."""
         bundle = evidence.gather(self.reader, self.repo, number, self.configuration,
-                                 scan_duplicates=scan_duplicates, identities=identities)
+                                 scan_duplicates=scan_duplicates, identities=self.identities)
         issue = self.raw_issue(number)
         if issue is None:
             raise evidence.EvidenceError("issue #%d cannot be read" % number)
@@ -282,7 +288,7 @@ class Writer:
     def apply(self, number, plan_raw=None, *, model_input=None, actions_event=None):
         """Run triage's writer on issue `number`; `plan_raw` is the model's plan text, if one ran (D16)."""
         report = Applied(number, self.mode)
-        bundle, issue, extra, built, record = self.load(number)
+        bundle, issue, extra, built, record = self.load(number, scan_duplicates=plan_raw is not None)
         outsider = bundle["issue"]["author"]["provenance"] == OUTSIDER
         closed = bundle["issue"]["state"] == "closed"
         steps = steps_of(bundle, self.repo)
@@ -1151,7 +1157,8 @@ class Writer:
         reason = CLOSURES.get(step.get("state_reason"))
         if reason != "completed" or ((step.get("closed_by") or {}).get("login") or "").casefold() == self.owner.casefold():
             return reason
-        bundle = evidence.gather(self.reader, self.repo, step["number"], self.configuration)
+        bundle = evidence.gather(self.reader, self.repo, step["number"], self.configuration,
+                                 scan_duplicates=False, identities=self.identities)
         record = facts_module.summary_record(bundle)
         closed = record.get("closed") or {}
         accepted = record.get("acceptance") or {}

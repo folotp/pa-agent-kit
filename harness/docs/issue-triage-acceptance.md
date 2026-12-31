@@ -281,7 +281,7 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 | AT-AC-15 | A comment by PA on a question; a comment by anyone else | PA's comment starts a run; the other starts none |
 | AT-AC-16 | PA unassigns themself | An `unassigned` run records the answer; the issue is not raised again |
 | AT-AC-17 | The weekly sweep runs | Only `reconcile` runs, with no model and no secret; it fixes the issues whose summary differs from the derived state, raises a claim silent for 14 days, creates no issue, and a second run changes nothing |
-| AT-AC-18 | More than 50 open issues need the sweep | It handles 50, least recently updated first, and the rest wait for the next run |
+| AT-AC-18 | More than 50 open issues need the sweep | It handles one group of at most 50: the open issues in number order, the group chosen by the count of weeks, so consecutive weeks visit every unchanged issue, across the change of year too |
 | AT-AC-19 | A sweep silent for more than 8 days | `adopt-check` and `queue owner` report it, and name the 60-day rule for a public repository |
 
 ## Cost (D16)
