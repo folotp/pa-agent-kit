@@ -11,10 +11,13 @@ from pathlib import Path
 from github_http import GitHub, Refusal, RequestFailed, number as issue_bound
 from github_read import has_next_page
 
-from . import apply, client, config, evidence, facts, lint, plan, projection, text, variables, vocabulary
-from .limits import LIMITS
+from . import apply, client, config, evidence, facts, lint, plan, projection, queue, text, variables, vocabulary
+from .limits import LIMITS, RETRY_LOOKBACK_DAYS
 
 WORKFLOW = "issue-triage.yml"
+# A file of its own: `sweep_warning` counts the scheduled runs of WORKFLOW, so a daily run there would hide a weekly
+# sweep that stopped.
+RETRY_WORKFLOW = "issue-triage-retry.yml"
 MODEL_STEPS = {"Judge issue", "Repair plan"}
 
 
@@ -178,7 +181,9 @@ def prepare():
     today = datetime.now(timezone.utc).date()
     slots = model_slots(reader.api, repo, int(os.environ["GITHUB_RUN_ID"]), today)
     if slots <= 0:
-        print("Judge skipped: cap reached")
+        print("Judge skipped: " + facts.CAP_REACHED)
+        # The writer says so in the summary and marks the issue for the daily retry (#522).
+        outputs(plan=envelope({"issue": number, "plan": None, "reason": facts.CAP_REACHED, "day": str(today)}))
         return
     workdir = Path(os.environ["TRIAGE_WORKDIR"])
     # The CLI starts in an empty directory. Its input and metadata live beside it.
@@ -247,10 +252,15 @@ def collect():
     return handoff(metadata, run_id, raw)
 
 
+def envelope(value):
+    """What the judge job hands to the reconcile job: one line that no shell step reads as code."""
+    return base64.b64encode(json.dumps(value).encode("utf-8")).decode("ascii")
+
+
 def handoff(metadata, run_id, raw, reason=None):
     """Transfer bounded usage even when a failed call leaves no judgment to apply."""
     metadata.update(plan=raw, run_id=run_id, reason=reason)
-    outputs(plan=base64.b64encode(json.dumps(metadata).encode("utf-8")).decode("ascii"))
+    outputs(plan=envelope(metadata))
     if reason:
         print("Judge withheld: " + reason)
         return 1
@@ -349,6 +359,54 @@ def reconcile():
     return int(failed)
 
 
+def capped_issues(reader, repo, repository, loaded, today):
+    """The issues that the cap of an earlier day stopped, longest waiting first (#522).
+
+    Only the newest summary of an issue counts, and only from a machine identity. One listing of the repository's
+    recently edited comments finds them all, where reading each open issue would cost a request per issue. An
+    issue stopped today is left out: today's calls are spent. A mark that is out of date costs no model call,
+    because the run it starts decides from the issue itself.
+    """
+    identities, _ = evidence.resolve_identities(reader, repo, loaded["machine_identities"])
+    trust = evidence.Trust(evidence.owner_of(repository), identities.values())
+    since = today - timedelta(days=RETRY_LOOKBACK_DAYS)
+    comments = {}
+    # Newest edit first: a comment edited while this reads moves to the front, so none is missed.
+    for comment in pages(reader.api, f"/repos/{repo}/issues/comments", sort="updated", direction="desc",
+                         since=f"{since}T00:00:00Z"):
+        comments.setdefault(issue_number(comment["issue_url"].rsplit("/", 1)[1]), []).append(comment)
+    caps = {number: facts.cap_of(queue.recorded(found, trust)[1]) for number, found in comments.items()}
+    waiting = [(cap["since"], number) for number, cap in caps.items() if cap and cap["retry"] <= today]
+    return [number for _, number in sorted(waiting)]
+
+
+def retry():
+    """Start triage again on capped issues, at most `cap_retries_per_day` of them (D11, #522).
+
+    It calls no model and writes to no issue. Each run it starts is an ordinary triage run: `model_slots` counts
+    it in its own day, and an issue that the cap stops again keeps its place in the queue.
+    """
+    reader, repo = evidence.run_reader()
+    loaded = config.load_remote(reader, repo)
+    if loaded is None:
+        print("Triage inactive")
+        return 0
+    repository = reader.read("repository", repo)["items"]
+    waiting = capped_issues(reader, repo, repository, loaded, datetime.now(timezone.utc).date())
+    limit = LIMITS["cap_retries_per_day"]
+    api, failed = GitHub(), False
+    for number in waiting[:limit]:
+        try:
+            api.request(f"/repos/{repo}/actions/workflows/{WORKFLOW}/dispatches", expected=204,
+                        data={"ref": repository["default_branch"], "inputs": {"issue": str(number)}})
+            print(f"Retry started: #{number}")
+        except RequestFailed as exc:
+            print(f"Retry of #{number} not started: {exc}")
+            failed = True
+    print("Left for the next day: " + (", ".join(f"#{number}" for number in waiting[limit:]) or "none"))
+    return int(failed)
+
+
 def sweep_warning(api, repo, now=None):
     """Report a missing successful weekly run past the eight-day grace period."""
     now = now or datetime.now(timezone.utc)
@@ -367,7 +425,8 @@ def sweep_warning(api, repo, now=None):
 def command(args):
     if os.environ.get("GITHUB_ACTIONS") != "true":
         raise Refusal("the Actions entry point requires an Actions runner")
-    handlers = {"setup": setup, "prepare": prepare, "collect": collect, "reconcile": reconcile}
+    handlers = {"setup": setup, "prepare": prepare, "collect": collect, "reconcile": reconcile,
+                "retry": retry}
     if len(args) != 1 or args[0] not in handlers:
-        raise Refusal("expected actions setup, prepare, collect or reconcile")
+        raise Refusal("expected actions setup, prepare, collect, reconcile or retry")
     return handlers[args[0]]() or 0

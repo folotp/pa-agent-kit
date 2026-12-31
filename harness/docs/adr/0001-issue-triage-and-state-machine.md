@@ -1139,9 +1139,10 @@ The refusal is code, not only an instruction: the guard makes it for every
 spelling of the two commands (AT-CD-23), so that Antigravity never runs them
 without PA's yes.
 
-**Actions.** The starter `issue-triage.yml` passes actionlint and
-`check-pins`. The agent installs it through a PR, since a workflow change is
-an `ask` (ADR 0007, decision 4), and PA merges it. **Two jobs**: one
+**Actions.** The starter `issue-triage.yml` and `issue-triage-retry.yml` pass
+actionlint and `check-pins`. The agent installs them through a PR, since a
+workflow change is an `ask` (ADR 0007, decision 4), and PA merges it.
+`issue-triage.yml` has **two jobs**: one
 deterministic, one for judgment. A weekly sweep runs the deterministic job only.
 
 - **Triggers.**
@@ -1150,8 +1151,8 @@ deterministic, one for judgment. A weekly sweep runs the deterministic job only.
     `untyped`, `field_added`, `field_removed`;
   - `issue_comment` (`created`), only for the owner's comments: it is PA's
     reply that resumes work (D3);
-  - `workflow_dispatch`, with a numeric `issue` input, from the owner or
-    #218's review workflow (D17);
+  - `workflow_dispatch`, with a numeric `issue` input, from the owner,
+    #218's review workflow (D17) or the daily retry (below);
   - `schedule`, weekly (PA, 2026-12-12): the sweep, below.
 
   There is no `pull_request` trigger: PR events arrive through #218's
@@ -1181,6 +1182,28 @@ deterministic, one for judgment. A weekly sweep runs the deterministic job only.
   `queue owner` report a sweep that has not run for more than 8 days. A
   dormant public repository has nothing to reconcile, so a lapsed sweep costs
   little.
+- **The daily retry of capped issues** (#522; PA, 2026-12-31). When the daily
+  cap stops an issue's judgment, `judge` hands "cap reached" to `reconcile`,
+  which records the day in the summary (`capped`) and says there when triage
+  tries again. A second starter workflow, `issue-triage-retry.yml`, runs each
+  day shortly after midnight UTC, when the count resets. It starts
+  `issue-triage.yml` through `workflow_dispatch` on the issues that an earlier
+  day's cap stopped, longest waiting first, and at most half of the cap (D13),
+  so that a backlog leaves the other half to the day's own events. A schema
+  repair uses one more call, so a retried issue can use two.
+  - Each run it starts is an ordinary run, counted in its own day. An issue
+    that the cap stops again keeps its place. What a day does not start waits
+    for the next.
+  - Only this mark starts a retry, so an issue pending for another reason is
+    not judged again because of it. The mark goes when a judgment runs, when
+    the issue no longer needs one, or when it waits for PA's move to Todo. A run
+    that learns nothing from `judge`, such as the weekly sweep, leaves it.
+  - The retry calls no model, writes to no issue and reads no secret. Its one
+    job has `contents: read`, `issues: read` and `actions: write`, the last to
+    start runs. No job holds both `issues: write` and `actions: write`.
+  - It is a file of its own because the check for a silent weekly sweep counts
+    the scheduled runs of `issue-triage.yml`: a daily one there would hide a
+    sweep that stopped. `adopt-check` reports when the file is missing.
 - **Jobs.** The default is `permissions: {}`. Checkouts use the default
   branch with `persist-credentials: false`. A `setup` step turns variables
   into validated, clamped outputs, and only those outputs reach expressions.
@@ -1272,6 +1295,7 @@ The engineering limits are:
 | Claim stale timer | 14 days |
 | Issues per weekly sweep | 50 |
 | Model runs per day | 20 |
+| Capped issues retried per day | 10 |
 | Failed verifications before PA decides | 2 |
 
 They are tuned in the core, by a release.
@@ -1474,7 +1498,8 @@ features:
 - nothing is open;
 - the `input_hash` is unchanged;
 - the author is an outsider;
-- the daily cap is reached;
+- the daily cap is reached (the summary says so, and the daily retry judges the
+  issue on a later day: D11);
 - the issue is migrated, "scope pending" and unscheduled;
 - Actions would withhold the plan pending an attributable Todo move (D5).
 
@@ -1856,6 +1881,7 @@ what holds now.
 | 98 | 2026-12-30 | D11 refined by #442: the weekly sweep takes one group of at most 50 open issues, in number order, chosen by the count of weeks, instead of the least recently updated 50. Decided by PA |
 | 99 | 2026-12-30 | D14 §4 and D16 §7: the backtest replays a sample of both repositories instead of every issue. Past types and priorities are not scored, because PA finds them unreliable; PA marks proposals right or wrong on the 10 live decisions in pa-agent-kit and on 10 open ha-config issues. No wrong closure and no overwritten human value stay the gate. The replay may run the model locally on PA's Mac, about 45 runs in one sitting, as the only exception to "Actions only". Decided by PA |
 | 100 | 2026-12-30 | D8: pa-agent-kit lists `folotp-claude[bot]`, `folotp-codex[bot]` and `folotp-antigravity[bot]` as machine identities, because they opened many of its issues. This replaces "listed only while something still writes as one". Decided by PA |
+| 101 | 2026-12-31 | D11, D13, D16 refined by #522: an issue that the daily model cap stops says so in its summary, and a second workflow, `issue-triage-retry.yml`, starts triage on it again after the count resets, at most 10 issues a day, so that half of the cap stays for new events. Its one job holds `actions: write` and no secret. The cap stays 20. Approved by PA |
 
 ## Links
 

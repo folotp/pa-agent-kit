@@ -15,7 +15,7 @@ FORM_TYPES = ("Bug", "Incident", "Feature", "Task")
 RISK_LEVELS = ("Low", "Medium", "High")
 FORM_FILES = {"bug.yml", "incident.yml", "feature.yml", "task.yml", "config.yml"}
 VARIABLE = "TRIAGE_AUTONOMY"
-WORKFLOW = "issue-triage.yml"
+WORKFLOW, RETRY_WORKFLOW = workflow.WORKFLOW, workflow.RETRY_WORKFLOW
 
 
 class Report:
@@ -108,7 +108,7 @@ def workflows(reader, repo):
         name = entry["name"]
         if entry.get("type") != "file" or not name.endswith((".yml", ".yaml")):
             continue
-        if name == WORKFLOW:
+        if name in (WORKFLOW, RETRY_WORKFLOW):
             found.append(name)
             continue
         path = f"{directory}/{name}"
@@ -279,13 +279,16 @@ def inspect(reader, repo, *, legacy_labels=(), load_config=config.load_remote):
 
     active = report.read("Issue workflows", lambda: workflows(reader, repo), step=8)
     if active is not None:
-        others = [name for name in active if name != WORKFLOW]
+        others = [name for name in active if name not in (WORKFLOW, RETRY_WORKFLOW)]
         report.note("Issue workflows", (", ".join(active) or "none") +
                     ("; review for overlap: " + ", ".join(others) if others else ""),
                     step=8 if WORKFLOW not in active or others else None)
         if WORKFLOW in active:
             warning = workflow.sweep_warning(reader.api, repo)
             report.note("Weekly sweep", warning or "successful within the last 8 days", step=8 if warning else None)
+            retried = RETRY_WORKFLOW in active
+            report.note("Daily retry", "installed" if retried else f"{RETRY_WORKFLOW} is missing, so an issue that the "
+                        "daily AI cap stops waits for its next event", step=None if retried else 8)
 
     sizes = report.read("Migration inventory", lambda: inventory(reader, repo, set(legacy_labels)), step=7)
     if sizes is not None:

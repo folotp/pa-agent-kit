@@ -284,6 +284,9 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 | AT-AC-17 | The weekly sweep runs | Only `reconcile` runs, with no model and no secret; it fixes the issues whose summary differs from the derived state, raises a claim silent for 14 days, creates no issue, and a second run changes nothing |
 | AT-AC-18 | More than 50 open issues need the sweep | It handles one group of at most 50: the open issues in number order, the group chosen by the count of weeks, so consecutive weeks visit every unchanged issue, across the change of year too |
 | AT-AC-19 | A sweep silent for more than 8 days | `adopt-check` and `queue owner` report it, and name the 60-day rule for a public repository |
+| AT-AC-20 | The daily cap stops an issue's judgment, on an untriaged issue and on a triaged one with a new comment | The summary says that the daily limit was reached and from which day triage tries again; the state is the derived one, as before |
+| AT-AC-21 | The daily retry runs, the same day and after the reset, with capped issues, issues pending for another reason, a closed one and a forged mark | It starts triage only on the issues that an earlier day's cap stopped, without a new event; the judgment sees the comments made before the cap; the job calls no model, holds no secret and no `issues: write`; `adopt-check` reports a missing retry workflow |
+| AT-AC-22 | More capped issues than one day retries, and a retry that the cap stops again | At most 10 start a day, longest waiting first; each counts in its own day; the rest, and the issue stopped again, keep their place for the next day |
 
 ## Cost (D16)
 

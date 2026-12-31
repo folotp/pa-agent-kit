@@ -1,6 +1,7 @@
 """Read-only adoption reports over GitHub's repository, status and field response shapes."""
 import json
 import unittest
+from unittest.mock import patch
 
 from triage_github import CONFIG, DEFINITIONS, REPO, ROOT
 from triage_ids import covers
@@ -91,6 +92,18 @@ class AdoptionTests(unittest.TestCase):
         self.assertFalse(adopt.has_issue_trigger("on: [pull_request]\npermissions:\n  issues: write\n"))
         self.assertTrue(adopt.has_issue_trigger("on:\n  issue_comment:\n    types: [created]\n"))
         self.assertTrue(adopt.has_issue_trigger("'on': [pull_request, issues]\n"))
+
+    @covers("AT-AC-21")
+    def test_a_missing_daily_retry_is_reported_beside_the_triage_workflow(self):
+        for installed in (["issue-triage.yml"], ["issue-triage.yml", "issue-triage-retry.yml"]):
+            with self.subTest(installed=installed), \
+                 patch.object(adopt, "workflows", return_value=installed), \
+                 patch.object(adopt.workflow, "sweep_warning", return_value=None):
+                self.github.api = None
+                output = self.result().render()
+                self.assertIn("Daily retry: installed" if len(installed) == 2 else
+                              "Daily retry: issue-triage-retry.yml is missing", output)
+                self.assertNotIn("review for overlap", output)
 
     def test_nested_manual_inputs_are_not_issue_triggers(self):
         self.assertFalse(adopt.has_issue_trigger(

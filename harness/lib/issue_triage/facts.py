@@ -22,11 +22,13 @@ The writer (`apply.py`) also records, for its own next run: `revision` (the revi
 since GitHub keeps no event for a native status change); `closed` (the closure it recorded); `request.after`
 (the question comment, after which PA's comment answers); `writes` (status and field writes, `pending` then
 `done` or `failed`); `proposed`, `history`, `since`; from a plan `scope`, `acceptance_criteria`, `questions`
-and `split`; `duplicate` and `suppress_duplicate`; `edges`; `set_by_writer` (the fields it set itself).
+and `split`; `duplicate` and `suppress_duplicate`; `edges`; `set_by_writer` (the fields it set itself);
+`capped`: `{"since", "day"}`, the first and the latest UTC day on which the daily cap stopped the judgment this
+issue still needs (#522); the daily retry reads it.
 """
 
 from collections import namedtuple
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from . import derive, evidence, readiness, statuses
 from .derive import Facts
@@ -40,6 +42,7 @@ from .vocabulary import DELIVERABLE_NAMES, OUTSIDER, OWNER
 TIMELINE_PAGES = 6     # at most this many pages of 50 events, newest first; a read stopped here is cut (#277)
 # The fields of a timeline event that `schedule_event` and `causing_assignment` read: what a claim checkpoint keeps.
 CHECKPOINT_FIELDS = ("__typename", "actor", "assignee", "previousStatus", "status", "wasAutomated", "createdAt")
+CAP_REACHED = "cap reached"  # the reason the judge job hands to the writer when the daily cap stops it (D16 §3)
 REVIEW_PAGES = 4       # at most this many pages of 30 reviews; a longer list reads as "unknown" readiness
 # GitHub moves a Backlog issue to Todo when a person is assigned, as an automated status change stamped within
 # seconds of the AssignedEvent. An assignment this close to an automated change is the act that caused it (D3).
@@ -273,6 +276,18 @@ def canonical_status(statuses_read, configuration):
 def summary_record(bundle):
     """The summary's JSON dictionary, or `{}`."""
     return ((bundle.get("summary") or {}).get("data")) or {}
+
+
+def cap_of(record):
+    """The recorded stop at the daily cap as dates, or None; a malformed one is none.
+
+    `since` and `day` are the first and the latest day it happened, `retry` the first day on which triage tries again.
+    """
+    try:
+        since, day = (date.fromisoformat(record["capped"][key]) for key in ("since", "day"))
+        return {"since": since, "day": day, "retry": day + timedelta(days=1)}
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
 
 
 def scheduled_for_revision(record, revision):

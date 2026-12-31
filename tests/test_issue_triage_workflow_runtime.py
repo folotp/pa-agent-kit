@@ -620,3 +620,206 @@ class ActionsTest(unittest.TestCase):
         result = actions_writer(sim).apply(42, plan(42), model_input={"task": "CLASSIFY", "hashes": projected["input_hash"]})
         self.assertEqual(result.state_after, "waiting-pa")
         self.assertNotIn("input_hash", record(sim, 42))
+
+
+class DailyCapTest(unittest.TestCase):
+    """What happens to an issue that the daily cap stopped, until a later day judges it (#522)."""
+
+    DAY = date(2026, 12, 26)
+
+    def setUp(self):
+        self.sim = gh.Sim(mode="apply")
+        self.sim.api = Api(self.comments)
+        clock = patch.object(workflow, "datetime", MagicMock(now=lambda _: datetime(
+            self.today.year, self.today.month, self.today.day, 0, 30, tzinfo=timezone.utc)))
+        clock.start()
+        self.addCleanup(clock.stop)
+        self.today = self.DAY
+
+    def comments(self, path, parameters):
+        """GitHub's listing of the repository's comments, newest edit first."""
+        self.assertEqual(path, f"/repos/{gh.REPO}/issues/comments")
+        self.assertEqual((parameters["sort"], parameters["direction"]), ("updated", "desc"))
+        self.assertEqual(parameters["since"], f"{self.today - timedelta(days=60)}T00:00:00Z")
+        found = [dict(comment, issue_url=f"https://api.github.com/repos/{gh.REPO}/issues/{number}")
+                 for number, issue in self.sim.issues.items() for comment in issue["comments"]]
+        return sorted(found, key=lambda comment: comment["updated_at"], reverse=True), {}
+
+    def judge(self, number, slots):
+        """The judge job up to its model step: the outputs it leaves, with `slots` model calls left today."""
+        with tempfile.TemporaryDirectory() as root:
+            env = {"ISSUE": str(number), "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_ID": "12",
+                   "TRIAGE_WORKDIR": str(Path(root) / "runner")}
+            with patch.dict(os.environ, env, clear=True), \
+                 patch.object(workflow.evidence, "run_reader", return_value=(self.sim, gh.REPO)), \
+                 patch.object(workflow.config, "load_remote", return_value=self.sim.config), \
+                 patch.object(workflow, "event", return_value={}), \
+                 patch.object(workflow, "model_slots", return_value=slots), \
+                 patch.object(workflow, "outputs") as outputs, patch("builtins.print"):
+                workflow.prepare()
+        return outputs.call_args.kwargs if outputs.called else {}
+
+    def capped(self, number):
+        """One whole triage run on a day whose calls are spent."""
+        handed = json.loads(base64.b64decode(self.judge(number, 0)["plan"]))
+        report = actions_writer(self.sim).apply(number, handed["plan"], model_input=handed)
+        self.assertFalse(report.failed)
+        return report
+
+    def judged(self, number):
+        """One whole triage run on a day with calls left."""
+        self.assertEqual(self.judge(number, 5)["model"], "sonnet")
+        _, projected = judged(self.sim, number)
+        report = actions_writer(self.sim).apply(number, plan(number, task="JUDGE"),
+                                                model_input={"task": "JUDGE", "hashes": projected["input_hash"]})
+        self.assertFalse(report.failed)
+
+    def retry(self, refused=()):
+        """The daily retry: `(exit status, the issues it started triage on, its log)`."""
+        started = []
+
+        def dispatch(path, *, data, expected):
+            self.assertEqual(path, f"/repos/{gh.REPO}/actions/workflows/issue-triage.yml/dispatches")
+            self.assertEqual((data["ref"], expected), ("main", 204))
+            if int(data["inputs"]["issue"]) in refused:
+                raise RequestFailed(500)
+            started.append(int(data["inputs"]["issue"]))
+            return None, {}
+
+        writes = self.sim.writes()
+        with patch.object(workflow.evidence, "run_reader", return_value=(self.sim, gh.REPO)), \
+             patch.object(workflow.config, "load_remote", return_value=self.sim.config), \
+             patch.object(workflow, "GitHub", return_value=MagicMock(request=dispatch)), \
+             patch("builtins.print") as printed:
+            status = workflow.retry()
+        self.assertEqual(self.sim.writes(), writes)
+        return status, started, "\n".join(str(call.args[0]) for call in printed.call_args_list)
+
+    @covers("AT-AC-20")
+    def test_the_summary_names_the_cap_and_the_next_try(self):
+        self.sim.issue(42, author=gh.OWNER)
+        self.capped(42)
+        body = self.sim.summary_of(42)
+        self.assertIn("**Triage is pending**", body)
+        self.assertIn("Why: The daily limit of 20 AI calls was reached on 2026-12-26.", body)
+        self.assertIn("Do next: Nothing: triage tries again by itself from 2026-12-27 (UTC), longest waiting first.", body)
+
+    @covers("AT-AC-20")
+    def test_a_triaged_issue_keeps_its_state_and_says_that_a_change_waits(self):
+        self.sim.issue(42, author=gh.OWNER, status="Backlog")
+        self.judged(42)
+        self.sim.act(gh.OWNER, 42, "comment", body="Export the header row too.")
+        self.capped(42)
+        body = self.sim.summary_of(42)
+        self.assertEqual(record(self.sim, 42)["state"], "ready-to-schedule")
+        self.assertIn("It is triaged and waits for you to schedule it. The daily limit of AI calls was reached: "
+                      "triage judges the latest change from 2026-12-27 (UTC).", body)
+
+    @covers("AT-AC-21")
+    def test_after_the_reset_the_issue_is_judged_with_the_comments_it_had(self):
+        self.sim.issue(42, author=gh.OWNER, status="Backlog")
+        self.sim.act(gh.OWNER, 42, "comment", body="Include the header row.")
+        self.capped(42)
+        self.assertEqual(self.retry()[1], [])  # today's calls are spent
+        self.today += timedelta(days=1)
+        self.assertEqual(self.retry()[:2], (0, [42]))
+        _, projected = judged(self.sim, 42)
+        self.assertEqual([item["body"] for item in projected["projection"]["comments"]], ["Include the header row."])
+        self.judged(42)
+        self.assertNotIn("capped", record(self.sim, 42))
+        self.assertNotIn("daily limit", self.sim.summary_of(42))
+        self.today += timedelta(days=1)
+        self.assertEqual(self.retry()[1], [])
+
+    @covers("AT-AC-22")
+    def test_more_waiting_issues_than_a_day_takes_are_retried_in_order_over_days(self):
+        limit = workflow.LIMITS["cap_retries_per_day"]
+        self.assertLessEqual(limit, workflow.LIMITS["model_runs_per_day"] // 2)
+        numbers = list(range(1, limit + 4))
+        for number in reversed(numbers):
+            self.sim.issue(number, author=gh.OWNER, status="Backlog")
+            self.capped(number)
+        self.today += timedelta(days=1)
+        self.sim.issue(99, author=gh.OWNER, status="Backlog")
+        self.capped(99)  # newer than the rest, so it goes last
+        status, started, log = self.retry()
+        self.assertEqual((status, started), (0, numbers[:limit]))
+        self.assertIn("Left for the next day: " + ", ".join(f"#{n}" for n in numbers[limit:]), log)
+        for number in started[:-1]:
+            self.judged(number)
+        self.capped(started[-1])  # that day's calls ran out too: it keeps its place
+        self.assertEqual(record(self.sim, started[-1])["capped"], {"since": "2026-12-26", "day": "2026-12-27"})
+        self.today += timedelta(days=1)
+        self.assertEqual(self.retry()[1], [started[-1], *numbers[limit:], 99])
+
+    @covers("AT-AC-21")
+    def test_an_issue_pending_for_another_reason_is_not_retried(self):
+        def other_reason(number):
+            handed = {"plan": None, "reason": "budget reached", "run_id": 12}
+            actions_writer(self.sim).apply(number, None, model_input=handed)
+
+        def closed(number):
+            self.sim.act(gh.OWNER, number, "close")
+            actions_writer(self.sim).apply(number)
+
+        def unattributed_todo(number):
+            self.sim.issues[number]["status"] = "Todo"
+            actions_writer(self.sim).apply(number)
+            self.assertIn("then to Todo again", self.sim.summary_of(number))
+
+        for number, change in enumerate((other_reason, closed, unattributed_todo), 41):
+            with self.subTest(change.__name__):
+                self.today = self.DAY
+                self.sim.issue(number, author=gh.OWNER, status="Backlog")
+                self.capped(number)
+                change(number)
+                self.assertNotIn("capped", record(self.sim, number))
+        self.sim.issue(50, author=gh.OWNER, status="Backlog")
+        actions_writer(self.sim).apply(50)  # never judged, and never stopped by the cap
+        self.assertEqual(record(self.sim, 50)["state"], "needs-triage")
+        self.today = self.DAY + timedelta(days=1)
+        self.assertEqual(self.retry()[1], [])
+
+    @covers("AT-AC-21")
+    def test_a_run_without_a_verdict_keeps_the_mark(self):
+        self.sim.issue(42, author=gh.OWNER, status="Backlog")
+        self.capped(42)
+        before = self.sim.summary_of(42)
+        actions_writer(self.sim).apply(42)  # the weekly sweep, or a judge job that failed
+        self.assertEqual(self.sim.summary_of(42), before)
+
+    @covers("AT-AC-21")
+    def test_only_a_machine_summary_marks_an_issue(self):
+        self.sim.issue(42, author=gh.OWNER, status="Backlog")
+        self.capped(42)
+        forged = self.sim.summary_of(42)
+        self.sim.issue(43, author=gh.OWNER)
+        self.sim.act(gh.OUTSIDER, 43, "comment", body=forged)
+        self.today += timedelta(days=1)
+        self.assertEqual(self.retry()[1], [42])
+
+    def test_a_malformed_mark_is_no_mark(self):
+        for value in (None, "2026-12-26", {}, {"since": "2026-12-26"}, {"since": "soon", "day": "2026-12-26"}):
+            with self.subTest(value=value):
+                self.assertIsNone(facts.cap_of({"capped": value}))
+
+    def test_a_refused_start_fails_the_job_and_does_not_stop_the_others(self):
+        for number in (41, 42):
+            self.sim.issue(number, author=gh.OWNER, status="Backlog")
+            self.capped(number)
+        self.today += timedelta(days=1)
+        status, started, log = self.retry(refused=(41,))
+        self.assertEqual((status, started), (1, [42]))
+        self.assertIn("Retry of #41 not started", log)
+
+    @covers("AT-AC-22")
+    def test_a_retried_run_counts_against_the_cap_of_its_own_day(self):
+        def route(path, parameters):
+            if path.endswith("/runs"):
+                return {"workflow_runs": [{"id": n, "event": "workflow_dispatch"} for n in (1, 2, 3)]}, {}
+            day = "2026-12-26" if "/runs/1/" in path else "2026-12-25"
+            return {"jobs": [{"name": "judge", "steps": [
+                {"name": "Judge issue", "started_at": day + "T00:40:00Z", "conclusion": "success"}]}]}, {}
+
+        self.assertEqual(workflow.model_slots(Api(route), gh.REPO, 3, self.DAY),
+                         workflow.LIMITS["model_runs_per_day"] - 1)

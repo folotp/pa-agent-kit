@@ -36,9 +36,13 @@ ENGINEERING_LIMITS = (
     Limit("claim_stale_days", "Claim stale timer", 14, "14 days"),
     Limit("sweep_issues", "Issues per weekly sweep", 50, "50"),
     Limit("model_runs_per_day", "Model runs per day", 20, "20"),
+    # Half of the cap, so that a backlog of capped issues leaves the other half to the day's own events.
+    Limit("cap_retries_per_day", "Capped issues retried per day", 10, "10"),
     Limit("failed_verifications", "Failed verifications before PA decides", 2, "2"),
 )
 LIMITS = {limit.key: limit.value for limit in ENGINEERING_LIMITS}
+# The daily retry finds the capped issues in the comments edited in this window: at 10 a day, 600 waiting issues.
+RETRY_LOOKBACK_DAYS = 60
 PROJECTION_MAX_BYTES = LIMITS["projection_kb"] * 1024  # the judgment projection (D16)
 
 # --- The one Actions repository variable (D13, D15): the pause. Collaborators can write it, so it can only
