@@ -8,8 +8,8 @@
 #
 # Input: the hook payload on stdin, and CLAUDE_PROJECT_DIR, the directory the session started in.
 # Output: the answer of a PreToolUse hook. Exit 2 with the reason on stderr refuses the call; a JSON
-# `ask` on stdout is a guard's own; exit 0 with no output leaves the call to Claude Code. A refusal
-# wins over an `ask`.
+# `ask` or `allow` on stdout is a guard's own; exit 0 with no output leaves the call to Claude Code. A
+# refusal wins over an `ask`, and an `ask` over an `allow`, as between Claude Code's own hooks.
 #
 # Trust: a guard is code of the checkout, and this hook runs without the workspace trust that Claude
 # Code asks for before it loads a repository's own hooks. So only a checkout whose `origin` is a
@@ -168,7 +168,12 @@ while IFS= read -r root; do
   # a guard that knows it judges and runs them itself (an older core ignores it).
   output="$(printf '%s' "$payload" | CLAUDE_PROJECT_DIR="$root" HARNESS_SETTINGS_ABSENT=1 bash "$guard" claude)" || status=$?
   case "$status" in
-    0) [ -n "$answer" ] || answer="$output" ;;
+    0)
+      # Quotes inside a reason are escaped, so this text is the decision itself.
+      case "$answer" in
+        "" | *'"permissionDecision":"allow"'*) [ -z "$output" ] || answer="$output" ;;
+      esac
+      ;;
     2) exit 2 ;; # the guard has printed its reason on stderr
     *) refuse "the guard of ${root##*/} stopped with status $status" ;;
   esac
