@@ -605,9 +605,10 @@ fresh attribution.
 
 GitHub moves a Backlog issue to Todo when someone is assigned. If you made the
 assignment, the issue is scheduled. If anyone else did, an agent included,
-triage moves it back to Backlog and tells you. GitHub starts two runs for one
-assignment: the log of the `assigned` run can say that the run of the status
-change decides, and that run writes the result.
+triage moves it back to Backlog and tells you. The same applies to an issue
+created with an assignee. GitHub starts several runs for one assignment. Those
+that log "The run of the status change decides" write nothing, and the run of
+the status change writes the result.
 
 Your own edit of a scheduled Todo issue keeps it scheduled. The workflow asks
 for a new status change (Backlog, then Todo) instead when it cannot tie the

@@ -28,7 +28,7 @@ commands (R5) and are reported as withheld here.
 
 import json
 import time
-from datetime import date
+from datetime import date, timedelta
 
 from github_http import Refusal, RequestFailed
 
@@ -47,6 +47,8 @@ STATUS_SETTLE = (2, 3, 5, 10)
 DEFERRED = ("create_branch", "create_step", "create_steps", "steps_schedule")  # the agent commands' writes (R5)
 CLOSURES = {"completed": "completed", "not_planned": "not_planned", "duplicate": "duplicate", None: "completed"}
 MERGEABLE_TERMINAL = ("completed", "duplicate")
+# GitHub stamps an assignment and the Todo move it causes in the same second (live, 2026-12-31); one more for a tick.
+STATUS_DELIVERY_WINDOW = timedelta(seconds=1)
 TRACKED = ("status", "restore_status", "set_type", "set_priority")  # recorded pending, then done (D9)
 
 
@@ -141,14 +143,24 @@ def owner_edit(event, record, facts, bundle):
             and text.revision(delivered.get("title"), delivered.get("body")) == bundle["revision"]
             and text.revision(before["title"], before["body"]) == scheduling.get("revision"))
 
-def awaits_status_delivery(event):
-    """Whether this delivery is an assignment, whose Todo move GitHub reports in a `status_changed` delivery.
+def awaits_status_delivery(event, issue, timeline, record):
+    """Whether an unattributed Todo may come from an assignment whose `status_changed` delivery is still queued.
 
-    GitHub sends both in the same second and in either order. The run of the assignment cannot tell who moved the
-    status, and a summary it wrote would change the issue's `updated_at` and make the queued status delivery stale
-    (`actions_status`). It therefore writes nothing, and the status delivery's run applies row 5 (#510).
+    An assignment that moves the status sends several deliveries in the same second, in any order: `assigned` and
+    `status_changed`, with `opened` and `typed` for an issue created with an assignee. Only `status_changed` names
+    who moved the status, and only while the issue's `updated_at` has not changed (`actions_status`). The runs of
+    the others must therefore write nothing, since a summary edit changes it (#510).
+
+    True only while that delivery can still count: this one is another event of the issue, nothing has updated the
+    issue since its newest assignment, and the summary had not already seen a scheduled status. An older
+    unattributed Todo of an issue with no summary looks the same; the next other event or the sweep asks about it.
     """
-    return bool(event) and event.get("action") == "assigned"
+    if not event or event.get("action") in (None, "status_changed") or record.get("status_seen") in SCHEDULED:
+        return False
+    assigned = [at for at in (facts_module.moment(entry.get("createdAt")) for entry in timeline or ()
+                              if entry.get("__typename") == "AssignedEvent") if at]
+    updated = facts_module.moment(issue.get("updated_at"))
+    return bool(assigned and updated) and updated - max(assigned) <= STATUS_DELIVERY_WINDOW
 
 
 def todo_needs_attribution(facts, status_event, *, owner_edited=False):
@@ -334,8 +346,8 @@ class Writer:
         if status_event:
             record["status_event_sender"] = {key: status_event[key] for key in ("login", "id", "from", "to")}
         if self.in_actions and todo_needs_attribution(built.facts, status_event or built.schedule_event):
-            if awaits_status_delivery(actions_event):
-                report.withheld.append("scheduling: an assignment does not say who moved the issue to Todo. "
+            if awaits_status_delivery(actions_event, issue, extra.get("timeline"), record):
+                report.withheld.append("scheduling: an assignment may have moved the issue to Todo. "
                                        "The run of the status change decides.")
                 report.state_after = report.state_before
                 return report
