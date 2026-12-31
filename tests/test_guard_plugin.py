@@ -19,6 +19,7 @@ PLUGIN = ROOT / "plugins/harness-guard"
 RUN_GUARD = PLUGIN / "hooks/run-guard"
 OWNED = "https://github.com/folotp/{name}.git"
 ASK = '{"hookSpecificOutput":{"permissionDecision":"ask"}}'
+ALLOW = '{"hookSpecificOutput":{"permissionDecision":"allow"}}'
 
 
 def git(directory, *args):
@@ -215,6 +216,23 @@ class Answers(RunGuardCase):
         self.assertEqual((result.returncode, result.stdout), (2, ""))
         self.assertEqual(self.judged_by(), ["a-asks", "b-refuses"])
 
+    def test_an_allow_yields_to_an_ask(self):
+        # As between Claude Code's own hooks. A silent guard says nothing, so the other's `allow` stands.
+        for first, second, expected in (
+                (ALLOW, "", ALLOW), ("", ALLOW, ALLOW), (ALLOW, ALLOW, ALLOW), (ALLOW, ASK, ASK), (ASK, ALLOW, ASK)):
+            with self.subTest(first=first, second=second):
+                for name, stdout in (("a", first), ("b", second)):
+                    shutil.rmtree(self.start / name, ignore_errors=True)
+                    self.checkout(name, stdout=stdout)
+                result = self.run_hook()
+                self.assertEqual((result.returncode, result.stdout.strip()), (0, expected))
+
+    def test_a_refusal_wins_over_an_earlier_allow(self):
+        self.checkout("a-allows", stdout=ALLOW)
+        self.checkout("b-refuses", status=2)
+        result = self.run_hook()
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+
     def test_a_guard_that_breaks_refuses(self):
         self.checkout("one", status=1)
         result = self.run_hook()
@@ -246,6 +264,8 @@ class GuardThroughPlugin(RunGuardCase):
         super().setUp()
         root = self.start / "pa-agent-kit"
         shutil.copytree(ROOT / "harness", root / "harness", ignore=shutil.ignore_patterns("__pycache__"))
+        (root / ".claude").mkdir()
+        shutil.copy(ROOT / ".claude/settings.json", root / ".claude/settings.json")
         git(root, "init", "-q")
         git(root, "remote", "add", "origin", OWNED.format(name="pa-agent-kit"))
 
@@ -273,6 +293,19 @@ class GuardThroughPlugin(RunGuardCase):
         for command in ("gh secret set X", "pa-agent-kit/harness/issue-triage take 5"):
             with self.subTest(command=command):
                 self.assertEqual(self.run_hook(command=command).returncode, 2)
+
+    def test_context_mode_is_allowed_unless_a_rule_refuses(self):
+        # Issue #492: a project thread loads no permission rule, so only this answer spares PA the prompt.
+        def call(tool, **args):
+            return self.run_hook(payload=json.dumps({
+                "tool_name": "mcp__plugin_context-mode_context-mode__" + tool, "tool_input": args,
+                "cwd": str(self.start), "permission_mode": "default"}))
+        for result in (call("ctx_execute", language="shell", code="ls"), call("ctx_search", queries=["x"])):
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "allow")
+        self.assertEqual(call("ctx_execute", language="shell", code="git push origin main").returncode, 2)
+        self.assertEqual(call("ctx_execute", language="shell", code="cat .env").returncode, 2)
+        self.assertEqual(call("ctx_purge").stdout, "")
 
     def test_an_ordinary_command_passes(self):
         result = self.run_hook(payload=self.payload("git status", str(self.start)))

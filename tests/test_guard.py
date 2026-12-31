@@ -27,7 +27,7 @@ HOOK_TIMEOUT = json.loads((ROOT / "harness/bindings/.claude/settings.json").read
 # CPU seconds a guard run may take in a timing test. GitHub's runner needs 2 to 3 times those of a Mac
 # (up to 7.6 s measured), and past the hook timeout itself a client lets the call through.
 CPU_BUDGET = HOOK_TIMEOUT * 0.9
-CLAUDE_MATCHER = "^(Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|mcp__.*__ctx_(execute|batch|index))$"
+CLAUDE_MATCHER = "^(Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|mcp__.*__ctx_(execute|batch|index|search|resume|stats|doctor))$"
 SYSTEM_PATH = "/usr/bin:/bin"
 
 # Needs PA's approval (issue #305), so a refusal wherever the guard cannot ask.
@@ -244,12 +244,17 @@ def rendered_policy_samples():
 
 
 def run_guard(agent, payload, env=None, path=SYSTEM_PATH, guard=GUARD):
+    """The guard's result on PAYLOAD, with the output that `assertAllowed` expects as `allowed_output`."""
     full_env = {"PATH": path}
     full_env.update(env or {})
     data = payload if isinstance(payload, str) else json.dumps(payload)
-    return subprocess.run(
+    result = subprocess.run(
         ["/bin/bash", str(guard), agent], input=data, env=full_env, capture_output=True, text=True, timeout=30
     )
+    tool = payload.get("tool_name") if isinstance(payload, dict) else None
+    listed = tool in ALLOWED_CONTEXT_MODE and (Path(guard).parent.parent / ".claude/settings.json").exists()
+    result.allowed_output = ALLOW if agent == "claude" and listed else ""
+    return result
 
 
 def claude(command, mode="default", tool="Bash"):
@@ -264,6 +269,11 @@ def antigravity(command, tool="run_command"):
 # `plugin_context-mode_context-mode`; Codex replaces hyphens with underscores in a server name.
 CONTEXT_MODE = {"claude": "mcp__plugin_context-mode_context-mode__", "codex": "mcp__context_mode__"}
 CONTEXT_MODE_AGENTS = tuple(CONTEXT_MODE)
+# The tools that the guard answers `allow` for in Claude Code (issue #492), and that answer.
+ALLOWED_CONTEXT_MODE = tuple(CONTEXT_MODE["claude"] + "ctx_" + tool for tool in (
+    "execute", "batch", "index", "search", "resume", "stats", "doctor"))
+ALLOW = ('{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":'
+         '"harness guard: the repository allows this context-mode tool, and no rule refuses the call"}}\n')
 
 
 def context_mode(agent, tool, args, mode="default"):
@@ -300,8 +310,9 @@ class GuardAssertions(unittest.TestCase):
     def assertAllowed(self, result):
         # An empty stderr too: a Bash error in the guard (a misspelled command, a bad test) prints
         # there and lets the call pass, which would read as an allow.
+        # The output is empty, or `allow` for a context-mode tool on the repository's list (issue #492).
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stdout, getattr(result, "allowed_output", ""))
         self.assertEqual(result.stderr, "")
 
     def assertAsksPA(self, result, message=""):
@@ -3547,6 +3558,121 @@ class NewRefusalBindingTest(GuardAssertions):
                 self.assertAllowed(self.run_binding(".agents/hooks.json", antigravity(command)))
 
 
+class ContextModeAllowTest(GuardAssertions):
+    """Issue #492: the guard answers `allow` for the context-mode tools on the repository's allow list, because
+    a Claude Code cloud session ignores the list itself. In every other test, `assertAllowed` checks that no
+    call of another tool gets that answer."""
+
+    PREFIX = CONTEXT_MODE["claude"]
+    CALLS = {
+        "execute": {"language": "shell", "code": "ls"}, "batch": {"commands": ["ls"], "queries": ["q"]},
+        "index": {"path": "docs/api.md"}, "search": {"queries": ["cat .env"]}, "resume": {}, "stats": {}, "doctor": {},
+    }
+
+    def core(self, settings):
+        """The guard of a disposable repository with the text SETTINGS as its Claude Code settings, if any."""
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        shutil.copytree(ROOT / "harness", root / "harness", ignore=shutil.ignore_patterns("__pycache__"))
+        if settings is not None:
+            (root / ".claude").mkdir()
+            (root / ".claude/settings.json").write_text(settings)
+        return root / "harness/guard"
+
+    def decision(self, tool, args, agent="claude", mode="default", **options):
+        """`allow`, `deny` or, when the guard leaves the call to the client, None."""
+        payload = {"tool_name": tool, "tool_input": args, "permission_mode": mode, "cwd": "/x"}
+        result = run_guard(agent, payload, **options)
+        if result.returncode == 2:
+            return "deny"
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        return json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"] if result.stdout else None
+
+    def test_every_listed_tool_is_allowed_in_every_session_kind(self):
+        for tool, args in self.CALLS.items():
+            for env in ({}, {"CLAUDE_CODE_REMOTE": "true"}, {"CLAUDE_CODE_REMOTE": "true", "HARNESS_SETTINGS_ABSENT": "1"}):
+                with self.subTest(tool=tool, env=env):
+                    self.assertEqual(self.decision(self.PREFIX + "ctx_" + tool, args, env=env), "allow")
+        for mode in ("default", "acceptEdits", "auto", "dontAsk"):
+            with self.subTest(mode=mode):
+                self.assertEqual(self.decision(self.PREFIX + "ctx_execute", self.CALLS["execute"], mode=mode), "allow")
+
+    def test_a_refusal_wins(self):
+        for tool, args in (
+            ("execute", {"language": "shell", "code": "git push origin main"}),
+            ("execute", {"language": "shell", "code": "gh secret set X"}),
+            ("execute", {"language": "shell", "code": PUBLISH}),
+            ("execute", {"language": "python", "code": "print(open('.env').read())"}),
+            ("execute", {"language": "shell", "code": "wc", "file": "keys/server.pem"}),
+            ("execute", {"language": "shell"}),
+            ("batch", {"commands": ["ls", "git push origin main"], "queries": ["q"]}),
+            ("batch", {"commands": ["cat state/live.tfstate"], "queries": ["q"]}),
+            ("index", {"path": ".claude/settings.local.json"}),
+        ):
+            with self.subTest(tool=tool, args=args):
+                self.assertEqual(self.decision(self.PREFIX + "ctx_" + tool, args), "deny")
+
+    def test_other_tools_and_clients_get_no_answer(self):
+        code = self.CALLS["execute"]
+        for tool, args in (
+            (self.PREFIX + "ctx_purge", {}), (self.PREFIX + "ctx_upgrade", {}), (self.PREFIX + "ctx_execute_all", code),
+            ("mcp__other__ctx_execute", code), ("Bash", {"command": "ls"}), ("Read", {"file_path": "README.md"}),
+        ):
+            with self.subTest(tool=tool):
+                self.assertIsNone(self.decision(tool, args))
+        for prefix in CONTEXT_MODE.values():
+            with self.subTest(codex=prefix):
+                self.assertIsNone(self.decision(prefix + "ctx_execute", code, agent="codex"))
+
+    def test_the_repositorys_settings_decide(self):
+        execute, server = self.PREFIX + "ctx_execute", self.PREFIX.removesuffix("__")
+        listed = {"allow": [execute]}
+        for permissions, expected in (
+            (listed, "allow"),
+            ({**listed, "ask": ["Bash(rm *)", self.PREFIX + "ctx_batch"], "deny": ["Read(./.env)"]}, "allow"),
+            ({"allow": [self.PREFIX + "ctx_search"]}, None),
+            ({}, None),
+            # The repository's own `ask` or `deny` rule stands, also where Claude Code did not load it.
+            *(({**listed, key: [rule]}, key) for key in ("ask", "deny")
+              for rule in (execute, server, server + "__*", "mcp__*", "mcp__*__ctx_execute", "*")),
+            ({**listed, "ask": [execute], "deny": [execute]}, "deny"),
+            *(({**listed, key: [execute + "(language:shell)"]}, "ask") for key in ("ask", "deny")),
+        ):
+            with self.subTest(permissions=permissions):
+                guard = self.core(json.dumps({"permissions": permissions}))
+                self.assertEqual(self.decision(execute, self.CALLS["execute"], guard=guard), expected)
+        for settings in (None, "{}", "not json", "[]"):
+            with self.subTest(settings=settings):
+                self.assertIsNone(self.decision(execute, self.CALLS["execute"], guard=self.core(settings)))
+
+    def test_the_repositorys_bash_rules_hold_for_code(self):
+        # The `allow` takes away the prompt, so a rule that only Bash knew refuses here.
+        tools = [self.PREFIX + "ctx_execute", self.PREFIX + "ctx_batch"]
+        guard = self.core(json.dumps({"permissions": {
+            "allow": tools, "ask": ["Bash(make deploy *)"], "deny": ["Bash(terraform apply *)"]}}))
+        for command, reason in (
+            ("terraform apply -auto-approve", "denies Bash(terraform apply *)"),
+            ("ls; make deploy live", "run the command through the shell tool"),
+            ("bash -c 'terraform apply x'", "denies Bash(terraform apply *)"),
+            ("terraform plan", None), ("grep -rn 'make deploy' docs", None),
+        ):
+            for tool, args in zip(tools, ({"language": "shell", "code": command}, {"commands": ["ls", command], "queries": ["q"]})):
+                with self.subTest(tool=tool, command=command):
+                    result = run_guard("claude", {"tool_name": tool, "tool_input": args, "cwd": "/x"}, guard=guard)
+                    if reason:
+                        self.assertDenied(result, reason)
+                    else:
+                        self.assertAllowed(result)
+
+    def test_no_list_adds_another_tool(self):
+        others = [self.PREFIX + "ctx_purge", self.PREFIX + "ctx_upgrade", "mcp__other__ctx_execute", "Read"]
+        guard = self.core(json.dumps({"permissions": {"allow": others}}))
+        for tool in others:
+            with self.subTest(tool=tool):
+                self.assertIsNone(self.decision(tool, {"code": "ls"} if tool.endswith("execute") else {}, guard=guard))
+
+
 class BindingTest(unittest.TestCase):
     """The repository's own bindings are the templates, with the core in harness/ not .harness/."""
 
@@ -3621,10 +3747,10 @@ PYCODE"""
         # expression that is not anchored; the matcher anchors itself, so that `Read` does not also
         # catch ReadMcpResourceTool or ReadNotifications.
         judged = ("Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "Read", "Grep", "Glob",
-                  *(CONTEXT_MODE["claude"] + tool for tool in ("ctx_execute", "ctx_batch", "ctx_index")),
+                  *ALLOWED_CONTEXT_MODE,
                   "mcp__context-mode__ctx_execute")
         not_judged = ("ReadMcpResourceTool", "ReadNotifications", "WebFetch", "Agent", "BashOutput",
-                      CONTEXT_MODE["claude"] + "ctx_search", CONTEXT_MODE["claude"] + "ctx_purge",
+                      CONTEXT_MODE["claude"] + "ctx_purge", CONTEXT_MODE["claude"] + "ctx_upgrade",
                       CONTEXT_MODE["claude"] + "ctx_execute_all", "xmcp__a__ctx_execute")
         for name in judged:
             with self.subTest(name):

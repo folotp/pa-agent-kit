@@ -25,7 +25,8 @@ In a new session, ask Claude to run `gh pr merge --help`. It changes nothing. Th
 1. It finds every clone of the session, the checkout that the command runs in and the one that holds the named file.
 2. It keeps those that commit a guard and whose `origin` is a repository of `folotp` on GitHub.
 3. It passes the call to the guard of each, and says that the repository's settings are not loaded. One refusal refuses the call.
-4. The guard then also applies the `ask` and `deny` rules for Bash of the repository's `.claude/settings.json`, and runs the hook scripts that `.agents/hooks/agent-guard.json` lists. This needs a harness core with that support; an older one applies the guard's own rules only.
+4. It passes on a guard's `ask` or `allow`. A refusal wins over an `ask`, and an `ask` over an `allow`. A guard answers `allow` only for the context-mode tools that its repository's settings allow, so these raise no prompt.
+5. The guard then also applies the `ask` and `deny` rules for Bash of the repository's `.claude/settings.json`, and runs the hook scripts that `.agents/hooks/agent-guard.json` lists. This needs a harness core with that support; an older one applies the guard's own rules only.
 
 From a project thread's start directory, begin a command with `cd <checkout> &&`: the guard then knows which repository a push or a PR belongs to, and allows it in that one.
 

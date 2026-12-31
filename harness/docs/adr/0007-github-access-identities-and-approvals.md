@@ -271,7 +271,9 @@ as `deny`):
   `ctx_execute` and `ctx_batch` payloads the guard refuses every form the policy renders
   (`ask`, `pa` and a `deny` that GitHub does not enforce), read from the policy file
   itself, and an `ask` names the shell tool, where the rendered rule asks PA (#335; the
-  guard's own refusals already applied there, #135).
+  guard's own refusals already applied there, #135). A call that the guard does not refuse
+  never asks: in Claude Code the guard answers `allow` for the context-mode tools on the
+  committed allow list, which a cloud session ignores (PA, 2026-12-30, #492).
 - Two approvals depend on content, so the guard asks for them itself: in an attended Claude
   Code Bash call it answers `ask`, and everywhere else it refuses and names the queue below.
   They are a workflow-file change through the Git data API or GraphQL (decision 4) and the
