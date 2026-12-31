@@ -1485,7 +1485,9 @@ separately. A checkbox tick does not change the hash. After row 2 records a
 the revision triaged. An edit or owner answer that changes the judgment
 projection is eligible for a new judgment. Changes to projected issue states
 also change the hash. The writer gathers the same context before applying a
-plan so it can discard a judgment based on a stale state.
+plan so it can discard a judgment based on a stale state. The settled hash
+incorporates blocker edges the writer added and verified, while retaining the
+judged snapshot of other edges.
 
 **4. The judgment projection.** It holds:
 

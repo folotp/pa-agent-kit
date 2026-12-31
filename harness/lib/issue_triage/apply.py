@@ -58,6 +58,7 @@ class Applied:
     def __init__(self, number, mode):
         self.number, self.mode = number, mode
         self.rows, self.writes, self.proposed, self.withheld, self.nested = [], [], [], [], []
+        self.added_blockers = []  # verified writes on this report's own issue
         self.state_before = self.state_after = None
         self.summary = "unchanged"
 
@@ -555,7 +556,7 @@ class Writer:
     def settled_hashes(self, bundle, number, record, report):
         """The judged input's hashes as the next event reads it, after this run's own writes.
 
-        Account for this run's type, summary cutoff and question. Hash no new human input until judged.
+        Account for this run's type, blockers, summary cutoff and question. Hash no new human input until judged.
         """
         issue, summary = dict(bundle["issue"]), bundle["summary"]
         if any(w["write"] == "set_type" and w["target"] == number and w["result"] == "done" for w in report.writes):
@@ -566,7 +567,16 @@ class Writer:
         question = self.posted_questions.get((record.get("request") or {}).get("after"))
         if question is not None:
             comments.append(question)
-        view = dict(bundle, issue=issue, summary=cutoff, comments=comments)
+        relationships = bundle["relationships"]
+        if report.added_blockers:
+            blockers = list((relationships or {}).get("blocked_by", ()))
+            for repo, target in report.added_blockers:
+                # Preserve the state already judged for a textual reference. Otherwise the writer
+                # checked that the target was open before adding and verifying the edge.
+                state = bundle.get("reference_states", {}).get(target) if repo.casefold() == self.repo.casefold() else None
+                blockers.append({"ref": "%s#%d" % (repo, target), "state": (state or "open").upper(), "readable": True})
+            relationships = dict(relationships or {}, blocked_by=blockers)
+        view = dict(bundle, issue=issue, summary=cutoff, comments=comments, relationships=relationships)
         return projection.for_model(view, self.configuration["areas"], types=self.configuration["types"])["input_hash"]
 
     def detect(self, number, bundle, built, extra, issue, record, steps, machines, *, status_event=None):
@@ -892,8 +902,10 @@ class Writer:
             if write.kind in ("steps_status", "void_claims", "raise_on_steps", "plan"):
                 continue  # `cascade` and `expand_plan` handle these
             result = self.write(client, number, issue, write, record)
-            report.writes.append({"write": write.kind, "target": subject_of(write, number, self.repo),
-                                  "value": shown(write.value), "result": result})
+            target = subject_of(write, number, self.repo)
+            report.writes.append({"write": write.kind, "target": target, "value": shown(write.value), "result": result})
+            if write.kind == "add_blocked_by" and target == report.number and result.startswith("done"):
+                report.added_blockers.append(write.value["other"][:2])
             for entry in record.get("writes") or ():
                 if entry["kind"] == write.kind and entry["value"] == shown(write.value) and entry["state"] == "pending":
                     entry["state"] = "done" if result.startswith(("done", "skipped: already")) else "failed"
