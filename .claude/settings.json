@@ -10,7 +10,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "^(Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|mcp__.*__ctx_(execute|batch|index))$",
+        "matcher": "^(Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|mcp__.*__ctx_(execute|batch|index|search|resume|stats|doctor))$",
         "hooks": [
           {
             "type": "command",

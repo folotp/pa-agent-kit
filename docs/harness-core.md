@@ -672,8 +672,30 @@ What it cannot see, by design (it reads text, not the shell's evaluation):
 
 ### context-mode tools
 
-The committed Claude Code allow list lets the context-mode work and diagnostic
-tools run without a permission prompt (#492). The pre-tool-use hook still judges
+PA decided that context-mode never asks, so that sessions can run approved work
+without supervision (#492). The committed Claude Code allow list names the
+context-mode work and diagnostic tools. Claude Code [ignores that list in a cloud
+session](https://code.claude.com/docs/en/cloud-environments.md), which starts
+without workspace trust, and loads no permission rule in a project thread. So the
+guard answers for it: when no rule refuses a call of a listed tool, it returns
+`permissionDecision: "allow"`, and Claude Code runs the call without a prompt.
+
+- The list is `permissions.allow` of the repository's `.claude/settings.json`, and
+  only a tool's full name counts. To make one ask again, remove it there. A
+  repository rule in `ask` or `deny` that covers the tool wins: the guard asks or
+  refuses.
+- The repository's own `ask` and `deny` rules for Bash apply to `code` and
+  `commands` too, because no prompt stands before them any more. Both refuse there:
+  an `ask` names the shell tool, where PA can answer.
+- No list adds `ctx_purge`, `ctx_upgrade` or a tool of another server.
+- Claude Code still applies the `ask` and `deny` rules it has loaded, and a refusal
+  by any other hook wins ([precedence](https://code.claude.com/docs/en/permissions.md#precedence-among-rules-hooks-and-mods)).
+- In auto mode, an allowed call can skip Claude Code's classifier, as a call on the
+  allow list does. The guard is then the only check of the code. In plan mode, the
+  answer has no effect on a call that is not read-only.
+- Only Claude Code gets this answer. Codex and Antigravity decide with their own settings.
+
+The hook judges
 `ctx_execute`, `ctx_batch` and `ctx_index` against named protected paths. It
 checks the usual secret-file classes (environment files, keys, Terraform state and
 local settings) even when a repository has no additional `secret_paths`. Its
@@ -689,7 +711,8 @@ context-mode's `ctx_execute`, `ctx_batch` and `ctx_index` are the shell and read
 | `ctx_batch` | `commands` | one `Bash` command per line, so that a rule matches in any of them, and every rendered GitHub policy form | `guard`, then `agent-guard` |
 | `ctx_index` | `path` | a `Read` of that path; a directory is judged by its own path, not by what it holds | `agent-guard` |
 | `ctx_index` | `content`, `url`, `source` | not judged: a text or a fetch, no command and no local file | |
-| `ctx_search`, `ctx_resume`, `ctx_stats`, `ctx_doctor`, `ctx_purge`, `ctx_upgrade` | | No guard inspection. Tool access follows the [Claude Code subagent tiers](#claude-code-subagent-tiers) | |
+| `ctx_search`, `ctx_resume`, `ctx_stats`, `ctx_doctor` | | not judged: the hook sees them only to answer `allow` | |
+| `ctx_purge`, `ctx_upgrade` | | No guard inspection in Claude Code. Tool access follows the [Claude Code subagent tiers](#claude-code-subagent-tiers) | |
 Code in a language other than a shell is read as text, as `python3 -c '…'` is through Bash: a command written out in the code is refused (so is a string that only mentions one: reword it), and an argument list or a computed command is not seen. `code` or `commands` that is missing, empty, not a string or, for `commands`, not a list of strings denies, like a shell call with no readable command; so does a `file` or `path` that is not a string. For Codex, the repository's forwarded Claude Code hooks (`.agents/hooks/agent-guard.json`) see both the original call and its `Bash` and `Read` translation.
 The clients' rendered GitHub rules ([`github-policy.md`](../harness/github-policy.md)) apply to their shell tool only, so an `ask` run through `ctx_execute` or `ctx_batch` raised no prompt and a rendered `deny` refused nothing there (issue #335). The guard therefore refuses, in these two tools only, each simple command that matches a form the policy renders: every prefix and Claude Bash pattern of an `ask`, `pa` or `deny` row that GitHub does not enforce. It reads the forms from the core's `github-policy.json`, the policy's single copy, and matches them as Claude Code reads its Bash patterns, at the start of a simple command or after a blank, a separator or a path. An `ask` refusal says to run the same command through the shell tool, where the client's rule asks PA. The same projection carries Codex's gap in its shell tool (issue #338): there the guard refuses each `claude` pattern of a `pa` or `deny` row, which Codex's prefix rules cannot express. A core whose `github-policy.json` is missing or unreadable denies a context-mode call or a Codex shell call with any line the shell rules look at (one that mentions `git`, `gh`, the triage tool or another command they cover), Antigravity also fails closed when the guard cannot load the policy needed for its shell rules.
 The matcher of the Claude Code binding is anchored (`^(…)$`), because a pattern with `.*` or a group is a regular expression that is not anchored, and `Read` alone would also catch `ReadMcpResourceTool` and `ReadNotifications`. A repository with its own `.claude/settings.json` merges the new matcher, which `check-bindings` reports until it does.
@@ -714,13 +737,14 @@ Templates in `harness/bindings/`, copied to the repository root by `./dev sync` 
 
 | Agent | File | Matcher | Payload read | Deny |
 |---|---|---|---|---|
-| Claude Code | `.claude/settings.json` | Shell, file-editing, file-read and search tools, and context-mode's `ctx_execute`, `ctx_batch` and `ctx_index` | `tool_name`, `tool_input`, `permission_mode` | exit 2, reason on stderr. `onFailure: "block"` handles command failure. |
+| Claude Code | `.claude/settings.json` | Shell, file-editing, file-read and search tools, and context-mode's tools except `ctx_purge` and `ctx_upgrade` | `tool_name`, `tool_input`, `permission_mode` | exit 2, reason on stderr. `onFailure: "block"` handles command failure. |
 | Codex | `.codex/hooks.json` | All tools | Same fields as Claude Code | Exit 2, reason on stderr. The binding maps other nonzero statuses, including a missing executable, to exit 2. |
 | Antigravity | `.agents/hooks.json` | All tools | `toolCall.name`, `toolCall.args` | `{"decision":"deny","reason":…}` on stdout, exit 0 |
 
 **Where Claude Code does not load the binding.** The cloud threads of a project, and cloud sessions with several repositories, load no hook, permission rule or `env` from any repository's `.claude/settings.json`. There the plugin [`harness-guard`](../plugins/harness-guard/README.md), enabled once on PA's claude.ai account, runs the guard of each checkout ([harness ADR 0008](../harness/docs/adr/0008-guard-plugin-where-repository-hooks-do-not-load.md)). Its matcher must stay equal to the binding's (`tests/test_guard_plugin.py`). The plugin sets `HARNESS_SETTINGS_ABSENT`, and the guard then does what the settings would have done for a Claude Code call:
 
 - It applies every rendered `ask` and `deny` rule to a Bash call, from `github-policy.json`, and every other Bash `ask` or `deny` rule of the repository's `.claude/settings.json`. A `deny` refuses. An `ask` prompts PA in an attended local session and refuses elsewhere, with the approval queue as the way on. A rule is compared with the start of each simple command, also inside a substitution, a compound command or `bash -c`, and after assignments, redirections and a wrapper such as `timeout 5`: a search for a rule's own words passes, and so does the text of a quoted heredoc (`<<'EOF'`) that `cat > file`, `python3`, `node`, `git` or `gh` reads. The heredoc must stand at the top level, after lines without open quotes, backslashes, comments, compound commands or substitutions; otherwise its text is judged as commands. The guard's own rules, `git push --force` for example, still read that text unless the request holds nothing but such file writes. Like Claude Code's own rules, this does not see a variable or an alias. A settings file that cannot be read refuses the call.
+- It answers `allow` for the context-mode tools on the allow list, as everywhere in Claude Code ('context-mode tools' above). With several repositories, one guard's `allow` is enough, and a refusal or an `ask` of another wins.
 - `agent-guard` runs the scripts that `.agents/hooks/agent-guard.json` forwards, as it does for Codex: a script's `ask` is a refusal. A script judges the state of its own checkout, so it does not run for a call that stays in another repository. It runs when the call names this checkout, or changes to a directory that cannot be read as written, such as a glob.
 
 Still absent there: PA's prompt in the cloud, permission rules of other tools than Bash (`secret_paths` still protects files), hooks that the forwarding file does not list, a `PostToolUse` check for example, and `env`. To check a session, run `gh pr merge --help`: it changes nothing, and the guard refuses it.
