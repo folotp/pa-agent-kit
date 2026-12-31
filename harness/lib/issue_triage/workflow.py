@@ -261,7 +261,8 @@ class RateWatch:
     """A transport that remembers whether GitHub answered that a rate limit was reached.
 
     The writer records a refused write and goes on, so the sweep cannot learn this from what is raised. GraphQL
-    answers its limit as HTTP 200 with an error of type `RATE_LIMITED`.
+    also answers a limit as HTTP 200, with an error of type `RATE_LIMITED` or, for a secondary limit, only a
+    message that names it.
     """
 
     def __init__(self, api):
@@ -274,8 +275,10 @@ class RateWatch:
             self.limited = self.limited or exc.rate_limited
             raise
         if path == "/graphql" and isinstance(answer[0], dict):
-            self.limited = self.limited or any(str(error.get("type", "")).startswith("RATE_LIMIT")
-                                               for error in answer[0].get("errors") or ())
+            self.limited = self.limited or any(
+                str(error.get("type", "")).startswith("RATE_LIMIT")
+                or "secondary rate limit" in str(error.get("message", ""))
+                for error in answer[0].get("errors") or ())
         return answer
 
 
@@ -319,13 +322,15 @@ def reconcile():
         return 0
     loaded["autonomy"] = variables.effective_level(loaded["autonomy"], os.environ)
     owner = repo.split("/")[0]
-    # One run of many issues resolves the identities once (#487).
-    identities = evidence.resolve_identities(reader, repo, loaded["machine_identities"]) if sweep else None
+    # A sweep makes the repository-wide reads once: repeated for each issue, they pass the workflow token's
+    # hourly request limit (#487).
+    shared = {"identities": evidence.resolve_identities(reader, repo, loaded["machine_identities"]),
+              "listing": evidence.candidate_listing(reader, repo)} if sweep else {}
     failed = False
     for position, number in enumerate(numbers):
         reader, _ = evidence.run_reader(api=transport)  # a read budget per issue
         writer = apply.Writer(reader, lambda scope: client.Client(repo, owner, scope, api=transport), repo, loaded,
-                              in_actions=True, identities=identities)
+                              in_actions=True, **shared)
         try:
             report = writer.apply(number, model["plan"] if model else None,
                                   model_input=model, actions_event=event() if not sweep else None)

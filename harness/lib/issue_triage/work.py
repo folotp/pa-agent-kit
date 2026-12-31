@@ -125,7 +125,7 @@ class Work(apply.Writer):
         return sum(len(client.sent) for client in self.clients) - self.reservation_writes
 
     def open_work(self, number):
-        loaded = self.load(number)
+        loaded = self.load(number, scan_duplicates=False)
         bundle, issue, _, built, _ = loaded
         if bundle["issue"]["author"]["provenance"] == "outsider":
             raise Refusal("work commands refuse an outsider's issue")

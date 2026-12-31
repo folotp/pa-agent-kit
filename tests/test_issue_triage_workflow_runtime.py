@@ -114,21 +114,23 @@ class ActionsTest(unittest.TestCase):
         api = transport or sim
         with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule", "GITHUB_ACTIONS": "true"}, clear=True), \
              patch.object(workflow, "GitHub", return_value=api), \
-             patch.object(workflow.evidence, "run_reader", return_value=(sim, gh.REPO)), \
+             patch.object(workflow.evidence, "run_reader", return_value=(sim, gh.REPO)) as readers, \
              patch.object(workflow.config, "load_remote", return_value=dict(sim.config)), \
              patch.object(workflow, "sweep_numbers", return_value=numbers), \
              patch("builtins.print") as printed:
             status = workflow.reconcile()
+        # Every read of a sweep goes through the watched transport, or a limit on a read would not stop it.
+        self.assertTrue(all(isinstance(call.kwargs.get("api"), workflow.RateWatch) for call in readers.call_args_list))
         return status, "\n".join(str(call.args[0]) for call in printed.call_args_list)
 
-    def test_sweep_resolves_identities_once_and_lists_no_duplicate_candidates(self):
+    def test_sweep_makes_the_repository_wide_reads_once(self):
         sim = gh.Sim(mode="apply")
         for number in (41, 42, 43):
             sim.issue(number)
         self.sweep(sim, [41, 42, 43])
         reads = [entry[1] for entry in sim.log if entry[0] == "read"]
         self.assertEqual(reads.count("user"), len(sim.config["machine_identities"]))
-        self.assertNotIn("issues", reads)
+        self.assertEqual(reads.count("issues"), 1)
 
     def test_sweep_stops_on_a_rate_limit_answer(self):
         sim = gh.Sim(mode="apply")
@@ -155,6 +157,7 @@ class ActionsTest(unittest.TestCase):
         self.assertTrue(watched(error=RequestFailed(429)))
         self.assertTrue(watched(error=RequestFailed(403, {"retry-after": "60"})))
         self.assertTrue(watched({"errors": [{"type": "RATE_LIMITED"}]}))
+        self.assertTrue(watched({"errors": [{"message": "You have exceeded a secondary rate limit."}]}))
         self.assertFalse(watched(error=RequestFailed(403)))
         self.assertFalse(watched({"errors": [{"type": "NOT_FOUND"}]}))
 
