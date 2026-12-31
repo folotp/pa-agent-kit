@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "machine_identities": ["folotp-agent", "github-actions[bot]"],
+  "machine_identities": ["folotp-agent", "github-actions[bot]", "folotp-claude[bot]", "folotp-codex[bot]", "folotp-antigravity[bot]"],
   "types": {
     "Bug": "defect",
     "Incident": "defect",

@@ -403,10 +403,12 @@ or value in the report:
    workflow PR (5.6 and 5.7). The migration’s `--forms-output` prepares the
    replacement directory for the forms PR. Retire an overlapping workflow in
    the cutover PR.
-5. Backtest in `mode: "propose"` over ha-config and pa-agent-kit. The gate is
-   zero incorrect closures, zero overwritten human values, acceptable
-   precision by scorer band and acceptable cost. PA reviews ten live
-   decisions, then reviews the PR that sets `mode: "apply"`.
+5. Backtest in `mode: "propose"` over a sample of issues from ha-config and
+   pa-agent-kit. The gate is zero incorrect closures, zero overwritten human
+   values, acceptable precision by scorer band and acceptable cost. Past types
+   and priorities are not scored. PA marks ten live decisions in pa-agent-kit
+   and the proposals for 10 open ha-config issues right or wrong, then reviews
+   the PR that sets `mode: "apply"`.
 
 Rollback uses a reviewed change to switch back to `mode: "propose"` or remove
 the repository configuration. The summaries retain past triage writes.
@@ -507,7 +509,8 @@ Triage spends AI only on judgment: GitHub's native behaviour first, rule-based
 code second (duplicate scoring, areas from paths, form and contract sections,
 headlines), and AI last, in one small isolated call per issue: `haiku` to
 classify, `sonnet` to judge. All AI runs in Actions; no local client calls a
-model for triage.
+model for triage. The workshop's one-time backtest replay is the only exception
+(ADR 0001, D16 §7).
 
 No AI runs when nothing is left to decide, when the input is unchanged, for
 an outsider's issue, for an agent-created issue that follows the creation

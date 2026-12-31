@@ -158,8 +158,8 @@ Claude Code or Codex session on PA's Mac.
 - Documentation changes in the same PR: the guide where behaviour shows, the ADR
   where a decision was refined.
 - A finding outside the session's scope is filed (1.2) and not fixed in place.
-- No model runs outside the Actions judge job (ADR D16). A session's tests replay
-  recorded plans.
+- No model runs outside the Actions judge job (ADR D16), except in R9's backtest
+  replay (D16 §7). A session's tests replay recorded plans.
 
 ### 2.3 Done
 
@@ -478,15 +478,44 @@ related to GA8 (#307).
   on test-repo; the daily cap stops a model run at the limit; the cost review
   covers Actions runs; #291 has its answer.
 
+**Installation in pa-agent-kit, before R9.** Tier Sensitive (a workflow's
+permissions and the trusted identities). Not a session: two steps, in this order.
+
+1. **Migrate the old labels** (D14 §3). `bug` becomes Bug, `enhancement` becomes
+   Feature, and `priority:high`, `priority:medium` and `priority:low` become High,
+   Medium and Low. The agent previews the whole migration without writing. After PA's
+   yes to it, `migrate` runs in batches of at most five issues, each behind its
+   prompt, and the result is read back. A type or priority that is already set is
+   never overwritten, and every other label stays. `migrate` handles issues only, and
+   it retires a label only when no issue or pull request carries it. The same yes
+   therefore covers removing the old labels from the pull requests that carry them,
+   which the agent does with `gh api` before the retirement. This step comes first,
+   so that its changes start no triage run.
+2. **Install the workflow.** `.github/workflows/issue-triage.yml` is the template with
+   this repository's core path (`harness/`, not `.harness/`); a test refuses any other
+   difference except the pinned action versions, which Dependabot raises only in the
+   workflow. The same PR adds the old bot accounts to `machine_identities` (PA,
+   2026-12-30), because they wrote many of the older issues. `mode` stays `propose`.
+   Before PA merges it: the `CLAUDE_CODE_OAUTH_TOKEN` Actions secret exists, and the
+   `TRIAGE_AUTONOMY` variable is `off`.
+
+- Done when: no issue or pull request carries one of the five old labels and they are
+  retired; the workflow is on `main` and its first run is read.
+
 **R9 (#245). Backtest and 10 reviewed live decisions.** Profile C, tier Normal.
 Local, any client. Size: fixes only.
 
-- The backtest over ha-config and pa-agent-kit, in `mode: propose` (D14 §4): wrong
-  closures, overwritten human values, precision per scorer band and cost.
-- Ten live decisions, each reviewed by PA.
+- The backtest over a sample of issues from ha-config and pa-agent-kit, in
+  `mode: propose` (D14 §4): wrong closures, overwritten human values, precision per
+  scorer band and cost. Past types and priorities are not scored: PA finds them
+  unreliable.
+- The replay may run the model locally on PA's Mac, about 45 runs in one sitting (the
+  exception of D16 §7). It writes nothing to GitHub.
+- PA marks each proposal right or wrong on ten live decisions in pa-agent-kit and on
+  10 open ha-config issues.
 - Acceptance: "Budgets and adoption" (the backtest row).
-- Done when: the report is in the PR; PA has reviewed ten live decisions; every
-  failure is filed as a finding or fixed.
+- Done when: the report is in the PR; PA has marked the ten live decisions and the 10
+  ha-config proposals; every failure is filed as a finding or fixed.
 
 **R10 (#246). Gate and production.** Profile B, tier Sensitive. Local, any client.
 Closing session.
@@ -523,7 +552,7 @@ graph LR
 | R0 to R5, R7 | Done | — |
 | R6 (#240) | GA9 (#308); R5 and R7 are done | R8, R9 |
 | R8 (#243) | GA9 (#308); R4, R7 and GA8 (#307) are done | R6 |
-| R9 (#245) | R8 | R6 |
+| R9 (#245) | R8, then the installation in pa-agent-kit (section 3) | R6 |
 | R10 (#246) | R6, R9, every finding | — |
 
 ## 5. Session prompts
@@ -557,9 +586,9 @@ Implement session R8 (issue #243) of harness/docs/issue-triage-implementation-pl
 Local, any client. Profile C.
 
 ```
-/goal Issue #245 is done: the backtest of ADR D14 §4 has run on ha-config and pa-agent-kit, its report is in a ready PR, PA has reviewed ten live decisions, and Codex is handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
+/goal Issue #245 is done: the backtest of ADR D14 §4 has run on ha-config and pa-agent-kit, its report is in a ready PR, PA has marked ten live decisions in pa-agent-kit and 10 proposals on open ha-config issues, and Codex is handled per plan §2.3 (satisfied when Codex did not start within 2 minutes, or its findings are handled within two rounds, or the rest is listed for PA).
 
-Run session R9 (issue #245) of harness/docs/issue-triage-implementation-plan.md (§1, §2, then §3 R9). Replay triage over closed and open issues of both repositories in mode propose, compare each proposal with what PA decided, and report wrong closures, overwritten human values, precision per duplicate-scorer band and cost (queue --json --cost). Quote no private content of ha-config in this public repository: counts and issue numbers only. Then run ten live decisions and ask PA to review each. File every failure as a finding; fix only what is small. Finish with the plan's review policy (§2.3) at tier Normal, the ready PR and the handoff comment, which tells PA whether the gate of D14 §4 is met.
+Run session R9 (issue #245) of harness/docs/issue-triage-implementation-plan.md (§1, §2, then §3 R9). Replay triage in mode propose over a sample of closed and open issues of both repositories, and report wrong closures, overwritten human values, precision per duplicate-scorer band and cost (queue --json --cost). Do not score past types and priorities: PA finds them unreliable. The replay may run the model locally on PA's Mac, about 45 runs in one sitting (ADR D16 §7, the only exception), and writes nothing to GitHub. Quote no private content of ha-config in this public repository: counts and issue numbers only. Then run ten live decisions in pa-agent-kit and ask PA to mark each right or wrong, with the proposals for 10 open ha-config issues. File every failure as a finding; fix only what is small. Finish with the plan's review policy (§2.3) at tier Normal, the ready PR and the handoff comment, which tells PA whether the gate of D14 §4 is met.
 ```
 
 ### R10 (#246)
@@ -584,6 +613,6 @@ the session before it prepares (a link, a PR to merge or the exact setting).
 | Before R2 | Create the Risk field (Low, Medium, High) and make it Public, next to Priority | — (candidate) |
 | R6 | Answer the live `take`'s prompt; check each chat client's connector (V31), except Antigravity's; start a short Codex session for AT-CC-03 | — (candidate) |
 | R8 | Merge the agent's workflow PR in test-repo; set `TRIAGE_AUTONOMY` there | — (candidate) |
-| Before R9 | The Incident type; the `folotp/.github` forms repository; the saved view; in pa-agent-kit, merge the workflow PR and set the variable | — (candidate) |
-| R9 | Review the ten live decisions | — |
+| Before R9 | The Incident type; the `folotp/.github` forms repository; the saved view; in pa-agent-kit, set the variable to `off`, approve the label migration, then merge the workflow PR | — (candidate) |
+| R9 | Mark the ten live decisions and the proposals for 10 open ha-config issues right or wrong | — |
 | R10 | Give the explicit "go" and merge the `mode: apply` PR | — |

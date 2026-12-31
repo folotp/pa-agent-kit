@@ -319,7 +319,7 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 | AT-BA-12 | `pilot.min_issues: 5` | Retired: the pilot is replaced by the backtest (AT-BA-15) |
 | AT-BA-13 | `migrate` with the legacy mapping | Types and fields set from the labels (`devex`, `infra`, `chore` → Task; `automation`, `integration`, `feature` → Feature; `bug` → Bug; P1, P2, P3 → High, Medium, Low), the labels deleted, the forms rewritten, in batches with read-back; nothing remains in triage for legacy labels |
 | AT-BA-14 | The migration's blockers | Each open `needs-adr` issue gets a decision issue linked with `blocked_by`; an upstream blocker on GitHub gets a cross-repository link and one outside GitHub a tracking issue; an existing link is kept |
-| AT-BA-15 | The backtest | Over both repositories, in `mode: "propose"`: a report that compares each proposal with what PA decided, with wrong closures, overwritten human values, precision per scorer band and cost; PA reviews 10 live decisions |
+| AT-BA-15 | The backtest | Over a sample from both repositories, in `mode: "propose"`: a report with wrong closures, overwritten human values, precision per scorer band and cost. Past types and priorities are not scored; PA marks the 10 live decisions in pa-agent-kit and the proposals for 10 open ha-config issues right or wrong |
 
 ## Autonomy controls (D15)
 

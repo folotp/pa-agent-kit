@@ -901,8 +901,12 @@ pass otherwise (D16). It no longer counts as written by PA (row 92).
   The editor comes from GraphQL (`issue-editor`, `issue-comment-editors`):
   the REST objects carry none.
 - **The agent account** (ADR 0007) is a machine identity in every repository
-  that uses triage, listed beside `github-actions[bot]`; the `folotp-*` App
-  bots stay listed only while something still writes as one.
+  that uses triage, listed beside `github-actions[bot]`. The three `folotp-*` App
+  bots, which wrote PA's agents' issues before the agent account did, are listed in
+  pa-agent-kit so that those issues are not an outsider's (PA, 2026-12-30). Anything
+  that still acts as one of them is therefore trusted. A bot leaves the list
+  when PA no longer needs its issues triaged, or at once if its App's key may be
+  in other hands.
 - **Sanitization.** It applies to every string the writer posts, quoted or
   model-written:
   - fences longer than any backtick run;
@@ -1061,7 +1065,8 @@ a comment plus the assignment (D3). The writer posts no notification comment.
   - Every other subcommand (`apply`, `claim`, `release`, `request-review`,
     `complete`, `split`, `ask`, the skill's `create`, `edit`, `comment`, `relate`,
     `close`, `reopen` and `duplicate`, the read-only ones) is `allow`.
-- **No model runs locally.** A session runs the deterministic command and the
+- **No model runs locally**, except in the one-time backtest replay (D16 §7).
+  A session runs the deterministic command and the
   shared issue skill, which calls the command (below).
 - **Reader operations** (ten; R1 built seven, PA's record of 2026-12-12, R2 added `user`, and #272 added the two editor reads):
   - `labels`;
@@ -1349,10 +1354,14 @@ and never writes a managed construct.
      retired at cutover.
 4. **Backtest.** Instead of a pilot, the gate is **a backtest on both
    repositories plus 10 reviewed live decisions** (R9):
-   - the backtest replays triage over closed and open issues of ha-config
-     and pa-agent-kit, in `mode: propose`, and compares with what PA decided;
-   - no wrong closure and no overwritten human value;
-   - PA reviews 10 live decisions, and a cost review (D16) accompanies them.
+   - the backtest replays triage, in `mode: propose`, over a **sample** of the
+     closed and open issues of ha-config and pa-agent-kit, not over every
+     issue (PA, 2026-12-30);
+   - past types and priorities are not scored, because PA finds them
+     unreliable. PA marks proposals right or wrong instead: on the 10 live
+     decisions in pa-agent-kit, and on 10 open ha-config issues;
+   - the gate stays: no wrong closure and no overwritten human value;
+   - a cost review (D16) accompanies the 10 live decisions.
 
    Then `mode: apply` goes in through a reviewed PR (R10).
 5. **ha-config cutover:** switching the writer and disabling its old
@@ -1505,7 +1514,7 @@ The backtest measures precision per band.
 - No fallback model. An unavailable model is recorded, and the writes wait.
 - A `max_tokens` stop is "budget reached".
 
-**7. Where the model runs: Actions only.** Claude Code print mode, the
+**7. Where the model runs: Actions only**, with one exception below. Claude Code print mode, the
 credential's intended use, through `anthropics/claude-code-action` pinned by
 SHA. A pinned CLI is the fallback, if V21 fails. The call:
 
@@ -1519,6 +1528,12 @@ SHA. A pinned CLI is the fallback, if V21 fails. The call:
 
 It never calls the API directly. No client runs a model for triage, so Claude
 Code, Codex and Antigravity behave the same.
+
+**The one exception: the backtest replay** (PA, 2026-12-30). R9's replay (D14 §4)
+may run the model locally on PA's Mac, about 45 runs in one sitting. It writes
+nothing to GitHub. It is a one-time measurement in the workshop: no
+command, skill or consumer gains a local model run, and the exception ends with
+the backtest.
 
 **8. Scripts.** The step lists its commands: `evidence --for-model`, the plan,
 `validate`, `apply`. There is no ad hoc exploration.
@@ -1826,6 +1841,8 @@ what holds now.
 | 96 | 2026-12-26 | D6, D11 refined by R6 (#240): `take` and `migrate` are registered behind their `ask` row. The rendered rules ask for the forms they can express, and the guard stops every other spelling: it asks PA in an attended Claude Code session and refuses elsewhere, naming the queue. `take` on a closed issue needs `--reopen` in the command that PA approves. The skill's issue actions are subcommands of `issue-triage`, so that each one gets the configuration, link and authorship checks: an agent closes only an agent's issue, never as completed, and reopens only what a machine closed. The generated plugin is `github-issues`. A new link or claim branch is read back with waits, since the live `take` found that GitHub may show it a moment late. Pending PA's approval in the PR |
 | 97 | 2026-12-27 | D16: the judgment's turn limit is 2, not 1. `--json-schema` returns the plan through a second turn, and the pinned action fails a run that exceeds its limit (V21, live in R8). No tool is added. Proposed by the session that built R8, for PA's review |
 | 98 | 2026-12-30 | D11 refined by #442: the weekly sweep takes one group of at most 50 open issues, in number order, chosen by the count of weeks, instead of the least recently updated 50. Decided by PA |
+| 99 | 2026-12-30 | D14 §4 and D16 §7: the backtest replays a sample of both repositories instead of every issue. Past types and priorities are not scored, because PA finds them unreliable; PA marks proposals right or wrong on the 10 live decisions in pa-agent-kit and on 10 open ha-config issues. No wrong closure and no overwritten human value stay the gate. The replay may run the model locally on PA's Mac, about 45 runs in one sitting, as the only exception to "Actions only". Decided by PA |
+| 100 | 2026-12-30 | D8: pa-agent-kit lists `folotp-claude[bot]`, `folotp-codex[bot]` and `folotp-antigravity[bot]` as machine identities, because they opened many of its issues. This replaces "listed only while something still writes as one". Decided by PA |
 
 ## Links
 
