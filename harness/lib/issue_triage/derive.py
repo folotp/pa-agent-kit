@@ -58,8 +58,11 @@ def review_evidence(deliverable, pr="none", design_comment=False, latest_result=
 
     `design`: an open, ready design PR, or the design comment `request-review --artifact` recorded.
     `implementation`: an open, ready, linked PR. `verification`: the latest recorded result is `pass`.
-    `operation`: never reviewed (the owner performs it).
+    `operation`: never reviewed (the owner performs it). Not known yet (None: no `## Deliverable` section, and no
+    triage has recorded one): an open, ready, linked PR, because that is what made GitHub set In review (#519).
     """
+    if deliverable is None:
+        return pr == "ready"
     if deliverable == "design":
         return pr == "ready" or design_comment
     if deliverable == "implementation":

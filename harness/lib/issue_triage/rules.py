@@ -10,7 +10,8 @@ guard can only refuse, and an unknown row number is an error, so no repository c
 
 `for_mode` applies D9's table: in `propose` a write that needs judgment is not made, and the planner shows it as
 a proposal in the summary; the mechanical writes (PA's assignment, the initial Backlog, the undoing of an
-unauthorized act, and the explicit commands) happen in either mode.
+unauthorized act, the status corrections of `reconcile.fix_inconsistency`, and the explicit commands) happen in
+either mode.
 """
 
 from dataclasses import dataclass

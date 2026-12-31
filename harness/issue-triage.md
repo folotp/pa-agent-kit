@@ -311,7 +311,7 @@ names are compared without case.
 | Key | Required | Values and default | Meaning |
 |---|---|---|---|
 | `version` | Yes | integer | Schema version; `adopt-check` prints the accepted ones |
-| `mode` | No | `"propose"` (default), `"apply"` | `propose`: triage writes only its summary, your assignment, the initial Backlog and the undoing of unauthorized acts. `apply`: it writes its changes. The agent commands (`claim`, `release`, `request-review`, `complete`, `split`, `ask`) write in both |
+| `mode` | No | `"propose"` (default), `"apply"` | `propose`: triage writes only its summary, your assignment, the initial Backlog, the undoing of unauthorized acts and two status corrections: In progress without a claim returns to Todo, and In review without its review evidence returns to In progress when the issue is claimed. `apply`: it writes its changes. The agent commands (`claim`, `release`, `request-review`, `complete`, `split`, `ask`) write in both |
 | `autonomy` | No | `"off"` (default), `"low"`, `"medium"`, `"high"` | The ceiling: the highest Risk on which a machine identity may claim or accept on its own. `off` allows nothing. The variable `TRIAGE_AUTONOMY` can only lower it. **Owner review** |
 | `machine_identities` | Yes | Bot logins and the agent account `folotp-agent` | Resolved to numeric IDs. Trusted with the owner; everyone else is an outsider. **Widens trust: owner review** |
 | `types` | Yes | type → `defect`, `change`, `work`, `unmanaged` | An enabled type left out sends its issues to you ("unmapped type"); `adopt-check` warns |

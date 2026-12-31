@@ -133,6 +133,12 @@ class ReviewEvidenceTests(unittest.TestCase):
         self.assertFalse(ev("verification", latest_result="fail"))  # the latest result decides
         self.assertFalse(ev("operation", pr="ready", latest_result="pass"))
 
+    @covers("AT-SM-84")
+    def test_an_unknown_deliverable_takes_a_ready_pull_request_as_evidence(self):
+        self.assertTrue(derive.review_evidence(None, pr="ready"))
+        self.assertFalse(derive.review_evidence(None, pr="draft"))
+        self.assertFalse(derive.review_evidence(None, design_comment=True, latest_result="pass"))
+
 
 class ReadinessTests(unittest.TestCase):
     review = staticmethod(lambda rid, user, state: {"id": rid, "user": {"id": user}, "state": state})

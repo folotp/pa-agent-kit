@@ -195,6 +195,7 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 | AT-SM-81 | PA assigns themself, then the move passes on | The writer never unassigns an assignment that it did not make |
 | AT-SM-82 | A claim with no activity for 14 days | PA's move (stale claim), raised by the next event, `queue stale` or the weekly sweep; the claim is never released automatically |
 | AT-SM-83 | PA answers a question by comment | The writer unassigns PA, records the answer, and the work resumes in the next run |
+| AT-SM-84 | An issue In review with a linked trusted PR, whose deliverable triage does not know yet (no section, no triage recorded), judged ready or not, in either mode | With a ready PR the status stays In review on every run; with only a draft it returns to In progress; a known deliverable is judged by its own evidence |
 
 ## Claims and the directive
 
