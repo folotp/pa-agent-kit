@@ -7,12 +7,14 @@
 - trusted comments since the newest valid summary (summaries and spoofed markers excluded);
 - the trusted candidates of the `judge` band, each with its Scope and Acceptance criteria or, without
   them, its body, cut at 2 KB; a cut candidate is marked `cut`, so its verdict can only be a proposal (D7);
+- readable native blocker states and same-repository reference states, without target titles or bodies;
 - the configured areas.
 
 "Since the newest summary" counts by comment ID, so the writer's edit of its summary in place (R4) keeps
 the window, and with it an unchanged `input_hash`. An outsider's issue has no projection at all (D8, D16 §3). The projection is capped at 16 KB of
 canonical JSON; when it is too large, the body is cut first, then the oldest comments are dropped, then
-the lowest-scoring candidates, then the longest section is cut, and `cut` lists what was cut.
+the lowest-scoring candidates, then the longest section is cut, then issue context is dropped.
+`cut` lists what was cut.
 
 `input_hash` covers the projection, the task class and the prompt and rubric versions, never the model.
 It ignores checkbox ticks. Canonical JSON (sorted keys, no spaces, UTF-8) makes it the same in every
@@ -21,10 +23,11 @@ client. Pure functions: no network, no writes.
 
 import hashlib
 import json
+import re
 
 from . import text, vocabulary
 from .limits import JUDGE_CANDIDATE_BYTES, PROJECTION_MAX_BYTES, PROJECTION_VERSION, PROMPT_VERSION, RUBRIC_VERSION
-from .limits import WORKFLOW_PROJECTION_VERSION
+from .limits import PROJECTED_BLOCKERS, REFERENCE_ISSUES, WORKFLOW_PROJECTION_VERSION
 from .scorer import JUDGE
 from .vocabulary import OUTSIDER, TRUSTED
 
@@ -32,6 +35,12 @@ TASKS = tuple(task.name for task in vocabulary.TASK_CLASSES)
 CANDIDATE_SECTIONS = ("Scope", "Acceptance criteria")
 # What the model reads of an area: its name and meaning. Paths are matched by code, never by the model.
 AREA_KEYS = ("label", "label_pattern", "description")
+REPOSITORY = r"[a-z0-9-]+/[a-z0-9_.-]+"
+REFERENCE = re.compile(
+    r"(?<![\w/#.-])(?:https://github\.com/(?P<url_repo>" + REPOSITORY + r")/issues/"
+    r"|(?:(?P<short_repo>" + REPOSITORY + r"))?#)(?P<number>[1-9][0-9]{0,15})(?![\w/])",
+    re.IGNORECASE | re.ASCII,
+)
 
 
 class ProjectionTooLarge(ValueError):
@@ -64,18 +73,58 @@ def comment_after(bundle):
     return summary.get("comment_id") or 0
 
 
+def judged_comments(bundle):
+    """The trusted comments in the judgment window, in GitHub order."""
+    since = comment_after(bundle)
+    return [c for c in bundle["comments"]
+            if c["role"] == "comment" and c["author"]["provenance"] in TRUSTED and c["id"] > since]
+
+
+def reference_numbers(bundle):
+    """Distinct same-repository issue references in judged text, in order of appearance."""
+    issue, repo = bundle["issue"], bundle["repo"].casefold()
+    sources = [issue["title"], issue["body"], *(c["body"] for c in judged_comments(bundle))]
+    seen = {issue["number"]}
+    numbers = []
+    for source in sources:
+        for match in REFERENCE.finditer(text.strip_comments(source)):
+            home = match["url_repo"] or match["short_repo"] or repo
+            number = int(match["number"])
+            if home.casefold() == repo and number < 2**31 and number not in seen:
+                numbers.append(number)
+                seen.add(number)
+                if len(numbers) == REFERENCE_ISSUES:
+                    return numbers
+    return numbers
+
+
+def blocker_states(bundle):
+    """Readable native blockers only, with states from the relationship reader."""
+    relationships = bundle["relationships"] or {}
+    return {edge["ref"].casefold(): edge["state"].lower() for edge in relationships.get("blocked_by", ())
+            if edge["readable"] and edge["ref"] and edge["state"] in ("OPEN", "CLOSED")}
+
+
 def project(bundle, areas):
     """The judgment projection of `bundle`, or None for an outsider's issue. `areas` is the configuration's."""
     issue = bundle["issue"]
     if issue["author"]["provenance"] not in TRUSTED:
         return None
-    since = comment_after(bundle)
     candidates = []
     for candidate in bundle["candidates"]:
         if candidate["band"] == JUDGE and candidate["provenance"] in TRUSTED:
             body, cut = candidate_text(candidate)
             candidates.append({"number": candidate["number"], "title": candidate["title"],
                                "state": candidate["state"], "score": candidate["score"], "text": body, "cut": cut})
+    blockers = blocker_states(bundle)
+    shown_blockers = dict(sorted(blockers.items())[:PROJECTED_BLOCKERS])
+    states = bundle.get("reference_states", {})
+    repo = bundle["repo"].casefold()
+    refs = (("%s#%d" % (repo, number), states[number]) for number in reference_numbers(bundle) if number in states)
+    # Prefer the native dependency entry when a blocker also appears in the text.
+    referenced = {ref: state for ref, state in refs if ref not in shown_blockers}
+    blockers_cut = (len(blockers) > PROJECTED_BLOCKERS
+                    or "blocked_by" in (bundle["relationships"] or {}).get("truncated", ()))
     projection = {
         "version": PROJECTION_VERSION,
         "issue": {"number": issue["number"], "title": issue["title"], "body": text.strip_comments(issue["body"]),
@@ -83,11 +132,12 @@ def project(bundle, areas):
         "sections": dict(issue["sections"]),
         "comments": [{"author": c["author"]["provenance"], "created_at": c["created_at"],
                       "body": text.strip_comments(c["body"])}
-                     for c in bundle["comments"]
-                     if c["role"] == "comment" and c["author"]["provenance"] in TRUSTED and c["id"] > since],
+                     for c in judged_comments(bundle)],
+        "blocked_by": shown_blockers,
+        "referenced_issues": referenced,
         "candidates": candidates,
         "areas": [{key: area[key] for key in AREA_KEYS if key in area} for area in areas],
-        "cut": [],
+        "cut": ["blocked_by"] if blockers_cut else [],
     }
     return fit(projection)
 
@@ -122,6 +172,12 @@ def fit(projection, limit=PROJECTION_MAX_BYTES):
             mark("sections")
             name = max(sections, key=lambda key: (len(sections[key].encode("utf-8")), key))
             sections[name], _ = text.cut_utf8(sections[name], len(sections[name].encode("utf-8")) - overflow - 16)
+        elif projection["referenced_issues"]:
+            mark("referenced_issues")
+            projection["referenced_issues"].popitem()
+        elif projection["blocked_by"]:
+            mark("blocked_by")
+            projection["blocked_by"].popitem()
         else:
             raise ProjectionTooLarge("the title and the configured areas alone exceed the judgment projection's "
                                      "%d bytes; shorten the area descriptions or merge areas" % limit)

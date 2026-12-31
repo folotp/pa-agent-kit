@@ -1508,7 +1508,11 @@ or `JUDGE`), and the prompt and rubric versions. The model is recorded
 separately. A checkbox tick does not change the hash. After row 2 records a
 "not ready" question, the writer caches the settled input without marking
 the revision triaged. An edit or owner answer that changes the judgment
-projection is eligible for a new judgment.
+projection is eligible for a new judgment. Changes to projected issue states
+also change the hash. The writer gathers the same context before applying a
+plan so it can discard a judgment based on a stale state. The settled hash
+incorporates blocker edges the writer added and verified, while retaining the
+judged snapshot of other edges.
 
 **4. The judgment projection.** It holds:
 
@@ -1519,12 +1523,20 @@ projection is eligible for a new judgment.
   Acceptance criteria) or, without them, their body, up to 2 KB each.
   When a candidate is cut, the verdict can only propose a duplicate,
   never close one (D7);
+- up to 20 readable native blockers with their current GitHub states, plus
+  states of same-repository issue references from the title, body and judged
+  comments. Inspect the first 12 distinct references and reuse blocker or
+  duplicate-listing state where available. At most eight individual issue
+  reads fill gaps using the same reader budget, with no search. Exclude pull
+  requests, unreadable targets and target text from this state lookup. A
+  missing state is unknown. State metadata grants no authority over an issue;
 - the configured areas.
 
 It is capped at 16 KB of canonical JSON. When it is larger, the body is cut
 first, then the oldest comments are dropped, then the lowest-scoring
-candidates, then the longest section is cut; the projection lists what was
-cut (R2). A candidate by an outsider is left out, and an outsider's issue has
+candidates, then the longest section is cut. If needed, issue context is
+dropped, with native blockers kept ahead of textual references. The projection
+lists what was cut (R2). A candidate by an outsider is left out, and an outsider's issue has
 no projection. "Since the last summary" means after the newest valid
 summary's comment. The full bundle never reaches a model.
 

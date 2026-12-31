@@ -163,7 +163,7 @@ def prepare():
     if loaded is None:
         print("Judge skipped: triage inactive")
         return
-    bundle = evidence.gather(reader, repo, number, loaded)
+    bundle = evidence.gather(reader, repo, number, loaded, include_reference_states=True)
     status, error = facts.pending_scope_status(reader, repo, number, bundle, loaded)
     if error:
         raise Refusal(error)

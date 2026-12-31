@@ -177,7 +177,7 @@ def evidence_command(args):
         return started
     reader, repo, loaded, number, _ = started
     try:
-        bundle = evidence.gather(reader, repo, number, loaded)
+        bundle = evidence.gather(reader, repo, number, loaded, include_reference_states=parsed[1])
         status, error = (facts.pending_scope_status(reader, repo, number, bundle, loaded) if parsed[1]
                          else (None, None))
         if error:

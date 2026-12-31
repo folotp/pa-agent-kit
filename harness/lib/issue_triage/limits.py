@@ -15,10 +15,13 @@ CANDIDATE_PAGES = 20             # at most this many pages of 30 for them, so a 
 SUMMARY_VERSION = 1
 # The judgment projection (D16 §4) and the versions its `input_hash` covers (D16 §3). R3 binds the prompt
 # and rubric versions to the prompt files; any change to the projection's layout bumps its version.
-PROJECTION_VERSION = 1
+PROJECTION_VERSION = 3
 # The workflow supplies repository type choices and the current native type.
-WORKFLOW_PROJECTION_VERSION = 2
-PROMPT_VERSION = 1
+WORKFLOW_PROJECTION_VERSION = 4
+PROMPT_VERSION = 2
+REFERENCE_ISSUES = 12            # maximum distinct textual references inspected per judgment
+REFERENCE_READS = 8              # optional issue reads for references missing from the duplicate listing
+PROJECTED_BLOCKERS = 20          # cap the native blocker context independently of textual references
 RUBRIC_VERSION = 1
 
 # --- Engineering limits (D13): core constants, tuned by the backtest. `display` is the decision record's

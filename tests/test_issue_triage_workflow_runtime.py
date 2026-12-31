@@ -34,7 +34,7 @@ def actions_writer(sim):
 
 def judged(sim, number):
     """The bundle of the simulated issue and what the judge would be given for it."""
-    bundle = evidence.gather(sim, gh.REPO, number, sim.config)
+    bundle = evidence.gather(sim, gh.REPO, number, sim.config, include_reference_states=True)
     return bundle, projection.for_model(bundle, sim.config["areas"], types=sim.config["types"])
 
 
@@ -598,6 +598,81 @@ class ActionsTest(unittest.TestCase):
                 actions_writer(sim).apply(42, actions_event=event(sim, issue, deliveries))
                 self.assertEqual(issue["status"], "Todo")
                 self.assertIn("Backlog, then to Todo again", sim.summary_of(42))
+
+    @covers("AT-CO-13")
+    def test_prepare_reads_issue_states_and_the_writer_rejects_a_stale_judgment(self):
+        sim = gh.Sim(mode="propose")
+        sim.api = MagicMock()
+        subject = sim.issue(42, author=gh.OWNER, body="Requirements in #35 and #36.")
+        sim.issue(35, state="closed")
+        sim.issue(36)
+        subject["blocked_by"] = [sim.ref(35)]
+
+        with tempfile.TemporaryDirectory() as root:
+            workdir = Path(root) / "runner"
+            env = {"TRIAGE_WORKDIR": str(workdir), "ISSUE": "42", "GITHUB_RUN_ID": "12",
+                   "GITHUB_RUN_ATTEMPT": "1", "GITHUB_OUTPUT": str(Path(root) / "output")}
+            with patch.dict(os.environ, env, clear=True), \
+                 patch.object(evidence, "run_reader", return_value=(sim, gh.REPO)), \
+                 patch.object(workflow.config, "load_remote", return_value=sim.config), \
+                 patch.object(workflow, "waiting_for_todo_move", return_value=False), \
+                 patch.object(workflow, "model_slots", return_value=1):
+                workflow.prepare()
+            projected = json.loads(workdir.with_suffix(".input.json").read_text())["projection"]
+            metadata = json.loads(workdir.with_suffix(".metadata.json").read_text())
+        self.assertEqual({sim.ref(35): "closed"}, projected["blocked_by"])
+        self.assertEqual({sim.ref(36): "open"}, projected["referenced_issues"])
+
+        sim.act(gh.OWNER, 36, "close")
+        result = actions_writer(sim).apply(42, plan(42, task="JUDGE"), model_input=metadata)
+        self.assertIn("plan: the judged input is no longer current", result.withheld)
+
+    def test_the_writers_own_blocker_does_not_cause_a_second_judgment(self):
+        sim = gh.Sim(mode="apply")
+        issue = sim.issue(42, author=gh.OWNER, body="The export needs the format from #35.")
+        sim.issue(35)
+        _, before = judged(sim, 42)
+        self.assertEqual({sim.ref(35): "open"}, before["projection"]["referenced_issues"])
+
+        edge = {"op": "add_blocked_by", "subject": "#42", "other": "#35"}
+        result = actions_writer(sim).apply(
+            42, plan(42, task="JUDGE", operations=[edge]),
+            model_input={"task": "JUDGE", "hashes": before["input_hash"]})
+        self.assertFalse(result.failed)
+        self.assertEqual([sim.ref(35)], issue["blocked_by"])
+        _, settled = judged(sim, 42)
+        self.assertEqual({sim.ref(35): "open"}, settled["projection"]["blocked_by"])
+        self.assertEqual({}, settled["projection"]["referenced_issues"])
+        self.assertEqual("unchanged", settled["skip"])
+
+        sim.issue(36)
+        issue["blocked_by"].append(sim.ref(36))
+        self.assertIsNone(judged(sim, 42)[1]["skip"])
+
+    def test_a_concurrent_blocker_is_not_folded_into_the_settled_hash(self):
+        sim = gh.Sim(mode="apply")
+        issue = sim.issue(42, author=gh.OWNER, body="The export needs the format from #35.")
+        sim.issue(35)
+        sim.issue(36)
+        _, before = judged(sim, 42)
+        send = sim.request
+
+        def add_concurrent_blocker(path, **kwargs):
+            response = send(path, **kwargs)
+            if path.endswith("/issues/42/dependencies/blocked_by"):
+                issue["blocked_by"].append(sim.ref(36))
+            return response
+
+        edge = {"op": "add_blocked_by", "subject": "#42", "other": "#35"}
+        with patch.object(sim, "request", side_effect=add_concurrent_blocker):
+            result = actions_writer(sim).apply(
+                42, plan(42, task="JUDGE", operations=[edge]),
+                model_input={"task": "JUDGE", "hashes": before["input_hash"]})
+        self.assertFalse(result.failed)
+        self.assertEqual([sim.ref(35), sim.ref(36)], issue["blocked_by"])
+        self.assertIsNone(judged(sim, 42)[1]["skip"])
+        issue["blocked_by"].remove(sim.ref(36))
+        self.assertEqual("unchanged", judged(sim, 42)[1]["skip"])
 
     def test_the_writers_own_type_and_summary_do_not_cause_a_second_judgment(self):
         sim = gh.Sim(mode="apply")
