@@ -15,7 +15,8 @@ jobs:
     # Not the required context itself: `gate` below is, and it needs this job to succeed.
     name: Core checks
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The guard suite takes 8 to 14 minutes (2026-12-31). Lower this once #440 makes it faster.
+    timeout-minutes: 25
     env:
       MISE_VERSION: v2026.11.12
       # sha256 of the linux-x64 binary, from SHASUMS256.txt of the mise release
