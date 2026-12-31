@@ -357,9 +357,7 @@ or value in the report:
    Low, Medium and High. The [priority rubric](https://github.com/folotp/pa-agent-kit/blob/main/harness/docs/adr/0001-issue-triage-and-state-machine.md#d2-vocabulary-types-priority-and-areas)
    defines each value.
 2. In the repository's General settings, enable Issues and **Auto-close
-   issues with merged linked pull requests**. Set the native status
-   descriptions. Backlog is “Not scheduled. The owner decides.” Todo is
-   “Scheduled.” In review is “Waiting for a review or a decision.”
+   issues with merged linked pull requests**.
 3. In the repository's Settings → Secrets and variables → Actions →
    Variables, set the repository variable `TRIAGE_AUTONOMY` to `off` while
    adopting. A repository variable can only lower the configuration's ceiling.

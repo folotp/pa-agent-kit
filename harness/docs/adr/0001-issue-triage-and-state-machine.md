@@ -1237,13 +1237,6 @@ and the reviews. `queue owner` prints the same list for one repository.
   itself from three repositories;
 - only public repositories and Public fields appear in a public Project.
 
-**Native descriptions.** PA sets the status descriptions in GitHub's
-settings, with the text the agent prepares (V25):
-
-- Backlog: "Not scheduled. The owner decides.";
-- Todo: "Scheduled.";
-- In review: "Waiting for a review or a decision.".
-
 ### D13. Configuration and the extension contract
 
 **Fixed by the core:**
@@ -1334,7 +1327,6 @@ and never writes a managed construct.
 2. **PA's own acts** (ADR 0007's `pa` class: the agent prepares each one, a
    link or the exact setting, and PA does it in GitHub):
    - the Incident type, and the Priority and Risk fields, Public;
-   - the status descriptions;
    - the variable;
    - the `folotp/.github` forms repository;
    - the saved view; the guide gives the filter.
@@ -1609,7 +1601,7 @@ Probe numbers are never reused; a number that is missing was retired.
 | V22 | `queue: max` keeps every pending run | **Passed** (R8): three events queued for test-repo#144 all ran |
 | V23 | `GITHUB_TOKEN` with `contents: read` sets the type | **Passed** (R8, run 52131289639): the type was set and cleared, both HTTP 200 |
 | V24 | `typed`, `untyped`, `status_changed` and `assigned` fire for `GITHUB_TOKEN` and App writes | **Passed for App and agent-account writes; not for `GITHUB_TOKEN`** (R8): the workflow token's writes start no run, which GitHub documents, so the writer's own writes need no later run |
-| V25 | Status descriptions and saved views can be set by API | The owner sets them in the UI; the guide gives the text |
+| V25 | Status descriptions and saved views can be set by API | **Status descriptions: no way to set them** (#437): GitHub's [issue status documentation](https://docs.github.com/en/issues/tracking-your-work-with-issues/learning-about-issues/about-issue-statuses) lists fixed statuses and offers no editing, so triage asks for none and depends on none. Saved views: the owner sets them in the UI; the guide gives the filter |
 | V26 | Each cloud session kind reads a repository variable as the agent account (REST) | Cloud loops stay off in that kind |
 | V27 | **An atomic linked-branch claim:** two concurrent `createLinkedBranch` calls for one issue and one branch name give exactly one winner, and no second branch links to the issue | Passed on folotp/test-repo #102. One returned `issue-102`, the other returned `linkedBranch: null`. The read-back found one linked branch. |
 | V28 | **A bot's assignment notifies PA:** the assignment of the owner by an App or by `GITHUB_TOKEN` reaches the owner's notifications | PA reads the assignee queue; a notification channel is a new decision for PA |

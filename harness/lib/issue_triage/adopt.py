@@ -60,9 +60,7 @@ def adoption_steps(repo):
         "and create or enable Incident. Under Planning → Issue fields, create Public single-select fields "
         "Priority (Urgent, High, Medium, Low) and "
         "Risk (Low, Medium, High).",
-        f"PA: at {base}/settings, enable Issues and “Auto-close issues with merged linked pull requests”. "
-        "Set status descriptions: Backlog “Not scheduled. The owner decides.”, Todo “Scheduled.”, "
-        "In review “Waiting for a review or a decision.”",
+        f"PA: at {base}/settings, enable Issues and “Auto-close issues with merged linked pull requests”.",
         f"Agent: sync with /dev-harness-sync and open a configuration PR for {base} with "
         "`.github/issue-triage.json` from the core template in propose mode.",
         f"PA: at {base}/settings/variables/actions, set repository variable TRIAGE_AUTONOMY to off "
