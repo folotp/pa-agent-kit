@@ -115,7 +115,7 @@ Execution work for a decision already recorded goes in an issue, not a new ADR.
 | [0005](0005-github-access-exceptions.md) | GitHub access: gaps closed and exceptions left | Accepted; amended by 0006 |
 | [0006](0006-antigravity-permission-rules-exception.md) | Antigravity has no committed permission rules: approved exception | Accepted |
 | [0007](0007-release-skills-proven-on-first-real-release.md) | The release skills and the `stable` move are proven on the first real release: approved exception | Accepted |
-| [0008](0008-pa-closes-other-authors-items-in-claude-cloud.md) | PA closes other authors' issues and PRs in Claude Code cloud | Accepted |
+| [0008](0008-pa-closes-other-authors-items-in-claude-cloud.md) | GitHub closures and Actions log text in cloud sessions | Accepted |
 
 ### Harness core log (`harness/docs/adr/`)
 
