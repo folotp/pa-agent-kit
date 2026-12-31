@@ -53,6 +53,8 @@ two stored secrets: `CLAUDE_CODE_OAUTH_TOKEN`, and `RELEASE_TAGS_DEPLOY_KEY` in 
 | `.github/workflows/claude-code-review.yml` | `claude-review` | `pull_request` opened, ready for review or reopened | `CLAUDE_CODE_OAUTH_TOKEN` for Claude, `GITHUB_TOKEN` for checkout and the Claude action, GitHub OIDC exchanged for the Claude App token |
 | `.github/workflows/claude.yml` | `claude` | `issue_comment` created or `issues` opened or assigned, with the `@claude` filter. GitHub uses the default branch for both events. | `CLAUDE_CODE_OAUTH_TOKEN` for Claude, `GITHUB_TOKEN` for checkout and the Claude action, GitHub OIDC exchanged for the Claude App token |
 | `.github/workflows/harness-review-due.yml` | `open-issue` | Schedule or manual dispatch from `main` | `GITHUB_TOKEN` as `GH_TOKEN` for the issue and label |
+| `.github/workflows/issue-triage.yml` | `judge` | Issue events, an owner comment, or dispatch on the default branch | `GITHUB_TOKEN` for checkout and read-only triage, repository `CLAUDE_CODE_OAUTH_TOKEN` for Claude |
+| `.github/workflows/issue-triage.yml` | `reconcile` | The same events after judge, plus the weekly schedule | `GITHUB_TOKEN` for checkout and the deterministic writer |
 | `.github/workflows/mise-bump.yml` | `prepare` | Version or security schedule, or manual dispatch from the default branch (`main`) | `GITHUB_TOKEN` for checkout, runner artifact credential for uploading the patch |
 | `.github/workflows/mise-bump.yml` | `publish` | Same triggers as `prepare`, after it succeeds and finds changes | `GITHUB_TOKEN` for checkout and as `GH_TOKEN` for the bump branch and PR, runner artifact credential for downloading the patch |
 | `.github/workflows/release.yml` | `preview` | Manual dispatch from `main` | Read-only `GITHUB_TOKEN` for checkout |
@@ -78,7 +80,9 @@ The `release-tags` environment, also restricted to `main`, holds the deploy key
 that creates release tags ([setup](releases.md#how-a-release-happens)). The tag
 release keeps its tag ref and ancestry check. Validation and Claude PR review still run on PR
 refs. The portable templates require no environment and can run in private
-GitHub Free consumer repositories.
+GitHub Free consumer repositories. The workshop's `issue-triage.yml` is a copy of
+its template, so its jobs use no environment either: their `if:` conditions limit
+them to the default branch.
 
 The future [#268 acceptor](https://github.com/folotp/pa-agent-kit/issues/268)
 will read `secrets.ISSUE_ACCEPTOR_APP_PRIVATE_KEY` in `issue-acceptor` to mint

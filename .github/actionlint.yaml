@@ -1,0 +1,8 @@
+# The pinned actionlint predates `queue: max` and the native issue events (harness ADR 0001, V11, V22, V24).
+# The exceptions cover the triage workflow and its template only. tests/test_issue_triage_workflow.py checks
+# these keys and types exactly.
+paths:
+  "{.github/workflows,harness/templates}/issue-triage.yml":
+    ignore:
+      - 'invalid activity type .(status_changed|field_added|field_removed). for .issues.'
+      - 'unexpected key .queue. for .concurrency. section'

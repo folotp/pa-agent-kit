@@ -1,6 +1,7 @@
 """Offline contracts for the portable Actions workflow (D11 and D16)."""
 
 import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +12,23 @@ from triage_ids import covers
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "harness/templates/issue-triage.yml"
+INSTALLED = ROOT / ".github/workflows/issue-triage.yml"
+INSTALLED_HEADER = ("# The core's starter harness/templates/issue-triage.yml, with the core at harness/: "
+                    "change it there first (tests/test_issue_triage_workflow.py).")
+
+
+class InstalledCopyTest(unittest.TestCase):
+    """The workshop runs its own template, so what the other tests prove of one holds for both."""
+
+    @staticmethod
+    def without_pins(text):
+        """Dependabot raises the pins of the installed copy only; check-pins checks their form."""
+        return re.sub(r"(?m)(uses: [^@\s]+)@[0-9a-f]{40} # v[0-9.]+$", r"\1", text)
+
+    def test_only_the_header_the_core_path_and_the_pins_differ(self):
+        _, body = TEMPLATE.read_text(encoding="utf-8").split("\n", 1)
+        expected = INSTALLED_HEADER + "\n" + body.replace(" .harness/issue-triage ", " harness/issue-triage ")
+        self.assertEqual(self.without_pins(INSTALLED.read_text(encoding="utf-8")), self.without_pins(expected))
 
 
 class WorkflowTest(unittest.TestCase):
