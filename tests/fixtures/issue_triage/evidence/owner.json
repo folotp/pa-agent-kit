@@ -69,10 +69,10 @@
  },
  "config": "config.json",
  "for_model": {
-  "bytes": 883,
+  "bytes": 922,
   "input_hash": {
-   "CLASSIFY": "16c9a797e1033ca39f0ed45e7f1141f3c5478d36e71a16602699c78c980beec8",
-   "JUDGE": "ff9384d86c340ee40c7b97afe202a4754351251c8be27f3df444f5ba7baa2e39"
+   "CLASSIFY": "69342568c616da8e8c726219ce02c4052932b32b75ba97d65fb12eabcbdcdab5",
+   "JUDGE": "e94f022687c50c6896f006e954c87e1eb0445f7c044c3683662b45bfdf973d46"
   },
   "issue": 35,
   "projection": {
@@ -86,6 +86,7 @@
      "label": "area: storage"
     }
    ],
+   "blocked_by": {},
    "candidates": [],
    "comments": [
     {
@@ -101,13 +102,14 @@
     "number": 35,
     "title": "triage-r2 fixture: owner's issue, sync stops after the laptop sleeps"
    },
+   "referenced_issues": {},
    "sections": {
     "Acceptance criteria": "- [ ] Sync resumes within a minute of waking.",
     "Deliverable": "implementation",
     "Duplicate candidates": "none: fixture issue",
     "Scope": "Sync stops after the laptop wakes from sleep."
    },
-   "version": 1
+   "version": 3
   },
   "skip": null
  },

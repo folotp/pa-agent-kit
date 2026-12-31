@@ -65,10 +65,10 @@
  },
  "config": "config.json",
  "for_model": {
-  "bytes": 1677,
+  "bytes": 1716,
   "input_hash": {
-   "CLASSIFY": "444cb486bc134518cc1bc1022bcc603b4c10580a0a83fb889e57e66b0c3e1746",
-   "JUDGE": "3a17cea46712b804e1ff9cadc8bf1d7402c719b98f85cc7e4458ed243dafbda1"
+   "CLASSIFY": "10d0d237bd9ee49e321c044b2af70ad80ee9152c65b2b0bc48d285206a1d45ae",
+   "JUDGE": "eb70394ead4417aec7e155dba2dd20ecf4ac06706a270979a51467c65b7fde45"
   },
   "issue": 34,
   "projection": {
@@ -82,6 +82,7 @@
      "label": "area: storage"
     }
    ],
+   "blocked_by": {},
    "candidates": [
     {
      "cut": false,
@@ -100,13 +101,14 @@
     "number": 34,
     "title": "Exporting a note to PDF drops its embedded images"
    },
+   "referenced_issues": {},
    "sections": {
     "Acceptance criteria": "- [ ] A note with two embedded PNG images exports to a PDF that shows both images.\n- [ ] The export dialog offers A4 and Letter.",
     "Deliverable": "implementation",
     "Duplicate candidates": "none: fixture issue",
     "Scope": "Exporting a note to PDF must keep its embedded images, and the export dialog should also offer a page size (A4 or Letter)."
    },
-   "version": 1
+   "version": 3
   },
   "skip": null
  },

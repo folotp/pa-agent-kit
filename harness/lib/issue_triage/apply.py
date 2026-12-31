@@ -278,11 +278,11 @@ class Writer:
             self.sleep(pause)
         return bool(seen())
 
-    def load(self, number, *, scan_duplicates=True):
+    def load(self, number, *, scan_duplicates=True, include_reference_states=False):
         """`(bundle, issue, extra, built, record)` of one issue: the reads every run of it starts with."""
         bundle = evidence.gather(self.reader, self.repo, number, self.configuration,
                                  scan_duplicates=scan_duplicates, identities=self.identities,
-                                 listing=self.listing)
+                                 listing=self.listing, include_reference_states=include_reference_states)
         issue = self.raw_issue(number)
         if issue is None:
             raise evidence.EvidenceError("issue #%d cannot be read" % number)
@@ -313,7 +313,7 @@ class Writer:
     def apply(self, number, plan_raw=None, *, model_input=None, actions_event=None):
         """Run triage's writer on issue `number`; `plan_raw` is the model's plan text, if one ran (D16)."""
         report = Applied(number, self.mode)
-        bundle, issue, extra, built, record = self.load(number)
+        bundle, issue, extra, built, record = self.load(number, include_reference_states=model_input is not None)
         outsider = bundle["issue"]["author"]["provenance"] == OUTSIDER
         closed = bundle["issue"]["state"] == "closed"
         steps = steps_of(bundle, self.repo)
