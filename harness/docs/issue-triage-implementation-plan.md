@@ -584,6 +584,6 @@ the session before it prepares (a link, a PR to merge or the exact setting).
 | Before R2 | Create the Risk field (Low, Medium, High) and make it Public, next to Priority | — (candidate) |
 | R6 | Answer the live `take`'s prompt; check each chat client's connector (V31), except Antigravity's; start a short Codex session for AT-CC-03 | — (candidate) |
 | R8 | Merge the agent's workflow PR in test-repo; set `TRIAGE_AUTONOMY` there | — (candidate) |
-| Before R9 | The Incident type; status descriptions; the `folotp/.github` forms repository; the saved view; in pa-agent-kit, merge the workflow PR and set the variable | — (candidate) |
+| Before R9 | The Incident type; the `folotp/.github` forms repository; the saved view; in pa-agent-kit, merge the workflow PR and set the variable | — (candidate) |
 | R9 | Review the ten live decisions | — |
 | R10 | Give the explicit "go" and merge the `mode: apply` PR | — |
