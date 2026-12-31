@@ -603,6 +603,15 @@ sender, the summary asks you to move the issue to Backlog, then to Todo again.
 Triage leaves its status alone and skips the judge while the move requires
 fresh attribution.
 
+GitHub moves a Backlog issue to Todo when someone is assigned. If you made the
+assignment, the issue is scheduled. If anyone else did, an agent included,
+triage moves it back to Backlog and tells you. The same applies to an issue
+created with an assignee. GitHub starts several runs for one assignment. Those
+that log "The run of the status change decides" write nothing, and the run of
+the status change writes the result. If that run fails, or if the issue was
+already in Todo and has no summary yet, the next other event or the weekly sweep
+asks you to move the issue again.
+
 Your own edit of a scheduled Todo issue keeps it scheduled. The workflow asks
 for a new status change (Backlog, then Todo) instead when it cannot tie the
 edit to the scheduled text: someone else edited in between, two edits arrived

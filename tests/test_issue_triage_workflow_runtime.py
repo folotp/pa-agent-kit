@@ -1,6 +1,7 @@
 """Replay the small Actions adapter against synthetic event and Actions API data."""
 
 import base64
+import itertools
 import json
 import os
 import tempfile
@@ -502,6 +503,97 @@ class ActionsTest(unittest.TestCase):
             self.assertFalse(result.failed)
             self.assertEqual(record(sim, 42)["scheduling"]["by"], "owner")
             self.assertNotIn("then to Todo again", sim.summary_of(42))
+
+    def assignment(self, sender, created=False):
+        """An issue that `sender` assigned to the agent account, with the deliveries GitHub sends for it.
+
+        The issue was triaged in Backlog first, or, with `created`, it was created with the assignee.
+        """
+        sim = gh.Sim(mode="apply")
+        issue = sim.issue(42)
+        if not created:
+            sim.run(42)
+        before = issue["status"]
+        sim.assign(42, sender, gh.CODEX["login"])
+        self.assertEqual(issue["status"], "Todo")
+        issue["updated_at"] = issue["timeline"][-1]["createdAt"]
+        self.live_status(sim)
+        snapshot = sim.raw(issue)
+        deliveries = {action: {"action": action, "issue": snapshot, "sender": sender}
+                      for action in (("opened", "typed") if created else ()) + ("assigned", "status_changed")}
+        deliveries["status_changed"].update(
+            status=snapshot["status"],
+            changes={"status": {"from": before and {"id": gh.STATUS_ID[before], "category": "backlog"}}})
+        return sim, issue, deliveries
+
+    def live_status(self, sim):
+        """Make the simulated REST issue show its status, and a summary edit update the issue, as GitHub does."""
+        raw, request = sim.raw, sim.request
+
+        def updating(path, *, method=None, **kwargs):
+            answer = request(path, method=method, **kwargs)
+            if "/comments" in path and method in ("POST", "PATCH"):
+                sim.issues[42]["updated_at"] = sim.now()
+            return answer
+
+        for name, stand_in in (("raw", lambda item: dict(raw(item), status=item["status"] and
+                                                         {"id": gh.STATUS_ID[item["status"]]})),
+                               ("request", updating)):
+            patcher = patch.object(sim, name, side_effect=stand_in)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    # A native status change has no timeline event on GitHub, so the simulated one is left out.
+    @covers("AT-SM-13")
+    @patch.object(facts, "schedule_event", return_value=None)
+    def test_an_agents_assignment_is_undone_and_never_asks_the_owner_to_repeat_a_move(self, _):
+        for created in (False, True):
+            sent = ("opened", "typed", "assigned", "status_changed") if created else ("assigned", "status_changed")
+            for order in itertools.permutations(sent):
+                with self.subTest(created=created, order=order):
+                    sim, issue, deliveries = self.assignment(gh.CODEX, created)
+                    for action in order:
+                        self.assertFalse(actions_writer(sim).apply(42, actions_event=deliveries[action]).failed)
+                        self.assertNotIn("then to Todo again", sim.summary_of(42) or "")
+                    self.assertEqual(issue["status"], "Backlog")
+                    self.assertEqual(record(sim, 42)["request"]["reason"], "unauthorized-schedule")
+                    self.assertNotIn("scheduling", record(sim, 42))
+
+    @covers("AT-SM-10")
+    @patch.object(facts, "schedule_event", return_value=None)
+    def test_the_owners_assignment_schedules_the_issue_in_either_order(self, _):
+        for order in itertools.permutations(("assigned", "status_changed")):
+            with self.subTest(order=order):
+                sim, issue, deliveries = self.assignment(gh.OWNER)
+                for action in order:
+                    self.assertFalse(actions_writer(sim).apply(42, actions_event=deliveries[action]).failed)
+                self.assertEqual(issue["status"], "Todo")
+                self.assertEqual(record(sim, 42)["scheduling"]["by"], "owner")
+                self.assertNotIn("then to Todo again", sim.summary_of(42))
+
+    @patch.object(facts, "schedule_event", return_value=None)
+    def test_an_unattributed_todo_still_asks_when_no_status_delivery_can_settle_it(self, _):
+        def overtaken(sim, issue, deliveries):
+            issue["updated_at"] = "2026-12-13T09:00:00Z"
+            return deliveries["assigned"]
+
+        def already_todo(sim, issue, deliveries):
+            seen = dict(record(sim, 42), status_seen="Todo")
+            comment = issue["comments"][0]
+            comment["body"] = comment["body"].replace(json.dumps(record(sim, 42), sort_keys=True),
+                                                      json.dumps(seen, sort_keys=True))
+            self.assertEqual(record(sim, 42)["status_seen"], "Todo")
+            return deliveries["assigned"]
+
+        cases = {"another update came first": overtaken, "the summary already saw Todo": already_todo,
+                 "the sweep": lambda *_: None,
+                 "a manual run": lambda *_: {"inputs": {"issue": "42"}}}
+        for name, event in cases.items():
+            with self.subTest(name):
+                sim, issue, deliveries = self.assignment(gh.CODEX)
+                actions_writer(sim).apply(42, actions_event=event(sim, issue, deliveries))
+                self.assertEqual(issue["status"], "Todo")
+                self.assertIn("Backlog, then to Todo again", sim.summary_of(42))
 
     def test_the_writers_own_type_and_summary_do_not_cause_a_second_judgment(self):
         sim = gh.Sim(mode="apply")
