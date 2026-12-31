@@ -789,6 +789,22 @@ class DailyCapTest(unittest.TestCase):
         self.assertEqual(self.sim.summary_of(42), before)
 
     @covers("AT-AC-21")
+    def test_a_judgment_withheld_for_unread_evidence_keeps_the_mark(self):
+        self.sim.issue(42, author=gh.OWNER, status="Backlog")
+        self.capped(42)
+        self.today += timedelta(days=1)
+        _, projected = judged(self.sim, 42)
+        gather = evidence.gather
+        with patch.object(evidence, "gather", side_effect=lambda *args, **options: dict(
+                gather(*args, **options), incomplete=["the comments were cut"])):
+            report = actions_writer(self.sim).apply(
+                42, plan(42, task="JUDGE"), model_input={"task": "JUDGE", "hashes": projected["input_hash"]})
+        self.assertIn("plan: the judged input is no longer current", report.withheld)
+        self.assertEqual(record(self.sim, 42)["state"], "needs-triage")
+        self.today += timedelta(days=1)
+        self.assertEqual(self.retry()[1], [42])
+
+    @covers("AT-AC-21")
     def test_only_a_machine_summary_marks_an_issue(self):
         self.sim.issue(42, author=gh.OWNER, status="Backlog")
         self.capped(42)

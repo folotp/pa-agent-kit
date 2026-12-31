@@ -524,7 +524,7 @@ class Writer:
             record["capped"] = {"since": str(earlier["since"]) if earlier else day, "day": day}
             # A new summary would otherwise hide the comments before it from the judgment that is still owed.
             record["plan_retry_comment_after"] = projection.comment_after(bundle)
-        elif model_input is not None or not pending:
+        elif complete and (model_input is not None or not pending):
             record.pop("capped", None)
 
     def closed_now(self, number, report):
