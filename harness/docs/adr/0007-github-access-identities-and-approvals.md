@@ -1,8 +1,6 @@
 # 0007 — GitHub access, identities and approvals in every client and session kind
 
-- **Status:** Proposed, edited in place until fully implemented and in production
-  (PA, 2026-12-14): design changes until then are made here directly, without
-  supersession
+- **Status:** Accepted
 - **Date:** 2026-12-14
 - **Deciders:** PA (repository owner)
 - **Consulted:** Claude, author of this record (design session for
