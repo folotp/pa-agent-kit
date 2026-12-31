@@ -127,6 +127,29 @@ def model_task(bundle, loaded):
     return tasks["CLASSIFY" if classification_only else "JUDGE"]
 
 
+def waiting_for_todo_move(reader, repo, number, bundle, loaded):
+    """Check the reconcile hold before spending a model slot, using only read evidence."""
+    if facts.mapping_of(bundle["issue"]["type"], loaded) == "unmanaged":
+        return False
+    statuses_read = facts.read_all(reader, "planning-statuses", repo, number=number)
+    status, _ = facts.canonical_status(statuses_read, loaded)
+    if status != "Todo":
+        return False
+    record = facts.summary_record(bundle)
+    issue = reader.read("issue", repo, number=number)["items"]
+    payload = event()
+    status_event = apply.actions_status(payload, issue, status, record, bundle)
+    # A recorded schedule or current transition already settles the hold. Otherwise read
+    # development and timeline evidence for a claim, recorded assignment or owner edit.
+    scheduled = facts.scheduled_for_revision(record, bundle["revision"])
+    if not apply.todo_needs_attribution(facts.Facts(status=status, scheduled_recorded=scheduled), status_event):
+        return False
+    extra = facts.gather(reader, repo, number, bundle, loaded, statuses_read=statuses_read, read_reviews=False)
+    built = facts.build(bundle, extra, loaded)
+    edited = apply.owner_edit(payload, record, built.facts, bundle)
+    return apply.todo_needs_attribution(built.facts, status_event or built.schedule_event, owner_edited=edited)
+
+
 def prepare():
     if os.environ["GITHUB_RUN_ATTEMPT"] != "1":
         print("Judge skipped: rerun")
@@ -148,6 +171,9 @@ def prepare():
     task = model_task(bundle, loaded)
     if task is None:
         print("Judge skipped: deterministic validation")
+        return
+    if waiting_for_todo_move(reader, repo, number, bundle, loaded):
+        print("Judge skipped: Todo needs an attributable status change")
         return
     today = datetime.now(timezone.utc).date()
     slots = model_slots(reader.api, repo, int(os.environ["GITHUB_RUN_ID"]), today)

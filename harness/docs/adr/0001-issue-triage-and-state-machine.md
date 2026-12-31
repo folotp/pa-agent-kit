@@ -392,7 +392,9 @@ Attribution stays as the guard for autonomy:
 - In Actions, use the current `status_changed` sender. An assignment counts
   only when evidence ties it to GitHub's resulting status transition. When an
   unrelated update makes the status delivery stale and the sender can no
-  longer be verified, a fresh owner status move is required.
+  longer be verified, a fresh owner status move is required. The summary
+  asks the owner to move the issue to Backlog and then to Todo again.
+  The Actions judge skips while the writer would wait for that move.
 - Locally, the issue timeline names the actor of the newest status change.
   GitHub's own move (`wasAutomated`) is attributed to the `AssignedEvent`
   stamped within a minute of it: the owner's assignment makes it the owner's
@@ -1449,11 +1451,15 @@ features:
 - the `input_hash` is unchanged;
 - the author is an outsider;
 - the daily cap is reached;
-- the issue is migrated, "scope pending" and unscheduled.
+- the issue is migrated, "scope pending" and unscheduled;
+- Actions would withhold the plan pending an attributable Todo move (D5).
 
 The `input_hash` covers the judgment projection, the task class (`CLASSIFY`
 or `JUDGE`), and the prompt and rubric versions. The model is recorded
-separately. A checkbox tick does not change the hash.
+separately. A checkbox tick does not change the hash. After row 2 records a
+"not ready" question, the writer caches the settled input without marking
+the revision triaged. An edit or owner answer that changes the judgment
+projection is eligible for a new judgment.
 
 **4. The judgment projection.** It holds:
 

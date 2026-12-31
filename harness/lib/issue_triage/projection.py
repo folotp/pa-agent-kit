@@ -56,7 +56,7 @@ def candidate_text(candidate):
 
 
 def comment_after(bundle):
-    """The comment cutoff stays fixed while a model decision is being retried."""
+    """Keep the comment cutoff fixed while judgment has been deferred or is being retried."""
     summary = bundle["summary"] or {}
     before_retry = (summary.get("data") or {}).get("plan_retry_comment_after")
     if type(before_retry) is int and before_retry >= 0:

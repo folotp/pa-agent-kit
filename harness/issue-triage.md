@@ -511,6 +511,9 @@ model for triage.
 No AI runs when nothing is left to decide, when the input is unchanged, for
 an outsider's issue, for an agent-created issue that follows the creation
 contract, past the daily cap (20 runs), or for an unscheduled migrated issue.
+A "not ready" verdict is cached while the issue waits for you. An edit that
+changes the judgment input or your reply to its question makes the issue
+eligible for judgment again.
 
 To keep costs low: use the forms, follow the creation contract when agents
 create issues, and configure `areas.paths`. `queue --json --cost` shows the
@@ -586,6 +589,11 @@ with its issue number and open the reconcile log. To sum the recorded
 model calls and token counters for a queue, run `issue-triage queue --json
 --cost` and read `model_usage` by model family. The normal queue read limit
 still applies.
+
+If another update overtakes your Todo move before the workflow can verify its
+sender, the summary asks you to move the issue to Backlog, then to Todo again.
+Triage leaves its status alone and skips the judge while the move requires
+fresh attribution.
 
 Your own edit of a scheduled Todo issue keeps it scheduled. The workflow asks
 for a new status change (Backlog, then Todo) instead when it cannot tie the
