@@ -395,6 +395,13 @@ Attribution stays as the guard for autonomy:
   longer be verified, a fresh owner status move is required. The summary
   asks the owner to move the issue to Backlog and then to Todo again.
   The Actions judge skips while the writer would wait for that move.
+  An assignment that moves the status sends several deliveries in the same
+  second, in any order: `assigned` and `status_changed`, with `opened` and
+  `typed` when the issue is created with an assignee (live, 2026-12-31;
+  #510). While nothing else has updated the issue since the assignment, the
+  runs of the others write nothing about an unattributed Todo: a summary edit
+  would make the queued status delivery stale. The status delivery's run then
+  applies row 5.
 - Locally, the issue timeline names the actor of the newest status change.
   GitHub's own move (`wasAutomated`) is attributed to the `AssignedEvent`
   stamped within a minute of it: the owner's assignment makes it the owner's
