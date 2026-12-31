@@ -503,6 +503,57 @@ class ActionsTest(unittest.TestCase):
             self.assertEqual(record(sim, 42)["scheduling"]["by"], "owner")
             self.assertNotIn("then to Todo again", sim.summary_of(42))
 
+    def assignment(self, sender):
+        """An issue in Backlog that `sender` assigned to the agent account, and the two deliveries GitHub sends."""
+        sim = gh.Sim(mode="apply")
+        issue = sim.issue(42)
+        sim.run(42)
+        sim.assign(42, sender, gh.CODEX["login"])
+        self.assertEqual(issue["status"], "Todo")
+        issue["updated_at"] = sim.now()
+        todo = {"id": gh.STATUS_ID["Todo"]}
+        raw = sim.raw
+        live = patch.object(sim, "raw", side_effect=lambda item: dict(
+            raw(item), status={"id": gh.STATUS_ID[item["status"]]}))
+        live.start()
+        self.addCleanup(live.stop)
+        snapshot = sim.raw(issue)
+        return sim, issue, {"action": "assigned", "issue": snapshot, "sender": sender}, {
+            "action": "status_changed", "issue": snapshot, "status": todo, "sender": sender,
+            "changes": {"status": {"from": {"id": gh.STATUS_ID["Backlog"], "category": "backlog"}}}}
+
+    # A native status change has no timeline event on GitHub, so the simulated one is left out.
+    @covers("AT-SM-13")
+    @patch.object(facts, "schedule_event", return_value=None)
+    def test_an_agents_assignment_is_undone_and_never_asks_the_owner_to_repeat_a_move(self, _):
+        for first in ("assigned", "status_changed"):
+            with self.subTest(first=first):
+                sim, issue, assigned, moved = self.assignment(gh.CODEX)
+                if first == "assigned":
+                    before = sim.writes()
+                    result = actions_writer(sim).apply(42, actions_event=assigned)
+                    self.assertEqual(sim.writes(), before)  # any write would make the status delivery stale
+                    self.assertIn("The run of the status change decides.", result.withheld[0])
+                self.assertFalse(actions_writer(sim).apply(42, actions_event=moved).failed)
+                if first == "status_changed":
+                    actions_writer(sim).apply(42, actions_event=assigned)
+                self.assertEqual(issue["status"], "Backlog")
+                self.assertEqual(record(sim, 42)["request"]["reason"], "unauthorized-schedule")
+                self.assertNotIn("scheduling", record(sim, 42))
+                self.assertNotIn("then to Todo again", sim.summary_of(42))
+
+    @covers("AT-SM-10")
+    @patch.object(facts, "schedule_event", return_value=None)
+    def test_the_owners_assignment_schedules_the_issue_in_either_order(self, _):
+        for order in ((0, 1), (1, 0)):
+            with self.subTest(order=order):
+                sim, issue, *deliveries = self.assignment(gh.OWNER)
+                for position in order:
+                    self.assertFalse(actions_writer(sim).apply(42, actions_event=deliveries[position]).failed)
+                self.assertEqual(issue["status"], "Todo")
+                self.assertEqual(record(sim, 42)["scheduling"]["by"], "owner")
+                self.assertNotIn("then to Todo again", sim.summary_of(42))
+
     def test_the_writers_own_type_and_summary_do_not_cause_a_second_judgment(self):
         sim = gh.Sim(mode="apply")
         sim.issue(10, type_name=None)

@@ -141,6 +141,16 @@ def owner_edit(event, record, facts, bundle):
             and text.revision(delivered.get("title"), delivered.get("body")) == bundle["revision"]
             and text.revision(before["title"], before["body"]) == scheduling.get("revision"))
 
+def awaits_status_delivery(event):
+    """Whether this delivery is an assignment, whose Todo move GitHub reports in a `status_changed` delivery.
+
+    GitHub sends both in the same second and in either order. The run of the assignment cannot tell who moved the
+    status, and a summary it wrote would change the issue's `updated_at` and make the queued status delivery stale
+    (`actions_status`). It therefore writes nothing, and the status delivery's run applies row 5 (#510).
+    """
+    return bool(event) and event.get("action") == "assigned"
+
+
 def todo_needs_attribution(facts, status_event, *, owner_edited=False):
     """Whether Actions must leave Todo alone until a current scheduling act can be attributed."""
     seen = status_event or {}
@@ -324,6 +334,11 @@ class Writer:
         if status_event:
             record["status_event_sender"] = {key: status_event[key] for key in ("login", "id", "from", "to")}
         if self.in_actions and todo_needs_attribution(built.facts, status_event or built.schedule_event):
+            if awaits_status_delivery(actions_event):
+                report.withheld.append("scheduling: an assignment does not say who moved the issue to Todo. "
+                                       "The run of the status change decides.")
+                report.state_after = report.state_before
+                return report
             report.withheld.append("scheduling: the live Todo has no attributable owner act. "
                                    "A current owner status change is required.")
             if bundle["incomplete"] or built.incomplete:
