@@ -63,7 +63,7 @@ def checkout_repository():
     return repo_name(match[1])
 
 
-def run_reader(repo=None, environ=None):
+def run_reader(repo=None, environ=None, api=None):
     """`(reader, repo)` for one evidence run: one reader, so one read budget (ADR D11).
 
     The reads carry the session's own credential. The repository is `repo`, else the workflow's
@@ -72,7 +72,7 @@ def run_reader(repo=None, environ=None):
     """
     environ = os.environ if environ is None else environ
     repo = repo_name(repo or environ.get("GITHUB_REPOSITORY") or checkout_repository())
-    return Reader(home=repo), repo
+    return Reader(api, home=repo), repo
 
 
 def is_machine_account(user):
@@ -257,7 +257,13 @@ def is_issue(item):
     return isinstance(item, dict) and not item.get("pull_request")
 
 
-def gather(reader, repo, number, configuration, *, scan_duplicates=True, identities=None):
+def candidate_listing(reader, repo):
+    """`(items, complete)`: the issues and pull requests that the duplicate scan scores."""
+    return read_pages(reader, "issues", repo, limit=CANDIDATE_PAGES,
+                      enough=lambda items: sum(map(is_issue, items)) >= CANDIDATE_ISSUES)
+
+
+def gather(reader, repo, number, configuration, *, scan_duplicates=True, identities=None, listing=None):
     """Read everything the bundle needs for issue `number` of `repo`, through `reader`, and build it.
 
     The author's provenance is settled first. For an outsider's issue (D8) only what versions its stub is
@@ -284,9 +290,7 @@ def gather(reader, repo, number, configuration, *, scan_duplicates=True, identit
         reads["relationships"] = reader.read("issue-relationships", repo, number=number)["items"]
         reads["issues"], reads["scan_complete"] = [], True
         if scan_duplicates:
-            reads["issues"], reads["scan_complete"] = read_pages(
-                reader, "issues", repo, limit=CANDIDATE_PAGES,
-                enough=lambda items: sum(map(is_issue, items)) >= CANDIDATE_ISSUES)
+            reads["issues"], reads["scan_complete"] = listing or candidate_listing(reader, repo)
     return build(repo, number, reads)
 
 

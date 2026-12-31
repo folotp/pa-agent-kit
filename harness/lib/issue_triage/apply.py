@@ -178,7 +178,11 @@ def add_to(record, key, item):
 class Writer:
     """One `apply` run: one reader (one read budget), one client per issue written, one mode."""
 
-    def __init__(self, reader, make_client, repo, configuration, today=None, sleep=time.sleep, *, in_actions=False):
+    def __init__(self, reader, make_client, repo, configuration, today=None, sleep=time.sleep, *, in_actions=False,
+                 identities=None, listing=None):
+        """`identities` (from `resolve_identities`) and `listing` (from `candidate_listing`) spare a run of many
+        issues the repository-wide reads that each of them would repeat (#487)."""
+        self.identities, self.listing = identities, listing
         self.reader, self.make_client, self.repo = reader, make_client, repo
         self.in_actions = in_actions
         self.configuration, self.mode = configuration, configuration["mode"]
@@ -248,10 +252,11 @@ class Writer:
             self.sleep(pause)
         return bool(seen())
 
-    def load(self, number, *, scan_duplicates=True, identities=None):
+    def load(self, number, *, scan_duplicates=True):
         """`(bundle, issue, extra, built, record)` of one issue: the reads every run of it starts with."""
         bundle = evidence.gather(self.reader, self.repo, number, self.configuration,
-                                 scan_duplicates=scan_duplicates, identities=identities)
+                                 scan_duplicates=scan_duplicates, identities=self.identities,
+                                 listing=self.listing)
         issue = self.raw_issue(number)
         if issue is None:
             raise evidence.EvidenceError("issue #%d cannot be read" % number)
@@ -1151,7 +1156,8 @@ class Writer:
         reason = CLOSURES.get(step.get("state_reason"))
         if reason != "completed" or ((step.get("closed_by") or {}).get("login") or "").casefold() == self.owner.casefold():
             return reason
-        bundle = evidence.gather(self.reader, self.repo, step["number"], self.configuration)
+        bundle = evidence.gather(self.reader, self.repo, step["number"], self.configuration,
+                                 identities=self.identities, listing=self.listing)
         record = facts_module.summary_record(bundle)
         closed = record.get("closed") or {}
         accepted = record.get("acceptance") or {}

@@ -112,7 +112,6 @@ class Work(apply.Writer):
         # A session that says it is neither Claude Code nor Codex ("agent") is Antigravity.
         app = "antigravity" if client_name == "agent" else client_name
         self.identities_of_client = {self.identity, "%s-%s[bot]" % (repo.split("/")[0].casefold(), app)}
-        self.identities = None
         self.clock = clock or (lambda: datetime.now(timezone.utc))
         self.held = []  # reservations this run won: number, ref, intent commit, repository id, writes at the win
         self.reservation_writes = 0  # intent commits and refs: they touch no issue
@@ -126,7 +125,7 @@ class Work(apply.Writer):
         return sum(len(client.sent) for client in self.clients) - self.reservation_writes
 
     def open_work(self, number):
-        loaded = self.load(number, scan_duplicates=False, identities=self.identities)
+        loaded = self.load(number, scan_duplicates=False)
         bundle, issue, _, built, _ = loaded
         if bundle["issue"]["author"]["provenance"] == "outsider":
             raise Refusal("work commands refuse an outsider's issue")
