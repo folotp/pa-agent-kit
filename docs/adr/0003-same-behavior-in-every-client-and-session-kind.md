@@ -5,7 +5,8 @@
   [0005](0005-github-access-exceptions.md) (rows X1, X2 and X3 removed, X16 to X20 added); row X18 approved by
   [0006](0006-antigravity-permission-rules-exception.md); row X22 added by
   [0007](0007-release-skills-proven-on-first-real-release.md); rows X23 and X24 added by
-  [0008](0008-pa-closes-other-authors-items-in-claude-cloud.md)
+  [0008](0008-pa-closes-other-authors-items-in-claude-cloud.md); row X25 added by
+  [0009](0009-antigravity-reader-exception.md)
 - **Date:** 2026-12-11
 - **Deciders:** PA (repository owner)
 - **Consulted:** Claude, author of this record
@@ -95,6 +96,7 @@ PA decided each difference found on 2026-12-11.
 | X22 | `/dev-plugin-release`, `/dev-harness-release` and the `stable` move have no GA12 evidence; they count as proven when they work on the first real release ([0007](0007-release-skills-proven-on-first-real-release.md), #473) | Every client and session kind | Rehearse the tag and publication scripts on `test-repo`; on a real release or `stable` move, run the skill as written and post the result on #298 | Both skills have released and `stable` has moved twice, for real, from any one client and session kind |
 | X23 | An author-based closure prompt from the guard cannot reach PA ([0008](0008-pa-closes-other-authors-items-in-claude-cloud.md), #493) | Claude Code cloud | The guard refuses the closure and PA closes the item on GitHub | PA approves retiring X23 after a live one-repository test of the guard's prompt and its enforcement |
 | X24 | Failed GitHub Actions log text is unavailable ([0008](0008-pa-closes-other-authors-items-in-claude-cloud.md), #497) | Codex Cloud | Read run and job results in Codex Cloud. Use a local session for the failed log text | Codex Cloud can download log text |
+| X25 | `github-read` has no GitHub login inside the sandbox ([0009](0009-antigravity-reader-exception.md), #499) | Antigravity local, sandboxed | Read with a `gh api` GET request run directly | Antigravity gives the plugin's login to the reader |
 
 ### Tracked as issues
 
