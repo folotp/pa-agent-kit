@@ -87,6 +87,68 @@ def event_trust(bundle):
     return evidence.Trust(bundle["trust"]["owner_id"], bundle["trust"]["machine_identities"].values())
 
 
+def actions_status(event, issue, current, record, bundle):
+    """Use a status sender only when the delivered status still matches the live snapshot."""
+    # An assignment payload alone cannot prove it caused a status transition.
+    if not event or event.get("action") != "status_changed":
+        return None
+    sender, delivered = event.get("sender") or {}, event["issue"]
+    login, sender_id = sender.get("login"), sender.get("id")
+    if not isinstance(login, str) or type(sender_id) is not int:
+        return None
+    live, snapshot = issue.get("status") or {}, delivered.get("status") or {}
+    if (delivered.get("number") != issue["number"] or not live.get("id")
+            or live["id"] != snapshot.get("id") or not delivered.get("updated_at")
+            or delivered["updated_at"] != issue.get("updated_at")):
+        return None
+    target = event.get("status") or {}
+    change = (event.get("changes") or {}).get("status") or {}
+    if target.get("id") != live["id"] or "from" not in change:
+        return None
+    before = change["from"]
+    category = (before or {}).get("category")
+    previous = statuses.BY_CATEGORY.get(category)
+    if category == "started" and record.get("status_seen") in statuses.STARTED_ORDER:
+        previous = record["status_seen"]
+    if before and not previous:
+        return None
+    provenance = event_trust(bundle).of(sender)
+    actor = HUMAN if provenance == OUTSIDER else provenance
+    own_assignment = (actor == MACHINE and login.casefold() == WORKFLOW_LOGIN
+                      and record.get("pa_assigned_by_writer") is True
+                      and previous == "Backlog" and current == "Todo")
+    if own_assignment:
+        actor = "writer"
+    return {"actor": actor, "login": login, "id": sender_id, "from": previous, "to": current,
+            "at": delivered["updated_at"], "via_assignment": False, "matches_record": own_assignment,
+            "actions": True}
+
+def owner_edit(event, record, facts, bundle):
+    """Whether this delivery is the owner's edit from the scheduled revision to the live one (decision 42).
+
+    Both ends must match, so an edit by anyone else in between keeps the hold. A split parent is left out:
+    nothing compares the proposed split yet, so only a new owner status change reschedules it (AT-SM-12).
+    """
+    scheduling = record.get("scheduling")
+    if (not event or event.get("action") != "edited" or "comment" in event or not scheduling
+            or record.get("split") or facts.status not in SCHEDULED or derive.has_claim(facts)
+            or record.get("status_seen") not in SCHEDULED
+            or event_trust(bundle).of(event.get("sender")) != OWNER):
+        return False
+    delivered, changes = event["issue"], event.get("changes") or {}
+    before = {key: changes[key]["from"] if key in changes else delivered.get(key) for key in ("title", "body")}
+    return (delivered.get("number") == bundle["issue"]["number"]
+            and text.revision(delivered.get("title"), delivered.get("body")) == bundle["revision"]
+            and text.revision(before["title"], before["body"]) == scheduling.get("revision"))
+
+def todo_needs_attribution(facts, status_event, *, owner_edited=False):
+    """Whether Actions must leave Todo alone until a current scheduling act can be attributed."""
+    seen = status_event or {}
+    return (facts.status == "Todo" and not derive.has_claim(facts)
+            and not (facts.scheduled_recorded or owner_edited)
+            and (seen.get("to") != "Todo" or seen.get("from") not in (None, "Backlog")))
+
+
 project = reconcile.project
 UNREADABLE = (403, 404, 410)  # the reader cannot see the issue: an end D7 does not link
 
@@ -127,6 +189,7 @@ class Writer:
         self.scope = None
         self.triaged_now = {}  # issue number -> True when this run triaged it (row 2): its proposals are new
         self.note = None  # what GitHub answered to the current write, when it was an error (`send`)
+        self.posted_questions = {}  # question id -> the comment this run posted
         self.summaries = {}  # issue number -> the summary this run wrote: {comment_id, rev, body, node}
 
     # -- reads ---------------------------------------------------------------------------------------------
@@ -248,20 +311,27 @@ class Writer:
             record["pa_assigned_by_writer"] = True
         elif built.facts.pa_assigned:
             record.pop("pa_assigned_by_writer", None)
-        if self.in_actions and self.owner_edit(actions_event, record, built.facts, bundle):
+        if self.in_actions and owner_edit(actions_event, record, built.facts, bundle):
             record["scheduling"] = dict(record["scheduling"], revision=bundle["revision"])
             self.history(record, "%s: still scheduled after the owner's edit" % self.today.isoformat())
             built = built._replace(facts=built.facts.with_(scheduled_recorded=True))
-        status_event = self.actions_status(actions_event, issue, built.facts.status, record, bundle)
-        seen_status = status_event or built.schedule_event or {}
-        if (self.in_actions and built.facts.status == "Todo" and not derive.has_claim(built.facts)
-                and not built.facts.scheduled_recorded
-                and (seen_status.get("to") != "Todo" or seen_status.get("from") not in (None, "Backlog"))):
-            # Keep the last verified summary. A queued status delivery can settle this;
-            # if its snapshot is stale, the owner must make a fresh status move.
+        status_event = actions_status(actions_event, issue, built.facts.status, record, bundle)
+        if status_event:
+            record["status_event_sender"] = {key: status_event[key] for key in ("login", "id", "from", "to")}
+        if self.in_actions and todo_needs_attribution(built.facts, status_event or built.schedule_event):
             report.withheld.append("scheduling: the live Todo has no attributable owner act. "
                                    "A current owner status change is required.")
-            report.state_after = report.state_before
+            if bundle["incomplete"] or built.incomplete:
+                report.state_after = report.state_before
+                return report
+            # Keep the last verified scheduling record and the comments still owed a judgment.
+            record["plan_retry_comment_after"] = projection.comment_after(bundle)
+            unscheduled = built.facts.with_(status="Backlog")
+            derivation = derive.derive(unscheduled)
+            report.state_after = derivation.state
+            self.upsert(client, number, bundle,
+                        self.render(bundle, built, record, derivation, unscheduled, report, live=True,
+                                    status_move_required=True), report)
             return report
         if model_input is not None and plan_raw is not None:
             current_input = projection.for_model(bundle, self.configuration["areas"], status=built.facts.status,
@@ -331,6 +401,10 @@ class Writer:
                 final = project(final, outcome)
         triaged_before = record.get("revision")
         self.triage_record(record, bundle, validated, flat)
+        judged_not_ready = (not readiness_evidence and final.request == "open"
+                            and final.request_reason == "question")
+        judged = (model_input is not None and validated is not None and complete
+                  and (self.triaged_now.get(number) or judged_not_ready))
         if model_input is not None and complete:
             if model_input.get("reason"):
                 record["model_skip"] = model_input["reason"]
@@ -342,7 +416,7 @@ class Writer:
         outcomes = flat + self.expand_plan(number, bundle, issue, validated, flat, record, report)
         derivation = derive.derive(final)
         tracked = self.track(outcomes, record)  # D9: record prospective writes before sending them
-        if model_input is not None and validated is not None and self.triaged_now.get(number):
+        if judged:
             record["plan_retry"] = validated.plan["task"]
             record["plan_retry_comment_after"] = projection.comment_after(bundle)
             checkpoint = dict(record, revision=triaged_before)
@@ -372,8 +446,8 @@ class Writer:
             record["revision"] = triaged_before  # a failed classification write: the revision stays to triage
             self.triaged_now[number] = False
             report.withheld.append("triage: a write of the plan failed, so the revision stays to triage")
-        if (model_input is not None and validated is not None and complete
-                and self.triaged_now.get(number) and not report.failed):
+        if judged and not report.failed and (
+                not judged_not_ready or (record.get("request") or {}).get("after")):
             record["input_hash"] = self.settled_hashes(bundle, number, record, report)
             record.pop("model_skip", None)
             record.pop("plan_retry", None)
@@ -442,71 +516,21 @@ class Writer:
 
     # -- events ----------------------------------------------------------------------------------------------
 
-    def actions_status(self, event, issue, current, record, bundle):
-        """Use a status sender only when the delivered status still matches the live snapshot."""
-        # An assignment payload alone cannot prove it caused a status transition.
-        if not event or event.get("action") != "status_changed":
-            return None
-        sender, delivered = event.get("sender") or {}, event["issue"]
-        login, sender_id = sender.get("login"), sender.get("id")
-        if not isinstance(login, str) or type(sender_id) is not int:
-            return None
-        live, snapshot = issue.get("status") or {}, delivered.get("status") or {}
-        if (delivered.get("number") != issue["number"] or not live.get("id")
-                or live["id"] != snapshot.get("id") or not delivered.get("updated_at")
-                or delivered["updated_at"] != issue.get("updated_at")):
-            return None
-        target = event.get("status") or {}
-        change = (event.get("changes") or {}).get("status") or {}
-        if target.get("id") != live["id"] or "from" not in change:
-            return None
-        before = change["from"]
-        category = (before or {}).get("category")
-        previous = statuses.BY_CATEGORY.get(category)
-        if category == "started" and record.get("status_seen") in statuses.STARTED_ORDER:
-            previous = record["status_seen"]
-        if before and not previous:
-            return None
-        provenance = event_trust(bundle).of(sender)
-        actor = HUMAN if provenance == OUTSIDER else provenance
-        own_assignment = (actor == MACHINE and login.casefold() == WORKFLOW_LOGIN
-                          and record.get("pa_assigned_by_writer") is True
-                          and previous == "Backlog" and current == "Todo")
-        if own_assignment:
-            actor = "writer"
-        record["status_event_sender"] = {"login": login, "id": sender_id, "from": previous, "to": current}
-        return {"actor": actor, "login": login, "from": previous, "to": current, "at": delivered["updated_at"],
-                "via_assignment": False, "matches_record": own_assignment, "actions": True}
-
-    def owner_edit(self, event, record, facts, bundle):
-        """Whether this delivery is the owner's edit from the scheduled revision to the live one (decision 42).
-
-        Both ends must match, so an edit by anyone else in between keeps the hold. A split parent is left out:
-        nothing compares the proposed split yet, so only a new owner status change reschedules it (AT-SM-12).
-        """
-        scheduling = record.get("scheduling")
-        if (not event or event.get("action") != "edited" or "comment" in event or not scheduling
-                or record.get("split") or facts.status not in SCHEDULED or derive.has_claim(facts)
-                or record.get("status_seen") not in SCHEDULED
-                or event_trust(bundle).of(event.get("sender")) != OWNER):
-            return False
-        delivered, changes = event["issue"], event.get("changes") or {}
-        before = {key: changes[key]["from"] if key in changes else delivered.get(key) for key in ("title", "body")}
-        return (delivered.get("number") == bundle["issue"]["number"]
-                and text.revision(delivered.get("title"), delivered.get("body")) == bundle["revision"]
-                and text.revision(before["title"], before["body"]) == scheduling.get("revision"))
-
     def settled_hashes(self, bundle, number, record, report):
         """The judged input's hashes as the next event reads it, after this run's own writes.
 
-        Two writes change the projection: the type, and the first summary, which moves the comment cutoff.
+        Account for this run's type, summary cutoff and question. Hash no new human input until judged.
         """
         issue, summary = dict(bundle["issue"]), bundle["summary"]
         if any(w["write"] == "set_type" and w["target"] == number and w["result"] == "done" for w in report.writes):
             issue["type"] = record["set_by_writer"]["type"]
         # The next event's cutoff is the summary this run wrote, which may replace one it could not edit.
         cutoff = {"comment_id": self.summaries[number]["comment_id"], "data": {}}
-        view = dict(bundle, issue=issue, summary=cutoff, comments=bundle["comments"] if summary else [])
+        comments = list(bundle["comments"]) if summary else []
+        question = self.posted_questions.get((record.get("request") or {}).get("after"))
+        if question is not None:
+            comments.append(question)
+        view = dict(bundle, issue=issue, summary=cutoff, comments=comments)
         return projection.for_model(view, self.configuration["areas"], types=self.configuration["types"])["input_hash"]
 
     def detect(self, number, bundle, built, extra, issue, record, steps, machines, *, status_event=None):
@@ -994,6 +1018,9 @@ class Writer:
             body = marker + "\n\n" + body
         posted = client.comment(number, body)
         request["after"] = posted["id"]
+        self.posted_questions[posted["id"]] = {
+            "id": posted["id"], "role": "comment", "created_at": posted.get("created_at"),
+            "body": posted.get("body"), "author": {"provenance": MACHINE}}
         record["request"] = request
         return "done" if posted.get("body") == body else "failed: the comment differs"
 
@@ -1215,12 +1242,14 @@ class Writer:
         risk = autonomy.risk(self.reader, self.repo, number, self.owner, fields=fields) if offers_risk else None
         return self.priority_from(fields), risk, offers_risk
 
-    def render(self, bundle, built, record, derivation, final, report, live=False, sidebar=None):
+    def render(self, bundle, built, record, derivation, final, report, live=False, sidebar=None,
+               *, status_move_required=False):
         """The summary text. With `live`, the table and the headline use the issue as it is after the writes
         (one issue, one field and one relationships read), so a second run renders the same text (D10)."""
         number = bundle["issue"]["number"]
         current = self.raw_issue(number) if live else None
-        context = dict(built.context, reason=(record.get("request") or {}).get("reason"))
+        context = dict(built.context, reason=(record.get("request") or {}).get("reason"),
+                       status_move_required=status_move_required)
         if live:
             links_now = self.relationships(number) or {}
             context["blockers"] = sorted(facts_module.number_of(ref) for ref in links.open_refs(links_now, "blocked_by")) \

@@ -118,19 +118,21 @@ def read_all(reader, operation, repo, **options):
     return reader.read(operation, repo, **options)["items"]
 
 
-def gather(reader, repo, number, bundle, configuration):
+def gather(reader, repo, number, bundle, configuration, *, statuses_read=None, read_reviews=True):
     """The reads `build` needs, for the issue of `bundle`.
 
     An outsider's issue (D8), a closed one and one whose type is `unmanaged` need none beyond the evidence:
     D3's first rules decide them without the status, the links or the pull requests. The reviews of a pull
-    request are read only for the one that decides readiness: the best trusted, open, ready one.
+    request are read only for the one that decides readiness: the best trusted, open, ready one. A caller
+checking scheduling alone can supply its status read and skip the review read.
     """
     extra = {"statuses": None, "development": None, "timeline": [], "pulls": {}, "reviews": {}}
     issue = bundle["issue"]
     if (issue["author"]["provenance"] == "outsider" or issue["state"] == "closed"
             or mapping_of(issue["type"], configuration) == "unmanaged"):
         return extra
-    extra["statuses"] = read_all(reader, "planning-statuses", repo, number=number)
+    extra["statuses"] = statuses_read if statuses_read is not None else read_all(
+        reader, "planning-statuses", repo, number=number)
     extra["development"] = read_all(reader, "issue-development", repo, number=number)
     status, status_error = canonical_status(extra["statuses"], configuration)
     attribute = status_error is not None or status in SCHEDULED  # an unknown status is attributed, to be safe
@@ -141,7 +143,7 @@ def gather(reader, repo, number, bundle, configuration):
     extra["timeline"] = with_checkpoint(events, record)
     extra["pulls"] = read_pulls(reader, repo, extra["development"])
     winner = trusted_linked_pull(extra, bundle, repo)
-    if winner and not winner[1]:  # a draft is not reviewed yet: its reviews decide nothing
+    if read_reviews and winner and not winner[1]:  # a draft is not reviewed yet: its reviews decide nothing
         try:
             reviews, complete = evidence.read_pages(reader, "pull-reviews", repo, limit=REVIEW_PAGES, number=winner[0])
             extra["reviews"][winner[0]] = reviews if complete else None  # a cut list may hide the newest review
@@ -271,6 +273,11 @@ def canonical_status(statuses_read, configuration):
 def summary_record(bundle):
     """The summary's JSON dictionary, or `{}`."""
     return ((bundle.get("summary") or {}).get("data")) or {}
+
+
+def scheduled_for_revision(record, revision):
+    """Whether the summary records a scheduling act for this revision."""
+    return (record.get("scheduling") or {}).get("revision") == revision
 
 
 def trusted_pull(pull, trust):
@@ -543,7 +550,7 @@ def build(bundle, extra, configuration):
         triaged=bool(bundle["triaged"]) and not (record.get("scope_pending") and status in SCHEDULED),
         reopened=reopened_since(extra["timeline"], bundle.get("summary")),
         readiness=verdict, unknown_status=status_error is not None,
-        scheduled_recorded=(record.get("scheduling") or {}).get("revision") == bundle["revision"])
+        scheduled_recorded=scheduled_for_revision(record, bundle["revision"]))
     context = {"blockers": [int(b["ref"].rsplit("#", 1)[1]) for b in blockers if b.get("ref")] or
                [int(s["ref"].rsplit("#", 1)[1]) for s in open_steps if s.get("ref")],
                "done": len(steps) - len(open_steps), "total": len(steps), "reason": request.get("reason"),

@@ -56,6 +56,8 @@ def headline(derivation, context):
 
 
 def do_next(derivation, context):
+    if context.get("status_move_required"):
+        return "Move the issue to Backlog, then to Todo again."
     if derivation.state == "waiting-pa":
         return sentence(reason_of(context).do_next)
     if derivation.state == "in-review":
@@ -65,6 +67,8 @@ def do_next(derivation, context):
 
 def why(derivation, context):
     """The plain reason: a reason's own text for PA's moves, else one fixed line per state."""
+    if context.get("status_move_required"):
+        return "Triage could not verify who moved the issue to Todo."
     if derivation.state == "waiting-pa":
         return sentence(reason_of(context).why)
     return phrases.WHY.get(derivation.state, "")

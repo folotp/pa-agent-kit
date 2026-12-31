@@ -102,29 +102,27 @@ class ActionsTest(unittest.TestCase):
 
     @covers("AT-AC-04")
     def test_attribution_requires_the_delivered_status_to_be_current(self):
-        writer = apply.Writer(None, None, "owner/repo", {"mode": "apply"})
         issue = {"number": 42, "status": {"id": 3}, "updated_at": "2026-12-26T12:00:00Z"}
         event = {"action": "status_changed", "issue": dict(issue), "status": {"id": 3},
                  "changes": {"status": {"from": {"id": 2, "category": "backlog"}}},
                  "sender": {"id": 1, "login": "owner", "type": "User"}}
         bundle = {"trust": {"owner_id": 1, "machine_identities": {"worker[bot]": 2, "github-actions[bot]": 3}}}
         record = {}
-        seen = writer.actions_status(event, issue, "Todo", record, bundle)
-        self.assertEqual(seen["actor"], "owner")
-        self.assertEqual(record["status_event_sender"]["id"], 1)
+        seen = apply.actions_status(event, issue, "Todo", record, bundle)
+        self.assertEqual((seen["actor"], seen["id"]), ("owner", 1))
         live = dict(issue, status={"id": 5})
-        self.assertIsNone(writer.actions_status(event, live, "In review", {}, bundle))
+        self.assertIsNone(apply.actions_status(event, live, "In review", {}, bundle))
         updated = dict(issue, updated_at="2026-12-26T12:00:01Z")
-        self.assertIsNone(writer.actions_status(event, updated, "Todo", {}, bundle))
+        self.assertIsNone(apply.actions_status(event, updated, "Todo", {}, bundle))
         event["sender"] = {"id": 2, "login": "worker[bot]", "type": "Bot"}
-        seen = writer.actions_status(event, issue, "Todo", {"pa_assigned_by_writer": True}, bundle)
+        seen = apply.actions_status(event, issue, "Todo", {"pa_assigned_by_writer": True}, bundle)
         self.assertEqual((seen["actor"], seen["matches_record"]), ("machine", False))
         event["sender"] = {"id": 3, "login": "github-actions[bot]", "type": "Bot"}
-        seen = writer.actions_status(event, issue, "Todo", {"pa_assigned_by_writer": True}, bundle)
+        seen = apply.actions_status(event, issue, "Todo", {"pa_assigned_by_writer": True}, bundle)
         self.assertEqual((seen["actor"], seen["matches_record"]), ("writer", True))
         issue["assignees"] = [{"id": 9}]
         event.update(action="assigned", sender={"id": 1, "login": "owner"}, assignee={"id": 9})
-        self.assertIsNone(writer.actions_status(event, issue, "Todo", {"status_seen": "Backlog"}, bundle))
+        self.assertIsNone(apply.actions_status(event, issue, "Todo", {"status_seen": "Backlog"}, bundle))
 
     @covers("AT-CO-10")
     def test_usage_reads_only_result_counters_and_sums_them_per_model(self):
@@ -271,8 +269,9 @@ class ActionsTest(unittest.TestCase):
         report = actions_writer(sim).apply(42)
         self.assertTrue(any("the live Todo has no attributable owner act" in item for item in report.withheld),
                         report.withheld)
-        self.assertEqual(record(sim, 42), before)
-        self.assertNotEqual(before["state"], "ready-for-implementation")
+        self.assertEqual(record(sim, 42)["status_seen"], before["status_seen"])
+        self.assertNotEqual(record(sim, 42)["state"], "ready-for-implementation")
+        self.assertIn("Backlog, then to Todo again", sim.summary_of(42))
 
     def test_actions_do_not_publish_readiness_for_an_untriaged_unattributed_todo(self):
         sim = gh.Sim(mode="apply")
@@ -282,7 +281,8 @@ class ActionsTest(unittest.TestCase):
         result = actions_writer(sim).apply(42, plan(42, task="JUDGE"),
                                            model_input={"task": "JUDGE", "hashes": projected["input_hash"]})
         self.assertIn("A current owner status change is required.", result.withheld[0])
-        self.assertEqual(issue["comments"], [])
+        self.assertNotIn("scheduling", record(sim, 42))
+        self.assertIn("Backlog, then to Todo again", sim.summary_of(42))
 
     def test_new_nonowner_move_cannot_reuse_a_recorded_owner_approval(self):
         sim = gh.Sim(mode="apply")
@@ -294,9 +294,10 @@ class ActionsTest(unittest.TestCase):
         sim.act(gh.OWNER, 42, "status", to="Backlog")
         sim.act(gh.CODEX, 42, "status", to="Todo")
         app_event = {"actor": "machine", "from": "Backlog", "to": "Todo", "login": gh.CODEX["login"],
+                     "id": gh.CODEX["id"],
                      "via_assignment": False, "matches_record": False, "actions": True}
         writer = actions_writer(sim)
-        with patch.object(writer, "actions_status", return_value=app_event):
+        with patch.object(apply, "actions_status", return_value=app_event):
             result = writer.apply(42)
         self.assertFalse(result.failed)
         self.assertEqual(issue["status"], "Backlog")
@@ -336,7 +337,94 @@ class ActionsTest(unittest.TestCase):
             event = self.edit(issue, body, sender)
             result = actions_writer(sim).apply(42, actions_event=event)
             self.assertIn("A current owner status change is required.", result.withheld[0])
-            self.assertEqual(record(sim, 42), before)
+            self.assertEqual(record(sim, 42)["scheduling"], before["scheduling"])
+            self.assertIn("Backlog, then to Todo again", sim.summary_of(42))
+
+    def test_not_ready_verdict_is_cached_until_an_edit_or_owner_answer(self):
+        for change in ("edit", "answer"):
+            with self.subTest(change=change):
+                sim = gh.Sim(mode="apply")
+                issue = sim.issue(42, author=gh.OWNER, status="Backlog")
+                _, projected = judged(sim, 42)
+                result = actions_writer(sim).apply(
+                    42, plan(42, task="JUDGE", readiness={"ready": False, "missing": ["Target format"]}),
+                    model_input={"task": "JUDGE", "hashes": projected["input_hash"]})
+                self.assertFalse(result.failed)
+                self.assertEqual(result.state_after, "waiting-pa")
+                self.assertEqual(record(sim, 42)["request"]["reason"], "question")
+                self.assertNotIn("revision", record(sim, 42))
+                self.assertEqual(judged(sim, 42)[1]["skip"], "unchanged")
+
+                result = actions_writer(sim).apply(42)
+                self.assertEqual(result.state_after, "waiting-pa")
+                if change == "edit":
+                    self.edit(issue, issue["body"] + "\nTarget format: CSV.", gh.OWNER)
+                else:
+                    sim.act(gh.OWNER, 42, "comment", body="The target format is CSV.")
+                bundle, changed = judged(sim, 42)
+                self.assertIsNone(changed["skip"])
+                self.assertEqual(workflow.model_task(bundle, sim.config).name, "JUDGE")
+                result = actions_writer(sim).apply(
+                    42, plan(42, task="JUDGE", readiness={"ready": False, "missing": ["Example"]}),
+                    model_input={"task": "JUDGE", "hashes": changed["input_hash"]})
+                self.assertEqual(result.state_after, "waiting-pa")
+                self.assertEqual(judged(sim, 42)[1]["skip"], "unchanged")
+
+    def test_stale_todo_delivery_skips_judge_until_owner_moves_it_again(self):
+        sim = gh.Sim(mode="apply")
+        issue = sim.issue(42, author=gh.OWNER, status="Todo")
+        todo = {"id": gh.STATUS_ID["Todo"]}
+        stale = {"action": "status_changed", "issue": dict(sim.raw(issue), status=todo), "status": todo,
+                 "changes": {"status": {"from": {"id": gh.STATUS_ID["Backlog"], "category": "backlog"}}},
+                 "sender": gh.OWNER}
+        later = self.edit(issue, issue["body"] + "\nAn edit overtook the delivery.", gh.OWNER)
+        sim.act(gh.OWNER, 42, "comment", body="Include the header row.")
+        issue["updated_at"] = sim.now()
+        raw = sim.raw
+
+        def raw_with_status_id(item):
+            return dict(raw(item), status=todo)
+
+        def prepare(payload, *, expected_model):
+            with tempfile.TemporaryDirectory() as root, \
+                 patch.dict(os.environ, {"ISSUE": "42", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_ID": "12",
+                                         "TRIAGE_WORKDIR": str(Path(root) / "runner")}, clear=True), \
+                 patch.object(workflow.evidence, "run_reader", return_value=(sim, gh.REPO)), \
+                 patch.object(workflow.config, "load_remote", return_value=sim.config), \
+                 patch.object(sim, "api", create=True), \
+                 patch.object(workflow, "event", return_value=payload), \
+                 patch.object(workflow, "model_slots", return_value=1) as slots, \
+                 patch.object(workflow, "outputs") as outputs:
+                before = sim.writes()
+                workflow.prepare()
+                self.assertEqual(sim.writes(), before)
+                self.assertEqual(slots.called, expected_model)
+                self.assertEqual(outputs.called, expected_model)
+
+        with patch.object(sim, "raw", side_effect=raw_with_status_id):
+            prepare(stale, expected_model=False)
+            first = actions_writer(sim).apply(42, actions_event=stale)
+            self.assertFalse(first.failed)
+            self.assertIn("Do next: Move the issue to Backlog, then to Todo again.", sim.summary_of(42))
+            self.assertNotIn("scheduling", record(sim, 42))
+            self.assertEqual(issue["status"], "Todo")
+            before = sim.writes()
+            prepare(later, expected_model=False)
+            actions_writer(sim).apply(42, actions_event=later)
+            self.assertEqual(sim.writes(), before)
+
+            issue["updated_at"] = sim.now()
+            fresh = dict(stale, issue=sim.raw(issue))
+            prepare(fresh, expected_model=True)
+            _, projected = judged(sim, 42)
+            self.assertEqual([item["body"] for item in projected["projection"]["comments"]],
+                             ["Include the header row."])
+            result = actions_writer(sim).apply(
+                42, plan(42, task="JUDGE"), model_input={"task": "JUDGE", "hashes": projected["input_hash"]},
+                actions_event=fresh)
+            self.assertFalse(result.failed)
+            self.assertEqual(record(sim, 42)["scheduling"]["by"], "owner")
+            self.assertNotIn("then to Todo again", sim.summary_of(42))
 
     def test_the_writers_own_type_and_summary_do_not_cause_a_second_judgment(self):
         sim = gh.Sim(mode="apply")
