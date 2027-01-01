@@ -122,6 +122,18 @@ class Backtest(unittest.TestCase):
         history = {"10": [step("12", "closed", 11, "completed"), step("15", "added", 11), step("17", "added", 12)]}
         self.assertEqual("early", backtest.parent_check(self.repository(history=history), 10)["verdict"])
 
+    def test_a_sweep_reaches_the_parent_of_a_step_an_outsider_wrote(self):
+        history = {"10": [step("12", "closed", 11, "completed"), step("12", "added", 11), step("25", "added", 12)]}
+        repository = self.repository(history=history)
+        repository["issues"][11] = dict(repository["issues"][11], user={"login": "stranger", "id": 99, "type": "User"})
+        self.assertEqual("early", backtest.parent_check(repository, 10)["verdict"])
+
+    def test_a_repository_with_one_issue_type_is_still_checked(self):
+        repository = self.repository()
+        repository["config"] = dict(repository["config"], types={"Task": repository["config"]["types"]["Task"]})
+        result = backtest.overwrite_check(repository, 1)
+        self.assertEqual((True, []), (result["checked"], result["overwritten"]))
+
     def test_a_parent_whose_steps_were_all_removed_is_still_checked(self):
         repository = self.repository()
         repository["history"]["10"] += [step("25", "removed", 11), step("25", "removed", 12)]

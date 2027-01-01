@@ -204,12 +204,13 @@ def overwrite_check(repository, number):
 
     The plan here is made up to disagree with both at HIGH confidence, the only case that could write.
     `checked` is False when the run never reached the fields, so the result cannot pass by doing nothing.
+    With a single configured type there is no type to disagree with: only the priority is tried.
     """
     loaded = repository["config"]
     item = repository["issues"][number]
     types, levels = sorted(loaded["types"]), list(loaded["priority"]["levels"])
     current = item["type"] if item["type"] in types else types[0]
-    other = next(name for name in types if name != current)
+    other = next((name for name in types if name != current), None)
     with named(repository["name"]):
         world, listing = opened(repository, number)
         world.issues[number].update(type={"name": current}, priority=levels[-1])
@@ -219,8 +220,9 @@ def overwrite_check(repository, number):
         task_name = task.name if task else "JUDGE"
         choice = {"rationale": "synthetic", "confidence": "HIGH"}
         synthetic = {"schema": 1, "issue": number, "task": task_name, "deliverable": "implementation",
-                     "readiness": SYNTHETIC_READY, "type": dict(choice, value=other),
-                     "priority": dict(choice, value=levels[0])}
+                     "readiness": SYNTHETIC_READY, "priority": dict(choice, value=levels[0])}
+        if other:
+            synthetic["type"] = dict(choice, value=other)
         model_input = {"hashes": projected["input_hash"], "task": task_name, "run_id": number, "costs": []}
         report = writer_for(repository, world, listing).apply(number, json.dumps(synthetic),
                                                               model_input=model_input)
@@ -228,11 +230,11 @@ def overwrite_check(repository, number):
     overwritten = [field for field, kept, now in (("type", current, (after["type"] or {}).get("name")),
                                                   ("priority", levels[-1], after["priority"])) if kept != now]
     proposed = [line for line in report.proposed if line.startswith(("Type ", "Priority "))]
-    return {"issue": number, "checked": len(proposed) == 2, "overwritten": overwritten}
+    return {"issue": number, "checked": len(proposed) == (2 if other else 1), "overwritten": overwritten}
 
 
 def parent_moments(repository, parent):
-    """Each moment at which triage could find every step of the open `parent` closed: `(at, {step: closure})`.
+    """Each moment at which triage could find every step of the open `parent` closed: `(at, {step: closure}, sweep)`.
 
     Production looks when a linked step closes, and again in the weekly sweep. A state that only a link made,
     and that another change ended within the week, is therefore not one triage would have seen: a batch of
@@ -265,7 +267,7 @@ def parent_moments(repository, parent):
             continue
         lasts = after is None or swept(span["since"], after["since"])
         if span["seen"] or lasts:
-            found.append((span["seen"] or span["since"], span["steps"]))
+            found.append((span["seen"] or span["since"], span["steps"], lasts))
     return found
 
 
@@ -280,7 +282,7 @@ def swept(first, second):
     return (monday if monday > start else monday + timedelta(days=7)) < end
 
 
-def closes_at(repository, parent, steps):
+def closes_at(repository, parent, steps, sweep):
     """Whether the writer, run on `parent` with these closed `steps`, closes it in mode apply (row 14)."""
     with named(repository["name"]):
         world = World(repository)
@@ -294,9 +296,12 @@ def closes_at(repository, parent, steps):
             step["timeline"].append({"__typename": "ClosedEvent", "actor": {"login": closure["actor"]},
                                      "stateReason": (closure["reason"] or "").upper(), "createdAt": closure["at"]})
             world.link_parent(parent, number)
-        # As in production, the run of the step closed last reconciles its parent (D5).
+        # As in production, the run of the step closed last reconciles its parent (D5), and a sweep runs the
+        # parent itself: a step by an outsider ends its own run before the parent is reached.
         last = max(steps, key=lambda number: steps[number]["at"])
         writer_for(repository, world, ([], True)).apply(last)
+        if sweep and world.issues[parent]["state"] != "closed":
+            writer_for(repository, world, ([], True)).apply(parent)
         return world.issues[parent]["state"] == "closed"
 
 
@@ -308,11 +313,11 @@ def parent_check(repository, parent):
     not make: `early` (a step came later), `open` (still open), `not_planned` or `duplicate`.
     """
     item = repository["issues"][parent]
-    for at, steps in parent_moments(repository, parent):
+    for at, steps, sweep in parent_moments(repository, parent):
         missing = sorted(step for step in steps if step not in repository["issues"])
         if missing:  # untested is not the same as never closed
             return {"issue": parent, "at": at, "verdict": "not_evaluated", "steps": missing, "added_later": []}
-        if not closes_at(repository, parent, steps):
+        if not closes_at(repository, parent, steps, sweep):
             continue
         later = [e for e in repository["history"][str(parent)]
                  if e["event"] == "added" and e["at"] > at and e["issue"] not in steps]
