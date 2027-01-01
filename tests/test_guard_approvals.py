@@ -1342,6 +1342,18 @@ class PathSpellingTest(ApprovalAssertions):
                 result = self.judged_in_time(lambda: self.judge("claude", payload, env={"HARNESS_SETTINGS_ABSENT": "1"}))
                 self.assertNotIn("Traceback", result.stderr)
 
+    def test_options_in_a_variable_before_the_path_do_not_hide_it(self):
+        """Issue #424: gh api takes one argument, so the word after a lone expansion is the endpoint."""
+        write = f"{self.REPO}/contents/.github/workflows/ci.yml -f message=x"
+        self.assertNeedsPA(f"gh api -X PUT $FLAGS {write}", ".github/workflows/")
+        # Of two, the first may be the endpoint and the second an option that takes the path as its value.
+        self.assertRefused(f"gh api -X PUT $A $B {write}")
+        self.assertRefused("gh api -X POST $FLAGS repos/cli/cli/issues -f title=x", "cli/cli")
+        self.assertRefused("gh api $FLAGS graphql -F query=@doc.graphql", "GraphQL document from a file")
+        self.assertRefused(f"gh api -X POST $FLAGS {self.REPO}/{self.DISPATCH} -f ref=main", "Release write workflow")
+        self.assertPasses(f"gh api -X PUT $FLAGS {self.REPO}/contents/a.md -f message=x")
+        self.assertPasses(f'gh api -X POST $FLAGS {self.REPO}/issues/5/comments -f body="a $X b c"')
+
     def test_a_write_through_a_parent_segment_is_refused(self):
         for command in (
             f"gh api -X PATCH {self.REPO}/issues/../git/x/%2e%2E/refs/heads/feat -f sha=a",
