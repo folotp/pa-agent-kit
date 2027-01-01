@@ -59,7 +59,8 @@ class Backtest(unittest.TestCase):
         root = Path(folder.name)
         (root / "issues.jsonl").write_text("\n".join(map(json.dumps, ISSUES)), encoding="utf-8")
         for name, value in (("config.json", CONFIG), ("labels.json", []),
-                            ("duplicates.json", duplicates or {}), ("history.json", history or HISTORY)):
+                            ("duplicates.json", duplicates or {}), ("history.json", history or HISTORY),
+                            ("name.json", triage_github.REPO)):
             (root / name).write_text(json.dumps(value), encoding="utf-8")
         return backtest.load(root)
 
@@ -110,6 +111,15 @@ class Backtest(unittest.TestCase):
     def test_links_added_to_finished_work_in_one_batch_are_not_a_moment_triage_saw(self):
         history = {"10": [step("12", "closed", 11, "completed"), step("17", "added", 11), step("17", "added", 12)]}
         self.assertEqual("never", backtest.parent_check(self.repository(history=history), 10)["verdict"])
+
+    def test_a_finished_state_that_lasted_is_seen_however_the_links_came(self):
+        history = {"10": [step("10", "closed", 11, "completed"), step("10", "added", 11),
+                          step("12", "closed", 12, "completed"), step("25", "added", 12)]}
+        self.assertEqual("early", backtest.parent_check(self.repository(history=history), 10)["verdict"])
+
+    def test_a_parent_with_a_step_missing_from_the_data_is_not_passed_as_never(self):
+        history = {"10": [step("11", "added", 99), step("12", "closed", 99, "completed")]}
+        self.assertEqual("not_evaluated", backtest.parent_check(self.repository(history=history), 10)["verdict"])
 
     def test_the_scorer_bands_count_the_closures_the_owner_recorded(self):
         found = backtest.bands(self.repository(duplicates={"3": 1}), [1, 2, 3])

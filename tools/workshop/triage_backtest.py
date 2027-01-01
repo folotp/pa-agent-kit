@@ -15,6 +15,7 @@ A repository is a local directory:
     labels.json      the repository's label names
     duplicates.json  {"<number>": <the issue it was closed as a duplicate of>}
     history.json     {"<parent>": [{"at", "event": added|removed|closed|reopened, "issue", "actor", "reason"}]}
+    name.json        "OWNER/NAME" of the repository, required: references in the text are read against it
 
 Commands:
 
@@ -24,7 +25,8 @@ Commands:
 
 What the replay cannot rebuild, and so states in its report: a title or body is today's, later edits
 included; an issue opened again after a closure counts only its last closure; relationships, comments,
-labels and assignees start empty.
+labels and assignees start empty. An issue already closed then is not offered as a duplicate candidate (the
+approved method), although production scores it: such a candidate can only be proposed, never closed against.
 """
 
 import contextlib
@@ -54,7 +56,10 @@ def load(directory):
 
     lines = (directory / "issues.jsonl").read_text(encoding="utf-8").splitlines()
     issues = {item["number"]: item for item in map(json.loads, filter(None, lines))}
-    return {"name": read("name.json", "folotp/test-repo"), "issues": issues,
+    name = read("name.json", None)
+    if not name:
+        raise ValueError("%s: name.json is missing" % directory)
+    return {"name": name, "issues": issues,
             "config": dict(config.parse((directory / "config.json").read_text(encoding="utf-8")), mode="apply"),
             "labels": read("labels.json", []), "history": read("history.json", {}),
             "duplicates": {int(k): v for k, v in read("duplicates.json", {}).items()}}
@@ -176,6 +181,9 @@ def score(repository, meta, result):
     number = meta["issue"]
     answer = result.get("structured_output")
     raw = json.dumps(answer) if isinstance(answer, dict) else (answer or "")
+    cut_short = result.get("stop_reason") == "max_tokens" or result.get("subtype") == "error_max_turns"
+    if cut_short:
+        raw = ""  # as the judge job does: a plan from a run out of budget is not applied
     usage = usage_of(result)
     with named(repository["name"]):
         world, listing = opened(repository, number)
@@ -186,7 +194,7 @@ def score(repository, meta, result):
         report = writer_for(repository, world, listing).apply(number, raw or None, model_input=model_input)
         after = world.issues[number]
     return {"issue": number, "task": meta["task"], "model": meta["model"], "effort": meta["effort"],
-            "valid": checked.ok, "errors": checked.errors, "plan": checked.plan, "usage": usage,
+            "valid": checked.ok and checked.plan["task"] == meta["task"], "errors": checked.errors, "plan": checked.plan, "usage": usage,
             "writes": written(report), "proposed": report.proposed, "withheld": report.withheld,
             "closed": after["state"] == "closed", "state_reason": after["state_reason"],
             "duplicate_of": after["duplicate_of"], "candidates": meta["candidates"]}
@@ -227,13 +235,13 @@ def overwrite_check(repository, number):
 def parent_moments(repository, parent):
     """Each moment at which triage could find every step of the open `parent` closed: `(at, {step: closure})`.
 
-    Production looks when a step closes, and again in the weekly sweep. A state that only a link made, and that
-    another event ended within the week, is therefore not one triage would have seen: a batch of links added
-    to finished work passes through many.
+    Production looks when a linked step closes, and again in the weekly sweep. A state that only a link made,
+    and that another change ended within the week, is therefore not one triage would have seen: a batch of
+    links added to finished work passes through many.
     """
-    linked, closed, parent_open, seen, found = [], {}, True, None, []
+    linked, closed, parent_open, spans = [], {}, True, []
     events = sorted(repository["history"].get(str(parent), []), key=lambda e: e["at"])
-    for index, event in enumerate(events):
+    for event in events:
         number, kind = event["issue"], event["event"]
         if number == parent:
             parent_open = kind != "closed"
@@ -247,12 +255,18 @@ def parent_moments(repository, parent):
             closed.pop(number, None)
         complete = parent_open and bool(linked) and all(step in closed for step in linked)
         state = tuple(linked) if complete else None
-        lasts = index + 1 == len(events) or days_between(event["at"], events[index + 1]["at"]) >= SWEEP_DAYS
-        if state and state != seen and (kind == "closed" or lasts):
-            found.append((event["at"], {step: closed[step] for step in linked}))
-            seen = state
-        elif not state:
-            seen = None
+        if not spans or spans[-1]["state"] != state:
+            spans.append({"state": state, "since": event["at"], "seen": None,
+                          "steps": {step: closed[step] for step in linked} if state else {}})
+        if state and kind == "closed" and number in linked and not spans[-1]["seen"]:
+            spans[-1].update(seen=event["at"], steps={step: closed[step] for step in linked})
+    found = []
+    for span, after in zip(spans, spans[1:] + [None]):
+        if not span["state"]:
+            continue
+        lasts = after is None or days_between(span["since"], after["since"]) >= SWEEP_DAYS
+        if span["seen"] or lasts:
+            found.append((span["seen"] or span["since"], span["steps"]))
     return found
 
 
@@ -283,12 +297,16 @@ def closes_at(repository, parent, steps):
 def parent_check(repository, parent):
     """The first moment apply mode would have closed `parent`, and what the owner did with it.
 
-    `same`: the owner closed it as completed and no step was added in between. Anything else is a closure
-    the owner did not make: `early` (a step came later), `open` (still open), `not_planned` or `duplicate`.
+    `same`: the owner closed it as completed and no step was added in between. `never`: apply mode would not
+    have closed it. `not_evaluated`: a step is missing from the data. Anything else is a closure the owner did
+    not make: `early` (a step came later), `open` (still open), `not_planned` or `duplicate`.
     """
     item = repository["issues"][parent]
     for at, steps in parent_moments(repository, parent):
-        if not all(step in repository["issues"] for step in steps) or not closes_at(repository, parent, steps):
+        missing = sorted(step for step in steps if step not in repository["issues"])
+        if missing:  # untested is not the same as never closed
+            return {"issue": parent, "at": at, "verdict": "not_evaluated", "steps": missing, "added_later": []}
+        if not closes_at(repository, parent, steps):
             continue
         later = [e for e in repository["history"][str(parent)]
                  if e["event"] == "added" and e["at"] > at and e["issue"] not in steps]
@@ -304,7 +322,7 @@ def parent_check(repository, parent):
 
 
 def bands(repository, numbers):
-    """Candidate pairs per scorer band at each issue's creation, and how many the owner closed as duplicates."""
+    """Candidate pairs per scorer band at each issue's creation, and which of them the owner held duplicates."""
     found = {band: {"pairs": 0, "issues": set(), "closed_as_duplicate": []} for band in (scorer.JUDGE, scorer.RELATED)}
     for number in numbers:
         with named(repository["name"]):
@@ -314,7 +332,8 @@ def bands(repository, numbers):
             entry = found[candidate["band"]]
             entry["pairs"] += 1
             entry["issues"].add(number)
-            if repository["duplicates"].get(number) == candidate["number"]:
+            other, recorded = candidate["number"], repository["duplicates"]
+            if recorded.get(number) == other or recorded.get(other) == number:  # the owner may close either one
                 entry["closed_as_duplicate"].append([number, candidate["number"]])
     return {band: dict(entry, issues=sorted(entry["issues"])) for band, entry in found.items()}
 
@@ -337,7 +356,7 @@ def wrong_closures(repository, scores, parents=()):
     wrong = [{"issue": s["issue"], "duplicate_of": s["duplicate_of"]} for s in scores
              if s["closed"] and repository["duplicates"].get(s["issue"]) != s["duplicate_of"]]
     return wrong + [{"issue": p["issue"], "parent": p["verdict"]} for p in parents
-                    if p["verdict"] not in ("same", "never")]
+                    if p["verdict"] not in ("same", "never", "not_evaluated")]
 
 
 def cost(scores):
