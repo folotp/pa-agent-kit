@@ -7,9 +7,4 @@ and lists the pending IDs by session. Moving an ID to another session is an ordi
 The sessions are R1 to R10 of harness/docs/issue-triage-implementation-plan.md.
 """
 
-from triage_ids import pending
-
-pending(
-    "R9",
-    "AT-BA-15",
-)
+from triage_ids import pending  # noqa: F401
