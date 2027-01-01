@@ -16,7 +16,7 @@
       "Low": "Low"
     }
   },
-  "mode": "propose",
+  "mode": "apply",
   "autonomy": "off",
   "areas": [
     {"label": "area: harness", "paths": ["harness/", "harness.toml", "dev", "tools/", "docs/harness-core.md", ".agents/", ".claude/", ".codex/"], "description": "The harness core, its client bindings and the workshop release and sync tooling"},

@@ -110,7 +110,7 @@ Execution work for a decision already recorded goes in an issue, not a new ADR.
 |---|---|---|
 | [0001](0001-protect-main-with-a-ruleset.md) | Protect main with a repository ruleset and no bypass | Accepted; amended by 0002 |
 | [0002](0002-admin-pull-request-bypass-on-main.md) | Let the repository admin bypass main's ruleset in pull requests only | Accepted |
-| [0003](0003-same-behavior-in-every-client-and-session-kind.md) | Same behavior in every client and session kind | Accepted; amended by 0004, 0005, 0006, 0007, 0008 and 0009 |
+| [0003](0003-same-behavior-in-every-client-and-session-kind.md) | Same behavior in every client and session kind | Accepted; amended by 0004, 0005, 0006, 0007, 0008, 0009 and harness 0001 |
 | [0004](0004-independent-review-with-codex-subagents.md) | Independent Normal-tier review with Codex subagents | Accepted |
 | [0005](0005-github-access-exceptions.md) | GitHub access: gaps closed and exceptions left | Accepted; amended by 0006 |
 | [0006](0006-antigravity-permission-rules-exception.md) | Antigravity has no committed permission rules: approved exception | Accepted |
@@ -122,7 +122,7 @@ Execution work for a decision already recorded goes in an issue, not a new ADR.
 
 | ADR | Title | Status |
 |---|---|---|
-| [0001](../../harness/docs/adr/0001-issue-triage-and-state-machine.md) | Issue triage and the issue state machine in the harness core | Proposed (edited in place until production; replaces the former 0001–0003) |
+| [0001](../../harness/docs/adr/0001-issue-triage-and-state-machine.md) | Issue triage and the issue state machine in the harness core | Accepted (replaces the former 0001–0003) |
 | 0002, 0003 | Retired: merged into 0001 on 2026-12-07, before implementation. Last accepted text: [former 0001](https://github.com/folotp/pa-agent-kit/blob/cd2393b26856771c01c590910efca9bbc1175805/harness/docs/adr/0001-issue-triage-on-native-github.md), [0002](https://github.com/folotp/pa-agent-kit/blob/cd2393b26856771c01c590910efca9bbc1175805/harness/docs/adr/0002-triage-proposals-as-native-issue-approvals.md), [0003](https://github.com/folotp/pa-agent-kit/blob/cd2393b26856771c01c590910efca9bbc1175805/harness/docs/adr/0003-triage-issue-forms-linked-prs-and-event-triggers.md) | Retired |
 | [0004](../../harness/docs/adr/0004-branch-and-worktree-cleanup-without-pas-terminal.md) | Branch and worktree cleanup without PA's terminal | Accepted; amended by 0005 |
 | [0005](../../harness/docs/adr/0005-chat-approval-before-an-unsandboxed-handoff.md) | PA's chat approval before an unsandboxed handoff | Accepted |

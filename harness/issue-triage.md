@@ -408,7 +408,9 @@ or value in the report:
    values, acceptable precision by scorer band and acceptable cost. Past types
    and priorities are not scored. PA marks ten live decisions in pa-agent-kit
    and the proposals for 10 open ha-config issues right or wrong, then reviews
-   the PR that sets `mode: "apply"`.
+   the PR that sets `mode: "apply"`. The switch does not write proposals made
+   before it: they stay in the summaries until the issue's content changes, so
+   apply the ones you want from the issue sidebar.
 
 Rollback uses a reviewed change to switch back to `mode: "propose"` or remove
 the repository configuration. The summaries retain past triage writes.
