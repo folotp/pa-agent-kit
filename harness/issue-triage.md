@@ -142,6 +142,7 @@ States are written with `-`. Precedence runs from the top of the table.
 | `edit <n>`, `comment <n>`, `relate <n>` | Change an agent's text or fill in a value that is not set; comment; add a parent, a blocker or a related issue. They never replace a person's text or a value that is already set | The issue, a comment, links |
 | `close <n> --why TEXT`, `duplicate <n> --of M --why TEXT` | Close an agent's issue as not planned, or as an exact duplicate (D7's checks). You close what a person opened | The closure and a comment |
 | `reopen <n> --why TEXT` | Reopen what a machine closed. A closure by you is yours to undo | The reopening and a comment |
+| `run <n>… [--repo OWNER/NAME]` | Start the repository's triage workflow on the issues you asked a session to triage. Same run as after an issue event, with its own daily limit (section 6). Every number is checked first: a pull request or an unreadable issue stops it before anything starts | Nothing itself; the run writes as `apply` does |
 
 If a passing `complete` moves the issue to In review but cannot save the final
 summary, retry with the same evidence. The retry reuses the recorded result and
@@ -431,6 +432,11 @@ the repository configuration. The summaries retain past triage writes.
 
   If something blocks it (another claim, an open blocker), it asks you what
   to do. It refuses an outsider's issue.
+- **Triage it now:** on GitHub, open Actions → Issue triage → Run workflow and
+  type the issue number. Or tell a session "triage #n", which runs
+  `issue-triage run <n>`. Neither uses the day's 20 automated calls
+  ([section 6](#6-cost)). An issue whose content has not changed since its last
+  judgment is not judged again.
 - **Stuck?** Read the headline: it names who is expected and since when. If
   it is missing or unclear, run `preview <n>`.
 - **Unschedule:** move the issue back to Backlog.
@@ -521,7 +527,7 @@ model for triage. The workshop's one-time backtest replay is the only exception
 
 No AI runs when nothing is left to decide, when the input is unchanged, for
 an outsider's issue, for an agent-created issue that follows the creation
-contract, past the daily cap (20 runs), or for an unscheduled migrated issue.
+contract, past the daily cap (below), or for an unscheduled migrated issue.
 A "not ready" verdict is cached while the issue waits for you. An edit that
 changes the judgment input or your reply to its question makes the issue
 eligible for judgment again. The judge also sees GitHub's current state for
@@ -530,11 +536,23 @@ references. It uses existing reads where possible and makes at most eight
 extra issue reads. A state change can make an issue eligible for a new
 judgment and invalidates a plan based on the earlier state.
 
+**The daily cap depends on who started the run** (ADR 0009). GitHub records the
+account, so nothing written in an issue can change it:
+
+| Run started by | AI calls per day (UTC) |
+|---|---|
+| You, with "Run workflow" on GitHub | No limit |
+| A session, with `issue-triage run`, because you asked | 50 |
+| Anything else: issue events (also those a session's edits cause), your comments, the daily retry | 20 |
+
+Each row is counted apart. The 50 is there because GitHub cannot show whether
+you asked the session or a text it read did.
+
 When the daily cap stops an issue, its summary says that the limit was reached
 and from which day triage tries again. You do nothing: after the count resets
 at midnight UTC, the daily retry starts triage on up to 10 of these issues,
 longest waiting first, and the rest wait for the next day. Each retry counts
-against the cap of its own day, so the other half of the 20 calls stays for new
+against the 20 automated calls of its own day, so the other half stays for new
 events. An event on the issue can also get it judged sooner. An issue that waits
 for any other reason is not retried.
 
@@ -599,7 +617,8 @@ the sync PR.
 After syncing the core, install `.harness/templates/issue-triage.yml` and
 `.harness/templates/issue-triage-retry.yml` in `.github/workflows/`, under the
 same names, through a PR. An older copy of `issue-triage.yml` cannot tell the
-summary that the daily AI cap was reached, so replace it too. Set the repository Actions
+summary that the daily AI cap was reached, and ignores `issue-triage run`, so
+replace it too. Set the repository Actions
 variable `TRIAGE_AUTONOMY` to `off` during adoption. The default-branch
 configuration must recognize `github-actions[bot]` for its summaries and
 `folotp-agent` for the agent's issue authorship. Add the repository secret

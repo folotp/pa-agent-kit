@@ -74,7 +74,8 @@ class SkillTest(unittest.TestCase):
 
     @covers("AT-SK-01")
     def test_every_action_is_in_the_skill_and_no_vocabulary_is(self):
-        for action in (*actions.COMMANDS, "split", "claim", "release", "ask", "complete", "request-review", "take", "queue"):
+        for action in (*actions.COMMANDS, "split", "claim", "release", "ask", "complete", "request-review", "take", "queue",
+                       "run"):
             with self.subTest(action):
                 self.assertRegex(self.text, r"`%s[ `]" % action)
         # The repository's own words belong to its configuration: an area label, or a type or priority as a value.

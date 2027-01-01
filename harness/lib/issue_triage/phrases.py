@@ -60,7 +60,7 @@ WHY = {
 # An issue whose judgment the daily cap stopped (#522): the lines of `needs-triage`, and the sentence that follows
 # the "Why" of any other open state. `retry` is the day after the cap was reached. More issues can wait than one day
 # retries, so the phrases never promise that day itself.
-CAPPED_WHY = "The daily limit of {limit} AI calls was reached on {day}."
+CAPPED_WHY = "The daily limit of AI calls was reached on {day}."
 CAPPED_DO_NEXT = "Nothing: triage tries again by itself from {retry} (UTC), longest waiting first."
 CAPPED_NOTE = "The daily limit of AI calls was reached: triage judges the latest change from {retry} (UTC)."
 # The columns of the summary's one-row table (D10).

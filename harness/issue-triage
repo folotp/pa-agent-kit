@@ -46,6 +46,9 @@ Read-only commands, reconcile (apply), and the explicit implementer commands (D4
   create | edit | comment | relate | close | reopen | duplicate
                       one issue action each, for the github-issues skill (lib/issue_triage/actions.py); each takes
                       --repo OWNER/NAME for another repository of PA's. `<action> --help` lists its options.
+  run <n>... [--repo OWNER/NAME]
+                      starts the repository's triage workflow on the issues that PA asked for (ADR 0009). The judgment
+                      and the writes happen in Actions; its model calls have their own daily limit.
 Exit status: 0 accepted (or inactive), 1 refused, 2 misuse.
 """
 import argparse
@@ -58,7 +61,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from github_http import Refusal
 from issue_triage import plan as plan_module
-from issue_triage import actions, adopt, migrate, workflow
+from issue_triage import actions, adopt, migrate, request, workflow
 from issue_triage import apply as writer, client, config, evidence, explain, facts, lint, preview, projection, queue, statuses, work
 
 USAGE = ("Usage: issue-triage explain [%s] | issue-triage validate [path]\n"
@@ -71,6 +74,7 @@ USAGE = ("Usage: issue-triage explain [%s] | issue-triage validate [path]\n"
          "\n       issue-triage claim|release|split|ask|request-review|complete|take <n> [options]"
          "\n       issue-triage migrate <n>... --mapping PATH [options]"
          "\n       issue-triage create|edit|comment|relate|close|reopen|duplicate [options]"
+         "\n       issue-triage run <n>... [--repo OWNER/NAME]"
          % ("|".join(explain.TOPICS), "|".join(queue.VIEWS)))
 
 
@@ -409,7 +413,7 @@ def main(args):
     if args and args[0] == "validate":
         return validate(args[1:])
     handlers = {"evidence": evidence_command, "preview": preview_command, "queue": queue_command, "lint": lint_command,
-                "apply": apply_command, "adopt-check": adopt_command, "migrate": migrate.command}
+                "apply": apply_command, "adopt-check": adopt_command, "migrate": migrate.command, "run": request.command}
     if args and args[0] in handlers:
         return handlers[args[0]](args[1:])
     if not args or args[0] != "explain" or len(args) > 2:

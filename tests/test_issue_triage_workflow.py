@@ -9,6 +9,8 @@ from pathlib import Path
 
 from test_workflows import check_pins
 from triage_ids import covers
+import triage_support  # noqa: F401  (adds the core package to the import path)
+from github_http import AGENT_ACCOUNT
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "harness/templates/issue-triage.yml"
@@ -83,6 +85,15 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn("github.event.comment.user.id == github.event.repository.owner.id", job["if"])
             self.assertIn("!github.event.issue.pull_request", job["if"])
             self.assertIn("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)", job["if"])
+
+    @covers("AT-AC-23")
+    def test_only_the_owner_the_agent_account_and_the_retry_can_dispatch(self):
+        for name, job in self.jobs.items():
+            with self.subTest(name):
+                gate = " ".join(job["if"].split()).split("(github.event_name != 'workflow_dispatch' || ")[1]
+                self.assertEqual(gate, "github.event.sender.id == github.event.repository.owner.id || "
+                                       "github.event.sender.login == '%s' || "
+                                       "github.event.sender.login == 'github-actions[bot]')" % AGENT_ACCOUNT)
 
     @covers("AT-AC-03", "AT-AC-17")
     def test_sweep_and_model_boundaries(self):

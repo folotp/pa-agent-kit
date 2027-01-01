@@ -12,7 +12,7 @@ The JSON in "Details for tools" is derived output; nothing outside triage depend
 import json
 
 from . import phrases, reasons
-from .limits import LIMITS, SUMMARY_VERSION
+from .limits import SUMMARY_VERSION
 from .sanitize import sanitize
 from .vocabulary import MARKERS
 
@@ -57,7 +57,7 @@ def headline(derivation, context):
 
 def capped(phrase, context):
     """`phrase` with the dates of the daily cap that stopped this issue's judgment (`facts.cap_of`)."""
-    return phrase.format(limit=LIMITS["model_runs_per_day"], **context["capped"])
+    return phrase.format(**context["capped"])
 
 
 def do_next(derivation, context):

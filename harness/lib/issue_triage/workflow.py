@@ -8,7 +8,7 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from github_http import GitHub, Refusal, RequestFailed, number as issue_bound
+from github_http import AGENT_ACCOUNT, GitHub, Refusal, RequestFailed, number as issue_bound
 from github_read import has_next_page
 
 from . import apply, client, config, evidence, facts, lint, plan, projection, queue, text, variables, vocabulary
@@ -19,6 +19,10 @@ WORKFLOW = "issue-triage.yml"
 # sweep that stopped.
 RETRY_WORKFLOW = "issue-triage-retry.yml"
 MODEL_STEPS = {"Judge issue", "Repair plan"}
+# Who started a run on request (ADR 0009). Every other run is automated.
+OWNER, AGENT = "owner", "agent"
+# What a run that PA starts may spend, whatever the day has used: its judgment and one repair.
+OWNER_SLOTS = 2
 
 
 def issue_number(value):
@@ -80,14 +84,33 @@ def run_path(repo):
     return f"/repos/{repo}/actions/workflows/{WORKFLOW}/runs"
 
 
-def model_slots(api, repo, run_id, today):
-    """Count jobs that reached the model step, including failed attempts.
+def requester(kind, account, owner_id):
+    """Who started a run on request: `OWNER`, `AGENT`, or None for an automated run (ADR 0009).
 
-    A rerun cannot spend a second slot. Look back one day for jobs crossing UTC midnight.
+    Only a `workflow_dispatch` by one of these two accounts is a request. An issue event is automated even when a
+    session's edit caused it, and so is the daily retry, which the workflow's own account dispatches. `account` is
+    what GitHub recorded (the event's `sender`, a past run's `actor`), so nothing written in an issue reaches this.
+    """
+    if kind != "workflow_dispatch" or not account:
+        return None
+    if type(owner_id) is int and account.get("id") == owner_id:
+        return OWNER
+    return AGENT if str(account.get("login", "")).casefold() == AGENT_ACCOUNT.casefold() else None
+
+
+def model_slots(api, repo, run_id, today, owner_id=None, by=None):
+    """The model calls left today for a run that `by` started (see `requester`).
+
+    Each kind of run has its own count: automated runs share `model_runs_per_day`, the agent account's requests
+    share `agent_requests_per_day`, and PA's have no limit. A past run whose actor is unknown counts as automated.
+
+    Count jobs that reached the model step, including failed attempts. A rerun cannot spend a second slot. Look back one day for jobs crossing UTC midnight.
     An older queued run waits for a fresh event before it can call the model.
     """
+    if by == OWNER:
+        return OWNER_SLOTS
     seen_current = False
-    remaining = LIMITS["model_runs_per_day"]
+    remaining = LIMITS["agent_requests_per_day" if by == AGENT else "model_runs_per_day"]
     yesterday = today - timedelta(days=1)
     for run in pages(api, run_path(repo), "workflow_runs", history_limit=1000, created=f">={yesterday}"):
         if run["id"] == run_id:
@@ -96,6 +119,8 @@ def model_slots(api, repo, run_id, today):
         # Spare the read budget: these runs cannot hold a model step that started today.
         if (run.get("event") == "schedule" or run.get("conclusion") == "skipped"
                 or (run.get("status") == "completed" and run.get("updated_at", "9")[:10] < today.isoformat())):
+            continue
+        if requester(run.get("event"), run.get("actor"), owner_id) != by:
             continue
         path = f"/repos/{repo}/actions/runs/{run['id']}/attempts/1/jobs"
         for job in pages(api, path, "jobs"):
@@ -179,7 +204,10 @@ def prepare():
         print("Judge skipped: Todo needs an attributable status change")
         return
     today = datetime.now(timezone.utc).date()
-    slots = model_slots(reader.api, repo, int(os.environ["GITHUB_RUN_ID"]), today)
+    payload = event()
+    owner_id = payload["repository"]["owner"]["id"]
+    by = requester(os.environ["GITHUB_EVENT_NAME"], payload.get("sender"), owner_id)
+    slots = model_slots(reader.api, repo, int(os.environ["GITHUB_RUN_ID"]), today, owner_id, by)
     if slots <= 0:
         print("Judge skipped: " + facts.CAP_REACHED)
         # The writer says so in the summary and marks the issue for the daily retry (#522).
@@ -380,10 +408,16 @@ def capped_issues(reader, repo, repository, loaded, today):
     return [number for _, number in sorted(waiting)]
 
 
+def start(api, repo, branch, number):
+    """Start the triage workflow on one issue, as the account that `api` acts as."""
+    api.request(f"/repos/{repo}/actions/workflows/{WORKFLOW}/dispatches", expected=204,
+                data={"ref": branch, "inputs": {"issue": str(number)}})
+
+
 def retry():
     """Start triage again on capped issues, at most `cap_retries_per_day` of them (D11, #522).
 
-    It calls no model and writes to no issue. Each run it starts is an ordinary triage run: `model_slots` counts
+    It calls no model and writes to no issue. Each run it starts is an automated triage run: `model_slots` counts
     it in its own day, and an issue that the cap stops again keeps its place in the queue.
     """
     reader, repo = evidence.run_reader()
@@ -397,8 +431,7 @@ def retry():
     api, failed = GitHub(), False
     for number in waiting[:limit]:
         try:
-            api.request(f"/repos/{repo}/actions/workflows/{WORKFLOW}/dispatches", expected=204,
-                        data={"ref": repository["default_branch"], "inputs": {"issue": str(number)}})
+            start(api, repo, repository["default_branch"], number)
             print(f"Retry started: #{number}")
         except RequestFailed as exc:
             print(f"Retry of #{number} not started: {exc}")

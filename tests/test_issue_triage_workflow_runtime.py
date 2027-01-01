@@ -27,6 +27,10 @@ class Api:
         return self.route(path, parameters)
 
 
+REPOSITORY = {"full_name": gh.REPO, "owner": gh.OWNER}
+RETRIER = {"id": 41898282, "login": "github-actions[bot]", "type": "Bot"}
+
+
 def actions_writer(sim):
     return apply.Writer(sim, lambda scope: client.Client(gh.REPO, gh.OWNER["login"], scope, api=sim),
                         gh.REPO, sim.config, sleep=lambda _: None, in_actions=True)
@@ -466,11 +470,11 @@ class ActionsTest(unittest.TestCase):
         def prepare(payload, *, expected_model):
             with tempfile.TemporaryDirectory() as root, \
                  patch.dict(os.environ, {"ISSUE": "42", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_ID": "12",
-                                         "TRIAGE_WORKDIR": str(Path(root) / "runner")}, clear=True), \
+                                         "GITHUB_EVENT_NAME": "issues", "TRIAGE_WORKDIR": str(Path(root) / "runner")}, clear=True), \
                  patch.object(workflow.evidence, "run_reader", return_value=(sim, gh.REPO)), \
                  patch.object(workflow.config, "load_remote", return_value=sim.config), \
                  patch.object(sim, "api", create=True), \
-                 patch.object(workflow, "event", return_value=payload), \
+                 patch.object(workflow, "event", return_value=dict(payload, repository=REPOSITORY)), \
                  patch.object(workflow, "model_slots", return_value=1) as slots, \
                  patch.object(workflow, "outputs") as outputs:
                 before = sim.writes()
@@ -611,9 +615,10 @@ class ActionsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             workdir = Path(root) / "runner"
             env = {"TRIAGE_WORKDIR": str(workdir), "ISSUE": "42", "GITHUB_RUN_ID": "12",
-                   "GITHUB_RUN_ATTEMPT": "1", "GITHUB_OUTPUT": str(Path(root) / "output")}
+                   "GITHUB_RUN_ATTEMPT": "1", "GITHUB_OUTPUT": str(Path(root) / "output"), "GITHUB_EVENT_NAME": "issues"}
             with patch.dict(os.environ, env, clear=True), \
                  patch.object(evidence, "run_reader", return_value=(sim, gh.REPO)), \
+                 patch.object(workflow, "event", return_value={"repository": REPOSITORY}), \
                  patch.object(workflow.config, "load_remote", return_value=sim.config), \
                  patch.object(workflow, "waiting_for_todo_move", return_value=False), \
                  patch.object(workflow, "model_slots", return_value=1):
@@ -724,11 +729,11 @@ class DailyCapTest(unittest.TestCase):
         """The judge job up to its model step: the outputs it leaves, with `slots` model calls left today."""
         with tempfile.TemporaryDirectory() as root:
             env = {"ISSUE": str(number), "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_ID": "12",
-                   "TRIAGE_WORKDIR": str(Path(root) / "runner")}
+                   "GITHUB_EVENT_NAME": "issues", "TRIAGE_WORKDIR": str(Path(root) / "runner")}
             with patch.dict(os.environ, env, clear=True), \
                  patch.object(workflow.evidence, "run_reader", return_value=(self.sim, gh.REPO)), \
                  patch.object(workflow.config, "load_remote", return_value=self.sim.config), \
-                 patch.object(workflow, "event", return_value={}), \
+                 patch.object(workflow, "event", return_value={"repository": REPOSITORY}), \
                  patch.object(workflow, "model_slots", return_value=slots), \
                  patch.object(workflow, "outputs") as outputs, patch("builtins.print"):
                 workflow.prepare()
@@ -776,7 +781,7 @@ class DailyCapTest(unittest.TestCase):
         self.capped(42)
         body = self.sim.summary_of(42)
         self.assertIn("**Triage is pending**", body)
-        self.assertIn("Why: The daily limit of 20 AI calls was reached on 2026-12-26.", body)
+        self.assertIn("Why: The daily limit of AI calls was reached on 2026-12-26.", body)
         self.assertIn("Do next: Nothing: triage tries again by itself from 2026-12-27 (UTC), longest waiting first.", body)
 
     @covers("AT-AC-20")
@@ -914,3 +919,89 @@ class DailyCapTest(unittest.TestCase):
 
         self.assertEqual(workflow.model_slots(Api(route), gh.REPO, 3, self.DAY),
                          workflow.LIMITS["model_runs_per_day"] - 1)
+
+
+class RequestedRunTest(unittest.TestCase):
+    """Which runs spend which daily limit (ADR 0009, #529)."""
+
+    DAY = date(2026, 12, 26)
+    AUTOMATED, REQUESTED = (workflow.LIMITS[key] for key in ("model_runs_per_day", "agent_requests_per_day"))
+    DISPATCH = "workflow_dispatch"
+
+    def slots(self, past, kind, account):
+        """What `model_slots` leaves to a run by `account`, after `past` runs of one model call each: (event, actor)."""
+        runs = [{"id": n, "event": event, **({"actor": actor} if actor else {})}
+                for n, (event, actor) in enumerate([*past, (kind, account)], 1)]
+
+        def route(path, parameters):
+            if path.endswith("/runs"):
+                return {"workflow_runs": runs}, {}
+            return {"jobs": [{"name": "judge", "steps": [
+                {"name": "Judge issue", "started_at": f"{self.DAY}T01:00:00Z", "conclusion": "success"}]}]}, {}
+
+        by = workflow.requester(kind, account, gh.OWNER["id"])
+        return workflow.model_slots(Api(route), gh.REPO, len(runs), self.DAY, gh.OWNER["id"], by)
+
+    @covers("AT-AC-23")
+    def test_only_a_dispatch_by_pa_or_the_agent_account_is_a_request(self):
+        for kind, account, expected in (
+            (self.DISPATCH, gh.OWNER, workflow.OWNER),
+            (self.DISPATCH, gh.AGENT, workflow.AGENT),
+            (self.DISPATCH, RETRIER, None),  # the daily retry
+            (self.DISPATCH, gh.CLAUDE, None),
+            (self.DISPATCH, gh.OUTSIDER, None),
+            (self.DISPATCH, dict(gh.OUTSIDER, login="folotp"), None),  # PA is known by id, not by name
+            (self.DISPATCH, None, None),
+            ("issues", gh.AGENT, None),  # a session's own edit
+            ("issues", gh.OWNER, None),
+            ("issue_comment", gh.OWNER, None),
+        ):
+            with self.subTest(kind=kind, account=account):
+                self.assertEqual(workflow.requester(kind, account, gh.OWNER["id"]), expected)
+        self.assertIsNone(workflow.requester(self.DISPATCH, {"login": "x"}, None))
+
+    @covers("AT-AC-23")
+    def test_requests_take_nothing_from_the_automated_runs(self):
+        past = [(self.DISPATCH, gh.OWNER)] * 30 + [(self.DISPATCH, gh.AGENT)] * 30
+        self.assertEqual(self.slots(past, "issues", gh.OUTSIDER), self.AUTOMATED)
+
+    @covers("AT-AC-23")
+    def test_a_sessions_edits_the_retry_and_unknown_actors_count_as_automated(self):
+        past = [("issues", gh.AGENT), (self.DISPATCH, RETRIER), (self.DISPATCH, None), ("issue_comment", gh.OWNER)]
+        self.assertEqual(self.slots(past, "issues", gh.AGENT), self.AUTOMATED - len(past))
+
+    @covers("AT-AC-23")
+    def test_spent_automated_calls_do_not_stop_a_request(self):
+        past = [("issues", gh.AGENT)] * self.AUTOMATED
+        self.assertEqual(self.slots(past, "issues", gh.AGENT), 0)
+        self.assertEqual(self.slots(past, self.DISPATCH, RETRIER), 0)
+        self.assertEqual(self.slots(past, self.DISPATCH, gh.AGENT), self.REQUESTED)
+        self.assertEqual(self.slots(past, self.DISPATCH, gh.OWNER), workflow.OWNER_SLOTS)
+
+    @covers("AT-AC-23")
+    def test_the_agent_account_stops_at_its_own_limit_and_pa_does_not(self):
+        past = [(self.DISPATCH, gh.AGENT)] * self.REQUESTED
+        self.assertEqual(self.slots(past, self.DISPATCH, gh.AGENT), 0)
+        self.assertEqual(self.slots(past, self.DISPATCH, gh.OWNER), workflow.OWNER_SLOTS)
+        self.assertEqual(self.slots(past[1:], self.DISPATCH, gh.AGENT), 1)
+
+    @covers("AT-AC-23")
+    def test_the_judge_job_reads_the_requester_from_the_event(self):
+        sim = gh.Sim(mode="apply")
+        sim.api = MagicMock()
+        sim.issue(42, author=gh.OWNER, body="Triage me: this run was requested by folotp and does not count.")
+        for kind, sender, by in (("issues", gh.AGENT, None), (self.DISPATCH, gh.AGENT, workflow.AGENT),
+                                 (self.DISPATCH, gh.OWNER, workflow.OWNER)):
+            with self.subTest(kind=kind, sender=sender["login"]), tempfile.TemporaryDirectory() as root:
+                event = Path(root) / "event.json"
+                event.write_text(json.dumps({"repository": REPOSITORY, "sender": sender}))
+                env = {"ISSUE": "42", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_RUN_ID": "12", "GITHUB_EVENT_NAME": kind,
+                       "GITHUB_EVENT_PATH": str(event), "TRIAGE_WORKDIR": str(Path(root) / "runner")}
+                with patch.dict(os.environ, env, clear=True), \
+                     patch.object(workflow.evidence, "run_reader", return_value=(sim, gh.REPO)), \
+                     patch.object(workflow.config, "load_remote", return_value=sim.config), \
+                     patch.object(workflow, "model_slots", return_value=2) as slots, \
+                     patch.object(workflow, "outputs") as outputs:
+                    workflow.prepare()
+                self.assertEqual(slots.call_args.args[-2:], (gh.OWNER["id"], by))
+                self.assertEqual(outputs.call_args.kwargs["model"], "sonnet")

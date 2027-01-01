@@ -30,6 +30,7 @@ jobs:
           github.event.comment.user.id == github.event.repository.owner.id)) &&
       (github.event_name != 'workflow_dispatch' ||
         github.event.sender.id == github.event.repository.owner.id ||
+        github.event.sender.login == 'folotp-agent' ||
         github.event.sender.login == 'github-actions[bot]')
     runs-on: ubuntu-latest
     concurrency:
@@ -119,6 +120,7 @@ jobs:
           github.event.comment.user.id == github.event.repository.owner.id)) &&
       (github.event_name != 'workflow_dispatch' ||
         github.event.sender.id == github.event.repository.owner.id ||
+        github.event.sender.login == 'folotp-agent' ||
         github.event.sender.login == 'github-actions[bot]')
     runs-on: ubuntu-latest
     concurrency:
