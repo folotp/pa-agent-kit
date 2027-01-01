@@ -5,7 +5,7 @@ import unittest
 
 import triage_support as support
 
-from issue_triage import limits, phrases, reasons, transitions, vocabulary
+from issue_triage import limits, phrases, reasons, tables, transitions, vocabulary
 
 
 class DecisionRecordAgreementTest(unittest.TestCase):
@@ -46,7 +46,9 @@ class DecisionRecordAgreementTest(unittest.TestCase):
         self.assertEqual([[support.plain(r[0]), support.plain(r[1]), support.plain(r[2])] for r in adr],
                          [[v.name, support.plain(limits.default_text(v)), support.plain(limits.bounds_text(v))]
                           for v in limits.VARIABLES])
-        self.assertEqual(support.adr_table("Limit", "Value"),
+        added, = (rows for header, rows in tables.find_tables(support.ADR_REQUESTS.read_text())
+                  if header == ["Added limit", "Value"])
+        self.assertEqual(support.adr_table("Limit", "Value") + added,
                          [[l.label, l.display] for l in limits.ENGINEERING_LIMITS])
 
     def test_thresholds_are_the_adr_scorer_bands(self):

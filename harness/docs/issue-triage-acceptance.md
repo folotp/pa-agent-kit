@@ -287,6 +287,8 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 | AT-AC-20 | The daily cap stops an issue's judgment, on an untriaged issue and on a triaged one with a new comment | The summary says that the daily limit was reached and from which day triage tries again; the state is the derived one, as before |
 | AT-AC-21 | The daily retry runs, the same day and after the reset, with capped issues, issues pending for another reason, a closed one and a forged mark | It starts triage only on the issues that an earlier day's cap stopped, without a new event; the judgment sees the comments made before the cap; the job calls no model, holds no secret and no `issues: write`; `adopt-check` reports a missing retry workflow |
 | AT-AC-22 | More capped issues than one day retries, and a retry that the cap stops again | At most 10 start a day, longest waiting first; each counts in its own day; the rest, and the issue stopped again, keep their place for the next day |
+| AT-AC-23 | The 20 automated calls are spent, or not; PA starts a run on GitHub, a session starts one with `issue-triage run`, and a session's edit causes an event (ADR 0009) | PA's run always reaches the model; the session's run stops only at its own limit of 50; neither takes a call from automated runs; the edit's run and the daily retry's runs count in the 20; a dispatch by any other account does nothing |
+| AT-AC-24 | `issue-triage run` on several issues, a repeated number, a pull request, a repository without triage or not PA's, another account than the agent's | It starts the workflow once per issue, on the default branch, and writes nothing else; each of the others is refused before anything starts |
 
 ## Cost (D16)
 

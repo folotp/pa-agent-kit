@@ -53,7 +53,7 @@ two stored secrets: `CLAUDE_CODE_OAUTH_TOKEN`, and `RELEASE_TAGS_DEPLOY_KEY` in 
 | `.github/workflows/claude-code-review.yml` | `claude-review` | `pull_request` opened, ready for review or reopened | `CLAUDE_CODE_OAUTH_TOKEN` for Claude, `GITHUB_TOKEN` for checkout and the Claude action, GitHub OIDC exchanged for the Claude App token |
 | `.github/workflows/claude.yml` | `claude` | `issue_comment` created or `issues` opened or assigned, with the `@claude` filter. GitHub uses the default branch for both events. | `CLAUDE_CODE_OAUTH_TOKEN` for Claude, `GITHUB_TOKEN` for checkout and the Claude action, GitHub OIDC exchanged for the Claude App token |
 | `.github/workflows/harness-review-due.yml` | `open-issue` | Schedule or manual dispatch from `main` | `GITHUB_TOKEN` as `GH_TOKEN` for the issue and label |
-| `.github/workflows/issue-triage.yml` | `judge` | Issue events, an owner comment, or dispatch on the default branch | `GITHUB_TOKEN` for checkout and read-only triage, repository `CLAUDE_CODE_OAUTH_TOKEN` for Claude |
+| `.github/workflows/issue-triage.yml` | `judge` | Issue events, an owner comment, or a dispatch by the owner, the agent account or the retry, on the default branch | `GITHUB_TOKEN` for checkout and read-only triage, repository `CLAUDE_CODE_OAUTH_TOKEN` for Claude |
 | `.github/workflows/issue-triage.yml` | `reconcile` | The same events after judge, plus the weekly schedule | `GITHUB_TOKEN` for checkout and the deterministic writer |
 | `.github/workflows/issue-triage-retry.yml` | `retry` | Daily schedule or manual dispatch on the default branch | `GITHUB_TOKEN` for checkout, reading comments and starting `issue-triage.yml` (`actions: write`) |
 | `.github/workflows/mise-bump.yml` | `prepare` | Version or security schedule, or manual dispatch from the default branch (`main`) | `GITHUB_TOKEN` for checkout, runner artifact credential for uploading the patch |
@@ -69,7 +69,7 @@ two stored secrets: `CLAUDE_CODE_OAUTH_TOKEN`, and `RELEASE_TAGS_DEPLOY_KEY` in 
 | `.github/workflows/validate.yml` | `plugin-organon` | Same triggers as `changes`, when its Organon output is true | `GITHUB_TOKEN` for checkout and available to `setup-uv` for downloads, runner cache credential for uv |
 | `.github/workflows/validate.yml` | `plugin-pa-toolkit` | Same triggers as `changes`, when its pa-toolkit output is true | `GITHUB_TOKEN` for checkout |
 | `.github/workflows/validate.yml` | `gate` | `pull_request`, schedule or manual dispatch, after its dependencies finish | No secret or token read |
-| `harness/templates/issue-triage.yml` | `judge` | Issue events, an owner comment, or dispatch on the default branch | `GITHUB_TOKEN` for checkout and read-only triage, repository `CLAUDE_CODE_OAUTH_TOKEN` for Claude |
+| `harness/templates/issue-triage.yml` | `judge` | Issue events, an owner comment, or a dispatch by the owner, the agent account or the retry, on the default branch | `GITHUB_TOKEN` for checkout and read-only triage, repository `CLAUDE_CODE_OAUTH_TOKEN` for Claude |
 | `harness/templates/issue-triage.yml` | `reconcile` | The same events after judge, plus the weekly schedule | `GITHUB_TOKEN` for checkout and the deterministic writer |
 | `harness/templates/issue-triage-retry.yml` | `retry` | Daily schedule or manual dispatch on the default branch | `GITHUB_TOKEN` for checkout, reading comments and starting `issue-triage.yml` (`actions: write`) |
 | `harness/templates/ci.yml` | `checks` | `pull_request`, push to `main` or manual dispatch | `GITHUB_TOKEN` for checkout and tool setup |

@@ -38,10 +38,14 @@ ENGINEERING_LIMITS = (
     Limit("projection_kb", "Projection", 16, "16 KB"),
     Limit("claim_stale_days", "Claim stale timer", 14, "14 days"),
     Limit("sweep_issues", "Issues per weekly sweep", 50, "50"),
+    # Automated runs only: a run started on request is not counted here (ADR 0009).
     Limit("model_runs_per_day", "Model runs per day", 20, "20"),
     # Half of the cap, so that a backlog of capped issues leaves the other half to the day's own events.
     Limit("cap_retries_per_day", "Capped issues retried per day", 10, "10"),
     Limit("failed_verifications", "Failed verifications before PA decides", 2, "2"),
+    # What PA starts on GitHub has no limit. What a session starts has this one: GitHub shows which account asked,
+    # not whether PA told the session to, so text that talks a session into starting runs must meet a bound.
+    Limit("agent_requests_per_day", "Model runs per day that the agent account starts on request", 50, "50"),
 )
 LIMITS = {limit.key: limit.value for limit in ENGINEERING_LIMITS}
 # The daily retry finds the capped issues in the comments edited in this window: at 10 a day, 600 waiting issues.
