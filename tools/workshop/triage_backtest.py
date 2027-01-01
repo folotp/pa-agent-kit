@@ -319,8 +319,11 @@ def parent_check(repository, parent):
             return {"issue": parent, "at": at, "verdict": "not_evaluated", "steps": missing, "added_later": []}
         if not closes_at(repository, parent, steps, sweep):
             continue
+        # A step linked after the owner closed the parent as completed says nothing against closing it then.
+        until = item["closed_at"] if item["state"] == "closed" and item.get("state_reason") == "completed" else None
         later = [e for e in repository["history"][str(parent)]
-                 if e["event"] == "added" and e["at"] > at and e["issue"] not in steps]
+                 if e["event"] == "added" and e["at"] > at and e["issue"] not in steps
+                 and not (until and e["at"] > until)]
         if later:
             verdict = "early"
         elif item["state"] != "closed":

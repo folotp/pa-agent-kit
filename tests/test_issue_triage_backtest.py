@@ -134,6 +134,10 @@ class Backtest(unittest.TestCase):
         result = backtest.overwrite_check(repository, 1)
         self.assertEqual((True, []), (result["checked"], result["overwritten"]))
 
+    def test_a_step_linked_after_the_owner_closed_the_parent_does_not_make_that_closure_early(self):
+        history = dict(HISTORY, **{"20": HISTORY["20"] + [step("17", "added", 12)]})
+        self.assertEqual("same", backtest.parent_check(self.repository(history=history), 20)["verdict"])
+
     def test_a_parent_whose_steps_were_all_removed_is_still_checked(self):
         repository = self.repository()
         repository["history"]["10"] += [step("25", "removed", 11), step("25", "removed", 12)]
