@@ -1041,11 +1041,15 @@ deny_upstream() {
 # read. PART comes from the quote-aware view, where a quoted argument with blanks is one word
 # holding \001: it becomes `_`, so prose in a body is not read as the call. Past 512 words the
 # guard denies rather than run past the hook timeout. api_path is the endpoint as the command writes it,
-# for hidden_merge.
+# for hidden_merge. api_hidden_options says that no method is written and that an expansion stands where an
+# option does, so it may hold one (issue #424): a word of its own beside the endpoint (`$OPTS`, `"$@"`),
+# or the name of an option (`-$OPTS`). It means nothing for a PART of the flat view, where the words of a
+# quoted jq filter (`. as $x`) look the same.
 canonical_api_call() {
   local lead="" inner="" global="" after="" word="" value="" method="" force="" field="" i=0 j=0 n=0 IFS=$' \t'
-  api_method="" api_endpoint="" api_path="" api_file_input=""
-  local -a words raw_words options positional fields
+  local previous="" marks="" over="" lone="" arguments=0
+  api_method="" api_endpoint="" api_path="" api_file_input="" api_hidden_options=""
+  local -a words raw_words options positional fields not_gh
   api_canonical=""
   [[ "$1" =~ $api_cmd_re ]] || return 0
   bound_match
@@ -1064,10 +1068,31 @@ canonical_api_call() {
   # A quoted argument with blanks (\001 in this view) is prose, never a form's word, unless the
   # blanks only end it (`"force=true "`). A `)` or backtick that ends a word closes a command
   # substitution: it is the shell's, not gh's.
-  raw_words=()
+  raw_words=() not_gh=()
   for ((i = 0; i < n; i++)); do
     word=${words[i]}
     raw_words+=("$word")
+    # not_gh marks the words that are no argument of gh: a comment, a redirection and its file, the later
+    # words of an unquoted `$(cat n)`, what follows the end of a substitution around the call, and the
+    # inputs of parallel.
+    [[ "$word" != "#"* && "$word" != :::* ]] || over=1
+    if [[ -n "$over$marks" || "$previous" == *[\<\>] || "$previous" == *[\<\>]\& || ( "$word" == *[\<\>]* && "$word" != [\$\`]* ) ]]; then
+      not_gh[i]=1
+    fi
+    previous=$word
+    if [[ -n "$marks" || "$word" == *[\)\`]* || "$word" == *\$\(* ]]; then
+      # Bash 3.2 counts in quadratic time, and the end of a long word is what can close a substitution.
+      value=$word
+      [ "${#word}" -le 1024 ] || value=${word: -1024}
+      # A quoted word (with \001 for its blanks) leaves no substitution open.
+      if [[ -n "$marks" || "$value" == *\$\(* || "$value" == *\`* ]] && [[ "$word" != *$'\001'* ]]; then
+        marks+=${value//[!\$\(\)\`]/}
+        ! closes_more "$marks" || over=1
+        unfinished_substitution "$marks" || marks=""
+      elif closes_more "$value"; then
+        over=1
+      fi
+    fi
     if [[ "$word" == *$'\001'* ]]; then
       # Not one character at a time: that copies a long word for each blank it ends with.
       value=${word%%$'\001'*}
@@ -1097,12 +1122,17 @@ canonical_api_call() {
       # Every other option that takes a value takes the next word, even one starting with -.
       -H | --header | -q | --jq | -t | --template | --hostname | --cache | -p | --preview)
         options+=("$word" "$value") i=$((i + 2)); continue ;;
-      -*) options+=("$word") i=$((i + 1)); continue ;;
+      -*)
+        [[ ! "$word" =~ ^-(-[^=]*)?$expansion_re ]] || api_hidden_options=1
+        options+=("$word") i=$((i + 1)); continue ;;
       *)
-        # gh api takes one argument, so a lone expansion right before another one holds options, or
-        # nothing. A comment or a redirection is no argument.
+        if [ -z "${not_gh[i]:-}" ]; then
+          arguments=$((arguments + 1))
+          [[ "${raw_words[i]}" != [\$\`]* ]] || lone=1
+        fi
+        # gh api takes one argument, so a lone expansion before another one holds options, or nothing.
         if [ "${#positional[@]}" -eq 0 ] ||
-          [[ "${#positional[@]}" -eq 1 && "$api_path" =~ ^($whole_expansion_re)$ && "${raw_words[i]}" == [A-Za-z/\$\`]* ]]; then
+          [[ -z "${not_gh[i]:-}" && "$api_path" =~ ^($whole_expansion_re)$ && "${raw_words[i]}" == [A-Za-z/\$\`]* ]]; then
           api_path=${raw_words[i]}
           # An unquoted command substitution with blanks goes on in the next words.
           for ((j = i + 1; j < n; j++)); do
@@ -1127,6 +1157,8 @@ canonical_api_call() {
       fields+=("-f $value -F $value")
     fi
   done
+  [[ -z "$lone" || "$arguments" -lt 2 ]] || api_hidden_options=1
+  [ -z "$method" ] || api_hidden_options=""
   shopt -s nocasematch
   case $method in
     "") if [ -n "$field" ]; then method=POST; else method=GET; fi ;;
@@ -1156,13 +1188,54 @@ judge_api_call() {
   judge_api_content "$1"
 }
 
+# Issue #424: sets filled_part to PART with the expansion `${xargs}` for each text that xargs or parallel fills
+# in, so that the rules of a gh api call read it as one: the placeholder (`{}`, `{1}` and the like for
+# parallel, or the word that -I, -J, -i or --replace names), or else the arguments that xargs adds at the end.
+# Of the options of xargs, a word after an option may be its value; the next one is the program.
+filled_part=""
+fill_placeholder() {
+  local rest="" word="" previous="" mark="" IFS=$' \t'
+  # shellcheck disable=SC2016 # the literal text, which the rules read as an expansion
+  local fill='${xargs}'
+  local -a words
+  filled_part=$1
+  [[ "$1" == *gh* && "$1" =~ $xargs_re ]] || return 0
+  cut_at "$1" "${BASH_REMATCH[0]}"
+  rest=$after_match
+  [[ "$rest" == *gh* ]] || return 0
+  filled_part="$before_match${BASH_REMATCH[0]}"
+  if [ "${BASH_REMATCH[2]}" = parallel ]; then
+    rest=${rest//\{\}/$fill}
+    rest=${rest//\{[0-9.\/#%]\}/$fill}
+  fi
+  set -f
+  # shellcheck disable=SC2206 # word splitting on blanks is the point; globbing is off
+  words=(${rest:0:4096})
+  set +f
+  for word in ${words[@]+"${words[@]}"}; do
+    if [[ "$previous" =~ ^-[0-9A-HK-Za-hj-z]*[IJ]$ ]]; then mark=$word; break; fi
+    [[ "$word" == -* || "$previous" == -* ]] || break
+    if [[ "$word" =~ ^-[0-9A-HK-Za-hj-z]*[IJi](.+)$ || "$word" =~ ^--rep[a-z]*=(.+)$ ]]; then mark=${BASH_REMATCH[1]}; break; fi
+    if [[ "$word" =~ ^(-[0-9A-HK-Za-hj-z]*i|--rep[a-z]*)$ ]]; then mark="{}"; break; fi
+    previous=$word
+  done
+  if [ -n "$mark" ]; then
+    rest=${rest//"$mark"/$fill}
+  elif [[ "$filled_part" != *parallel[[:space:]] ]]; then
+    rest+=" $fill"
+  fi
+  filled_part+=$rest
+}
+
 # Issue #364: judges TEXT, one simple command of the quote-aware view, by the policy's spelling of
 # each gh api call in it. A quoted argument that is shell code (after -c, `-lc` or eval, or holding `$(`
 # or a backtick) is split into simple commands by the same views, which keep its own quotes, and
 # judged too, to DEPTH 2 (`bash -c '…'`, `x="$(gh api …)"`).
 judge_api_spelling() {
-  local part=$1 depth=${2:-0} word="" previous="" code="" inner="" IFS=$' \t'
+  local part="" depth=${2:-0} word="" previous="" code="" inner="" IFS=$' \t'
   local -a words
+  fill_placeholder "$1"
+  part=$filled_part
   judge_api_call "$part"
   [[ "$part" == *$'\001'* && "$part" == *gh* ]] || return 0
   [ "$depth" -lt 2 ] || deny "cannot read shell code quoted three levels deep: run the inner command directly"
@@ -1263,6 +1336,11 @@ unfinished_substitution() {
   opened=${1//[!\(]/} closed=${1//[!\)]/} ticks=${1//[!\`]/}
   [[ "${#opened}" -gt "${#closed}" || $((${#ticks} % 2)) -eq 1 ]]
 }
+# Whether TEXT closes more parentheses than it opens, as the last word of a substitution around it does.
+closes_more() {
+  local opened=${1//[!\(]/} closed=${1//[!\)]/}
+  [ "${#closed}" -gt "${#opened}" ]
+}
 # Issue #422: whether a write with api_method to api_path may merge a PR, as far as its expansions hide it.
 # Each expansion counts as `*`, any text with its slashes. The literal text before the first one must
 # begin a merge's path, the text after the last one must end such a path, and no word between them may
@@ -1299,6 +1377,16 @@ hidden_merge() {
   # The end of the name itself, after an expansion that holds its beginning or all of it.
   [[ "$merge_names|" == *"$last|"* ]] || return 1
   [[ "$api_method" != PATCH || -n "$last" || "$path" =~ (^|/)pulls/[^/]+/(ccr/)?[^/]*$ ]]
+}
+# Whether api_path, which api_endpoint misses behind a lone expansion (`$FLAGS repos/…`), names a merge.
+names_merge() { read_starred_path && [[ "/$starred_path" =~ /pulls/[^/]+/$merge_name_re$ ]]; }
+# Issue #424: refuses the call when its hidden options may make it a merge. Most calls with options in a
+# variable read, so the path must show the merge, or hide only the word after `pulls/<n>/`: the reading
+# that hidden_merge gives a PATCH. A DELETE is no merge, but nothing says that the options hold one.
+refuse_hidden_method() {
+  local api_method=PATCH
+  ! names_merge && ! hidden_merge && [[ ! "$starred_path" =~ (^|/)[.][.](/|$) ]] ||
+    deny "PA merges PRs, and this gh api call may be a merge: its method is not written, and an expansion or xargs may hold it. Write the options out, or add -X GET to a read; to have a PR merged, tell PA its number; /dev-status lists it"
 }
 # Sets starred_path to the path of the gh api call that canonical_api_call has read, without the server,
 # `agents/` and the query string, and with `*` for each expansion. Fails when it is too long to read in time.
@@ -1416,6 +1504,7 @@ judge_workflow_run() {
 # endpoint with blanks (`"…/$(cat n)"`) as `_`: the whole call then stands for it.
 judge_api_content() {
   local path=$api_endpoint end="/?$" writes="" states="" refs="" endpoint_text=""
+  [ -z "$api_hidden_options" ] || refuse_hidden_method
   case $api_method in GET | HEAD) return 0 ;; esac
   if [ "$path" = _ ]; then path=$(printf '%s' "$1" | tr '\001' ' ') end=""; fi
   # Issue #406: what `..` leaves of a path is not read here, so the rules below could judge another one.
@@ -1424,7 +1513,7 @@ judge_api_content() {
   fi
   # Issue #416: the policy's patterns need a literal `repos/`, which a variable can hold. DELETE turns
   # Agent Merge or auto-merge off.
-  if [ "$api_method" != DELETE ] && [[ "$path" =~ /pulls/[^/]+/$merge_name_re$end ]]; then
+  if [ "$api_method" != DELETE ] && { [[ "$path" =~ /pulls/[^/]+/$merge_name_re$end ]] || names_merge; }; then
     deny "PA merges PRs and marks them ready, through Agent Merge and the cloud proxy's own paths too: tell PA the PR number; /dev-status lists it"
   fi
   if [ "$api_method" != DELETE ] && hidden_merge; then
@@ -2932,7 +3021,7 @@ read_nested_code() {
 
 gh_repo_assigned="" gh_repo_values="" gh_repo="" runnable="" hooks_env_seen="" default_target_read="" default_target=""
 closure_seen="" closure_quoted="" closure_target="" closure_effect="closes" closure_undo="it can be reopened" named_repo="" config_words=0 nested_code="" split_value="" quoted_bracket=""
-api_summary="" api_method="" api_endpoint="" api_path="" api_file_input="" cd_seen="" api_seen=""
+api_summary="" api_method="" api_endpoint="" api_path="" api_file_input="" api_hidden_options="" cd_seen="" api_seen=""
 
 # The policy's rendered forms that this tool's client cannot apply itself (#335, #338 and #390), on PART.
 judge_policy_forms() {
@@ -3401,7 +3490,8 @@ if [ -n "$nested_text" ]; then
     for part in ${nested_parts[@]+"${nested_parts[@]}"}; do
       [[ "$part" =~ $api_cmd_re ]] || continue
       judge_field_values "$part"
-      judge_api_call "$part"
+      fill_placeholder "$part"
+      judge_api_call "$filled_part"
     done
   fi
 fi

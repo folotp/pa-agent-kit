@@ -2263,6 +2263,7 @@ PROSE_RULES = [
     ("releases through `gh api`", "fields", "gh api -X POST repos/folotp/x/releases -F draft=false"),
     ("`gh api` forms of the policy, in every spelling", "call", "gh api -XPATCH repos/{owner}/{repo}/git/refs/heads/x -F force=true"),
     ("hidden repository of a `gh api` write", "call", "gh api -X PUT repos/$REPO/contents/a.md -f a=b"),
+    ("a merge whose path or method is hidden", "call", "gh api $OPTS repos/folotp/x/pulls/$N/merge"),
     ("workflow files and closures through `gh api`", "call", "gh api -X PATCH repos/{owner}/{repo}/issues/5 -f state=closed -f a=b$x"),
     ("`-c alias.*`", "written", "git -c alias.p=push p"),
 ]
@@ -3030,6 +3031,89 @@ PROXY_MERGE_DENIES = [
     "gh api -X PUT repos/folotp/pa-agent-kit/pulls/5//ccr/./auto_merge",
     "gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/ccr/auto%5Fmerge",
 ]
+# Issue #424: calls whose method is not written and may be in an expansion, or in what xargs adds.
+HIDDEN_METHOD_DENIES = [
+    'gh api $OPTS "$PR_URL/merge"',
+    'gh api "$PR_URL/merge" $OPTS',
+    "gh api repos/folotp/pa-agent-kit/pulls/$N/merge $OPTS",
+    "gh api $OPTS repos/folotp/pa-agent-kit/pulls/5/merge-async",
+    "gh api $OPTS repos/folotp/pa-agent-kit/pulls/5/ccr/auto_merge",
+    "gh api $OPTS repos/folotp/pa-agent-kit/pulls/5/$KIND",
+    'gh api $A $B "repos/folotp/pa-agent-kit/pulls/$N/merge"',
+    'gh api --paginate $OPTS --jq ". as $x" "https://api.github.com/repos/$REPO/pulls/$N/merge?x=y"',
+    'gh api $OPTS "repos/folotp/pa-agent-kit/pulls/$N/x/../merge"',
+    # Other expansions, and the name of an option.
+    'gh api "${OPTS[@]}" "$PR_URL/merge"',
+    'gh api "$PR_URL/merge" "$@"',
+    'gh api "$PR_URL/merge" ${METHOD:+-X $METHOD}',
+    'gh api $(cat a b) "$PR_URL/merge"',
+    'gh api "$PR_URL/merge" `cat opts`',
+    'gh api "$PR_URL/merge" -$OPTS',
+    'gh api "$PR_URL/merge" --$OPTION PUT',
+    'gh api "$PR_URL/merge" -i$OPTS',
+    # Around the call, and after a redirection.
+    'gh api "$PR_URL/merge" > out.json $OPTS',
+    '(cd x && gh api $OPTS "$PR_URL/merge")',
+    "[ $(gh api $OPTS $PR_URL/merge) = x ]",
+    "bash -c 'gh api $OPTS \"$PR_URL/merge\"'",
+    'x="$(gh api $OPTS "$PR_URL/merge")"',
+    # xargs adds the options, or the method.
+    'echo "-X PUT" | xargs gh api repos/folotp/pa-agent-kit/pulls/$N/merge',
+    "echo -XPUT | xargs -I{} gh api {} repos/folotp/pa-agent-kit/pulls/$N/merge",
+]
+# A method that is written, or that xargs adds after -X, where the merge stands behind a variable of options or is filled in by xargs.
+FILLED_MERGE_DENIES = [
+    "gh api -X POST $FLAGS repos/folotp/pa-agent-kit/pulls/5/ccr/ready_for_review",
+    "gh api -X PUT $A $B repos/folotp/pa-agent-kit/pulls/5/merge-async",
+    'echo "$PR_URL/merge" | xargs gh api -X PUT',
+    'echo "$PR_URL" | xargs -I{} gh api -X PUT "{}/merge"',
+    "cat paths | xargs -n1 -P 4 gh api --method put",
+    "echo PUT | xargs gh api repos/folotp/pa-agent-kit/pulls/$N/merge -X",
+    "echo merge | xargs -I{} gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/{}",
+    "echo merge | xargs -I@ gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/@",
+    "echo merge | xargs -n 1 -I KIND gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/KIND",
+    "echo merge | xargs -0I% gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/%",
+    "echo merge | xargs -J @ gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/@",
+    "echo merge | xargs -i gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/{}",
+    "echo merge | xargs --replace=R gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/R",
+    "echo merge | xargs -d '\\n' -I{} gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/{}",
+    "echo merge | xargs -I{} sh -c 'gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/{}'",
+    'x="$(echo merge | xargs -I{} gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/{})"',
+    "parallel gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/{1} ::: merge",
+]
+HIDDEN_METHOD_PASSES = [
+    # A written GET, and a path that shows no merge.
+    'gh api -X GET $FLAGS "$PR_URL/merge"',
+    'gh api --method GET "$PR_URL/merge" $FLAGS',
+    "gh api $FLAGS repos/folotp/pa-agent-kit/pulls",
+    'gh api "repos/folotp/pa-agent-kit/pulls/$N" $FLAGS',
+    'gh api $FLAGS "repos/folotp/pa-agent-kit/pulls/$N/files?per_page=100"',
+    'gh api "repos/$REPO/pulls" $FLAGS',
+    'gh api "$URL" $FLAGS',
+    "gh api $FLAGS repos/cli/cli/issues",
+    'gh api "$@"',
+    # An expansion that is no argument of gh: the value of an option, a redirection, a comment, a word of
+    # another command.
+    'gh api "$PR_URL/merge" --jq "$FILTER"',
+    'gh api "$PR_URL/merge" --jq \'. as $m | {a: $m.b, c: "$x"}\'',
+    'gh api "$PR_URL/merge" -q$FILTER --cache $TIME -H "$HEADER"',
+    'gh api "$PR_URL/merge" > $OUT 2> $ERRORS',
+    'gh api "$PR_URL/merge" >> "$TMP/log" 2>&1',
+    'gh api "$PR_URL/merge" # see $OPTS',
+    'gh api $(cat a $b)/merge',
+    "if [ $(gh api $PR_URL/merge --jq .n) -gt $MAX ]; then echo x; fi",
+    "n=$(gh api $PR_URL/merge) m=$X",
+    "echo `gh api $PR_URL/merge` $X",
+    # xargs: reads, and writes to other endpoints.
+    "cat paths | xargs gh api --paginate",
+    "cat numbers | xargs -I{} gh api repos/folotp/pa-agent-kit/pulls/{}/merge",
+    "cat numbers | xargs -I{} gh api -X POST repos/folotp/pa-agent-kit/issues/{}/comments -f body=x",
+    "cat numbers | xargs -I@ gh api -X PATCH repos/folotp/pa-agent-kit/pulls/@ -f title=x",
+    "cat numbers | xargs -I N gh api -X PUT repos/folotp/pa-agent-kit/pulls/N/update-branch",
+    "cat labels | xargs gh api -X POST repos/folotp/pa-agent-kit/issues/5/labels -f",
+    "parallel gh api 'repos/{owner}/{repo}/pulls/{}' ::: 1 2",
+    "gh api -X POST repos/folotp/pa-agent-kit/issues/5/comments -f title=a/xargs -f body=x",
+]
 
 
 class HiddenMergeTest(GuardAssertions):
@@ -3044,6 +3128,21 @@ class HiddenMergeTest(GuardAssertions):
         root = checkout(self)
         for command in PROXY_MERGE_DENIES:
             self.assertDeniedEverywhere(command, "PA merges PRs and marks them ready", cwd=root)
+
+    def test_a_merge_whose_method_may_be_hidden_is_refused_in_every_client(self):
+        root = checkout(self)
+        for command in HIDDEN_METHOD_DENIES:
+            self.assertDeniedEverywhere(command, "PA merges PRs, and this gh api call may be a merge", "-X GET", cwd=root)
+
+    def test_a_merge_behind_options_or_filled_in_by_xargs_is_refused_in_every_client(self):
+        root = checkout(self)
+        for command in FILLED_MERGE_DENIES:
+            self.assertDeniedEverywhere(command, "PA merges PRs", cwd=root)
+
+    def test_options_in_a_variable_and_xargs_pass_where_nothing_shows_a_merge(self):
+        root = checkout(self)
+        for command in HIDDEN_METHOD_PASSES:
+            self.assertAllowedEverywhere(command, cwd=root)
 
     def test_a_read_and_a_write_to_another_endpoint_pass(self):
         root = checkout(self)
@@ -3196,8 +3295,9 @@ HIDDEN_REPO_DENIES = [
     # xargs fills in the repository, or adds the path.
     "cat repos | xargs -I{} gh pr create -R {} --draft --title x --body y",
     "cat repos | xargs -I% gh api -X PUT repos/%/contents/a.md -f message=x",
-    "cat paths | xargs gh api -X PUT",
+    "cat paths | xargs gh api -X POST -f a=b",
     "cat repos | xargs -I@ gh pr create -R @ --draft --title x --body y",
+    "cat repos | xargs -I@ gh api -X PUT repos/@/contents/a.md -f message=x",
     "cat repos | xargs gh pr create --draft --title x --body y -R",
     'cat urls | xargs -I{} gh api -X PUT "{}/contents/a.md"',
     "bash -c 'gh pr create -R $REPO --draft --title x --body y'",
