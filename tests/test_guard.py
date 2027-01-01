@@ -3061,7 +3061,8 @@ HIDDEN_METHOD_DENIES = [
     'echo "-X PUT" | xargs gh api repos/folotp/pa-agent-kit/pulls/$N/merge',
     "echo -XPUT | xargs -I{} gh api {} repos/folotp/pa-agent-kit/pulls/$N/merge",
 ]
-# A method that is written, or that xargs adds after -X, where the merge stands behind a variable of options or is filled in by xargs.
+# A method that is written, or that xargs adds after -X, where the merge stands behind a variable of options or is
+# filled in by xargs.
 FILLED_MERGE_DENIES = [
     "gh api -X POST $FLAGS repos/folotp/pa-agent-kit/pulls/5/ccr/ready_for_review",
     "gh api -X PUT $A $B repos/folotp/pa-agent-kit/pulls/5/merge-async",
@@ -3080,6 +3081,46 @@ FILLED_MERGE_DENIES = [
     "echo merge | xargs -I{} sh -c 'gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/{}'",
     'x="$(echo merge | xargs -I{} gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/{})"',
     "parallel gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/{1} ::: merge",
+]
+# Rarer spellings of both, which a review of the fix found. Every client reads them through the code that the lists
+# above run in each, so one client's shell tool is enough here.
+RARE_HIDDEN_DENIES = [
+    'gh api ${OPTS[@]+"${OPTS[@]}"} "$PR_URL/merge"',
+    'gh api "$PR_URL/merge" ${OPTS[@]+"${OPTS[@]}"}',
+    '(echo -XPUT | xargs gh api "$PR_URL/merge")',
+    'echo -XPUT | xargs gh api "$PR_URL/merge" # note',
+    '(echo -XPUT | xargs gh api "$PR_URL/merge") > log',
+    'x=$(echo -XPUT | xargs gh api $PR_URL/merge)',
+    'x=`echo -XPUT | xargs gh api $PR_URL/merge`',
+    '(cat paths | xargs gh api -X PUT)',
+    'cat paths | xargs gh api -X PUT # note',
+    'gh api --$OPTION PUT "$PR_URL/merge"',
+    'gh api $FLAG PUT "$PR_URL/merge"',
+    'gh api $FLAG PUT repos/folotp/pa-agent-kit/pulls/$N/merge',
+    'gh api -X PUT $FLAG json repos/folotp/pa-agent-kit/pulls/$N/merge',
+    'echo -XPUT | parallel gh api "$PR_URL/merge"',
+    'parallel gh api "$PR_URL/merge" ::: -XPUT',
+    'echo -XPUT | xargs -I R gh api R "$PR_URL/merge"',
+    'echo merge | xargs -I P gh api -X PUT repos/folotp/pa-agent-kit/pulls/$PR/P',
+    'parallel gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/{/.} ::: merge.x',
+    'parallel gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/{2.} ::: a ::: merge.x',
+    'parallel gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/{10} ::: merge',
+    'parallel -j 4 --bar gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/{} ::: merge',
+    'parallel -j4 --jobs 4 -I@ gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/@ ::: merge',
+    'echo merge | xargs -ainput.txt -I@ gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/@',
+    'echo merge | xargs --re=@ gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/@',
+    'echo merge | xargs --arg-file input.txt -I@ gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/@',
+    "echo merge | xargs -E '' -I@ gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/@",
+    'echo merge | xargs -rtI@ gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/@',
+    'echo merge | xargs -I^ gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/^',
+    r"echo merge | xargs -I'\' gh api -X PUT 'repos/folotp/pa-agent-kit/pulls/5/\'",
+    "echo merge | xargs -I'[x]' gh api -X PUT 'repos/folotp/pa-agent-kit/pulls/5/[x]'",
+    'printf x | xargs -0 env -i PATH="$PATH" gh api "$PR_URL/merge"',
+    'parallel gh api -X PUT ::: "$PR_URL/merge"',
+    "parallel 'gh api -X PUT repos/folotp/pa-agent-kit/pulls/5/{}' ::: merge",
+    '''parallel 'gh api -X PUT' ::: "$PR_URL/merge"''',
+    """parallel ::: 'gh api -X PUT "$PR_URL/merge"' 'echo x'""",
+    'gh api $(echo "a b" c) "$PR_URL/merge"',
 ]
 HIDDEN_METHOD_PASSES = [
     # A written GET, and a path that shows no merge.
@@ -3114,6 +3155,22 @@ HIDDEN_METHOD_PASSES = [
     "parallel gh api 'repos/{owner}/{repo}/pulls/{}' ::: 1 2",
     "gh api -X POST repos/folotp/pa-agent-kit/issues/5/comments -f title=a/xargs -f body=x",
 ]
+RARE_HIDDEN_PASSES = [
+    'gh api ${OPTS[@]+"${OPTS[@]}"} repos/folotp/pa-agent-kit/pulls',
+    'gh api $FLAG json repos/folotp/pa-agent-kit/pulls/$N/files',
+    'gh api -X PUT $FLAG json repos/folotp/pa-agent-kit/issues/5/labels -f "labels[]=x"',
+    '''gh api --jq '.a)' "$PR_URL/merge"''',
+    """gh api --jq '.[] | select(.a | test("x(y"))' "$PR_URL/merge" > $OUT""",
+    '(cat numbers | xargs -I{} gh api repos/folotp/pa-agent-kit/pulls/{}/merge)',
+    'parallel gh api "repos/folotp/pa-agent-kit/pulls/{}/merge" ::: 1 2 3',
+    "parallel -j4 'gh api repos/folotp/pa-agent-kit/pulls/{}/files' ::: 1 2 3",
+    'parallel gh api -X POST repos/folotp/pa-agent-kit/issues/{}/comments -f body=x ::: 1 2',
+    'cat numbers | parallel gh api repos/folotp/pa-agent-kit/pulls/{} --jq .title',
+    'cat numbers | xargs -n1 env GH_PAGER= gh api --paginate',
+    'cat numbers | xargs -I R gh api "repos/folotp/pa-agent-kit/pulls/R/files"',
+    'n=$(gh api "$PR_URL/merge" --jq "$(cat a b)") m=$X',
+    'if gh api "$PR_URL/merge" --silent; then echo $X; fi',
+]
 
 
 class HiddenMergeTest(GuardAssertions):
@@ -3137,12 +3194,33 @@ class HiddenMergeTest(GuardAssertions):
     def test_a_merge_behind_options_or_filled_in_by_xargs_is_refused_in_every_client(self):
         root = checkout(self)
         for command in FILLED_MERGE_DENIES:
-            self.assertDeniedEverywhere(command, "PA merges PRs", cwd=root)
+            self.assertDeniedEverywhere(command, "PA merges", cwd=root)
+
+    def test_the_rarer_spellings_of_a_hidden_merge_are_refused(self):
+        root = checkout(self)
+        for command in RARE_HIDDEN_DENIES:
+            self.assertDeniedEverywhere(command, "PA merges", tools="Bash", cwd=root)
 
     def test_options_in_a_variable_and_xargs_pass_where_nothing_shows_a_merge(self):
         root = checkout(self)
         for command in HIDDEN_METHOD_PASSES:
             self.assertAllowedEverywhere(command, cwd=root)
+        for command in RARE_HIDDEN_PASSES:
+            with self.subTest(command=command):
+                self.assertAllowed(run_guard("claude", {**claude(command), "cwd": root}))
+
+    def test_long_bodies_beside_brackets_and_placeholders_are_judged_in_time(self):
+        """Counting brackets and filling placeholders stay linear in Bash 3.2, where a `${word//…}` is not."""
+        root = checkout(self)
+        write = "gh api -X POST repos/folotp/pa-agent-kit/issues/5/comments "
+        for name, command in {
+            "words of an open substitution": write + "-f a=$(echo " + ("'" + "()" * 20 + "' ") * 400 + ")",
+            "a body full of brackets": write + "-f body='" + "text (see x) " * 7000 + "'",
+            "a body full of placeholders": "cat n | xargs -I{} " + write + "-f body='" + "see:{},x:" * 2000 + "'",
+            "many calls of xargs": "cat n | xargs -I{} gh api repos/folotp/pa-agent-kit/pulls/{}/comments; " * 100,
+        }.items():
+            with self.subTest(name):
+                self.assertAllowed(self.judged_in_time(lambda: run_guard("claude", {**claude(command), "cwd": root})))
 
     def test_a_read_and_a_write_to_another_endpoint_pass(self):
         root = checkout(self)
