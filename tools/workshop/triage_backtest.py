@@ -32,7 +32,7 @@ approved method), although production scores it: such a candidate can only be pr
 import contextlib
 import json
 import sys
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,7 +42,6 @@ import triage_github  # noqa: E402
 from issue_triage import apply, client, config, evidence, plan, projection, queue, scorer, workflow  # noqa: E402
 
 COUNTERS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
-SWEEP_DAYS = 7
 SYNTHETIC_READY = {"ready": True, "missing": []}
 
 
@@ -264,14 +263,21 @@ def parent_moments(repository, parent):
     for span, after in zip(spans, spans[1:] + [None]):
         if not span["state"]:
             continue
-        lasts = after is None or days_between(span["since"], after["since"]) >= SWEEP_DAYS
+        lasts = after is None or swept(span["since"], after["since"])
         if span["seen"] or lasts:
             found.append((span["seen"] or span["since"], span["steps"]))
     return found
 
 
-def days_between(first, second):
-    return (date.fromisoformat(second[:10]) - date.fromisoformat(first[:10])).days
+def swept(first, second):
+    """Whether a weekly sweep (Monday 04:17 UTC, `issue-triage.yml`) ran after `first` and before `second`.
+
+    A sweep handles one group of open issues, and which one a past week picked cannot be rebuilt, so every
+    sweep is taken to reach the parent: the check may report a closure too many, never one too few.
+    """
+    start, end = (datetime.fromisoformat(at.replace("Z", "+00:00")) for at in (first, second))
+    monday = (start - timedelta(days=start.weekday())).replace(hour=4, minute=17, second=0, microsecond=0)
+    return (monday if monday > start else monday + timedelta(days=7)) < end
 
 
 def closes_at(repository, parent, steps):
@@ -342,8 +348,11 @@ def checks(repository):
     """Every check that needs no model, over every issue of the repository."""
     numbers = sorted(repository["issues"])
     overwrite = [overwrite_check(repository, number) for number in numbers]
-    parents = [parent_check(repository, int(parent)) for parent in sorted(repository["history"], key=int)
-               if int(parent) in repository["issues"] and repository["issues"][int(parent)].get("sub_total")]
+    # A parent whose steps were all removed since counts no step today, and may still have been closed wrongly.
+    parents = [parent_check(repository, int(parent))
+               for parent, events in sorted(repository["history"].items(), key=lambda item: int(item[0]))
+               if int(parent) in repository["issues"] and (repository["issues"][int(parent)].get("sub_total")
+                                                           or any(e["event"] == "added" for e in events))]
     return {"issues": len(numbers),
             "overwrite": {"checked": sum(r["checked"] for r in overwrite),
                           "not_reached": [r["issue"] for r in overwrite if not r["checked"]],

@@ -117,6 +117,18 @@ class Backtest(unittest.TestCase):
                           step("12", "closed", 12, "completed"), step("25", "added", 12)]}
         self.assertEqual("early", backtest.parent_check(self.repository(history=history), 10)["verdict"])
 
+    def test_a_short_finished_state_is_seen_when_a_weekly_sweep_falls_in_it(self):
+        # 2026-11-16 is a Monday: the step closed on the 12th is linked on the Sunday, an open one on the Tuesday.
+        history = {"10": [step("12", "closed", 11, "completed"), step("15", "added", 11), step("17", "added", 12)]}
+        self.assertEqual("early", backtest.parent_check(self.repository(history=history), 10)["verdict"])
+
+    def test_a_parent_whose_steps_were_all_removed_is_still_checked(self):
+        repository = self.repository()
+        repository["history"]["10"] += [step("25", "removed", 11), step("25", "removed", 12)]
+        repository["issues"][10] = dict(repository["issues"][10], sub_total=0)
+        verdicts = {p["issue"]: p["verdict"] for p in backtest.checks(repository)["parents"]}
+        self.assertEqual("early", verdicts[10])
+
     def test_a_parent_with_a_step_missing_from_the_data_is_not_passed_as_never(self):
         history = {"10": [step("11", "added", 99), step("12", "closed", 99, "completed")]}
         self.assertEqual("not_evaluated", backtest.parent_check(self.repository(history=history), 10)["verdict"])
