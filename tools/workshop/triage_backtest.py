@@ -37,7 +37,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(ROOT / "harness" / "lib"), str(ROOT / "tests")]
 import triage_github  # noqa: E402
-from issue_triage import apply, client, config, evidence, plan, projection, scorer, workflow  # noqa: E402
+from issue_triage import apply, client, config, evidence, plan, projection, queue, scorer, workflow  # noqa: E402
 
 COUNTERS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 SWEEP_DAYS = 7
@@ -81,7 +81,8 @@ class World(triage_github.Sim):
         super().__init__(mode="apply", labels=tuple(repository["labels"]))
         self.config = repository["config"]
         self.users = {item["user"]["login"]: item["user"] for item in repository["issues"].values()}
-        self.users.setdefault(owner_of(repository)["login"], owner_of(repository))
+        owner = owner_of(repository)
+        self.users.setdefault(owner["login"], owner)
         agent = self.users.get("folotp-agent")
         self.write_actor = agent or triage_github.CLAUDE
 
@@ -343,10 +344,7 @@ def cost(scores):
     """Runs, tokens, turns and duration per `model/effort` (D16 §10)."""
     totals = {}
     for entry in scores:
-        total = totals.setdefault("%s/%s" % (entry["model"], entry["effort"]), {"runs": 0})
-        total["runs"] += 1
-        for key, value in entry["usage"].items():
-            total[key] = total.get(key, 0) + value
+        queue.add_usage(totals, {"%s/%s" % (entry["model"], entry["effort"]): dict(entry["usage"], runs=1)})
     return totals
 
 
