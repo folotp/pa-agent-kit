@@ -1344,9 +1344,10 @@ class PathSpellingTest(ApprovalAssertions):
 
     def test_options_in_a_variable_before_the_path_do_not_hide_it(self):
         """Issue #424: gh api takes one argument, so the word after a lone expansion is the endpoint."""
-        for command in (f"gh api -X PUT $FLAGS {self.REPO}/contents/.github/workflows/ci.yml -f message=x",
-                        f"gh api -X PUT $A $B {self.REPO}/contents/.github/workflows/ci.yml -f message=x"):
-            self.assertNeedsPA(command, ".github/workflows/")
+        write = f"{self.REPO}/contents/.github/workflows/ci.yml -f message=x"
+        self.assertNeedsPA(f"gh api -X PUT $FLAGS {write}", ".github/workflows/")
+        # Of two, the first may be the endpoint and the second an option that takes the path as its value.
+        self.assertRefused(f"gh api -X PUT $A $B {write}")
         self.assertRefused("gh api -X POST $FLAGS repos/cli/cli/issues -f title=x", "cli/cli")
         self.assertRefused("gh api $FLAGS graphql -F query=@doc.graphql", "GraphQL document from a file")
         self.assertRefused(f"gh api -X POST $FLAGS {self.REPO}/{self.DISPATCH} -f ref=main", "Release write workflow")

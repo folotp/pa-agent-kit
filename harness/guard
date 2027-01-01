@@ -1041,17 +1041,17 @@ deny_upstream() {
 # read. PART comes from the quote-aware view, where a quoted argument with blanks is one word
 # holding \001: it becomes `_`, so prose in a body is not read as the call. Past 512 words the
 # guard denies rather than run past the hook timeout. api_endpoint is the endpoint, also behind a lone
-# expansion (`$FLAGS repos/…`), and api_path the same as the command writes it. api_arguments holds each
-# argument but the lone expansions, as written: gh takes one, so a second one is the value of an option that
-# an expansion holds, or the endpoint after it (`$FLAG PUT repos/…`). api_hidden_options says that no method
+# expansion (`$FLAGS repos/…`), and api_path the same as the command writes it. gh takes one argument, so of
+# several some are options in an expansion, or the value of one (`$FLAG PUT repos/…`, `"$URL" $FLAG json`):
+# where no word is surely the endpoint, api_arguments holds each that may be, as written. api_hidden_options says that no method
 # is written and that an expansion stands where an option does, so it may hold one (issue #424): a word of
 # its own beside the endpoint (`$OPTS`, `"$@"`), or the name of an option (`-$OPTS`). Neither means anything
 # for a PART of the flat view, where the words of a quoted jq filter (`. as $x`) look the same.
 canonical_api_call() {
   local lead="" inner="" global="" after="" word="" value="" method="" force="" field="" i=0 j=0 n=0 IFS=$' \t'
-  local previous="" inside="" over="" lone="" provisional="" arguments=0 depth=0 ticked=0 opened=0 closed=0 ticks=0
+  local previous="" inside="" over="" lone="" arguments=0 sure=0 best=-1 taken=-1 expanders=0 depth=0 ticked=0 opened=0 closed=0 ticks=0
   api_method="" api_endpoint="" api_path="" api_file_input="" api_hidden_options="" api_arguments=()
-  local -a words raw_words options positional fields not_gh
+  local -a words raw_words options positional fields not_gh lone_words
   api_canonical=""
   [[ "$1" =~ $api_cmd_re ]] || return 0
   bound_match
@@ -1074,10 +1074,10 @@ canonical_api_call() {
   for ((i = 0; i < n; i++)); do
     word=${words[i]}
     raw_words+=("$word")
-    # not_gh marks the words that are no argument of gh: a comment, a redirection and its file, the later
-    # words of an unquoted `$(cat n)`, and what follows the end of a substitution or a subshell around the
+    # not_gh marks the words that are no argument of gh: a comment, the inputs of parallel (`::: a b`), a
+    # redirection and its file, the later words of an unquoted `$(cat n)`, and what follows the end of a substitution or a subshell around the
     # call, bar the arguments that xargs adds.
-    [[ "$word" != "#"* ]] || over=1
+    [[ "$word" != "#"* && "$word" != :::* ]] || over=1
     if [[ "$word" != "$xargs_adds" ]] &&
       [[ -n "$over$inside" || "$previous" == *[\<\>] || "$previous" == *[\<\>]\& || ( "$word" == *[\<\>]* && "$word" != [\$\`]* ) ]]; then
       not_gh[i]=1
@@ -1102,7 +1102,7 @@ canonical_api_call() {
     [[ ! "$word" =~ ^(.*[^\)\`])[\)\`]+$ ]] || word=${BASH_REMATCH[1]}
     words[i]=$word
   done
-  options=() positional=() fields=()
+  options=() positional=() fields=() lone_words=()
   i=0
   while [ "$i" -lt "$n" ]; do
     word=${words[i]} value=${words[i + 1]:-}
@@ -1124,7 +1124,9 @@ canonical_api_call() {
       -H | --header | -q | --jq | -t | --template | --hostname | --cache | -p | --preview)
         options+=("$word" "$value") i=$((i + 2)); continue ;;
       -*)
-        [[ ! "$word" =~ ^-(-[^=]*)?$expansion_re ]] || api_hidden_options=1
+        if [[ "$word" =~ ^-(-[^=]*)?$expansion_re ]]; then
+          api_hidden_options=1 expanders=$((expanders + 1)) taken=$((i + 1))
+        fi
         options+=("$word") i=$((i + 1)); continue ;;
       *)
         if [[ "${#positional[@]}" -eq 0 || -z "${not_gh[i]:-}" ]]; then
@@ -1134,18 +1136,27 @@ canonical_api_call() {
             unfinished_substitution "$value" || break
             value+=" ${raw_words[j]}"
           done
-          # The first word stays the endpoint until one comes that is surely an argument, and until an
-          # argument that is more than a lone expansion, which may hold options, or nothing.
-          if [[ "${#positional[@]}" -eq 0 || -n "$provisional" ]]; then
-            api_path=$value api_endpoint=$word provisional=""
-            [[ -z "${not_gh[i]:-}" ]] && ! lone_expansion "$value" || provisional=1
-          fi
-          if [ -z "${not_gh[i]:-}" ]; then
+          # How surely the word is the endpoint: 0 when it may be no argument of gh, 1 for a lone expansion,
+          # which may hold options, or nothing, 2 right after an expansion, which may hold the option that
+          # takes it, and 3 for any other. The first of the surest is the endpoint.
+          sure=3
+          if [ -n "${not_gh[i]:-}" ]; then
+            sure=0
+          else
             arguments=$((arguments + 1))
             [[ "$value" != [\$\`]* ]] || lone=1
-            lone_expansion "$value" || api_arguments+=("$value")
+            if lone_expansion "$value"; then
+              sure=1 expanders=$((expanders + 1)) lone_words+=("$value")
+            else
+              [ "$taken" -ne "$i" ] || sure=2
+              api_arguments+=("$value")
+            fi
           fi
+          if [ "$sure" -gt "$best" ]; then best=$sure api_path=$value api_endpoint=$word; fi
+          [ "$sure" -ne 1 ] || taken=$j
         fi
+        # The word after a redirection still follows the expansion before it.
+        [[ -z "${not_gh[i]:-}" || "$taken" -ne "$i" ]] || taken=$((i + 1))
         positional+=("$word") i=$((i + 1)); continue ;;
     esac
     field=1
@@ -1164,6 +1175,12 @@ canonical_api_call() {
     fi
   done
   [[ -z "$lone" || "$arguments" -lt 2 ]] || api_hidden_options=1
+  if [ "$best" -eq 3 ]; then
+    api_arguments=()
+  elif [[ "$best" -eq 2 && "$expanders" -gt 1 ]]; then
+    # One expansion may take the other words, so another may be the endpoint.
+    api_arguments+=(${lone_words[@]+"${lone_words[@]}"})
+  fi
   [ -z "$method" ] || api_hidden_options=""
   shopt -s nocasematch
   case $method in
@@ -1198,7 +1215,8 @@ judge_api_call() {
 # in, so that the rules of a gh api call read it as one: the placeholder that -I, -J, -i or --replace names,
 # and for parallel each of its replacement strings (`{}`, `{1}`, `{/.}`). Where the command holds none, the
 # arguments stand at its end as `${xargs_adds}`, in place of the inputs after `:::`. fill_program is then the
-# program, and fill_added what was added.
+# program, and fill_added what was added. The caller judges PART as written too: a placeholder can be a word of the
+# command itself (`-I gh`), which the filled text then no longer shows.
 # shellcheck disable=SC2016 # the literal texts, which the rules read as expansions
 xargs_fill='${xargs}' xargs_adds='${xargs_adds}'
 filled_part="" fill_program="" fill_added=""
@@ -1303,10 +1321,16 @@ read_placeholder() {
 # judged too, to DEPTH 2 (`bash -c '…'`, `x="$(gh api …)"`). So is a quoted argument of parallel, which runs
 # its words as shell code.
 judge_api_spelling() {
-  local part="" depth=${2:-0} word="" previous="" code="" inner="" program="" added="" IFS=$' \t'
-  local -a words
+  local filled="" program="" added=""
   fill_placeholder "$1"
-  part=$filled_part program=$fill_program added=$fill_added
+  filled=$filled_part program=$fill_program added=$fill_added
+  judge_api_words "$filled" "${2:-0}" "$program" "$added"
+  [ "$filled" = "$1" ] || judge_api_words "$1" "${2:-0}"
+}
+# The same for PART with what the program $3 fills in, and $4, what it adds at the end.
+judge_api_words() {
+  local part=$1 depth=$2 word="" previous="" code="" inner="" program=${3:-} added=${4:-} IFS=$' \t'
+  local -a words
   judge_api_call "$part"
   [[ "$part" == *$'\001'* && "$part" == *gh* ]] || return 0
   [ "$depth" -lt 2 ] || deny "cannot read shell code quoted three levels deep: run the inner command directly"
@@ -1465,8 +1489,7 @@ hidden_merge() {
   [[ "$merge_names|" == *"$last|"* ]] || return 1
   [[ "$1" != PATCH || -n "$last" || "$path" =~ (^|/)pulls/[^/]+/(ccr/)?[^/]*$ ]]
 }
-# Whether an argument of the gh api call may name a merge, sent with the method $1, or goes through a `..`.
-# More than one counts only where an expansion may hold an option, whose value one of them then is.
+# Whether a word that may be the endpoint may name a merge, sent with the method $1, or goes through a `..`.
 may_merge() {
   local api_path=$api_path
   for api_path in ${api_arguments[@]+"${api_arguments[@]}"} "$api_path"; do
@@ -1505,8 +1528,15 @@ read_starred_path() {
 # an option took what xargs adds. gh's own {owner} and {repo} are read elsewhere (gh_repo_written,
 # foreign_post_target), and a path such as `orgs/$ORG/…` names no repository.
 hidden_api_repo() {
-  local start=""
+  local api_path=$api_path
   if [ -z "$api_path" ]; then [[ "$1" =~ $xargs_re ]]; return; fi
+  for api_path in ${api_arguments[@]+"${api_arguments[@]}"} "$api_path"; do
+    ! hidden_path_repo || return 0
+  done
+  return 1
+}
+hidden_path_repo() {
+  local start=""
   [[ "$api_path" =~ $hidden_char ]] || return 1
   read_starred_path || return 0
   # A percent escape is no placeholder of xargs, and plain_api_paths gives the path without it too.
@@ -3585,6 +3615,7 @@ if [ -n "$nested_text" ]; then
       judge_field_values "$part"
       fill_placeholder "$part"
       judge_api_call "$filled_part"
+      [ "$filled_part" = "$part" ] || judge_api_call "$part"
     done
   fi
 fi

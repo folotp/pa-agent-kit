@@ -3122,6 +3122,24 @@ RARE_HIDDEN_DENIES = [
     """parallel ::: 'gh api -X PUT "$PR_URL/merge"' 'echo x'""",
     'gh api $(echo "a b" c) "$PR_URL/merge"',
 ]
+# Writes that pass when only the filled-in text, or only the likeliest endpoint, is judged, as a first version of the
+# fix for #424 did: a placeholder that is a word of the command itself, an endpoint beside an expansion
+# that may take the word after it as the value of an option, and the inputs of parallel after an endpoint.
+MISREAD_WRITE_DENIES = [
+    'echo gh | xargs -Igh gh api -XPUT "$PR_URL/merge"',
+    'echo api | xargs -I api gh api -XPUT "$PR_URL/merge"',
+    'echo gh | xargs -Igh gh api -XPUT repos/folotp/pa-agent-kit/pulls/5/merge',
+    'echo g | xargs -Ig gh api -XPUT "$PR_URL/merge"',
+    'echo a | xargs -I a gh api -XPUT "$PR_URL/merge"',
+    'echo PUT | xargs -I T gh api -X PUT "$PR_URL/merge"',
+    'gh api -X DELETE "$URL" $FLAG Accept:application/vnd.github+json',
+    'gh api -X PUT "$URL" $FLAG json',
+    'gh api -X POST "$URL" $FLAG json -f a=b',
+    "parallel 'gh api $(cat n) -X DELETE' ::: merge",
+    "parallel 'gh api -X PUT $(cat n)' ::: merge",
+    'gh api -X DELETE "$URL" --$OPTION Accept:x',
+    "gh api -X PUT $FLAG json repos/$REPO/contents/a.md -f message=x",
+]
 HIDDEN_METHOD_PASSES = [
     # A written GET, and a path that shows no merge.
     'gh api -X GET $FLAGS "$PR_URL/merge"',
@@ -3156,6 +3174,10 @@ HIDDEN_METHOD_PASSES = [
     "gh api -X POST repos/folotp/pa-agent-kit/issues/5/comments -f title=a/xargs -f body=x",
 ]
 RARE_HIDDEN_PASSES = [
+    # One word is surely the endpoint, so the expansions hold options.
+    'gh api -X PUT $A $B --silent repos/folotp/pa-agent-kit/issues/5/labels -f "labels[]=x"',
+    "gh api -X POST repos/folotp/pa-agent-kit/issues/5/comments $A $B -f body=x",
+    "cat numbers | xargs -I gh gh api repos/folotp/pa-agent-kit/pulls",
     'gh api ${OPTS[@]+"${OPTS[@]}"} repos/folotp/pa-agent-kit/pulls',
     'gh api $FLAG json repos/folotp/pa-agent-kit/pulls/$N/files',
     'gh api -X PUT $FLAG json repos/folotp/pa-agent-kit/issues/5/labels -f "labels[]=x"',
@@ -3200,6 +3222,11 @@ class HiddenMergeTest(GuardAssertions):
         root = checkout(self)
         for command in RARE_HIDDEN_DENIES:
             self.assertDeniedEverywhere(command, "PA merges", tools="Bash", cwd=root)
+
+    def test_a_placeholder_or_an_option_value_does_not_hide_a_write(self):
+        root = checkout(self)
+        for command in MISREAD_WRITE_DENIES:
+            self.assertDeniedEverywhere(command, cwd=root)
 
     def test_options_in_a_variable_and_xargs_pass_where_nothing_shows_a_merge(self):
         root = checkout(self)
