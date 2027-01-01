@@ -129,7 +129,8 @@ Execution work for a decision already recorded goes in an issue, not a new ADR.
 | [0006](../../harness/docs/adr/0006-cross-repository-issue-work-and-reads.md) | Cross-repository reads and issue work across PA's repositories | Proposed |
 | [0007](../../harness/docs/adr/0007-github-access-identities-and-approvals.md) | GitHub access, identities and approvals in every client and session kind | Accepted |
 | [0008](../../harness/docs/adr/0008-guard-plugin-where-repository-hooks-do-not-load.md) | A plugin runs the guard where Claude Code does not load the repository's hooks | Accepted |
-| [0009](../../harness/docs/adr/0009-triage-started-on-request.md) | Triage started on request has its own daily limit | Accepted |
+| [0009](../../harness/docs/adr/0009-triage-started-on-request.md) | Triage started on request has its own daily limit | Accepted; amended by 0010 |
+| [0010](../../harness/docs/adr/0010-triage-requested-by-criterion.md) | PA can name the issues to triage by a criterion | Accepted |
 
 ### Plugin logs (`plugins/<name>/docs/adr/`)
 

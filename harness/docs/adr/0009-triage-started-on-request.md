@@ -1,6 +1,6 @@
 # 0009 — Triage started on request has its own daily limit
 
-- **Status:** Accepted (takes effect when PA merges the pull request that adds it)
+- **Status:** Accepted (takes effect when PA merges the pull request that adds it); amended by [0010](0010-triage-requested-by-criterion.md)
 - **Date:** 2027-01-01
 - **Deciders:** PA
 - **Consulted:** Claude, author of this record and of the change for

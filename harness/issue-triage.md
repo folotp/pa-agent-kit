@@ -434,7 +434,10 @@ the repository configuration. The summaries retain past triage writes.
   to do. It refuses an outsider's issue.
 - **Triage it now:** on GitHub, open Actions → Issue triage → Run workflow and
   type the issue number. Or tell a session "triage #n", which runs
-  `issue-triage run <n>`. Neither uses the day's 20 automated calls
+  `issue-triage run <n>`. You can also describe the issues ("triage all open
+  issues about organon"), or type `/dev-issue-triage` with numbers or a
+  description (`$dev-issue-triage` in Codex). The session says what it matched,
+  and asks you first above 10. Neither way uses the day's 20 automated calls
   ([section 6](#6-cost)). An issue whose content has not changed since its last
   judgment is not judged again.
 - **Stuck?** Read the headline: it names who is expected and since when. If

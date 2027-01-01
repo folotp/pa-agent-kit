@@ -1,0 +1,5 @@
+interface:
+  display_name: "PA Dev · Issue triage"
+  short_description: "Start triage on issues by number or criterion"
+policy:
+  allow_implicit_invocation: false

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- `github-issues`: PA can name the issues to triage by a criterion, and a session finds them before it runs.
+
 ## 0.2.0
 
 - `github-issues`: a session starts triage on the issues PA names, with `run N`.
