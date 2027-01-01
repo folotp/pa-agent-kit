@@ -1,12 +1,11 @@
 # 0001 — Issue triage and the issue state machine in the harness core
 
-- **Status:** Proposed. This record is a work in progress, and it is edited in
-  place until triage reaches production (PA, 2026-12-07). It becomes
-  Accepted only when the full implementation is complete (session R10 of
-  the [implementation plan](../issue-triage-implementation-plan.md)). Until
-  then, every change to a decision is an update of this record, never a
-  supersession (PA, 2026-12-10). It replaces the
-  former records 0001, 0002 and 0003. Those three were Accepted but had not
+- **Status:** Accepted on 2027-01-01, when triage goes to production in
+  pa-agent-kit (session R10 of the
+  [implementation plan](../issue-triage-implementation-plan.md), #246). Until
+  then it was Proposed and edited in place (PA, 2026-12-07 and 2026-12-10).
+  From now on it is append-only: a changed decision is a new ADR. It replaces
+  the former records 0001, 0002 and 0003. Those three were Accepted but had not
   shipped. PA merged them into this record on 2026-12-07, as the owner's
   exception described in
   [`docs/adr/README.md`](../../../docs/adr/README.md) ("Append-only
@@ -15,11 +14,12 @@
 - **Date:** 2026-12-07, simplified in place on 2026-12-12 (Appendix A, rows
   62 to 88), aligned in place with harness
   [ADR 0007](0007-github-access-identities-and-approvals.md) on 2026-12-14
-  (row 92); the Antigravity exception added on 2026-12-23 (row 95)
+  (row 92); the Antigravity exception added on 2026-12-23 (row 95); accepted
+  on 2027-01-01 (row 102)
 - **Deciders:** PA (repository owner)
-- **Amends, once accepted:** root
+- **Amends:** root
   [ADR 0003](../../../docs/adr/0003-same-behavior-in-every-client-and-session-kind.md),
-  by adding one approved exception ([D11](#d11-execution), "Antigravity")
+  by adding the approved exception X26 ([D11](#d11-execution), "Antigravity")
 - **Consulted:** Codex, author of the first design; Claude, author of the
   revised designs, the spikes #177 and #187, the field probes and this record;
   a review panel of agents over three rounds (see "Review")
@@ -200,10 +200,9 @@ Facts that shaped it:
   - Free private repositories do not enforce rulesets.
 - **Harness and credential limits.**
   - Core scripts use the Python 3.9 standard library.
-  - Codex's local sandbox has no network until its permission profile admits
-    GitHub's two hosts (ADR 0007, G5); from then on a command needs no
+  - Codex's default local sandbox has no network (ADR 0007, G5). The core's
+    permission profile admits GitHub's two hosts, so a command needs no
     escalation, and only the `ask` rows of the core's GitHub policy prompt.
-    Until then, Codex needs one approval per wrapped command.
   - The reader uses the session's own credential (ADR 0007's effect on
     [0006](0006-cross-repository-issue-work-and-reads.md)).
   - **A Claude Code cloud session sends no GraphQL** (ADR 0007, G1; root
@@ -1400,7 +1399,8 @@ and never writes a managed construct.
    - the gate stays: no wrong closure and no overwritten human value;
    - a cost review (D16) accompanies the 10 live decisions.
 
-   Then `mode: apply` goes in through a reviewed PR (R10).
+   Then `mode: apply` goes in through a reviewed PR (R10). The gate was met on
+   2027-01-01 (#245, PR #525); row 102 gives the numbers.
 5. **ha-config cutover:** switching the writer and disabling its old
    workflow happen in one change.
 6. **network-config** adopts after ha-config.
@@ -1646,13 +1646,13 @@ Probe numbers are never reused; a number that is missing was retired.
 
 | # | Check | Result or fallback |
 |---|---|---|
-| V5 | Apps read and write fields | **Done** (Claude App). Open: `GITHUB_TOKEN`; fallback: reported, done locally |
+| V5 | Apps read and write fields | **Done** (Claude App), and for `GITHUB_TOKEN`: the workflow set Priority on test-repo#146 and #164 |
 | V7 | The event for a changed field value (community: events may collapse) | Unattributable values are human-set |
 | V8, V9 | Field definitions and visibility readable; per-field writes | **Done** |
 | V10 | A form `type` on a user repository, with the author as actor | **Passed** (R8, test-repo#144): the form's type is set, with the author as actor |
 | V11 | The automatic statuses and the `status_changed` sender, including the status after the writer's own assignment of PA | **Passed** (R8). The owner's move reaches the run as `status_changed` with the owner as sender (run 52145987805), and the writer's own assignment is restored to Backlog (test-repo#144). A delivery that another update overtakes while its run is queued is stale, and the owner must move the status again (run 52133346406). GitHub keeps no timeline or REST event for a native status change (#289) |
 | V12 | Manual links and the Apps' PRs in `closedByPullRequestsReferences`; `state_reason` on merge | Manual links documented; fallback: timeline events |
-| V13 | `createLinkedBranch` with the App tokens, then with the agent account's token | Passed for the Codex App on folotp/test-repo in V27. The agent-account probe is pending. |
+| V13 | `createLinkedBranch` with the App tokens, then with the agent account's token | Passed for the Codex App on folotp/test-repo in V27, and for the agent account in R6: its live `take` on test-repo#107 claimed the first step (#240) |
 | V14 | A `GITHUB_TOKEN` dispatch starts a run | **Passed** (R8): the dispatch made with the workflow token started run 52131289444 |
 | V15 | The auto-close setting is on | `adopt-check` |
 | V21 | `claude-code-action` runs with D16's flags from `$RUNNER_TEMP`, with no tools, in two turns (the structured output is the second) | **Passed** at a limit of 2 (R8). With `--max-turns 1` the model returned `success` after 2 turns and the pinned action failed the step, so the limit is 2 |
@@ -1894,6 +1894,7 @@ what holds now.
 | 99 | 2026-12-30 | D14 §4 and D16 §7: the backtest replays a sample of both repositories instead of every issue. Past types and priorities are not scored, because PA finds them unreliable; PA marks proposals right or wrong on the 10 live decisions in pa-agent-kit and on 10 open ha-config issues. No wrong closure and no overwritten human value stay the gate. The replay may run the model locally on PA's Mac, about 45 runs in one sitting, as the only exception to "Actions only". Decided by PA |
 | 100 | 2026-12-30 | D8: pa-agent-kit lists `folotp-claude[bot]`, `folotp-codex[bot]` and `folotp-antigravity[bot]` as machine identities, because they opened many of its issues. This replaces "listed only while something still writes as one". Decided by PA |
 | 101 | 2026-12-31 | D11, D13, D16 refined by #522: an issue that the daily model cap stops says so in its summary, and a second workflow, `issue-triage-retry.yml`, starts triage on it again after the count resets, at most 10 issues a day, so that half of the cap stays for new events. Its one job holds `actions: write` and no secret. The cap stays 20. Approved by PA |
+| 102 | 2027-01-01 | **Accepted** with R10 (#246), which sets `mode: apply` in pa-agent-kit. The gate of D14 §4 is met (#245): 284 pa-agent-kit and 391 ha-config issues checked without a model and 37 model runs, with no human value overwritten; PA judged both replayed closures right, accepted the cost, and reviewed ten live decisions and ten ha-config proposals. The statements about ADR 0007 were checked against `main`: the Codex network statement, V5 and V13 were brought up to date. Root ADR 0003 gains X26 |
 
 ## Links
 

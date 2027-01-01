@@ -25,10 +25,9 @@ sessions each one waits for.
 row 95). Triage is delivered without it: its checks moved from R6 to
 [#404](https://github.com/folotp/pa-agent-kit/issues/404), which is not a sub-issue of #166, and GA5 (#304) no longer blocks R6.
 
-**ADR 0001 stays a work in progress until the full implementation is complete**
-(PA, 2026-12-10). Until R10 moves it to Accepted, every change to a decision,
-from any session or finding, is an in-place update of ADR 0001: never a new ADR,
-never a supersession. Each update says in its PR what changed and why.
+**ADR 0001 is Accepted since R10** (#246, 2027-01-01). Until then, every change to a
+decision was an in-place update of it (PA, 2026-12-10). From now on, a changed
+decision is a new ADR, as `docs/adr/README.md` says.
 
 Sections:
 
@@ -60,7 +59,7 @@ Done: <what is proven, with the commands run and their result>
 PR: #<n>
 Review: cleanup (<binding>): <changes or none>; local review <level>: <n> fixed, <n> filed; Codex: <outcome per §2.3>
 Findings: #<a>, #<b> (or none)
-ADR 0001: <decisions edited in place, or unchanged>
+ADR 0001: <decisions changed, by which ADR, or unchanged>
 Next: R<x> is unblocked once PA merges #<n>
 PA: <what is left for PA>. Next step: <the one exact step, by its /dev- command, or "candidate: …">
 ```
@@ -91,8 +90,8 @@ Each finding is its own issue, so it cannot be forgotten:
   | Before triage is in production | R10, the closing session |
 
 - a finding that needs PA's decision, such as a change to an ADR decision, says
-  so in its first line. The session that resolves it updates ADR 0001 in place, never
-  through a new or superseding record (see the rule at the top).
+  so in its first line. Since R10, the session that resolves it writes a new ADR that
+  amends or supersedes ADR 0001 (see the rule at the top).
 
 Each session starts by listing the open findings that block it, and fixes them
 first. A finding that PA decides not to fix is closed as Not planned with the
