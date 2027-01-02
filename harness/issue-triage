@@ -157,7 +157,10 @@ def open_issue(args, command, flags=()):
     number = int(parsed[0])
     try:
         reader, repo = evidence.run_reader(parsed[2]["--repo"])
-        loaded = config.parse(read_file(parsed[2]["--config"])) if parsed[2]["--config"] else config.load_remote(reader, repo)
+        if parsed[2]["--config"]:
+            loaded = config.expand_areas(reader, repo, config.parse(read_file(parsed[2]["--config"])))
+        else:
+            loaded = config.load_remote(reader, repo)
         if loaded is None:
             print("inactive: %s is not on %s's default branch, so triage does not run there." % (config.CONFIG_PATH, repo))
             return 0

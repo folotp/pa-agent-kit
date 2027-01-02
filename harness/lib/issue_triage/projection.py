@@ -37,7 +37,7 @@ from .vocabulary import OUTSIDER, TRUSTED
 TASKS = tuple(task.name for task in vocabulary.TASK_CLASSES)
 CANDIDATE_SECTIONS = ("Scope", "Acceptance criteria")
 # What the model reads of an area: its name and meaning. Paths are matched by code, never by the model.
-AREA_KEYS = ("label", "label_pattern", "description")
+AREA_KEYS = ("label", "description")
 REPOSITORY = r"[a-z0-9-]+/[a-z0-9_.-]+"
 REFERENCE = re.compile(
     r"(?<![\w/#.-])(?:https://github\.com/(?P<url_repo>" + REPOSITORY + r")/issues/"

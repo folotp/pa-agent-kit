@@ -145,10 +145,8 @@ class Actions(apply.Writer):
         create the label."""
         if not areas:
             return
-        configured = [re.escape(area.get("label") or area["label_pattern"]).replace(re.escape("{name}"), ".+")
-                      for area in self.configuration["areas"]]
-        usable = {label["name"] for label in evidence.read_pages(self.reader, "labels", self.repo)[0]
-                  if any(re.fullmatch(pattern, label["name"]) for pattern in configured)}
+        configured = {area["label"] for area in self.configuration["areas"]}
+        usable = {label["name"] for label in evidence.read_pages(self.reader, "labels", self.repo)[0]} & configured
         for area in areas:
             if area not in usable:
                 raise Refusal("unknown area %r: use one of %s"

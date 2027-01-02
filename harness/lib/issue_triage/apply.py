@@ -390,7 +390,7 @@ class Writer:
         if plan_raw is not None:
             validated = plan_module.validate(
                 plan_raw, number, steps, self.repo, types=tuple(self.configuration["types"]),
-                areas=tuple(a["label"] for a in self.configuration["areas"] if "label" in a))
+                areas=tuple(a["label"] for a in self.configuration["areas"]))
             if validated.ok and model_input is not None and validated.plan["task"] != model_input["task"]:
                 validated = validated._replace(ok=False, errors=("plan task differs from the judged task",))
             if not validated.ok:
@@ -766,7 +766,7 @@ class Writer:
         priority_choice = plan_module.configured_value(
             sections.get("Priority", ""), self.configuration["priority"]["levels"])
         area_choice = plan_module.configured_value(
-            sections.get("Area", ""), [area["label"] for area in self.configuration["areas"] if "label" in area])
+            sections.get("Area", ""), [area["label"] for area in self.configuration["areas"]])
         if priority_choice:
             chosen["priority"] = dict(value=priority_choice, confidence="HIGH", rationale="trusted form answer")
         if area_choice and area_choice not in chosen.get("areas", ()):
@@ -1345,7 +1345,7 @@ class Writer:
             sections.append(("Questions", "\n".join("- %s" % q for q in record["questions"])))
         type_name = ((current or {}).get("type") or {}).get("name") if live else bundle["issue"]["type"]
         labels = [l["name"] for l in (current or {}).get("labels") or []] if live else bundle["issue"]["labels"]
-        areas = {a["label"].casefold() for a in self.configuration["areas"] if "label" in a}
+        areas = {a["label"].casefold() for a in self.configuration["areas"]}
         values = {"Type": (type_name or "—", None),
                   "Priority": (priority or "—", None),
                   "Risk": (risk.title() if risk else "—", None),

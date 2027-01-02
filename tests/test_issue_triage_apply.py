@@ -13,7 +13,7 @@ import triage_github as gh
 from triage_ids import covers
 
 from github_http import GitHub, Refusal
-from issue_triage import apply as apply_module, client as client_module, links
+from issue_triage import apply as apply_module, client as client_module, config, links
 
 
 def plan(number, **extra):
@@ -401,6 +401,21 @@ class Classification(Base):
         self.assertEqual((issue["type"], issue["priority"], issue["labels"]), ({"name": "Bug"}, "High", ["area: export"]))
         self.assertTrue(any("area: nowhere" in w for w in report.withheld))
         self.assertEqual({w["result"] for w in report.writes if w["write"] in ("set_type", "set_priority")}, {"done"})
+
+    @covers("AT-CL-15")
+    def test_an_area_from_a_directory_is_added_and_a_name_without_one_is_withheld(self):
+        class Directory:
+            def read(self, operation, repo, **options):
+                return {"items": [{"name": "notes", "type": "dir"}]}
+
+        pattern = {"label_pattern": "area: plugin/{name}", "from_directories": "plugins/*"}
+        self.sim.config = config.expand_areas(Directory(), gh.REPO, dict(self.sim.config, areas=[pattern]))
+        self.sim.labels += ["area: plugin/notes", "area: plugin/gone"]
+        self.sim.issue(62, author=gh.OWNER, body="Notes fail.")
+        report = self.run_twice(62, plan(62, areas=["area: plugin/notes", "area: plugin/gone"]))
+        self.assertEqual(["area: plugin/notes"], self.sim.issues[62]["labels"])
+        self.assertTrue(any("area: plugin/gone: not a configured area" in w for w in report.withheld))
+        self.assertIn("area: plugin/notes", self.sim.summary_of(62).split("<details>")[0])
 
     @covers("AT-CL-12")
     def test_a_human_set_priority_is_only_proposed(self):

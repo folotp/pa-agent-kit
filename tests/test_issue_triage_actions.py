@@ -109,13 +109,13 @@ class CreateTest(ActionCase):
         self.sim.labels.remove("area: storage")
         self.refuses("unknown area", self.actions().create, "T", BODY, "Bug", ["area: storage"])
 
-    def test_an_area_of_a_configured_pattern_needs_its_label(self):
+    def test_an_area_from_a_directory_needs_its_label(self):
         self.sim.config = dict(self.sim.config, areas=self.sim.config["areas"] + [
-            {"label_pattern": "area: plugin/{name}", "from_directories": "plugins/*"}])
-        self.sim.labels.append("area: plugin/notes")
+            {"label": "area: plugin/notes"}, {"label": "area: plugin/other"}])
+        self.sim.labels += ["area: plugin/notes", "area: plugin/gone"]
         self.actions().create("T", BODY, "Bug", ["area: plugin/notes"])
         self.assertEqual(self.sim.issues[8]["labels"], ["area: plugin/notes"])
-        for area in ("area: plugin/other", "area: plugin/", "area: elsewhere"):
+        for area in ("area: plugin/other", "area: plugin/gone", "area: plugin/", "area: elsewhere"):
             with self.subTest(area):
                 self.refuses("unknown area.*area: plugin/notes", self.actions().create, "T", BODY, "Bug", [area])
 
