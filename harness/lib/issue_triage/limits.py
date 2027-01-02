@@ -18,7 +18,7 @@ SUMMARY_VERSION = 1
 PROJECTION_VERSION = 3
 # The workflow supplies repository type choices and the current native type.
 WORKFLOW_PROJECTION_VERSION = 4
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 REFERENCE_ISSUES = 12            # maximum distinct textual references inspected per judgment
 REFERENCE_READS = 8              # optional issue reads for references missing from the duplicate listing
 PROJECTED_BLOCKERS = 20          # cap the native blocker context independently of textual references

@@ -81,6 +81,10 @@ States are written with `-`. Precedence runs from the top of the table.
   in the Backlog until you pull it. Assigning you also
   makes GitHub move a Backlog issue to Todo; triage restores the status in
   the same run and records it.
+- **A question means that work cannot start without you.** The judge is told not
+  to ask what the issue already answers, proposes as a default, covers either
+  way or leaves to a later step; the newest comment wins over older text. To be
+  asked before the work starts, write in the issue that you must decide first.
 - **Multi-step work** is a parent issue with steps (sub-issues): design,
   implement, deploy, verify. Triage only proposes the split; an agent creates
   the steps through `issue-triage split`, as Todo, once you scheduled the
