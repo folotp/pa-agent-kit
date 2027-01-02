@@ -8,7 +8,8 @@ every problem it finds at once so one `validate` run is enough to fix a file.
 Failure behaviour: `check` and `parse` raise `ConfigError` (its `problems` lists each refusal) and never
 return a partly valid configuration. `load` raises `ConfigError` for a file it cannot read or a default
 branch it cannot determine, and returns `None` only when the file is absent from the default branch.
-This module makes no network call; it runs read-only git commands in the repository it is given.
+Only `load_remote` and `expand_areas` read GitHub, through the reader they are given; `load` runs read-only
+git commands in the repository it is given.
 """
 
 import base64
@@ -46,6 +47,7 @@ DEFAULTS = {
 KNOWN_KEYS = REQUIRED_KEYS + tuple(DEFAULTS)
 
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+DIRECTORIES = re.compile(r"[^*/][^*]*/\*")  # `plugins/*`: each directory directly under one path
 
 
 class ConfigError(ValueError):
@@ -240,7 +242,9 @@ class _Checker:
         if pattern is not None and pattern.count("{name}") != 1:
             self.refuse(where + ".label_pattern", "must contain {name} exactly once")
         if "from_directories" in area:
-            self.text(where + ".from_directories", area["from_directories"], 200)
+            source = self.text(where + ".from_directories", area["from_directories"], 200)
+            if source is not None and not DIRECTORIES.fullmatch(source):
+                self.refuse(where + ".from_directories", "expected a directory followed by /*, such as plugins/*")
 
 
 def check(data):
@@ -306,8 +310,43 @@ def default_branch(root):
     return ref[len("origin/"):]
 
 
+def expand_areas(reader, repo, loaded):
+    """`loaded` with each area pattern replaced by one area per directory on `repo`'s default branch.
+
+    The judge, the validation of its plan, the writer and the sessions then share one list of real labels
+    (#543). Each expanded area has a `label` and a `description` that names its directory. An explicit area
+    wins over an expanded one of the same name. A path that does not exist gives no area; any other failed
+    read is raised. Without a pattern, nothing is read. `loaded` is not changed.
+    """
+    if not any("label_pattern" in area for area in loaded["areas"]):
+        return loaded
+    declared = {area["label"].casefold() for area in loaded["areas"] if "label" in area}
+    areas = []
+    for area in loaded["areas"]:
+        if "label_pattern" not in area:
+            areas.append(area)
+            continue
+        parent = area["from_directories"][:-len("/*")]
+        try:
+            entries = reader.read("file", repo, path=parent)["items"]
+        except RequestFailed as exc:
+            if exc.status != 404:
+                raise
+            entries = []
+        if not isinstance(entries, list):
+            raise ConfigError(["areas: %s is not a directory" % parent])
+        for name in sorted(entry["name"] for entry in entries if entry.get("type") == "dir"):
+            label = area["label_pattern"].replace("{name}", name)
+            if label.casefold() not in declared:
+                declared.add(label.casefold())
+                areas.append({"label": label, "description": "Work on %s/%s/" % (parent, name)})
+    return dict(loaded, areas=areas)
+
+
 def load_remote(reader, repo):
     """Read the configuration from `repo`'s default branch through a GitHub reader (`github_read.Reader`).
+
+    The areas come back expanded (`expand_areas`): every one has a `label`.
 
     The same rules as `load`: None when the file is absent (triage inactive), ConfigError for a link, a
     directory, an oversized or undecodable file, or a refused configuration. GitHub's contents API answers
@@ -338,9 +377,10 @@ def load_remote(reader, repo):
     if not isinstance(item.get("size"), int) or item["size"] > MAX_CONFIG_BYTES:
         raise ConfigError(["%s: larger than %d bytes" % (CONFIG_PATH, MAX_CONFIG_BYTES)])
     try:
-        return parse(base64.b64decode(item.get("content") or "").decode("utf-8"))
+        loaded = parse(base64.b64decode(item.get("content") or "").decode("utf-8"))
     except (binascii.Error, UnicodeDecodeError):
         raise ConfigError(["%s: not valid base64 or UTF-8" % CONFIG_PATH]) from None
+    return expand_areas(reader, repo, loaded)
 
 
 def load(root):

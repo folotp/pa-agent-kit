@@ -91,6 +91,7 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 | AT-CL-12 | A form's Priority or area dropdown, from the owner or a machine identity; the same from an outsider | Trusted: the field or label is set, and the model pass still runs. Outsider: the answers are text and nothing is set. A Bug or Incident's optional `## Regression test` is checked for shape only (a test identifier or path, or `none:` with a reason; a bare URL does not count). An issue from each form, a blank issue by a write user and an API-created one: the form sections are read as evidence, the form's type is kept as human-set, and free text is triaged |
 | AT-CL-13 | The judge's instructions on questions | They say not to ask what the issue answers, proposes, covers either way or leaves to later, nor what the work can find out. They say to ask when the readiness evidence is absent, when a contradiction is not settled, and when the owner must decide first. The newest comment wins |
 | AT-CL-14 | The judge's instructions on areas | An area applies when the main work falls within its description, not for one step or a mention |
+| AT-CL-15 | Areas from a `label_pattern` and its directories (#543) | The judge is given one label per directory on the default branch. A plan's label with a directory is added; one without is withheld |
 
 ## Duplicates and relationships
 

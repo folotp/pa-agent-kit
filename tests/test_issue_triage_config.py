@@ -195,6 +195,8 @@ class RefusedConfigurationTest(unittest.TestCase):
             {"areas": {"label": "a"}}, {"areas": [{"label": "a", "paths": "src/"}]},
             {"areas": [{"label_pattern": "area:", "from_directories": "p/*"}]},
             {"areas": [{"label_pattern": "{name}{name}", "from_directories": "p/*"}]},
+            {"areas": [{"label_pattern": "a/{name}", "from_directories": "plugins"}]},
+            {"areas": [{"label_pattern": "a/{name}", "from_directories": "a/*/b/*"}]},
             {"areas": [{"label_pattern": "a/{name}"}]}, {"areas": [{"label": "x" * 51}]},
         )
         for extra in cases:

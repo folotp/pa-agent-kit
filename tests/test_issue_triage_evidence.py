@@ -225,6 +225,45 @@ class RemoteConfigTest(unittest.TestCase):
             with self.assertRaises(config.ConfigError, msg=item):
                 config.load_remote(reader, REPO)
 
+    def expand(self, answer, areas):
+        reads = []
+
+        class Fake:
+            def read(self, operation, repo, **options):
+                reads.append((operation, options.get("path")))
+                if isinstance(answer, Exception):
+                    raise answer
+                return {"items": answer, "next": None}
+
+        return config.expand_areas(Fake(), REPO, {"areas": areas})["areas"], reads
+
+    PATTERN = {"label_pattern": "area: plugin/{name}", "from_directories": "plugins/*"}
+
+    def test_an_area_pattern_becomes_one_label_per_directory(self):
+        listing = [{"name": "notes", "type": "dir"}, {"name": "README.md", "type": "file"},
+                   {"name": "link", "type": "symlink"}, {"name": "Cad", "type": "dir"}]
+        explicit = {"label": "area: plugin/cad", "description": "Mine"}
+        areas, reads = self.expand(listing, [self.PATTERN, explicit])
+        self.assertEqual([{"label": "area: plugin/notes", "description": "Work on plugins/notes/"}, explicit], areas)
+        self.assertEqual([("file", "plugins")], reads)
+
+    def test_the_loaded_configuration_has_its_areas_expanded(self):
+        raw = json.dumps(dict(json.loads(self.TEXT), areas=[self.PATTERN])).encode()
+        reader, _ = self.reader(self.item(size=len(raw), content=base64.b64encode(raw).decode()))
+        read = reader.read
+        reader.read = lambda operation, repo, **options: (
+            {"items": [{"name": "notes", "type": "dir"}]} if options.get("path") == "plugins"
+            else read(operation, repo, **options))
+        self.assertEqual(["area: plugin/notes"], [a["label"] for a in config.load_remote(reader, REPO)["areas"]])
+
+    def test_a_missing_directory_gives_no_area_and_any_other_failure_is_raised(self):
+        self.assertEqual([], self.expand(RequestFailed(404), [self.PATTERN])[0])
+        with self.assertRaises(RequestFailed):
+            self.expand(RequestFailed(502), [self.PATTERN])
+        with self.assertRaises(config.ConfigError):
+            self.expand({"type": "file"}, [self.PATTERN])
+        self.assertEqual([], self.expand([], [{"label": "area: core"}])[1])  # no pattern: nothing is read
+
 
 class MarkerTest(unittest.TestCase):
     @covers("AT-SN-07")
@@ -611,9 +650,8 @@ class ProjectionTest(unittest.TestCase):
         self.assertLessEqual(projection.size(small), PROJECTION_MAX_BYTES)
 
     def test_areas_carry_only_their_name_and_meaning_and_too_many_are_refused_cleanly(self):
-        areas = [{"label": "area: core", "paths": ["src/"], "description": "Core"},
-                 {"label_pattern": "area: {name}", "from_directories": "plugins/*"}]
-        self.assertEqual([{"label": "area: core", "description": "Core"}, {"label_pattern": "area: {name}"}],
+        areas = [{"label": "area: core", "paths": ["src/"], "description": "Core"}, {"label": "area: bare"}]
+        self.assertEqual([{"label": "area: core", "description": "Core"}, {"label": "area: bare"}],
                          projection.project(bundle(), areas)["areas"])
         huge = [{"label": "area: %03d %s" % (i, "x" * 40), "description": "y" * 200} for i in range(100)]
         with self.assertRaises(projection.ProjectionTooLarge):

@@ -324,7 +324,7 @@ names are compared without case.
 | `types` | Yes | type → `defect`, `change`, `work`, `unmanaged` | An enabled type left out sends its issues to you ("unmapped type"); `adopt-check` warns |
 | `priority` | Yes | `{"field": NAME, "levels": {LEVEL: OPTION}}` | Maps Urgent, High, Medium, Low to the field's options. An option outside the map is left alone and reported |
 | `in_review_status_id` | No | status id; default none | The id of the In review status. Absent, triage takes the first `started` status as In progress and the second as In review, and refuses any other layout. A set id outside the two `started` statuses makes every issue's status "unknown" (your move); `adopt-check` reports it |
-| `areas` | No | list | `label` with `paths` (path prefixes found in the issue, its PRs and forms) and `description`; or `label_pattern` with `{name}` for each directory matching `from_directories` |
+| `areas` | No | list | `label` with `paths` (path prefixes found in the issue, its PRs and forms) and `description`; or `label_pattern` with `{name}` for each directory directly under `from_directories` (`PATH/*`) on the default branch. Triage reads the directories at each run, and the judge sees one label per directory |
 
 Cover the file with CODEOWNERS where the repository has them.
 
@@ -456,6 +456,11 @@ the repository configuration. The summaries retain past triage writes.
 
 Add it to `areas` through a reviewed PR. The writer never adds a label that
 does not exist; create the label first.
+
+With a `label_pattern`, a new directory needs only its label. A label whose
+directory is gone is no longer an area: triage neither adds nor shows it. A new
+or removed directory changes the judge's input, as an edit of `areas` does, so
+an open issue can be judged again at its next event.
 
 ### 5.5 Add an issue type
 
