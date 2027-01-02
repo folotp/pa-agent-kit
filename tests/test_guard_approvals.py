@@ -2,7 +2,8 @@
 
 - the closure of an issue or a PR, by who opened it (#331): the agent's own item passes, any other
   item needs PA's approval, and a closure whose item the guard cannot name is refused, because PA
-  could not tell what it closes either;
+  could not tell what it closes either; where the guard cannot ask, PA's yes in chat, recorded on the
+  issue, closes an issue but no PR (#493);
 - a change of `.github/workflows/` (#330): the `pre-push` hook reads the pushed commits, the guard
   reads the GitHub API forms and the variable that states PA's approval of one push;
 - the creation of a release tag and the publication of a release draft (#305), in every spelling;
@@ -30,7 +31,7 @@ from repo_fixtures import agent_identity
 from test_github_policy import RENDERER, codex_rules
 from test_guard import (
     ALWAYS_DENIED, CODEX_REST_DENIES, HOOK_TIMEOUT, ROOT, SPELLING_DENIES, SYSTEM_PATH, GuardAssertions, antigravity,
-    checkout, claude, claude_rule_matches, run_guard, shell_payloads,
+    checkout, claude, claude_rule_matches, context_mode, run_guard, shell_payloads,
 )
 
 IDENTITY = agent_identity()  # who the pre-push hook lets push
@@ -43,7 +44,18 @@ NOT_ALONE = re.compile(r"; |&&|\||\$\(|<<|<\(|\bbash -|python3 -c")
 RENDERED_ASK = json.loads((ROOT / ".claude/settings.json").read_text())["permissions"]["ask"]
 # Issue numbers of the stand-in `gh`, by who opened them.
 APP, PA, FAILS, HANGS, AGENT, OTHER_NUMBER, STRANGER = 1, 2, 3, 4, 5, 6, 7
-GH = """echo "$*" >> "$(dirname "$0")/reads"
+# A read of comments answers with the file `comments` beside the stand-in, or hangs when `hangs` is there;
+# with `is-pr` there, every item is a PR.
+GH = """here="$(dirname "$0")"
+echo "$*" >> "$here/reads"
+case "$2" in
+  */comments[?]*)
+    [ ! -f "$here/hangs" ] || exec sleep 8
+    exec cat "$here/comments"
+    ;;
+esac
+pull=""
+[ ! -f "$here/is-pr" ] || pull=',"pull_request":{"url":"x"}'
 number="${2##*/}"
 case "$number" in
   1) login='folotp-claude[bot]' ;;
@@ -54,7 +66,7 @@ case "$number" in
   7) login='folotp-stranger[bot]' ;;
   *) login=folotp ;;
 esac
-printf '{"number":%s,"user":{"login":"%s"}}\\n' "$number" "$login"
+printf '{"number":%s,"user":{"login":"%s"}%s}\\n' "$number" "$login" "$pull"
 """
 
 
@@ -67,6 +79,7 @@ class ApprovalAssertions(GuardAssertions):
         for name in ("guard", "shell-code.awk", "conf.awk", "agent-guard", "github-policy.json"):
             shutil.copy2(ROOT / "harness" / name, self.core / name)
         self.bin = Path(write_gh(self.root / "bin", GH))
+        (self.bin / "comments").write_text("[]")
         self.guard = self.core / "guard"
 
     def judge(self, agent, payload, **options):
@@ -243,8 +256,10 @@ class ClosureAuthorTest(ApprovalAssertions):
 
     def test_the_agents_logins_are_those_the_core_declares(self):
         account = IDENTITY[0]
-        logins = re.search(r'^agent_logins="(.+)"$', self.guard.read_text(), re.M)[1].split()
-        self.assertEqual(logins, [account] + [f"folotp-{bot}[bot]" for bot in ("claude", "codex", "antigravity")])
+        guard = self.guard.read_text()
+        self.assertEqual(re.search(r"^agent_account=(.+)$", guard, re.M)[1], account)
+        logins = re.search(r'^agent_logins="(.+)"$', guard, re.M)[1].split()
+        self.assertEqual(logins, ["$agent_account"] + [f"folotp-{bot}[bot]" for bot in ("claude", "codex", "antigravity")])
 
     def test_the_lookup_reads_the_item_that_gh_would_close(self):
         for command, repo in (("gh issue close 1", "folotp/pa-agent-kit"),
@@ -340,6 +355,139 @@ class ClosureAuthorTest(ApprovalAssertions):
         command = "gh issue close 2; git push origin HEAD:main"
         for agent, payload in self.payloads(command):
             self.assertDenied(self.judge(agent, payload), "pushes to main", agent)
+
+
+class ChatYesTest(ApprovalAssertions):
+    """PA's yes in chat, recorded on the issue, closes an issue that no agent opened (#493), in the
+    sessions where the guard cannot ask PA. Everything else that needs PA stays as it was."""
+
+    LINE = "PA agreed in chat to close this issue: replaced by the new design"
+    CLOSE = "gh api -X PATCH repos/folotp/pa-agent-kit/issues/2 -f state=closed -f state_reason=not_planned"
+    CLOUD = {"CLAUDE_CODE_REMOTE": "true"}
+
+    def comment(self, body=LINE, login="folotp-agent", minutes_ago=1):
+        written = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60 * minutes_ago))
+        return {"user": {"login": login} if login else None, "created_at": written, "body": body}
+
+    def record(self, *comments):
+        (self.bin / "comments").write_text(json.dumps(comments))
+
+    def sessions(self, command):
+        """Each session where the guard cannot ask PA: the client, its payload and its environment."""
+        for mode in ("default", "auto"):
+            yield "claude", {**claude(command, mode), "cwd": str(self.root)}, self.CLOUD
+        for agent, payload in self.payloads(command):
+            if agent != "claude":
+                yield agent, payload, {}
+
+    def assertNoRecord(self, refusal):
+        """What the comments say is read the same way in every session, so one of them is enough."""
+        self.assertDenied(self.judge("claude", {**claude(self.CLOSE), "cwd": str(self.root)}, env=self.CLOUD), refusal)
+
+    def assertClosure(self, command, refusal=None):
+        """Every such session runs COMMAND, or refuses it with REFUSAL."""
+        for agent, payload, env in self.sessions(command):
+            with self.subTest(command=command, agent=agent, env=env):
+                result = self.judge(agent, payload, env=env)
+                if refusal is None:
+                    self.assertAllowed(result)
+                else:
+                    self.assertDenied(result, refusal, agent)
+
+    def test_a_recorded_yes_closes_the_issue(self):
+        self.record(self.comment("Unrelated"), self.comment())
+        for command in (self.CLOSE, "gh issue close 2", "gh issue close 7 -R folotp/ha-config -r 'not planned'"):
+            self.assertClosure(command)
+
+    def test_the_record_is_read_on_the_issue_that_closes(self):
+        self.record(self.comment())
+        self.assertClosure("gh issue close 2 -R folotp/ha-config")
+        self.assertRegex(self.reads()[-1], r"^api repos/folotp/ha-config/issues/2/comments[?]per_page=100&since=20\d\d-")
+
+    def test_more_text_may_follow_the_line(self):
+        for body in (self.LINE + "\r\n\r\n---\r\n_Generated by Claude Code_", self.LINE + "\nMore."):
+            self.record(self.comment(body))
+            self.assertClosure(self.CLOSE)
+
+    def test_without_the_record_the_refusal_says_how_to_go_on(self):
+        # The command closes as not planned: issue triage undoes an agent's closure as completed.
+        said = ("which folotp opened", "PA agreed in chat to close this issue: <why>", self.CLOSE, "ask PA first", QUEUE)
+        for agent, payload, env in self.sessions("gh issue close 2"):
+            result = self.judge(agent, payload, env=env)
+            for message in said:
+                self.assertDenied(result, message, agent)
+
+    def test_what_is_no_record_of_pas_yes(self):
+        line = self.LINE.split(":")[0]
+        for what, comment in {
+            "another person's comment": self.comment(login="stranger"),
+            "a comment of an App that only looks like an agent's": self.comment(login="folotp-stranger[bot]"),
+            "the triage workflow's comment": self.comment(login="github-actions[bot]"),
+            "a comment of a retired App": self.comment(login="folotp-claude[bot]"),
+            "a comment of a deleted account": self.comment(login=None),
+            "an old yes": self.comment(minutes_ago=90),
+            "no reason": self.comment(line + ": \r\nMore"),
+            "no colon": self.comment(line),
+            "a quotation": self.comment("> " + self.LINE),
+            "a code block": self.comment("The guard says to post:\n```\n" + self.LINE + "\n```"),
+            "the refusal's own words": self.comment(line + ": <why>"),
+            "a denial": self.comment("It is not true that " + self.LINE),
+            "no text": self.comment(None),
+        }.items():
+            with self.subTest(what):
+                self.record(comment)
+                self.assertNoRecord("needs PA's yes in this conversation")
+
+    def test_an_unreadable_record_is_refused(self):
+        for answer in ("", '{"message": "Not Found"}', "[1]", "nonsense"):
+            with self.subTest(answer=answer):
+                (self.bin / "comments").write_text(answer)
+                self.assertNoRecord("did not say in time")
+        (self.bin / "comments").unlink()
+        self.assertNoRecord("did not say in time")
+
+    def test_a_record_that_hangs_is_given_up_within_the_hook_timeout(self):
+        (self.bin / "hangs").touch()
+        payload = {**claude(self.CLOSE), "cwd": str(self.root)}
+        result = self.judged_in_time(lambda: self.judge("claude", payload, env=self.CLOUD), budget=HOOK_TIMEOUT)
+        self.assertDenied(result, "did not say in time")
+
+    def test_a_pull_request_still_needs_pa(self):
+        # The issues endpoint closes a PR too, so the item's kind counts, not the path.
+        self.record(self.comment())
+        (self.bin / "is-pr").touch()
+        for command in (self.CLOSE, self.CLOSE.replace("/issues/", "/pulls/"), "gh pr close 2"):
+            self.assertClosure(command, "the guard cannot ask for here")
+
+    def test_a_deletion_still_needs_pa(self):
+        self.record(self.comment())
+        self.assertClosure("gh issue delete 2 --yes", "the guard cannot ask for here")
+
+    def test_an_unknown_author_still_needs_pa(self):
+        self.record(self.comment())
+        for number in (FAILS, OTHER_NUMBER):
+            self.assertClosure(f"gh issue close {number}", "GitHub did not say who opened it")
+
+    def test_an_issue_the_guard_cannot_name_is_still_refused(self):
+        self.record(self.comment())
+        for command in ("gh issue close 2; gh issue close 7", "gh issue close $N", "bash -c 'gh issue close 2'",
+                        "gh api graphql -f query='mutation { closeIssue(input: {issueId: \"I_x\"}) { clientMutationId } }'"):
+            self.assertClosure(command, "Close one item per command, by its number")
+        self.assertEqual(self.reads(), [])
+
+    def test_a_local_claude_session_keeps_its_prompt(self):
+        self.record(self.comment())
+        payload = {**claude(self.CLOSE), "cwd": str(self.root)}
+        self.assertAsksPA(self.judge("claude", payload), "which folotp opened")
+        for mode in ("bypassPermissions", "dontAsk"):
+            self.assertDenied(self.judge("claude", {**payload, "permission_mode": mode}), "the guard cannot ask for here")
+
+    def test_context_mode_still_refuses(self):
+        self.record(self.comment())
+        for agent, env in (("claude", self.CLOUD), ("codex", {})):
+            for command, refusal in (("gh issue close 2", ""), ("gh -R folotp/ha-config issue close 2", "the guard cannot ask for here")):
+                payload = context_mode(agent, "ctx_execute", {"language": "shell", "code": command})
+                self.assertDenied(self.judge(agent, {**payload, "cwd": str(self.root)}, env=env), refusal)
 
 
 class TriageSubstitutionTest(GuardAssertions):

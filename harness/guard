@@ -38,7 +38,9 @@
 #     or deletion of an issue or PR that the agent did not open, the creation of a release tag and
 #     the publication of a release draft (`need_approval`, below): an attended Claude Code Bash call
 #     asks PA, a call that a rendered rule asks about passes to that rule (`rule_asks`), and every
-#     other call is denied (issues #330, #331 and #305);
+#     other call is denied (issues #330, #331 and #305), except that the closure of one issue passes in
+#     a Claude Code cloud session, Codex and Antigravity when PA's yes in chat is recorded on it
+#     (`need_chat_yes`, issue #493);
 #   - without PA's approval, `issue-triage take` and `migrate` in every spelling, decided the same way; in
 #     Antigravity both are always refused (issue #240);
 #   - in the Codex shell tool, each `claude` pattern of a pa or deny row of github-policy.json, which
@@ -873,11 +875,12 @@ closure_mutation_re="(closeIssue|closePullRequest|deleteIssue)([^A-Za-z]|$)"
 # What an agent does instead of a closure that the guard refuses because it cannot name the item.
 closure_way="Close one item per command, by its number and with nothing else in the command (gh issue close <n> or gh pr close <n>, with -R OWNER/NAME when the checkout does not settle the repository): the guard then looks up who opened it, an agent's own item passes, and PA decides about any other"
 if [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then
-  closure_way="Close one item per command, by its number, using REST in Claude Code cloud: gh api -X PATCH repos/OWNER/NAME/issues/<n> -f state=closed -f state_reason=not_planned (for an issue closed as not planned), or gh api -X PATCH repos/OWNER/NAME/pulls/<n> -f state=closed (for a PR). Leave off output filters and run a separate read if needed. The guard looks up who opened it; PA closes other authors' items and deletes issues on GitHub"
+  closure_way="Close one item per command, by its number, using REST in Claude Code cloud: gh api -X PATCH repos/OWNER/NAME/issues/<n> -f state=closed -f state_reason=not_planned (for an issue closed as not planned), or gh api -X PATCH repos/OWNER/NAME/pulls/<n> -f state=closed (for a PR). Leave off output filters and run a separate read if needed. The guard looks up who opened it, and says what to do about another author's item"
 fi
 # The identities agents work or worked under: the agent account, and the retired Apps, whose issues
 # and PRs are still there (ADR 0007).
-agent_logins=" folotp-agent folotp-claude[bot] folotp-codex[bot] folotp-antigravity[bot] "
+agent_account=folotp-agent
+agent_logins=" $agent_account folotp-claude[bot] folotp-codex[bot] folotp-antigravity[bot] "
 release_create_re="${gh}release${flags}[[:space:]]+(create|new)${end}"
 release_edit_re="${gh}release${flags}[[:space:]]+edit${end}"
 api_release_re="${gh}api[[:space:]].*releases"
@@ -1779,20 +1782,66 @@ read_closure_target() {
   closure_target="$repo $item"
 }
 
-# Prints the login that opened issue or PR $2 of repository $1 (one number series, so one read
-# serves both), or nothing when GitHub does not say in time: by the judge's 6th second, the
-# helper that ran before included. SECONDS counts ticks of the clock, so the lookup can end almost 7 s
-# after the judge's start and the deadline of 9 come after 8 (issue #432): 6 leaves a full second for
-# the verdict, 7 nothing. gh reads with the session's own login.
-opened_by() {
-  local login="" limit=$((6 - SECONDS))
+# Prints the first line that the function $1 prints for the arguments after it, or nothing when it does not
+# answer in time: by the judge's 6th second, the helper that ran before and an earlier read included.
+# SECONDS counts ticks of the clock, so a read can end almost 7 s after the judge's start and the deadline
+# of 9 come after 8 (issue #432): 6 leaves a full second for the verdict, 7 nothing.
+answer_in_time() {
+  local answer="" limit=$((6 - SECONDS))
   [ "$limit" -gt 0 ] || return 0
-  IFS= read -r -t "$limit" login < <(
+  IFS= read -r -t "$limit" answer < <(
     exec 2>/dev/null </dev/null
-    gh api "repos/$1/issues/$2" |
-      jq -r --argjson number "$2" 'select(.number == $number) | .user.login | strings'
+    "$@"
   )
-  printf '%s' "$login"
+  printf '%s' "$answer"
+}
+
+# Prints the login that opened issue or PR $2 of repository $1 (one number series, so one read
+# serves both) and which of the two it is, `LOGIN issue` or `LOGIN pr`, because the issues endpoint
+# closes a PR too. gh reads with the session's own login.
+# shellcheck disable=SC2329 # answer_in_time runs it by name
+opened_by() {
+  gh api "repos/$1/issues/$2" |
+    jq -r --argjson number "$2" 'select(.number == $number)
+      | (.user.login | strings) + (if .pull_request then " pr" else " issue" end)'
+}
+
+# Issue #493: whether PA's yes in chat may stand for a prompt: where the guard cannot ask PA, and PA may
+# be in the conversation. The guard cannot see that conversation, so it checks the record of the yes, not
+# the yes itself: PA accepted that risk, since a closed issue can be reopened. In a local Claude Code
+# session the prompt stays the only way, in the modes that do not ask too.
+chat_yes_counts() {
+  [ -z "$context_mode" ] || return 1
+  [ "$agent" != claude ] || [ "${CLAUDE_CODE_REMOTE:-}" = true ]
+}
+
+# Prints `yes` when issue $2 of repository $1 holds the record of PA's yes: a comment of the agent
+# account, of the last hour, that starts with chat_yes_line and a reason. Prints `no` when it holds none,
+# and nothing when GitHub gives no list. Anyone may comment on a public issue, so another author's comment
+# never counts. The line counts only at the start, and not with the `<why>` of the refusal below, so a
+# comment that quotes it is no record. The hour keeps a yes from serving a closure that PA was not asked
+# about, after a reopening for example.
+chat_yes_line="PA agreed in chat to close this issue:"
+# shellcheck disable=SC2329 # answer_in_time runs it by name
+recorded_chat_yes() {
+  local since=""
+  since="$(jq -rn 'now - 3600 | floor | todate')" || return 0
+  gh api "repos/$1/issues/$2/comments?per_page=100&since=$since" |
+    jq -r --arg since "$since" --arg account "$agent_account" --arg line "$chat_yes_line" '
+      def records: .user.login == $account and .created_at >= $since
+        and (.body // "" | startswith($line) and (.[($line | length):] | test("^[ \t]*[^ \t\r\n<]")));
+      arrays | if any(.[]; records) then "yes" else "no" end'
+}
+
+# Decides the closure of closure_target, an issue that no agent opened, by the record of PA's yes in chat.
+# $1 says what the closure does.
+need_chat_yes() {
+  local repo=${closure_target% *} number=${closure_target#* } queue="follow 'When an ask cannot reach PA' (\`$core/github-policy.md\`)"
+  case "$(answer_in_time recorded_chat_yes "$repo" "$number")" in
+    yes) ;;
+    no) deny "$1. It needs PA's yes in this conversation, recorded on the issue. If PA has agreed to close this issue, post a comment on it that starts with '$chat_yes_line <why>', then within the hour run, as one command of its own: gh api -X PATCH repos/$repo/issues/$number -f state=closed -f state_reason=not_planned. If not, ask PA first, and never write that line without PA's yes. If PA is not in the conversation, $queue" ;;
+    *) deny "$1. GitHub did not say in time whether PA's yes is recorded on it. Run the same command again; if it fails again, $queue" ;;
+  esac
 }
 
 # Whether every simple command of the request is one that runs no text (`runs_no_text_re`), with no
@@ -1832,17 +1881,25 @@ stands_alone() {
 # attended Claude Code Bash call PA answers a permission prompt about a command that `stands_alone`;
 # elsewhere the guard cannot ask.
 settle_approvals() {
-  local line="" what="" way="" login=""
+  local line="" what="" way="" login="" item_kind=""
   [ -z "$closure_quoted" ] || only_reads_text || closure_seen=1
   [ -z "$closure_seen" ] || read_closure_target
   if [ -n "$closure_seen" ] && [ -z "$closure_target" ]; then
     deny "this reads as closing or deleting an issue or PR, and the guard cannot tell which one or who opened it. $closure_way. If the command only quotes a closure as text, put that text in a file with the file-editing tool instead"
   elif [ -n "$closure_seen" ]; then
-    login="$(opened_by "${closure_target% *}" "${closure_target#* }")"
+    login="$(answer_in_time opened_by "${closure_target% *}" "${closure_target#* }")"
+    item_kind=${login##* } login=${login% *}
     if [ -z "$login" ]; then
       need_approval "this $closure_effect ${closure_target/ /#}, and GitHub did not say who opened it; $closure_undo"
-    elif [[ "$agent_logins" != *" $login "* ]]; then
-      need_approval "this $closure_effect ${closure_target/ /#}, which $login opened; $closure_undo"
+    elif [[ "$agent_logins" == *" $login "* ]]; then
+      :
+    else
+      what="this $closure_effect ${closure_target/ /#}, which $login opened; $closure_undo"
+      if [ "$item_kind $closure_effect" = "issue closes" ] && chat_yes_counts; then
+        need_chat_yes "$what"
+      else
+        need_approval "$what"
+      fi
     fi
   fi
   for line in ${approvals[@]+"${approvals[@]}"}; do

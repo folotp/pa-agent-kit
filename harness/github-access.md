@@ -119,8 +119,10 @@ Approved differences between sessions are recorded in
   literal shell command: `gh api -X PATCH repos/OWNER/NAME/issues/<n> -f state=closed -f state_reason=not_planned`.
   For a PR, use `gh api -X PATCH repos/OWNER/NAME/pulls/<n> -f state=closed`.
   Read the result in a separate call if the command with an output filter is
-  refused. For issues or PRs opened by another author, give PA the GitHub link
-  for closure there (X23).
+  refused. To close an issue that no agent opened, get PA's yes in the chat and
+  record it on the issue first
+  ([PA's yes in chat](github-policy.md#pas-yes-in-chat)). For a PR of another
+  author, or to delete an issue, give PA the GitHub link (X23).
 - A Claude Code cloud session cannot read a user's profile or an Actions variable (X19).
 - A Claude Code cloud session reaches only its attached repositories (X20). Ask PA to attach another one.
 - Sandboxed Antigravity gives `github-read` no login (X25). Read with a direct `gh api` GET request

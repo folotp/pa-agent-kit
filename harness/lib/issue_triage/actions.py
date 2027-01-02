@@ -76,8 +76,9 @@ class Actions(apply.Writer):
         if issue.get("state") != "open":
             raise Refusal("#%d is already closed" % number)
         if not self.opened_by_agent(issue):
-            raise Refusal("an agent did not open #%d, so closing it needs PA's yes: run `gh issue close %d -R %s` alone, "
-                          "and the guard asks PA" % (number, number, self.repo))
+            raise Refusal("an agent did not open #%d, so closing it needs PA's yes: run `gh issue close %d -R %s` alone "
+                          "in local Claude Code, and the guard asks PA; in another session, ask PA in the chat and "
+                          "follow 'PA's yes in chat' in the core's github-policy.md" % (number, number, self.repo))
         self.require_idle(issue)
         relationships = self.relationships(number)
         if relationships is None or links.hidden(relationships, "sub_issues"):

@@ -1,6 +1,6 @@
 # 0008 — GitHub closures and Actions log text in cloud sessions
 
-- **Status:** Accepted
+- **Status:** Accepted; row X23 narrowed to PRs and deletions by [0010](0010-pas-yes-in-chat-closes-an-issue.md)
 - **Date:** 2026-12-28
 - **Deciders:** PA (repository owner)
 - **Amends:** [0003](0003-same-behavior-in-every-client-and-session-kind.md), approved exceptions X23 and X24

@@ -7,7 +7,8 @@
   [0007](0007-release-skills-proven-on-first-real-release.md); rows X23 and X24 added by
   [0008](0008-pa-closes-other-authors-items-in-claude-cloud.md); row X25 added by
   [0009](0009-antigravity-reader-exception.md); row X26 added by
-  [harness 0001](../../harness/docs/adr/0001-issue-triage-and-state-machine.md)
+  [harness 0001](../../harness/docs/adr/0001-issue-triage-and-state-machine.md); row X23 narrowed by
+  [0010](0010-pas-yes-in-chat-closes-an-issue.md)
 - **Date:** 2026-12-11
 - **Deciders:** PA (repository owner)
 - **Consulted:** Claude, author of this record
@@ -95,7 +96,7 @@ PA decided each difference found on 2026-12-11.
 | X19 | The proxy refuses two REST reads of `github-read`, `user` and `repo-variable` ([0005](0005-github-access-exceptions.md), #411) | Claude Code cloud | Stop with the reader's message and hand the read to a local session | Anthropic's proxy allows both reads |
 | X20 | A session reaches only the repositories attached to it, not every repository of the agent account ([0005](0005-github-access-exceptions.md), #413) | Claude Code cloud | Ask PA to attach the repository | A session can reach every repository of the connected account |
 | X22 | `/dev-plugin-release`, `/dev-harness-release` and the `stable` move have no GA12 evidence; they count as proven when they work on the first real release ([0007](0007-release-skills-proven-on-first-real-release.md), #473) | Every client and session kind | Rehearse the tag and publication scripts on `test-repo`; on a real release or `stable` move, run the skill as written and post the result on #298 | Both skills have released and `stable` has moved twice, for real, from any one client and session kind |
-| X23 | An author-based closure prompt from the guard cannot reach PA ([0008](0008-pa-closes-other-authors-items-in-claude-cloud.md), #493) | Claude Code cloud | The guard refuses the closure and PA closes the item on GitHub | PA approves retiring X23 after a live one-repository test of the guard's prompt and its enforcement |
+| X23 | The guard's prompt to close a PR that no agent opened, or to delete an issue, cannot reach PA ([0008](0008-pa-closes-other-authors-items-in-claude-cloud.md), narrowed by [0010](0010-pas-yes-in-chat-closes-an-issue.md), #493) | Claude Code cloud | The guard refuses, and PA does it on GitHub. An issue closes on PA's yes in chat, recorded on it | PA approves retiring X23 after a live one-repository test of the guard's prompt and its enforcement |
 | X24 | Failed GitHub Actions log text is unavailable ([0008](0008-pa-closes-other-authors-items-in-claude-cloud.md), #497) | Codex Cloud | Read run and job results in Codex Cloud. Use a local session for the failed log text | Codex Cloud can download log text |
 | X25 | `github-read` has no GitHub login inside the sandbox ([0009](0009-antigravity-reader-exception.md), #499) | Antigravity local, sandboxed | Read with a `gh api` GET request run directly | Antigravity gives the plugin's login to the reader |
 | X26 | `issue-triage take` and `migrate` are refused, and the issue skill, "fix #n now" and the GitHub connector are not checked live ([harness 0001](../../harness/docs/adr/0001-issue-triage-and-state-machine.md#d11-execution), D11, #404) | Antigravity | Queue PA's request with a comment and the assignment; PA can say "fix #n now" in Claude Code or Codex. Every other subcommand is allowed, but inside the sandbox `issue-triage` has no GitHub login (X25): hand that work to Claude Code or Codex | #404 passes: an `ask` reaches PA in Antigravity, and the live checks are done |
