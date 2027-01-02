@@ -8,7 +8,9 @@
   D16 §3 are amended by [0009](0009-triage-started-on-request.md) (triage
   started on request has its own daily limit), and D16 §4 by
   [0011](0011-the-judge-sees-earlier-comments.md) (the judge sees every trusted
-  comment). It replaces
+  comment). D13 and D16 §7 and §10 are also amended by
+  [0012](0012-room-for-the-judge-to-finish-its-answer.md) (the turn and output
+  limits). It replaces
   the former records 0001, 0002 and 0003. Those three were Accepted but had not
   shipped. PA merged them into this record on 2026-12-07, as the owner's
   exception described in

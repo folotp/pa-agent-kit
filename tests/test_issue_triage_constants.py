@@ -48,7 +48,11 @@ class DecisionRecordAgreementTest(unittest.TestCase):
                           for v in limits.VARIABLES])
         added, = (rows for header, rows in tables.find_tables(support.ADR_REQUESTS.read_text())
                   if header == ["Added limit", "Value"])
-        self.assertEqual(support.adr_table("Limit", "Value") + added,
+        changed, = (dict(rows) for header, rows in tables.find_tables(support.ADR_ANSWER.read_text())
+                    if header == ["Changed limit", "Value"])
+        first = support.adr_table("Limit", "Value")
+        self.assertLessEqual(set(changed), {label for label, _ in first})
+        self.assertEqual([[label, changed.get(label, value)] for label, value in first] + added,
                          [[l.label, l.display] for l in limits.ENGINEERING_LIMITS])
 
     def test_thresholds_are_the_adr_scorer_bands(self):

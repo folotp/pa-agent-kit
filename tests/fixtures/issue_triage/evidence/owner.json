@@ -71,8 +71,8 @@
  "for_model": {
   "bytes": 922,
   "input_hash": {
-   "CLASSIFY": "69c39dcfe3912b8ac000fb4f709789bd3dc69f450a537d0788799189484a9f74",
-   "JUDGE": "6e777b3f05315489c3ed7897d1ffa3cd0abd365ddac5a02bae89f988e59288eb"
+   "CLASSIFY": "ab3c4f0f16ad67ce807ab1d23a24ede60a84a50b3dbc4c7ff2a9708223c5e5eb",
+   "JUDGE": "08fee0c30a776d2f1b7783c62f56fa78a55ee8ea3bdc58364ce71d91aa13855d"
   },
   "issue": 35,
   "projection": {

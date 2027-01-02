@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HARNESS = ROOT / "harness"
 COMMAND = HARNESS / "issue-triage"
 ADR = HARNESS / "docs" / "adr" / "0001-issue-triage-and-state-machine.md"
+ADR_ANSWER = HARNESS / "docs" / "adr" / "0012-room-for-the-judge-to-finish-its-answer.md"  # amends ADR: two limits
 ADR_REQUESTS = HARNESS / "docs" / "adr" / "0009-triage-started-on-request.md"  # amends ADR: one more limit
 GUIDE = HARNESS / "issue-triage.md"
 ACCEPTANCE = HARNESS / "docs" / "issue-triage-acceptance.md"

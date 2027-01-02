@@ -18,7 +18,7 @@ SUMMARY_VERSION = 1
 PROJECTION_VERSION = 3
 # The workflow supplies repository type choices and the current native type.
 WORKFLOW_PROJECTION_VERSION = 4
-PROMPT_VERSION = 3
+PROMPT_VERSION = 4
 REFERENCE_ISSUES = 12            # maximum distinct textual references inspected per judgment
 REFERENCE_READS = 8              # optional issue reads for references missing from the duplicate listing
 PROJECTED_BLOCKERS = 20          # cap the native blocker context independently of textual references
@@ -31,10 +31,14 @@ Limit = namedtuple("Limit", "key label value display")
 ENGINEERING_LIMITS = (
     Limit("reads_per_run", "Reads per run", 250, "250"),
     Limit("searches_per_run", "Searches per run", 10, "10"),
-    # The structured output counts as a turn: a one-turn limit failed every live judge run.
-    Limit("model_turns", "Model turns", 2, "2, plus 1 repair"),
+    # The answer's tool result counts as a turn, so a direct answer takes two. Claude Code makes a second request on
+    # its own when the first one returns no valid plan; at two turns the pinned action then threw that answer away
+    # (#539, ADR 0012).
+    Limit("model_turns", "Model turns", 3, "3, plus 1 repair"),
     Limit("timeout_minutes", "Timeout", 3, "3 minutes"),
-    Limit("output_tokens", "Output tokens", 2000, "2 000"),
+    # Per request, reasoning included. A cut answer is lost and Claude Code asks again, up to four requests in all,
+    # so a limit that is too low costs more than the longer answer (#539, ADR 0012).
+    Limit("output_tokens", "Output tokens", 4000, "4 000"),
     Limit("projection_kb", "Projection", 16, "16 KB"),
     Limit("claim_stale_days", "Claim stale timer", 14, "14 days"),
     Limit("sweep_issues", "Issues per weekly sweep", 50, "50"),
