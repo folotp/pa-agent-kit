@@ -312,6 +312,7 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 | AT-CO-13 | Judged text mentions another issue, or GitHub lists an issue as a native blocker | The judge sees available live states with bounded reads. A changed state invalidates a plan before the writer applies it |
 | AT-CO-14 | An issue is judged again, with trusted comments, an outsider's comment and triage's own question from before the newest summary | The judge sees the trusted comments and the question, whatever their age; no summary, no outsider's comment and none that an outsider last edited |
 | AT-CO-15 | The same, with an input over 16 KB | The oldest comments from before the summary are dropped first, with no gap, and the cut is named; the rest is cut only as it would be without them. An event without new content still starts no judgment |
+| AT-CO-16 | The model's first request gives no valid plan and the second one does; an answer is cut at the output limit | The instructions name the answer tool. The second plan is used. A cut answer without a plan is "budget reached". The log names the steps and the schema problem, never the text of the issue or of the model |
 
 ## Budgets and adoption
 

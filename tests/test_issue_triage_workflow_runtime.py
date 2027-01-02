@@ -1,6 +1,7 @@
 """Replay the small Actions adapter against synthetic event and Actions API data."""
 
 import base64
+import io
 import itertools
 import json
 import os
@@ -215,7 +216,7 @@ class ActionsTest(unittest.TestCase):
                 {"type": "result", "subtype": "success", "num_turns": 1, "duration_ms": 10,
                  "usage": {"input_tokens": 3, "cache_read_input_tokens": 2}},
             ]))
-            usage, subtype, _ = workflow.model_usage(output)
+            usage, subtype, _ = workflow.model_usage(workflow.execution_log(output))
         self.assertEqual(subtype, "success")
         self.assertNotIn("text", usage)
         totals = {}
@@ -307,6 +308,63 @@ class ActionsTest(unittest.TestCase):
             self.assertIsNone(envelope["plan"])
             self.assertEqual(envelope["reason"], "budget reached")
             self.assertEqual([attempt["turns"] for attempt in envelope["costs"]], [1, 1])
+
+    def collected(self, messages, raw=""):
+        """`(exit status, envelope or None, printed text)` of `collect` on one model step's execution log."""
+        with tempfile.TemporaryDirectory() as root:
+            workdir = Path(root) / "runner"
+            workdir.with_suffix(".input.json").write_text('{"issue":42}')
+            workdir.with_suffix(".metadata.json").write_text(
+                json.dumps({"issue": 42, "task": "JUDGE", "model": "sonnet", "effort": "medium", "slots": 2}))
+            execution, output = Path(root) / "execution.json", Path(root) / "output"
+            execution.write_text(json.dumps(messages))
+            output.touch()
+            env = {"TRIAGE_WORKDIR": str(workdir), "EXECUTION_FILE": str(execution), "STRUCTURED_PLAN": raw,
+                   "GITHUB_RUN_ID": "12", "GITHUB_OUTPUT": str(output)}
+            with patch.dict(os.environ, env, clear=True), patch("sys.stdout", new_callable=io.StringIO) as printed:
+                status = workflow.collect()
+            plans = [line[len("plan="):] for line in output.read_text().splitlines() if line.startswith("plan=")]
+        return status, json.loads(base64.b64decode(plans[0])) if plans else None, printed.getvalue()
+
+    @covers("AT-CO-16")
+    def test_an_answer_after_a_rejected_one_is_used_and_the_log_says_why_without_quoting_it(self):
+        """#539: the action accepts three turns, and the log names the schema problem, never the model's text."""
+        answer = plan(42, task="JUDGE")
+        first = dict(json.loads(answer), deliverable="secret words", **{"made up name": "secret words"})
+        del first["readiness"]
+        call = {"type": "tool_use", "name": workflow.ANSWER_TOOL}
+        status, envelope, printed = self.collected([
+            {"type": "assistant", "message": {"content": [
+                {"type": "thinking", "thinking": "secret words"}, {"type": "text", "text": "secret words"},
+                dict(call, id="a", input=first)]}},
+            {"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "a", "is_error": True, "content": "secret words"}]}},
+            {"type": "user", "message": {"content": "secret words"}},
+            {"type": "assistant", "message": {"content": [dict(call, id="b", input=json.loads(answer))]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "b"}]}},
+            {"type": "result", "subtype": "success", "num_turns": 3, "usage": {"output_tokens": 900}},
+        ], answer)
+        self.assertEqual((status, envelope["plan"]), (0, answer))
+        self.assertLessEqual(3, workflow.LIMITS["model_turns"])
+        steps = next(line for line in printed.splitlines() if line.startswith("Judge steps: "))
+        self.assertTrue(steps.startswith("Judge steps: reasoning, text, answer, rejected ("), steps)
+        self.assertTrue(steps.endswith("), answer"), steps)
+        for part in ("plan.readiness: missing", "plan.deliverable: not one of", "unknown field"):
+            self.assertIn(part, steps)
+        for hidden in ("secret words", "made up name"):
+            self.assertNotIn(hidden, printed)
+
+    @covers("AT-CO-16")
+    def test_an_answer_cut_at_the_output_limit_is_budget_reached(self):
+        """#539: the run on #76 was cut four times, yet it reported "success" and no `max_tokens` stop."""
+        cut = {"type": "assistant", "error": "max_output_tokens", "message": {"content": [{"type": "text", "text": "x"}]}}
+        result = {"type": "result", "subtype": "success", "is_error": True, "num_turns": 4, "usage": {"output_tokens": 8000}}
+        status, envelope, printed = self.collected([cut, result])
+        self.assertEqual((status, envelope["plan"], envelope["reason"]), (1, None, "budget reached"))
+        self.assertIn("cut at the output limit", printed)
+        answer = plan(42, task="JUDGE")
+        status, envelope, _ = self.collected([cut, dict(result, is_error=False)], answer)
+        self.assertEqual((status, envelope["plan"]), (0, answer), "an answer after a cut one is used")
 
     @covers("AT-CO-06")
     def test_no_repair_when_the_counted_slot_was_the_last_one(self):

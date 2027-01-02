@@ -19,6 +19,8 @@ WORKFLOW = "issue-triage.yml"
 # sweep that stopped.
 RETRY_WORKFLOW = "issue-triage-retry.yml"
 MODEL_STEPS = {"Judge issue", "Repair plan"}
+# The tool through which Claude Code takes the answer that `--json-schema` asks for. The prompt names it too.
+ANSWER_TOOL = "StructuredOutput"
 # Who started a run on request (ADR 0009). Every other run is automated.
 OWNER, AGENT = "owner", "agent"
 # What a run that PA starts may spend, whatever the day has used: its judgment and one repair.
@@ -232,11 +234,15 @@ def prepare():
     outputs(model=task.family, prompt=prompt, args=args)
 
 
-def model_usage(execution_file):
-    """Read only usage counters from Claude's execution log. The log can also contain issue text."""
-    if not execution_file:
+def execution_log(execution_file):
+    """Claude's messages, or none when the model step left no file. They can contain issue text: never print them."""
+    return json.loads(Path(execution_file).read_text(encoding="utf-8")) if execution_file else []
+
+
+def model_usage(messages):
+    """Read only the usage counters and the outcome from Claude's messages."""
+    if not messages:
         return {}, None, None
-    messages = json.loads(Path(execution_file).read_text(encoding="utf-8"))
     result = next((message for message in reversed(messages) if message.get("type") == "result"), {})
     keys = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
     counters = {key: result.get("usage", {}).get(key, 0) for key in keys}
@@ -247,19 +253,60 @@ def model_usage(execution_file):
     )
 
 
+def blocks_of(message):
+    """The content blocks of one message of the execution log; a plain text content has none."""
+    content = (message.get("message") or {}).get("content")
+    return [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+
+
+def answer_steps(messages):
+    """How the model reached its answer, in words that are safe to print (#539).
+
+    The action hides the messages, so without this a failed run does not show why. Only fixed words and the schema's
+    own field names come out: no text of the issue or of the model, not even a field name that the model made up.
+    """
+    steps, calls = [], {}
+    for message in messages:
+        for block in blocks_of(message):
+            kind = block.get("type")
+            if message.get("type") == "assistant":
+                if kind == "tool_use" and block.get("name") == ANSWER_TOOL:
+                    calls[block.get("id")] = block.get("input")
+                    steps.append("answer")
+                elif kind in ("text", "thinking", "tool_use"):
+                    steps.append({"text": "text", "thinking": "reasoning", "tool_use": "other tool"}[kind])
+            elif kind == "tool_result" and block.get("is_error") and block.get("tool_use_id") in calls:
+                errors = []
+                plan.check(calls[block["tool_use_id"]], plan.schema(), "plan", errors)
+                named = ["unknown field" if error.endswith(": not allowed") else error for error in errors[:5]]
+                steps.append("rejected (%s)" % ("; ".join(named) or "no schema problem found"))
+        if cut_off(message):
+            steps.append("cut at the output limit")
+    return steps
+
+
+def cut_off(message):
+    """Whether Claude Code reports that this answer passed the output limit."""
+    return message.get("type") == "assistant" and message.get("error") == "max_output_tokens"
+
+
 def collect():
     """Bind a plan to its judged input, or prepare at most one budgeted schema repair."""
     workdir = Path(os.environ["TRIAGE_WORKDIR"])
     metadata_file = workdir.with_suffix(".metadata.json")
     metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
     raw = os.environ["STRUCTURED_PLAN"]
-    usage, subtype, stop_reason = model_usage(os.environ.get("EXECUTION_FILE"))
+    messages = execution_log(os.environ.get("EXECUTION_FILE"))
+    usage, subtype, stop_reason = model_usage(messages)
     costs = metadata.setdefault("costs", [])
     if usage:
         costs.append(dict(usage, model=metadata["model"], effort=metadata["effort"]))
         print("Judge usage: " + json.dumps(costs[-1], sort_keys=True))
+        print("Judge steps: " + (", ".join(answer_steps(messages)) or "none recorded"))
     run_id = int(os.environ["GITHUB_RUN_ID"])
-    if stop_reason == "max_tokens" or subtype == "error_max_turns":
+    # After its last attempt at a cut answer, Claude Code reports "success" and no `max_tokens` stop.
+    if (stop_reason == "max_tokens" or subtype == "error_max_turns"
+            or (not raw and any(cut_off(message) for message in messages))):
         return handoff(metadata, run_id, None, "budget reached")
     if not raw and subtype != "error_max_structured_output_retries":
         return handoff(metadata, run_id, None, "model returned no plan")
