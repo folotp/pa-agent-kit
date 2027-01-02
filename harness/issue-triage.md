@@ -146,7 +146,7 @@ States are written with `-`. Precedence runs from the top of the table.
 | `migrate <n>… --mapping PATH` | Convert an approved batch from a one-time mapping and verify the result. The client asks you before it runs | After your yes: types, fields, labels, links |
 | `create --title TEXT --type TYPE --body-file PATH [--area …] [--priority …] [--parent M] [--blocked-by M] [--relates-to M]` | Create an issue that meets the creation contract, with its links | A new issue, its values and links |
 | `edit <n>`, `comment <n>`, `relate <n>` | Change an agent's text or fill in a value that is not set; comment; add a parent, a blocker or a related issue. They never replace a person's text or a value that is already set | The issue, a comment, links |
-| `close <n> --why TEXT`, `duplicate <n> --of M --why TEXT` | Close an agent's issue as not planned, or as an exact duplicate (D7's checks). You close what a person opened | The closure and a comment |
+| `close <n> --why TEXT`, `duplicate <n> --of M --why TEXT` | Close an agent's issue as not planned, or as an exact duplicate (D7's checks). It refuses what a person opened: you close it, or an agent does after your yes ([github-policy.md](github-policy.md#pas-yes-in-chat)) | The closure and a comment |
 | `reopen <n> --why TEXT` | Reopen what a machine closed. A closure by you is yours to undo | The reopening and a comment |
 | `run <n>… [--repo OWNER/NAME]` | Start the repository's triage workflow on the issues you asked a session to triage. Same run as after an issue event, with its own daily limit (section 6). Every number is checked first: a pull request or an unreadable issue stops it before anything starts | Nothing itself; the run writes as `apply` does |
 

@@ -75,7 +75,7 @@
         "gh api -X PATCH 'repos/{owner}/{repo}/issues/<number>' -f state=closed",
         "gh api -X PATCH 'repos/{owner}/{repo}/pulls/<number>' -f state=closed",
         "gh api graphql with closeIssue, closePullRequest or deleteIssue; GitHub has no delete-PR operation",
-        "Native rules cannot see who opened the target, so the guard looks it up for the guard forms: an item opened by the agent account or one of its Apps passes; for any other item, or when the lookup fails, the guard asks PA in an attended Claude Code session and refuses elsewhere. A closure whose item the guard cannot name (several items, a variable, a GraphQL node ID) is refused in every client, with the plain form to use, because PA could not judge it either; a plain grep for the words of a closure passes. The rendered ask keeps only the GraphQL forms, behind that refusal. ADR 0007, Initial policy content (folotp/pa-agent-kit#331)."
+        "Native rules cannot see who opened the target, so the guard looks it up for the guard forms: an item opened by the agent account or one of its Apps passes; for any other item, or when the lookup fails, the guard asks PA in an attended Claude Code session and refuses elsewhere, except that an issue closes in Claude Code cloud, Codex and Antigravity when PA's yes in chat is recorded on it (folotp/pa-agent-kit#493). A closure whose item the guard cannot name (several items, a variable, a GraphQL node ID) is refused in every client, with the plain form to use, because PA could not judge it either; a plain grep for the words of a closure passes. The rendered ask keeps only the GraphQL forms, behind that refusal. ADR 0007, Initial policy content (folotp/pa-agent-kit#331)."
       ]
     },
     {

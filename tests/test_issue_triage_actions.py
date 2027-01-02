@@ -300,6 +300,7 @@ class CloseTest(ActionCase):
         self.sim.link_parent(7, 9)
         run = self.actions()
         self.refuses("needs PA's yes: run `gh issue close 8 -R %s` alone" % gh.REPO, run.close_unplanned, 8, "x")
+        self.refuses("in another session, ask PA in the chat", run.close_unplanned, 8, "x")
         self.refuses("needs PA's yes", run.duplicate, 8, 7, "x")
         self.refuses("open sub-issues", run.close_unplanned, 7, "x")
         self.sim.act(gh.OWNER, 9, "close")

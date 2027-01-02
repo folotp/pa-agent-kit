@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "github-issues",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Every GitHub issue action in PA's repositories through one skill, and the hand-off to PA for repositories PA does not own. For chat clients; a harness repository loads the core's own copy.",
   "author": {
     "name": "Pierre-André Folot",
