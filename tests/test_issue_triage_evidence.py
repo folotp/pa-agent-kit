@@ -692,6 +692,17 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual({number: "open" for number in range(22, 28)}, states)
         self.assertEqual(8, reader.read.call_count)
 
+    @covers("AT-CO-13")
+    def test_a_moved_or_deleted_reference_is_unknown_and_an_outage_still_stops_the_read(self):
+        built = bundle(comments=[comment(90, OWNER, "See #20, #21 and #22"), comment(100, BOT, MARKER % 1)])
+        reader = Mock()
+        reader.read.side_effect = [RequestFailed(301), RequestFailed(410), {"items": issue(number=22)}]
+        self.assertEqual({22: "open"}, evidence.reference_states(reader, built, []))
+        for status in (429, 500):
+            reader.read.side_effect = RequestFailed(status)
+            with self.subTest(status), self.assertRaises(RequestFailed):
+                evidence.reference_states(reader, built, [])
+
     def test_a_closed_issue_runs_no_model(self):
         self.assertEqual("closed", projection.for_model(bundle(subject=issue(state="closed")), [])["skip"])
 

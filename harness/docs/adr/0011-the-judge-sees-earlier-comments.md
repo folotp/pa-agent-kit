@@ -62,7 +62,8 @@ carries only what the model wrote down, not what PA said.
 5. **References are inspected in this order:** the title, the body, then the
    comments from the newest to the oldest. Earlier comments then never take one
    of the 12 references from newer text. The issues that only a dropped comment
-   mentions leave with it.
+   mentions leave with it. A referenced issue that was transferred or deleted has
+   an unknown state, as a hidden one already had; before, it stopped the run.
 
 The 16 KB limit, the trust rules, the prompt and the models do not change. The
 projection keeps its version, because its layout is the same: the `input_hash`

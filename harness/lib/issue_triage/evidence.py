@@ -38,6 +38,7 @@ from .sanitize import stub_summary
 from .vocabulary import MACHINE, MARKERS, OUTSIDER, OWNER
 
 BUNDLE_SCHEMA = 1
+GONE = (301, 410)  # how the reader reports an issue that was transferred to another repository, or deleted
 
 # The vocabulary's marker with its `N` as a positive count (escaped first: `re.escape` leaves `N` alone).
 SUMMARY_MARKER = re.compile(re.escape(MARKERS["summary"]).replace("N", "([1-9][0-9]{0,8})", 1))
@@ -264,7 +265,11 @@ def candidate_listing(reader, repo):
 
 
 def reference_states(reader, bundle, listing):
-    """Reuse live issue and blocker metadata, then resolve up to eight remaining references."""
+    """Reuse live issue and blocker metadata, then resolve up to eight remaining references.
+
+    A target that is hidden, transferred or deleted has an unknown state: text that mentions it, perhaps years
+    ago, must not stop the judgment. A rate limit or an outage still propagates.
+    """
     repo = bundle["repo"]
     blockers = projection.blocker_states(bundle)
     listed = {item["number"]: item for item in listing}
@@ -282,7 +287,7 @@ def reference_states(reader, bundle, listing):
             try:
                 target = reader.read("issue", repo, number=number)["items"]
             except RequestFailed as exc:
-                if not exc.hidden:
+                if not (exc.hidden or exc.status in GONE):
                     raise
                 continue
         if is_issue(target) and target.get("number") == number and target.get("state") in ("open", "closed"):
