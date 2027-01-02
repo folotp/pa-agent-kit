@@ -1799,6 +1799,7 @@ answer_in_time() {
 # Prints the login that opened issue or PR $2 of repository $1 (one number series, so one read
 # serves both) and which of the two it is, `LOGIN issue` or `LOGIN pr`, because the issues endpoint
 # closes a PR too. gh reads with the session's own login.
+# shellcheck disable=SC2329 # answer_in_time runs it by name
 opened_by() {
   gh api "repos/$1/issues/$2" |
     jq -r --argjson number "$2" 'select(.number == $number)
@@ -1821,6 +1822,7 @@ chat_yes_counts() {
 # comment that quotes it is no record. The hour keeps a yes from serving a closure that PA was not asked
 # about, after a reopening for example.
 chat_yes_line="PA agreed in chat to close this issue:"
+# shellcheck disable=SC2329 # answer_in_time runs it by name
 recorded_chat_yes() {
   local since=""
   since="$(jq -rn 'now - 3600 | floor | todate')" || return 0
