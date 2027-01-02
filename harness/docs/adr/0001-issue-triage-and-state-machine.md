@@ -6,7 +6,9 @@
   then it was Proposed and edited in place (PA, 2026-12-07 and 2026-12-10).
   From now on it is append-only: a changed decision is a new ADR. D11, D13 and
   D16 §3 are amended by [0009](0009-triage-started-on-request.md) (triage
-  started on request has its own daily limit). It replaces
+  started on request has its own daily limit), and D16 §4 by
+  [0011](0011-the-judge-sees-earlier-comments.md) (the judge sees every trusted
+  comment). It replaces
   the former records 0001, 0002 and 0003. Those three were Accepted but had not
   shipped. PA merged them into this record on 2026-12-07, as the owner's
   exception described in

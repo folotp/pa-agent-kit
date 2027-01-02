@@ -309,6 +309,8 @@ one of `CC` (Contract and clients), `SN` (Summary and PA's move), `CL`
 | AT-CO-11 | `queue --json --cost` | Retired: merged into AT-CO-10 |
 | AT-CO-12 | An issue written by a person, with every form dropdown filled; an issue created through a chat client's GitHub connection | The full pass (`CLASSIFY`, `JUDGE`, readiness) runs anyway for the person's issue; the connector's issue is the agent account's (ADR 0007): deterministic under the creation contract, the full pass otherwise |
 | AT-CO-13 | Judged text mentions another issue, or GitHub lists an issue as a native blocker | The judge sees available live states with bounded reads. A changed state invalidates a plan before the writer applies it |
+| AT-CO-14 | An issue is judged again, with trusted comments, an outsider's comment and triage's own question from before the newest summary | The judge sees the trusted comments and the question, whatever their age; no summary, no outsider's comment and none that an outsider last edited |
+| AT-CO-15 | The same, with an input over 16 KB | The oldest comments from before the summary are dropped first, with no gap, and the cut is named; the rest is cut only as it would be without them. An event without new content still starts no judgment |
 
 ## Budgets and adoption
 

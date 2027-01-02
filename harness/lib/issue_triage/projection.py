@@ -4,17 +4,20 @@
 
 - the issue's title and body, without HTML comments;
 - its contract sections (D7, D12);
-- trusted comments since the newest valid summary (summaries and spoofed markers excluded);
+- trusted comments, whatever their age (summaries and spoofed markers excluded);
 - the trusted candidates of the `judge` band, each with its Scope and Acceptance criteria or, without
   them, its body, cut at 2 KB; a cut candidate is marked `cut`, so its verdict can only be a proposal (D7);
 - readable native blocker states and same-repository reference states, without target titles or bodies;
 - the configured areas.
 
-"Since the newest summary" counts by comment ID, so the writer's edit of its summary in place (R4) keeps
-the window, and with it an unchanged `input_hash`. An outsider's issue has no projection at all (D8, D16 §3). The projection is capped at 16 KB of
-canonical JSON; when it is too large, the body is cut first, then the oldest comments are dropped, then
-the lowest-scoring candidates, then the longest section is cut, then issue context is dropped.
-`cut` lists what was cut.
+An outsider's issue has no projection at all (D8, D16 §3). The projection is capped at 16 KB of canonical
+JSON. **Earlier** comments, those up to the newest summary's, only use the space the rest leaves (ADR 0011):
+when they do not all fit, the oldest are dropped first, before anything else is cut. When the rest alone is
+too large, the body is cut first, then the oldest comments are dropped, then the lowest-scoring candidates,
+then the longest section is cut, then issue context is dropped. `cut` lists what was cut.
+
+"Earlier" counts by comment ID, so the writer's edit of its summary in place (R4) keeps the order of
+cutting, and with it an unchanged `input_hash`.
 
 `input_hash` covers the projection, the task class and the prompt and rubric versions, never the model.
 It ignores checkbox ticks. Canonical JSON (sorted keys, no spaces, UTF-8) makes it the same in every
@@ -65,7 +68,7 @@ def candidate_text(candidate):
 
 
 def comment_after(bundle):
-    """Keep the comment cutoff fixed while judgment has been deferred or is being retried."""
+    """The comment ID up to which comments are "earlier"; fixed while judgment is deferred or being retried."""
     summary = bundle["summary"] or {}
     before_retry = (summary.get("data") or {}).get("plan_retry_comment_after")
     if type(before_retry) is int and before_retry >= 0:
@@ -74,16 +77,19 @@ def comment_after(bundle):
 
 
 def judged_comments(bundle):
-    """The trusted comments in the judgment window, in GitHub order."""
-    since = comment_after(bundle)
-    return [c for c in bundle["comments"]
-            if c["role"] == "comment" and c["author"]["provenance"] in TRUSTED and c["id"] > since]
+    """Every trusted comment that is not a summary or a spoofed marker, in GitHub order."""
+    return [c for c in bundle["comments"] if c["role"] == "comment" and c["author"]["provenance"] in TRUSTED]
 
 
-def reference_numbers(bundle):
-    """Distinct same-repository issue references in judged text, in order of appearance."""
+def reference_numbers(bundle, comments=None):
+    """Distinct same-repository issue references in judged text: the title, the body, then the newest comment first.
+
+    Newest first, so that older comments never take the place of a newer one's references. `comments` are the
+    comments the projection keeps; without it, all that it could keep.
+    """
     issue, repo = bundle["issue"], bundle["repo"].casefold()
-    sources = [issue["title"], issue["body"], *(c["body"] for c in judged_comments(bundle))]
+    comments = judged_comments(bundle) if comments is None else comments
+    sources = [issue["title"], issue["body"], *(c["body"] for c in reversed(comments))]
     seen = {issue["number"]}
     numbers = []
     for source in sources:
@@ -105,8 +111,11 @@ def blocker_states(bundle):
             if edge["readable"] and edge["ref"] and edge["state"] in ("OPEN", "CLOSED")}
 
 
-def project(bundle, areas):
-    """The judgment projection of `bundle`, or None for an outsider's issue. `areas` is the configuration's."""
+def project(bundle, areas, types=None):
+    """The judgment projection of `bundle`, or None for an outsider's issue.
+
+    `areas` is the configuration's; `types` too, where the workflow judges (it adds the issue's current type).
+    """
     issue = bundle["issue"]
     if issue["author"]["provenance"] not in TRUSTED:
         return None
@@ -120,26 +129,44 @@ def project(bundle, areas):
     shown_blockers = dict(sorted(blockers.items())[:PROJECTED_BLOCKERS])
     states = bundle.get("reference_states", {})
     repo = bundle["repo"].casefold()
-    refs = (("%s#%d" % (repo, number), states[number]) for number in reference_numbers(bundle) if number in states)
-    # Prefer the native dependency entry when a blocker also appears in the text.
-    referenced = {ref: state for ref, state in refs if ref not in shown_blockers}
     blockers_cut = (len(blockers) > PROJECTED_BLOCKERS
                     or "blocked_by" in (bundle["relationships"] or {}).get("truncated", ()))
-    projection = {
-        "version": PROJECTION_VERSION,
-        "issue": {"number": issue["number"], "title": issue["title"], "body": text.strip_comments(issue["body"]),
-                  "author": issue["author"]["provenance"]},
-        "sections": dict(issue["sections"]),
-        "comments": [{"author": c["author"]["provenance"], "created_at": c["created_at"],
-                      "body": text.strip_comments(c["body"])}
-                     for c in judged_comments(bundle)],
-        "blocked_by": shown_blockers,
-        "referenced_issues": referenced,
-        "candidates": candidates,
-        "areas": [{key: area[key] for key in AREA_KEYS if key in area} for area in areas],
-        "cut": ["blocked_by"] if blockers_cut else [],
-    }
-    return fit(projection)
+
+    def assemble(comments, earlier_cut):
+        """The projection with these comments and the issues they reference, before any other cut."""
+        refs = (("%s#%d" % (repo, number), states[number]) for number in reference_numbers(bundle, comments)
+                if number in states)
+        projection = {
+            "version": PROJECTION_VERSION,
+            "issue": {"number": issue["number"], "title": issue["title"], "body": text.strip_comments(issue["body"]),
+                      "author": issue["author"]["provenance"]},
+            "sections": dict(issue["sections"]),
+            "comments": [{"author": c["author"]["provenance"], "created_at": c["created_at"],
+                          "body": text.strip_comments(c["body"])} for c in comments],
+            "blocked_by": dict(shown_blockers),
+            # Prefer the native dependency entry when a blocker also appears in the text.
+            "referenced_issues": {ref: state for ref, state in refs if ref not in shown_blockers},
+            "candidates": list(candidates),
+            "areas": [{key: area[key] for key in AREA_KEYS if key in area} for area in areas],
+            "cut": ["blocked_by"] * blockers_cut + ["earlier_comments"] * earlier_cut,
+        }
+        if types is not None:
+            projection.update(version=WORKFLOW_PROJECTION_VERSION, types=sorted(types), current_type=issue["type"])
+        return projection
+
+    since, comments = comment_after(bundle), judged_comments(bundle)
+    earlier = [c for c in comments if c["id"] <= since]
+    recent = [c for c in comments if c["id"] > since]
+    projection = assemble(recent, bool(earlier))
+    if size(projection) > PROJECTION_MAX_BYTES:
+        return fit(projection)
+    # Newest first, and no gap: an older decision must not show without the newer comment that replaced it.
+    for first in reversed(range(len(earlier))):
+        wider = assemble(earlier[first:] + recent, first > 0)
+        if size(wider) > PROJECTION_MAX_BYTES:
+            break
+        projection = wider
+    return projection
 
 
 def fit(projection, limit=PROJECTION_MAX_BYTES):
@@ -209,15 +236,10 @@ def for_model(bundle, areas, *, status=None, types=None):
     `unchanged` means the newest valid summary records the same `input_hash` for every task class.
     An unscheduled migration waits for PA to schedule or take it before expanding scope.
     """
-    projection = project(bundle, areas)
+    projection = project(bundle, areas, types)
     if projection is None:
         return {"issue": bundle["issue"]["number"], "skip": OUTSIDER, "bytes": 0, "input_hash": None,
                 "projection": None}
-    if types is not None:
-        projection["version"] = WORKFLOW_PROJECTION_VERSION
-        projection["types"] = sorted(types)
-        projection["current_type"] = bundle["issue"]["type"]
-        projection = fit(projection)
     hashes = {task: input_hash(projection, task) for task in TASKS}
     record = (bundle["summary"] or {}).get("data") or {}
     recorded = record.get("input_hash")

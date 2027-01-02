@@ -15,7 +15,7 @@ records by path (`harness/docs/adr/0002-…`), never as a bare "ADR-0002".
 
 | ADR | Title | Status |
 |---|---|---|
-| [0001](0001-issue-triage-and-state-machine.md) | Issue triage and the issue state machine in the harness core | Accepted (replaces the former 0001–0003); amended by 0009 |
+| [0001](0001-issue-triage-and-state-machine.md) | Issue triage and the issue state machine in the harness core | Accepted (replaces the former 0001–0003); amended by 0009 and 0011 |
 | 0002, 0003 | Retired: merged into 0001 on 2026-12-07, before implementation. Last accepted text: [former 0001](https://github.com/folotp/pa-agent-kit/blob/cd2393b26856771c01c590910efca9bbc1175805/harness/docs/adr/0001-issue-triage-on-native-github.md), [0002](https://github.com/folotp/pa-agent-kit/blob/cd2393b26856771c01c590910efca9bbc1175805/harness/docs/adr/0002-triage-proposals-as-native-issue-approvals.md), [0003](https://github.com/folotp/pa-agent-kit/blob/cd2393b26856771c01c590910efca9bbc1175805/harness/docs/adr/0003-triage-issue-forms-linked-prs-and-event-triggers.md) | Retired |
 | [0004](0004-branch-and-worktree-cleanup-without-pas-terminal.md) | Branch and worktree cleanup without PA's terminal | Accepted; amended by 0005 |
 | [0005](0005-chat-approval-before-an-unsandboxed-handoff.md) | PA's chat approval before an unsandboxed handoff | Accepted |
@@ -24,3 +24,4 @@ records by path (`harness/docs/adr/0002-…`), never as a bare "ADR-0002".
 | [0008](0008-guard-plugin-where-repository-hooks-do-not-load.md) | A plugin runs the guard where Claude Code does not load the repository's hooks | Accepted |
 | [0009](0009-triage-started-on-request.md) | Triage started on request has its own daily limit | Accepted; amended by 0010 |
 | [0010](0010-triage-requested-by-criterion.md) | PA can name the issues to triage by a criterion | Accepted |
+| [0011](0011-the-judge-sees-earlier-comments.md) | The judge sees every trusted comment, also those before the last summary | Accepted |

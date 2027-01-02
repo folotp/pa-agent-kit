@@ -523,7 +523,7 @@ class Writer:
         if capped and pending:
             earlier, day = facts_module.cap_of(record), model_input["day"]
             record["capped"] = {"since": str(earlier["since"]) if earlier else day, "day": day}
-            # A new summary would otherwise hide the comments before it from the judgment that is still owed.
+            # After a new summary, the comments before it would be the first ones cut from the judgment still owed.
             record["plan_retry_comment_after"] = projection.comment_after(bundle)
         elif complete and (model_input is not None or not pending):
             record.pop("capped", None)
@@ -580,12 +580,12 @@ class Writer:
 
         Account for this run's type, blockers, summary cutoff and question. Hash no new human input until judged.
         """
-        issue, summary = dict(bundle["issue"]), bundle["summary"]
+        issue = dict(bundle["issue"])
         if any(w["write"] == "set_type" and w["target"] == number and w["result"] == "done" for w in report.writes):
             issue["type"] = record["set_by_writer"]["type"]
         # The next event's cutoff is the summary this run wrote, which may replace one it could not edit.
         cutoff = {"comment_id": self.summaries[number]["comment_id"], "data": {}}
-        comments = list(bundle["comments"]) if summary else []
+        comments = list(bundle["comments"])
         question = self.posted_questions.get((record.get("request") or {}).get("after"))
         if question is not None:
             comments.append(question)

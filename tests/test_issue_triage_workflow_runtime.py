@@ -690,6 +690,37 @@ class ActionsTest(unittest.TestCase):
         self.assertFalse(result.failed)
         self.assertEqual(judged(sim, 10)[1]["skip"], "unchanged")
 
+    @covers("AT-CO-14")
+    def test_a_second_judgment_sees_the_comments_made_before_the_first_summary(self):
+        sim = gh.Sim(mode="apply")
+        issue = sim.issue(42, author=gh.OWNER, body="Do not build this.")
+        sim.act(gh.OWNER, 42, "comment", body="Build it after all, as a CSV export.")
+        actions_writer(sim).apply(42, plan(42, task="JUDGE"), model_input={
+            "task": "JUDGE", "hashes": judged(sim, 42)[1]["input_hash"]})
+        self.assertEqual("unchanged", judged(sim, 42)[1]["skip"])
+        issue["body"] += " The file needs a header row."
+        _, again = judged(sim, 42)
+        self.assertIsNone(again["skip"])
+        self.assertEqual(["Build it after all, as a CSV export."],
+                         [item["body"] for item in again["projection"]["comments"]])
+
+    @covers("AT-CO-15")
+    def test_an_event_without_new_content_starts_no_judgment_even_when_the_input_was_cut(self):
+        for name, body, comments in (("body", "b" * 20000, 1), ("comments", "b" * 5000, 6)):
+            with self.subTest(name):
+                sim = gh.Sim(mode="apply")
+                sim.issue(42, author=gh.OWNER, body=body)
+                for i in range(comments):
+                    sim.act(gh.OWNER, 42, "comment", body=str(i) * 3000)
+                before = judged(sim, 42)[1]
+                self.assertTrue(before["projection"]["cut"])
+                result = actions_writer(sim).apply(42, plan(42, task="JUDGE"), model_input={
+                    "task": "JUDGE", "hashes": before["input_hash"]})
+                self.assertFalse(result.failed)
+                after = judged(sim, 42)[1]
+                self.assertIn("earlier_comments", after["projection"]["cut"])
+                self.assertEqual("unchanged", after["skip"])
+
     def test_a_plan_deferred_by_an_owner_request_is_not_cached(self):
         sim = gh.Sim(mode="apply")
         sim.issue(42)
