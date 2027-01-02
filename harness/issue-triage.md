@@ -117,7 +117,9 @@ States are written with `-`. Precedence runs from the top of the table.
   summary. It never writes a suggestion. Its writes reach only the issue and
   its links; the only assignee it ever writes is you.
 - **Questions.** Triage asks you with a comment and your assignment. Reply by
-  comment: it unassigns you, and the work resumes.
+  comment: it unassigns you, and the work resumes. When triage judges an issue
+  again, it reads the whole discussion, the oldest comments only as far as they
+  fit in its 16 KB input. So an answer you gave earlier still counts.
 - **Risk.** A Low, Medium or High field that only you set. Triage proposes a
   value in the summary and never writes it. A machine identity can claim
   within the autonomy level (4.1, 4.2). Design and verification acceptance

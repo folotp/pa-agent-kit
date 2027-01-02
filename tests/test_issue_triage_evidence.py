@@ -513,23 +513,76 @@ class ProjectionTest(unittest.TestCase):
         self.assertEqual({"issue": 10, "skip": "outsider", "bytes": 0, "input_hash": None, "projection": None},
                          projection.for_model(done, []))
 
-    def test_the_model_sees_only_trusted_comments_since_the_summary_and_trusted_judge_candidates(self):
+    @covers("AT-CO-14")
+    def test_the_model_sees_every_trusted_comment_but_no_summary_and_only_trusted_judge_candidates(self):
         near = "Sync stops after sleep"
         done = bundle(
             subject=issue(body="## Scope\n\nSync stops after sleep.<!-- hidden -->"),
-            comments=[comment(90, OWNER, "before the summary"), comment(100, BOT, MARKER % 1),
+            comments=[comment(89, COLLABORATOR, "outsider before"), comment(90, OWNER, "before the summary"),
+                      comment(91, BOT, "triage's old question"), comment(100, BOT, MARKER % 1 + "\nsummary text"),
                       comment(110, OWNER, "owner after <!-- x -->"), comment(111, COLLABORATOR, "outsider after"),
                       comment(112, BOT, "machine after")],
             issues=[issue(number=11, title=near), issue(number=12, title=near, user=COLLABORATOR),
                     issue(number=13, title="Sync stops", body="unrelated words entirely here")])
         shown = projection.project(done, [{"label": "area: sync"}])
         self.assertEqual("## Scope\n\nSync stops after sleep.", shown["issue"]["body"])
-        self.assertEqual([("owner", "owner after "), ("machine", "machine after")],
+        self.assertEqual([("owner", "before the summary"), ("machine", "triage's old question"),
+                          ("owner", "owner after "), ("machine", "machine after")],
                          [(c["author"], c["body"]) for c in shown["comments"]])
         self.assertEqual([11], [c["number"] for c in shown["candidates"]])
         self.assertEqual([{"label": "area: sync"}], shown["areas"])
-        self.assertNotIn("outsider after", json.dumps(shown))
+        for kept_out in ("outsider before", "outsider after", "summary text"):
+            self.assertNotIn(kept_out, json.dumps(shown))
         self.assertEqual([], shown["cut"])
+
+    @covers("AT-CO-14")
+    def test_an_earlier_comment_last_edited_by_an_outsider_stays_out(self):
+        data = reads(comments=[comment(90, OWNER, "rewritten by someone else"), comment(100, BOT, MARKER % 1)])
+        data["comment_edits"] = {90: {"at": "2026-12-12T12:00:00Z", "editor": COLLABORATOR}}
+        self.assertEqual([], projection.project(evidence.build(REPO, 10, data), [])["comments"])
+
+    @covers("AT-CO-15")
+    def test_earlier_comments_are_cut_first_oldest_first_and_without_a_gap(self):
+        body = "b" * 3000
+        earlier = [comment(10, OWNER, "tiny"), *(comment(11 + i, OWNER, str(i) * 3000) for i in range(6))]
+        shown = projection.project(bundle(subject=issue(body=body), comments=[
+            *earlier, comment(100, BOT, MARKER % 1), comment(110, OWNER, "n" * 3000)]), [])
+        self.assertEqual(["earlier_comments"], shown["cut"])
+        self.assertEqual(body, shown["issue"]["body"])
+        kept = [c["body"][0] for c in shown["comments"]]
+        # "tiny" would fit, but it would then show without the newer comments that may have replaced it.
+        self.assertEqual(["3", "4", "5", "n"], kept)
+        self.assertLessEqual(projection.size(shown), PROJECTION_MAX_BYTES)
+
+    @covers("AT-CO-15")
+    def test_an_input_too_large_without_earlier_comments_keeps_what_it_kept_before(self):
+        candidates = [issue(number=11, title="Sync stops after sleep", body="c" * 2000)]
+        recent = [comment(110 + i, OWNER, str(i) * 3000) for i in range(3)]
+        for name, body, later in (("body", "b" * 20000, recent[:1]), ("comments", "b" * 20000, recent * 2)):
+            with self.subTest(name):
+                later = [dict(c, id=110 + i) for i, c in enumerate(later)]
+                summary = comment(100, BOT, MARKER % 1)
+                before = projection.project(bundle(subject=issue(body=body), issues=candidates,
+                                                   comments=[summary, *later]), [])
+                shown = projection.project(bundle(subject=issue(body=body), issues=candidates, comments=[
+                    comment(90, OWNER, "earlier"), summary, *later]), [])
+                self.assertEqual({"earlier_comments", *before["cut"]}, set(shown["cut"]))
+                self.assertIn(name, before["cut"])
+                for part in ("comments", "candidates", "sections", "areas"):
+                    self.assertEqual(before[part], shown[part])
+                # Naming the cut takes its own few bytes from the body.
+                self.assertLessEqual(len(before["issue"]["body"]) - len(shown["issue"]["body"]), 20)
+                self.assertLessEqual(projection.size(shown), PROJECTION_MAX_BYTES)
+
+    @covers("AT-CO-15")
+    def test_references_of_earlier_comments_never_replace_newer_ones_and_leave_with_their_comment(self):
+        old = comment(90, OWNER, " ".join("#%d" % n for n in range(20, 40)))
+        done = bundle(comments=[old, comment(100, BOT, MARKER % 1), comment(110, OWNER, "See #50")])
+        self.assertEqual(50, projection.reference_numbers(done)[0])
+        done["reference_states"] = {n: "open" for n in projection.reference_numbers(done)}
+        self.assertIn("owner/repo#20", projection.project(done, [])["referenced_issues"])
+        done["comments"][0]["body"] += "x" * PROJECTION_MAX_BYTES
+        self.assertEqual({"owner/repo#50": "open"}, projection.project(done, [])["referenced_issues"])
 
     def test_a_candidate_is_cut_at_2_kb_and_marked(self):
         long_scope = "## Scope\n\n" + "word " * 1000 + "\n## Acceptance criteria\n\n- [ ] done\n## Deliverable\n\nx"
@@ -638,6 +691,17 @@ class ProjectionTest(unittest.TestCase):
         states = evidence.reference_states(reader, built, [])
         self.assertEqual({number: "open" for number in range(22, 28)}, states)
         self.assertEqual(8, reader.read.call_count)
+
+    @covers("AT-CO-13")
+    def test_a_moved_or_deleted_reference_is_unknown_and_an_outage_still_stops_the_read(self):
+        built = bundle(comments=[comment(90, OWNER, "See #20, #21 and #22"), comment(100, BOT, MARKER % 1)])
+        reader = Mock()
+        reader.read.side_effect = [RequestFailed(301), RequestFailed(410), {"items": issue(number=22)}]
+        self.assertEqual({22: "open"}, evidence.reference_states(reader, built, []))
+        for status in (429, 500):
+            reader.read.side_effect = RequestFailed(status)
+            with self.subTest(status), self.assertRaises(RequestFailed):
+                evidence.reference_states(reader, built, [])
 
     def test_a_closed_issue_runs_no_model(self):
         self.assertEqual("closed", projection.for_model(bundle(subject=issue(state="closed")), [])["skip"])
